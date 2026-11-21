@@ -410,12 +410,12 @@ private struct KitScreen<Content: View>: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 18) {
                 SpoonBallKit.HintPill(text: "Strike 1", systemImage: "circle.fill")
-                // As `BattingControls` draws it: the disc and its power ring fill the Swing square (108 pt).
+                // As `BattingControls` draws it: the whole Swing disc (108 pt), its power ring just inside the edge,
+                // the track only as far round as the meter goes.
                 SpoonBallKit.ActionButton("Let go", systemImage: "hand.tap.fill", tint: KitTint.tomatoes,
-                                          size: SpoonBallLayout.discSize - 2 * SpoonBallKitGeometry.ringReach,
-                                          progress: SpoonBallSwingMeter.progress(0.6), marks: SpoonBallSwingMeter.marks,
-                                          showsPressed: true, onPress: {}, onRelease: {})
-                    .padding(SpoonBallKitGeometry.ringReach)
+                                          size: SpoonBallLayout.discSize, progress: SpoonBallSwingMeter.progress(0.6),
+                                          marks: SpoonBallSwingMeter.marks, ringSpan: SpoonBallSwingMeter.sweep,
+                                          ringInside: true, showsPressed: true, onPress: {}, onRelease: {})
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
@@ -499,27 +499,34 @@ private struct KitPitchingScreen: View {
 
 #Preview("Screen: Running", traits: .landscapeLeft) {
     KitScreen {
-        // As `RunnerPad` places them (`SpoonBallActionLayout`): the picker under the left thumb, the hint over Go
-        // and Back under the right.
+        // As `RunnerPad` places them with the ball in play (`SpoonBallActionLayout`): the picker under the left
+        // thumb (a runner waiting on the bag, with its badge), the hint over Go and Back under the right.
         HStack(alignment: .bottom) {
-            SpoonBallKit.BasePicker(bases: [.init(.home, look: .live, title: "Bat"), .init(.first, look: .selected),
+            SpoonBallKit.BasePicker(bases: [.init(.home, look: .live, title: "Bat", badge: "figure.run"),
+                                            .init(.first, look: .selected, badge: "hourglass"),
                                             .init(.second, look: .empty), .init(.third, look: .empty)],
                                     centre: SpoonBallKit.BasePicker.Centre("All", isSelected: false),
                                     tint: KitTint.basils, buttonSide: SpoonBallActionLayout.runnerBase,
-                                    onPick: { _ in })
+                                    onPick: { _ in }, showsBest: false)
+                .padding(.bottom, SpoonBallActionLayout.pickerBottom - 10)
             Spacer()
             VStack(alignment: .trailing, spacing: SpoonBallActionLayout.hintGap) {
-                SpoonBallKit.HintPill(text: "Wait at 1st for the catch", systemImage: "eye.fill", tint: KitTint.basils)
-                HStack(alignment: .bottom, spacing: SpoonBallActionLayout.pairGap) {
+                SpoonBallKit.HintPill(text: "Wait at 1st for the catch", systemImage: "eye.fill", tint: KitTint.basils,
+                                      lines: 2)
+                    .frame(width: SpoonBallActionLayout.primarySide + SpoonBallActionLayout.runGap
+                                + SpoonBallActionLayout.backSide,
+                           height: SpoonBallActionLayout.hintHeight, alignment: .trailing)
+                HStack(alignment: .bottom, spacing: SpoonBallActionLayout.runGap) {
                     SpoonBallKit.ActionButton("Back 1st", systemImage: "arrow.uturn.left", emphasis: .secondary,
-                                              tint: KitTint.basils) {}
+                                              tint: KitTint.basils, size: SpoonBallActionLayout.backSide) {}
                         .disabled(true)
-                        .padding(.bottom, SpoonBallActionLayout.secondaryLift)
+                        .padding(.bottom, SpoonBallActionLayout.backLift)
                     SpoonBallKit.ActionButton("Go", systemImage: "hourglass", tint: KitTint.basils,
                                               spoken: "Go at the catch") {}
                 }
             }
-            .padding(SpoonBallActionLayout.margin - 12)
+            .padding(.trailing, SpoonBallActionLayout.runMargin - 12)
+            .padding(.bottom, SpoonBallActionLayout.runMargin - 10)
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
     }

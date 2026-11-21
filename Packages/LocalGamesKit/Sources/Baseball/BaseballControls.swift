@@ -242,20 +242,18 @@ private struct RestingAimStick: View {
     }
 }
 
-/// The Swing button: the kit's primary action button in my team's colour, with the kit's timing ring round it as
-/// the power meter (`SpoonBallSwingMeter`: ink ticks at a tap, half and full power, the ring filling clockwise from
-/// the top while the thumb is down, then holding at the power swung and draining). The disc and its ring together
-/// fill the Swing disc's square (`SpoonBallLayout.swingDisc`), so nothing new reaches over the field. "Let go"
-/// while loading; an oat disc when a swing can't be made. It redraws per frame only while a swing is loading, just
-/// after one, or during the first-pitch ghost hold (which shows a ghost press and swells it a little). Drawn
-/// only: the right half takes the touch.
+/// The Swing button: the kit's primary action button in my team's colour, the whole Swing disc
+/// (`SpoonBallLayout.swingDisc`, 108 across), with the kit's timing ring just inside its edge as the power meter
+/// (`SpoonBallSwingMeter`: ink ticks at a tap, half and full power, the ring filling clockwise from the top while
+/// the thumb is down, then holding at the power swung and draining). The ring's track runs only as far round as
+/// the meter sweeps, so full power reads full. Inside the edge, so nothing reaches past the disc (the call slot is
+/// just above it). "Let go" while loading; an oat disc when a swing can't be made. It redraws per frame only while
+/// a swing is loading, just after one, or during the first-pitch ghost hold (which shows a ghost press and swells
+/// it a little). Drawn only: the right half takes the touch.
 private struct SwingButton: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
-
-    /// The disc inside the square, leaving room for the ring round it.
-    static var discSide: CGFloat { SpoonBallLayout.discSize - 2 * SpoonBallKitGeometry.ringReach }
 
     var body: some View {
         let loading = client.chargeStart != nil
@@ -267,8 +265,9 @@ private struct SwingButton: View {
                                                              swung: client.mySwing?.power, swungAt: client.mySwingAt,
                                                              now: now)
             SpoonBallKit.ActionButton(loading ? "Let go" : "Swing", systemImage: "hand.tap.fill", tint: tint.color,
-                                      size: Self.discSide, progress: SpoonBallSwingMeter.progress(fill),
-                                      marks: SpoonBallSwingMeter.marks, showsPressed: loading || ghostFill != nil,
+                                      size: SpoonBallLayout.discSize, progress: SpoonBallSwingMeter.progress(fill),
+                                      marks: SpoonBallSwingMeter.marks, ringSpan: SpoonBallSwingMeter.sweep,
+                                      ringInside: true, showsPressed: loading || ghostFill != nil,
                                       onPress: {}, onRelease: {})
                 .disabled(!(client.canSwing || loading))
                 .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
@@ -313,11 +312,16 @@ struct FieldingControls: View {
 /// arrives: the kit's Catch button with its timing ring running round to the top as the ball comes in, the catch
 /// window in gold (`SpoonBallCatchRing`), the button lit while a press is in time (`BaseballClient.catchCue`, on
 /// both levels). The kit's Dive button sits beside it (it dives the way the stick points, or at the ball), painted
-/// butter when the run is coming up just short. Places: `SpoonBallActionLayout`. The top HUD band stays clear.
+/// butter when the run is coming up just short. While no thumb is on the stick, a small faint stick face rests just
+/// right of the bottom-left column, under everything the camera follows, so there is plainly a stick to drag, with
+/// "Drag to run" beside it for my first chances in a game (`SpoonBallStickCue`). Places: `SpoonBallActionLayout`.
+/// The top HUD band stays clear.
 struct StickFieldingControls: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
+    /// "Drag to run" beside the stick at rest (my first chances in a game).
+    var showsDragWords: Bool = false
     /// Sends what a touch came to (a steering mark, the catch or the dive).
     let onAction: (Baseball.Action) -> Void
     /// VoiceOver: the catch as a plain tap (the fielder runs there by itself).
@@ -360,6 +364,7 @@ struct StickFieldingControls: View {
             .padding(.bottom, L.margin)
             .spoonBallThumbReach(.bottomTrailing)
         }
+        .overlay { stickAtRest }
         .defersSystemGestures(on: .bottom)
         .onAppear {
             // The run is the stick's from now (on Pro the fielder stands until it is pushed); paused, the open
@@ -413,6 +418,37 @@ struct StickFieldingControls: View {
                 .position(origin)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// The stick at rest (`SpoonBallActionLayout.stickRest`, `stickWords`): a faint stick face, and the words for
+    /// my first chances. Hidden while a thumb is on the stick (it is drawn under the thumb then). Drawn only.
+    private var stickAtRest: some View {
+        GeometryReader { geo in
+            let insets = geo.safeAreaInsets
+            let full = CGSize(width: geo.size.width + insets.leading + insets.trailing,
+                              height: geo.size.height + insets.top + insets.bottom)
+            let reachX = CGFloat(ThumbReach.sideInset(width: Double(geo.size.width), height: Double(geo.size.height)))
+            let reachY = CGFloat(ThumbReach.bottomInset(width: Double(geo.size.width), height: Double(geo.size.height)))
+            let l = L(size: full, leading: insets.leading + reachX, trailing: insets.trailing + reachX,
+                      bottom: insets.bottom + reachY)
+            let rest = l.stickRest, words = l.stickWords
+            ZStack(alignment: .topLeading) {
+                SpoonBallKit.ThumbStickFace(value: .zero, isActive: false, tint: tint.color, diameter: rest.width)
+                    .opacity(0.6)
+                    .position(x: rest.midX - insets.leading, y: rest.midY - insets.top)
+                if showsDragWords {
+                    SpoonBallKit.HintPill(text: "Drag to run", systemImage: "hand.draw.fill", tint: tint.color)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .frame(width: words.width, height: words.height, alignment: .leading)
+                        .position(x: words.midX - insets.leading, y: words.midY - insets.top)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .opacity(stickOrigin == nil ? 1 : 0)
+        .animation(AppTheme.Motion.state, value: stickOrigin == nil)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// The right half: Catch, the moment the thumb goes down.

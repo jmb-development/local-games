@@ -58,6 +58,8 @@ struct SpoonBallView: View {
     @State private var perfectPitches = 0
     /// The throw meter's hold on the pad (`Baseball.throwMeter`; unused while it is off).
     @State private var throwMeter = SpoonBallThrowMeter()
+    /// "Drag to run" by the fielding stick for my first chances this game.
+    @State private var stickCue = SpoonBallStickCue()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
     @State private var demo = SpoonBallDemoDriver()
@@ -195,8 +197,10 @@ struct SpoonBallView: View {
         case .stickFielding:
             // The chance is mine to run (`Baseball.chaseFielding`): the stick under the left thumb, Catch and Dive
             // under the right.
-            StickFieldingControls(client: client, clock: clock, tint: tint, onAction: sendChase,
+            StickFieldingControls(client: client, clock: clock, tint: tint,
+                                  showsDragWords: stickCue.showsWords(view.pitchNumber), onAction: sendChase,
                                   onAccessibleCatch: field)
+                .onAppear { stickCue.note(view.pitchNumber) }
                 .transition(.opacity)
         case .tapFielding:
             FieldingControls(client: client, tint: tint, onCatch: field)

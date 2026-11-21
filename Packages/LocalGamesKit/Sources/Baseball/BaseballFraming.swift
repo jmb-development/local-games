@@ -1876,7 +1876,9 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// the pitching stick's (`SpoonBallPitchingLayout.aimHint`). The pill itself may be narrower.
     public static let padLabelSize = CGSize(width: 92, height: 40)
     public static let padLabelGap: CGFloat = 4
-    /// The Swing disc and its margin from the corner of the safe area.
+    /// The Swing disc and its margin from the corner of the safe area. The Swing button's power ring is drawn
+    /// inside the disc's edge (`SpoonBallSwingMeter`), so nothing reaches past it: a ring outside would reach
+    /// into the call slot just above, and the call slot can't move up without covering first base.
     public static let discSize: CGFloat = 108
     public static let discMargin: CGFloat = 8
     /// The call slot in the batting shot, just over the Swing disc.
@@ -1918,11 +1920,16 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.discMargin - Self.discSize, y: floor - Self.discMargin - Self.discSize,
                width: Self.discSize, height: Self.discSize)
     }
-
     /// Every HUD rectangle of the batting shot, named.
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
          (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc")]
+    }
+
+    /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone
+    /// watching): the batter's own aim stick, its hint and the Swing disc are on the batter's phone only.
+    public var watchersHUD: [(rect: CGRect, name: String)] {
+        [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (callSlot, "call slot")]
     }
 
     // MARK: The pad's mapping

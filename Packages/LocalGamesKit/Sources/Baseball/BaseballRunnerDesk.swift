@@ -50,6 +50,27 @@ public struct RunnerPick: Sendable, Hashable, Identifiable {
     public var selected: Bool
     public var mark: Mark
     public var id: Int { start }
+
+    /// The state badge on the runner's base on the picker (an SF Symbol), so running and waiting are never told by
+    /// colour alone: a runner running, or waiting (a tag-up on the bag, a stealer leaning for the pitch).
+    public var badge: String? {
+        switch mark {
+        case .running: return "figure.run"
+        case .waiting: return "hourglass"
+        case .safe, .scored, .out: return nil
+        }
+    }
+
+    /// What VoiceOver hears after the runner's name ("Runner from 2nd, running").
+    public var stateWords: String {
+        switch mark {
+        case .running: return "running"
+        case .waiting: return "waiting"
+        case .safe: return "safe"
+        case .scored: return "scored"
+        case .out: return "out"
+        }
+    }
 }
 
 /// The Go or the Back button: whether it does anything now, what it does in full (`title`: "Go to 3rd", "Runner on

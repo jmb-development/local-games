@@ -65,6 +65,15 @@ public enum SpoonBallThrowPad {
     /// stays inside the safe area).
     public static let platePadding: CGFloat = 6
 
+    /// The pop a live button gives as the pick opens: its scale `age` seconds after it came alive (nil: not live),
+    /// up to `openPop` larger and back over `openPopSeconds`, then 1.
+    public static let openPop = 0.12
+    public static let openPopSeconds = 0.35
+    public static func openPulse(since age: Double?) -> Double {
+        guard let age, age >= 0, age < openPopSeconds else { return 1 }
+        return 1 + openPop * sin(Double.pi * age / openPopSeconds)
+    }
+
     /// The button side for a Dynamic Type scaled side (`@ScaledMetric`), kept between the default and the largest.
     public static func clampedSide(_ scaled: CGFloat) -> CGFloat {
         min(max(scaled, buttonSide), largestButton)
@@ -386,12 +395,14 @@ private struct PadPlate: View {
     }
 }
 
-/// One pad button, in the control kit's base look (`SpoonBallKit.BaseFace`): live, the cream base with a ring in
-/// my team's colour; the best throw, painted in my team's colour with a butter halo (gently breathing, still under
-/// Reduce Motion) and a star; waiting (the pick opens in a moment), the cream base with no ring yet; picked,
-/// painted with a check; idle and done, faint. The name ("1st", "2nd", "3rd", "Home") is in the kit's big rounded
-/// type, so it reads at a glance. The pad (`ThrowPad`) takes the touches; the button only draws them (`pressed`)
-/// and carries VoiceOver's activate (`action`).
+/// One pad button, in the control kit's base look (`SpoonBallKit.BaseFace`): live, painted in my team's colour
+/// with a light label and a chalk ring inside its edge (`paintsLive`), so "throw now" stands right out from
+/// waiting; the best throw, painted the same with a butter halo (gently breathing, still under Reduce Motion) and
+/// a star; waiting (the pick opens in a moment), the cream base with no ring yet; picked, painted with a check;
+/// idle and done, faint. As the pick opens the live buttons give one short pop (`SpoonBallThrowPad.openPulse`;
+/// still under Reduce Motion). The name ("1st", "2nd", "3rd", "Home") is in the kit's big rounded type, so it
+/// reads at a glance. The pad (`ThrowPad`) takes the touches; the button only draws them (`pressed`) and carries
+/// VoiceOver's activate (`action`).
 private struct ThrowPadButton: View {
     let base: Int
     let look: SpoonBallThrowPad.Look
@@ -405,12 +416,20 @@ private struct ThrowPadButton: View {
     /// The throw for VoiceOver's activate (with the meter on, a release in the middle of the green).
     let action: () -> Void
 
+    /// When this button last came alive (the pick opened), for the pop.
+    @State private var liveSince: Double? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var isLive: Bool { look == .live || look == .best }
 
     var body: some View {
+        let pop = reduceMotion ? 1 : SpoonBallThrowPad.openPulse(since: liveSince.map { now - $0 })
         SpoonBallKit.BaseFace(title: SpoonBallThrowPad.label(base), look: Self.kitLook(look), tint: tint.color,
                               side: side, pressed: pressed && isLive,
-                              haloScale: look == .best ? 1 + 0.04 * CGFloat(sin(now * 5)) : 1)
+                              haloScale: look == .best ? 1 + 0.04 * CGFloat(sin(now * 5)) : 1, paintsLive: true)
+            .scaleEffect(CGFloat(pop))
+            .onAppear { if isLive { liveSince = now } }
+            .onChange(of: isLive) { _, live in liveSince = live ? now : nil }
             .overlay { if let needle { ThrowMeterRing(needle: needle, side: side) } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
