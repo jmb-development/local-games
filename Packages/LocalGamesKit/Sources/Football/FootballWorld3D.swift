@@ -109,6 +109,9 @@ final class Football3DScene {
     /// Ghosts in a shot's streak, and how fast the loose ball must go to leave one.
     static let trailLength = 6
     static let trailSpeed: Double = 520
+    /// How far apart the streak's ghosts sit, and a jump that clears it (a reset, not a flight).
+    static let trailSpacing: Float = 9
+    static let trailJump: Float = 80
 
     /// Name signs: larger than the first build's 14 (they were hard to read at phone size), centred high enough
     /// that the card's bottom edge (badgeY - badgeHeight / 2 = 61.5) clears the tallest piece (the mill, 47.4,
@@ -174,7 +177,7 @@ final class Football3DScene {
     /// A chevron in my colour at the edge of the view pointing to my figurine when the camera has lost it.
     private lazy var edgeArrow = Entity()
     private var edgeArrowColour: Int?
-    /// A fading streak behind a struck shot or a hard pass: ghost tomatoes on the ball's last few positions.
+    /// A fading streak behind a struck shot or a hard pass: chalk ghosts on the ball's recent path.
     private var trail: [ModelEntity] = []
     private var trailPoints: [SIMD3<Float>] = []
     /// The two goal baskets, indexed by the team defending them; the one scored in billows.
@@ -352,6 +355,9 @@ final class Football3DScene {
             bar.components.set(DynamicLightShadowComponent(castsShadow: false))
             edgeArrow.addChild(bar)
         }
+        // Larger than it looks in plan: the camera sees the board at 35 degrees, which shortens it toward the
+        // far and near sides.
+        edgeArrow.scale = SIMD3<Float>(repeating: 1.4)
         edgeArrow.isEnabled = false
         root.addChild(edgeArrow)
 
@@ -488,7 +494,7 @@ final class Football3DScene {
             }
         }
         lastBall = p
-        updateTrail(b)
+        updateTrail(b, reduceMotion: reduceMotion)
         ballShadow.position = Self.world(p, y: 0.5)
         KitchenProps.settleContactShadow(ballShadow, height: Float(b.z), unit: 1)
 
@@ -566,18 +572,25 @@ final class Football3DScene {
         updateEdgeArrow(view, mine: mine, fov: Double(drawnFOV), playing: latest.phase == .play && goalSwing < 0.01)
     }
 
-    /// The streak behind a fast loose ball (a shot or a firm pass): the ghosts sit on its last positions, nearest
-    /// first, and the streak shortens away as it slows.
-    private func updateTrail(_ b: Football.BallView) {
+    /// The streak behind a fast loose ball (a shot or a firm pass): the ghosts sit on its recent path, a ball's
+    /// width apart whatever the frame rate or slow motion, nearest first; as it slows the streak shortens behind
+    /// it. A jump (a kickoff reset) clears it.
+    private func updateTrail(_ b: Football.BallView, reduceMotion: Bool) {
         guard !trail.isEmpty else { return }
-        let fast = b.owner == nil && (b.velocity.length + abs(b.vz)) > Self.trailSpeed
-            && !UIAccessibility.isReduceMotionEnabled
+        let fast = b.owner == nil && (b.velocity.length + abs(b.vz)) > Self.trailSpeed && !reduceMotion
         let here = Self.world(b.position, y: Float(b.z + Football.ballRadius))
+        if let first = trailPoints.first, simd_distance(first, here) > Self.trailJump {
+            trailPoints.removeAll()
+        }
         if fast {
-            trailPoints.insert(here, at: 0)
-            if trailPoints.count > trail.count + 1 { trailPoints.removeLast() }
+            if trailPoints.first.map({ simd_distance($0, here) >= Self.trailSpacing }) ?? true {
+                trailPoints.insert(here, at: 0)
+                if trailPoints.count > trail.count + 1 { trailPoints.removeLast() }
+            }
         } else if !trailPoints.isEmpty {
-            trailPoints.removeLast()
+            // Shrinking from the far end while following the ball.
+            trailPoints.insert(here, at: 0)
+            trailPoints.removeLast(min(2, trailPoints.count))
         }
         for (k, ghost) in trail.enumerated() {
             let index = k + 1
@@ -592,9 +605,13 @@ final class Football3DScene {
 
     /// Points at my figurine from the edge of the view when the camera has lost it (it's far from the ball).
     private func updateEdgeArrow(_ view: Football.PublicView, mine: Int?, fov: Double, playing: Bool) {
-        guard playing, let mine, mine < view.figures.count, viewAspect > 0,
+        // Shown once I'm within the margin of the edge, hidden only once I'm well clear of it, so it never
+        // flickers as I run along the line.
+        let shown = edgeArrow.isEnabled
+        guard playing, let mine, mine < view.figures.count,
               let at = FootballFraming.edgeMarker(me: view.figures[mine].position, cameraX: cameraX, focusZ: focusZ,
-                                                  fov: fov, aspect: viewAspect) else {
+                                                  fov: fov, aspect: viewAspect, margin: shown ? 0.12 : 0.09,
+                                                  bottomMargin: shown ? 0.2 : 0.17) else {
             Self.setEnabled(edgeArrow, false)
             return
         }
@@ -602,7 +619,7 @@ final class Football3DScene {
         let controller = view.figures[mine].controller
         let colour = players.first(where: { $0.id == controller })?.colorIndex
         if let colour, colour != edgeArrowColour {
-            let paint = KitchenMaterial.toyPaint(PlayerTint(index: colour).hex)
+            let paint = KitchenMaterial.toyPaint(player: colour)
             for case let bar as ModelEntity in edgeArrow.children { bar.model?.materials = [paint] }
             edgeArrowColour = colour
         }
