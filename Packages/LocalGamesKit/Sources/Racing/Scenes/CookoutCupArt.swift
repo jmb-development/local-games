@@ -9,6 +9,7 @@ import RealtimeKit
 enum CookoutCupArt {
     static let arts: [String: RaceSceneArt.Type] = [
         CookoutCup.PatioPicnic.art: PatioPicnicArt.self,
+        CookoutCup.GrillsOn.art: GrillsOnArt.self,
     ]
 }
 
@@ -41,6 +42,13 @@ enum CookoutKit {
     static let wicker = HexColor(0xC99A5B)
     static let coolerBlue = HexColor(0x2F7FC9)
     static let grillBlack = HexColor(0x26231F)
+    static let sauce = HexColor(0x5A2414)
+    static let coals = HexColor(0xE0592A)
+    static let flameOrange = HexColor(0xFF8A2A)
+    static let flameYellow = HexColor(0xFFD25A)
+    static let patty = HexColor(0x6B3A22)
+    static let cheese = HexColor(0xF4B63A)
+    static let sausage = HexColor(0xB5523A)
     /// The tablecloth's edge, where it hangs down (red check seen from the side reads as a soft red).
     static let clothSide = KitchenPalette.ginghamRed.mixed(with: KitchenPalette.linen, amount: 0.45)
 
@@ -363,6 +371,50 @@ enum CookoutKit {
         lemon.position = [4.0 * u, 13.5 * u, 0]
         lemon.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
         root.addChild(lemon)
+        return root
+    }
+
+    /// A burger patty about 10 cm across on the grill, browned with grill marks (or raw and pink), with a slice of
+    /// cheese melting over it if `cheese`; its origin at the bottom middle.
+    static func burger(_ kit: RaceSceneKit, cheese: Bool, raw: Bool = false) -> Entity {
+        let u = unit
+        let root = Entity()
+        let meat = raw ? HexColor(0xC2575A) : patty
+        let profile: [SIMD2<Float>] = [[0, 0], [4.6, 0], [5.0, 0.5], [5.1, 1.4], [4.7, 2.0], [0, 2.1]]
+        root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: profile.map { $0 * u }, segments: 24),
+                                         KitchenMaterial.matteFood(meat), name: "patty"))
+        if !raw {
+            for k in 0..<3 {
+                kit.part(kit.box, KitchenMaterial.matteFood(HexColor(0x2A1810)),
+                         size: [0.5 * u, 0.12 * u, 8.6 * u], at: [Float(k - 1) * 2.4 * u, 2.1 * u, 0], in: root)
+            }
+        }
+        if cheese {
+            kit.part(kit.box, KitchenMaterial.glazedFood(CookoutKit.cheese), size: [7 * u, 0.2 * u, 7 * u],
+                     at: [0, 2.15 * u, 0], in: root, turn: simd_quatf(angle: .pi / 4, axis: [0, 1, 0]))
+        }
+        return root
+    }
+
+    /// A hot dog sausage about 15 cm long lying along x, its origin at the bottom middle: browned with char marks,
+    /// or pink and raw in its pack.
+    static func hotDog(_ kit: RaceSceneKit, raw: Bool = false) -> Entity {
+        let u = unit
+        let root = Entity()
+        let skin = KitchenMaterial.glazedFood(raw ? HexColor(0xD88470) : sausage)
+        let r: Float = 1.3 * u
+        kit.part(kit.cylinder, skin, size: [r, 12 * u, r], at: [0, r, 0], in: root,
+                 turn: simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        for end in [-1.0, 1.0] as [Float] {
+            kit.part(kit.sphere, skin, size: [r, r, r], at: [end * 6 * u, r, 0], in: root)
+        }
+        if !raw {
+            for k in 0..<4 {
+                kit.part(kit.box, KitchenMaterial.matteFood(HexColor(0x3A1A10)), size: [0.4 * u, 0.3 * u, 1.6 * u],
+                         at: [(Float(k) - 1.5) * 2.8 * u, 2 * r - 0.05 * u, 0], in: root,
+                         turn: simd_quatf(angle: 0.5, axis: [0, 1, 0]))
+            }
+        }
         return root
     }
 
@@ -783,6 +835,320 @@ final class PatioPicnicArt: RaceSceneArt {
         glass.position = glassBase + glassTurn.act([0, sin(angle) * radius, (1 - cos(angle)) * radius])
         if let glassDrink { Race3DScene.setEnabled(glassDrink, !fallen) }
         if let spill { Race3DScene.setEnabled(spill, fallen) }
+    }
+}
+
+// MARK: - Flare-ups and the spatula
+
+/// A flare-up (a hazard's model): through the warning small flames flicker up through the bars, and while it acts
+/// tall flames roar up over the road, then die back.
+@MainActor
+final class FlareRig {
+    let root: Entity
+    private let flames: [(entity: Entity, base: SIMD3<Float>, size: Float, phase: Float)]
+
+    init(_ kit: RaceSceneKit, trap: RaceSceneCourse.Trap) {
+        let orange = KitchenMaterial.unlit(CookoutKit.flameOrange, opacity: 0.9)
+        let yellow = KitchenMaterial.unlit(CookoutKit.flameYellow, opacity: 0.85)
+        let r = Float(min(trap.hazard.halfLength, trap.hazard.halfWidth))
+        var made: [(entity: Entity, base: SIMD3<Float>, size: Float, phase: Float)] = []
+        let ring = 7
+        for k in 0..<ring {
+            let a = Float(k) / Float(ring) * 2 * .pi
+            let base = SIMD3<Float>(cos(a) * r * 0.55, 0, sin(a) * r * 0.55)
+            let flame: Entity = ModelEntity(mesh: kit.sphere, materials: [k % 2 == 0 ? orange : yellow])
+            made.append((flame, base, Float(10 + (k * 7) % 6), Float(k) * 1.7))
+        }
+        // A big one in the middle.
+        let big: Entity = ModelEntity(mesh: kit.sphere, materials: [orange])
+        let core: Entity = ModelEntity(mesh: kit.sphere, materials: [yellow])
+        made.append((big, .zero, 16, 0.4))
+        made.append((core, .zero, 10, 2.1))
+        root = Entity()
+        flames = made
+        for f in flames { root.addChild(f.entity) }
+        KitchenProps.castsShadows(root, false)
+        pose(phase: .idle, through: 0, time: 0)
+    }
+
+    func pose(phase: RaceSceneCourse.Phase, through: Double, time: Double) {
+        let t = Float(through)
+        // How tall the flames stand (0: out).
+        let height: Float
+        switch phase {
+        case .idle: height = 0
+        case .warning: height = 0.12 + 0.18 * t
+        case .acting: height = t < 0.8 ? 1 : 1 - (t - 0.8) / 0.2 * 0.85
+        }
+        for f in flames {
+            Race3DScene.setEnabled(f.entity, height > 0)
+            guard height > 0 else { continue }
+            let flicker = 0.75 + 0.25 * sin(Float(time) * 17 + f.phase)
+            let tall = 70 * height * flicker * (f.size / 12)
+            f.entity.scale = [f.size, max(2, tall), f.size]
+            f.entity.position = f.base + [sin(Float(time) * 9 + f.phase) * 2, tall * 0.8, 0]
+        }
+    }
+}
+
+/// A giant spatula flipping a burger (a hazard's model): the burger sits on the verge to the right of the road;
+/// through the warning the spatula comes down and slides under it with a scrape; while it acts the burger flips
+/// up into the air and the blade sweeps across the road toward its left, shoving anything in the way.
+@MainActor
+final class SpatulaRig {
+    let root: Entity
+    private let spatula: Entity
+    private let burger: Entity
+    /// The burger's resting place across the road from the hazard's middle, and where the sweep ends (just past
+    /// the road's left edge, wherever the hazard sits across the road).
+    private let rest: Float
+    private let sweepEnd: Float
+
+    init(_ kit: RaceSceneKit, trap: RaceSceneCourse.Trap) {
+        let u = CookoutKit.unit
+        // Just off the road's right edge.
+        let restZ = Float(kit.course.track.halfWidth + 40 - trap.hazard.lateral)
+        let made = Entity()
+        // The blade (its leading edge toward -z), a bent neck and a wooden handle going up and back out to the right.
+        let steel = KitchenMaterial.steelBrushed
+        kit.part(kit.roundBox, steel, size: [12 * u, 0.6 * u, 10 * u], at: [0, 0.6 * u, 0], in: made)
+        for k in 0..<4 {
+            // Slots in the blade.
+            kit.part(kit.box, KitchenMaterial.enamel(tint: CookoutKit.grillBlack), size: [0.8 * u, 0.7 * u, 6 * u],
+                     at: [Float(k - 2) * 2.4 * u + 1.2 * u, 0.62 * u, 0], in: made)
+        }
+        let neck = simd_quatf(angle: -0.6, axis: [1, 0, 0])
+        kit.part(kit.box, steel, size: [2 * u, 0.6 * u, 12 * u], at: [0, 3.5 * u, 9 * u], in: made, turn: neck)
+        let handleTurn = simd_quatf(angle: -0.45, axis: [1, 0, 0])
+        kit.part(kit.roundBox, KitchenMaterial.wood(.dark), size: [3.4 * u, 2.4 * u, 28 * u], at: [0, 12 * u, 26 * u],
+                 in: made, turn: handleTurn)
+        // The hand holding it.
+        let hand = CookoutKit.hand(kit)
+        hand.scale = [0.8, 0.8, 0.8]
+        hand.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0]) * simd_quatf(angle: 0.5, axis: [0, 0, 1])
+        hand.position = [0, 13 * u, 34 * u]
+        made.addChild(hand)
+        root = Entity()
+        spatula = made
+        burger = CookoutKit.burger(kit, cheese: true)
+        rest = restZ
+        sweepEnd = Float(-(kit.course.track.halfWidth + 20) - trap.hazard.lateral)
+        root.addChild(spatula)
+        root.addChild(burger)
+        KitchenProps.castsShadows(root, false)
+        pose(phase: .idle, through: 0, time: 0)
+    }
+
+    func pose(phase: RaceSceneCourse.Phase, through: Double, time: Double) {
+        let t = Float(through)
+        let u = CookoutKit.unit
+        var blade = SIMD3<Float>(0, 300, rest - 60)
+        var visible = true
+        var flip: Float = 0, lift: Float = 0
+        switch phase {
+        case .idle:
+            visible = false
+        case .warning:
+            // Down onto the road beside the burger in the first half (where it will sweep), then scraping across
+            // and under it.
+            let down = min(1, t / 0.5)
+            let y = 300 * (1 - down * down * (3 - 2 * down))
+            let slide = max(0, (t - 0.5) / 0.5)
+            blade = [sin(Float(time) * 30) * (slide > 0 ? 3 : 0), y, rest - 60 + slide * 60]
+        case .acting:
+            // The flip: the burger goes up and over; the blade sweeps across the road to the left.
+            let s = min(1, t / 0.7)
+            blade = [0, 4 + sin(s * .pi) * 10, rest + (sweepEnd - rest) * s * s * (3 - 2 * s)]
+            flip = 2 * .pi * min(1, t / 0.9)
+            lift = sin(min(1, t / 0.9) * .pi) * 140
+        }
+        Race3DScene.setEnabled(spatula, visible)
+        spatula.position = blade
+        burger.position = [0, lift + (phase == .warning && t > 0.5 ? 0.6 * u : 0), rest]
+        burger.orientation = simd_quatf(angle: flip, axis: [1, 0, 0])
+    }
+}
+
+// MARK: - 2. Grill's On
+
+/// The gas grill, lit: the grate's bars over glowing coals, the lid open behind, burgers and hot dogs sizzling
+/// between the roads, the side shelf with its plate and the hot dog pack, and flare-ups, the spatula and the
+/// barbecue sauce for hazards. On lap 2 or 3 a hand turns the heat up and the coals glow brighter.
+@MainActor
+final class GrillsOnArt: RaceSceneArt {
+    private typealias G = CookoutCup.GrillsOn
+    private var squirts: [ObjectIdentifier: SquirtRig] = [:]
+    private var flares: [ObjectIdentifier: FlareRig] = [:]
+    private var spatulas: [ObjectIdentifier: SpatulaRig] = [:]
+    /// The brighter glow once the heat's turned up, the knob that turns it and the hand that turns it.
+    private var hotGlow: Entity?
+    private var heatKnob: Entity?
+    private var heatHand: Entity?
+
+    override func build(in kit: RaceSceneKit) {
+        let u = CookoutKit.unit
+        kit.root.addChild(CookoutKit.yard(kit))
+        let props = Entity()
+        props.name = "grillsOn"
+        kit.root.addChild(props)
+        let enamel = KitchenMaterial.enamel(tint: CookoutKit.grillBlack)
+        let steel = KitchenMaterial.steelBrushed
+        let grate = Race3DScene.deckTop + CookoutKit.roadHeight(kit, at: 0)
+
+        // The grill's body and firebox, its top just under the bars.
+        let g = G.grillTop
+        let x0 = Float(g.minX), x1 = Float(g.maxX), z0 = Float(g.minZ), z1 = Float(g.maxZ)
+        let w = x1 - x0, d = z1 - z0, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
+        kit.part(kit.box, enamel, size: [w, grate - 40, d], at: [mx, (grate - 40) / 2, mz], in: props)
+        // The firebox walls round the top, and the coals glowing in it.
+        // (Their tops just under the road, so the two don't flicker where they meet.)
+        for (size, at) in [(SIMD3<Float>(w, 40, 10), SIMD3<Float>(mx, grate - 21, z0 + 5)),
+                           (SIMD3<Float>(w, 40, 10), SIMD3<Float>(mx, grate - 21, z1 - 5)),
+                           (SIMD3<Float>(10, 40, d), SIMD3<Float>(x0 + 5, grate - 21, mz)),
+                           (SIMD3<Float>(10, 40, d), SIMD3<Float>(x1 - 5, grate - 21, mz))] {
+            kit.part(kit.box, enamel, size: size, at: at, in: props)
+        }
+        for k in 0..<3 {
+            // Three glowing bands of coals.
+            let band = ModelEntity(mesh: .generatePlane(width: w - 20, depth: (d - 20) / 3),
+                                   materials: [KitchenMaterial.unlit(CookoutKit.coals)])
+            band.position = [mx, grate - 30, z0 + 10 + (d - 20) * (Float(k) + 0.5) / 3]
+            props.addChild(band)
+        }
+        // The bars, front to back.
+        let bars = Int(w / 28)
+        for k in 0...bars {
+            kit.part(kit.box, enamel, size: [7, 5, d - 10], at: [x0 + Float(k) * w / Float(bars), grate - 3, mz],
+                     in: props)
+        }
+        // Control knobs along the front.
+        for k in 0..<5 {
+            // A knob: a steel dial facing the front, with a pointer bar on its face.
+            let knob = Entity()
+            kit.part(kit.cylinder, steel, size: [4 * u, 2 * u, 4 * u], at: .zero, in: knob,
+                     turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+            kit.part(kit.box, enamel, size: [0.8 * u, 3.4 * u, 0.6 * u], at: [0, 1.4 * u, 1.1 * u], in: knob)
+            knob.position = [x0 + w * (Float(k) + 0.5) / 5, grate * 0.55, z1 + 1 * u]
+            props.addChild(knob)
+            if k == 2 { heatKnob = knob }
+        }
+        // The hand that turns the heat up (on lap 2 or 3): reaching in from the front, fingers on the middle knob.
+        let turner = CookoutKit.hand(kit)
+        turner.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
+        props.addChild(turner)
+        heatHand = turner
+        // The brighter glow over the coals once it's up.
+        let glow = ModelEntity(mesh: .generatePlane(width: w - 20, depth: d - 20),
+                               materials: [KitchenMaterial.unlit(CookoutKit.flameYellow, opacity: 0.45)])
+        glow.position = [mx, grate - 26, mz]
+        props.addChild(glow)
+        hotGlow = glow
+        // The lid, open, leaning back behind the grate, with its handle bar.
+        let lid = Entity()
+        kit.part(kit.roundBox, enamel, size: [w, 70 * u, 6 * u], at: [0, 35 * u, 0], in: lid)
+        kit.part(kit.cylinder, steel, size: [2 * u, w * 0.8, 2 * u], at: [0, 66 * u, -6 * u], in: lid,
+                 turn: simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        lid.position = [mx, grate - 10, z0 - 20]
+        lid.orientation = simd_quatf(angle: -0.22, axis: [1, 0, 0])
+        props.addChild(lid)
+
+        // The side shelf and a plate of raw burgers waiting beside the sauce.
+        let s = G.shelfTop
+        let sx0 = Float(s.minX), sx1 = Float(s.maxX), sz0 = Float(s.minZ), sz1 = Float(s.maxZ)
+        let shelfY = Race3DScene.deckTop + CookoutKit.roadHeight(kit, at: 0.48) - 0.8
+        if let mesh = CookoutKit.flat([[sx0, shelfY, sz0], [sx1, shelfY, sz0], [sx0, shelfY, sz1], [sx1, shelfY, sz1]],
+                                      uvScale: 1 / 200) {
+            props.addChild(ModelEntity(mesh: mesh, materials: [steel]))
+        }
+        CookoutKit.panel(kit, from: [sx0, 0, sz1], to: [sx1, 0, sz1], top: shelfY, thickness: 6, material: enamel,
+                         in: props)
+        CookoutKit.panel(kit, from: [sx0, 0, sz0], to: [sx0, 0, sz1], top: shelfY, thickness: 6, material: enamel,
+                         in: props)
+        // A smaller plate (it's further off), on the shelf inside the bend, clear of the road and the sauce bottle.
+        let plate = KitchenProps.plate(unit: 4)
+        plate.position = [-500, shelfY, 365]
+        props.addChild(plate)
+        for k in 0..<2 {
+            let raw = CookoutKit.burger(kit, cheese: false, raw: true)
+            raw.scale = [0.75, 0.75, 0.75]
+            raw.position = plate.position + [Float(k) * 6 - 3, 0.8 * 4 + Float(k) * 9, Float(k) * 5]
+            props.addChild(raw)
+        }
+
+        // Burgers and hot dogs sizzling between the roads.
+        let grill = [(505.0, -330.0), (520.0, -220.0), (505.0, -110.0), (520.0, 0.0), (505.0, 110.0),
+                     (520.0, 220.0), (505.0, 330.0)]
+        for (k, spot) in grill.enumerated() {
+            let b = CookoutKit.burger(kit, cheese: k % 2 == 0)
+            b.position = Race3DScene.world(Vec2(spot.0, spot.1), y: grate)
+            b.orientation = simd_quatf(angle: Float(k) * 1.3, axis: [0, 1, 0])
+            props.addChild(b)
+        }
+        for k in 0..<6 {
+            let dog = CookoutKit.hotDog(kit)
+            dog.position = Race3DScene.world(Vec2(-294 + Double(k) * 105, 365), y: grate)
+            dog.orientation = simd_quatf(angle: Float(k % 2) * 0.25 - 0.12, axis: [0, 1, 0])
+            props.addChild(dog)
+        }
+
+        // The hot dog pack: raw sausages showing through the film along both its sides, below the road's edges.
+        for at in [G.front.to + 0.009, G.front.to + 0.018] {
+            for side in [-1.0, 1.0] {
+                kit.place(CookoutKit.hotDog(kit, raw: true), at: at, lateral: side * 80, up: -14)
+            }
+        }
+        KitchenProps.castsShadows(props, false)
+    }
+
+    override func hazard(_ trap: RaceSceneCourse.Trap, kit: RaceSceneKit) -> Entity? {
+        switch trap.hazard.look {
+        case CookoutCup.Look.flare:
+            let rig = FlareRig(kit, trap: trap)
+            flares[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        case CookoutCup.Look.spatula:
+            let rig = SpatulaRig(kit, trap: trap)
+            spatulas[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        case CookoutCup.Look.sauce:
+            let rig = SquirtRig(kit, trap: trap, colour: CookoutKit.sauce, cap: KitchenPalette.chalk,
+                                bottleLateral: G.sauceBottle.lateral)
+            squirts[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        default:
+            return nil
+        }
+    }
+
+    override func animate(_ object: Entity, trap: RaceSceneCourse.Trap, phase: RaceSceneCourse.Phase,
+                          through: Double, time: Double) -> Bool {
+        let key = ObjectIdentifier(object)
+        if let rig = flares[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        if let rig = spatulas[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        if let rig = squirts[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        return false
+    }
+
+    override func update(time: Double, displayTime: Double, events: RaceSceneMoment, kit: RaceSceneKit) {
+        guard let hotGlow, let heatKnob, let heatHand else { return }
+        // How far the heat's come up: 0 not yet, 0...1 through its warning (the hand turns the knob), 1 once it's up.
+        let warn = Double(max(1, CookoutCup.grillsOn.events[G.heat].warn))
+        var up = 0.0
+        if let on = events.onStep(G.heat) { up = min(1, max(0, 1 - Double(on - events.step) / warn)) }
+        let k = Float(up)
+        let turning = up > 0 && up < 1
+        Race3DScene.setEnabled(heatHand, turning)
+        if turning {
+            // Down to the knob through the first half, then turning it.
+            let reach = min(1, k / 0.5)
+            let eased = reach * reach * (3 - 2 * reach)
+            heatHand.position = heatKnob.position + [0, 4 * CookoutKit.unit, 30 + 400 * (1 - eased)]
+        }
+        let turn = max(0, (k - 0.5) / 0.5)
+        heatKnob.orientation = simd_quatf(angle: -turn * 2.2, axis: [0, 0, 1])
+        // The coals flicker brighter while it's turning, then stay bright.
+        let flicker = turning ? 0.5 + 0.5 * sin(Float(displayTime) * 12) : 1
+        Race3DScene.setEnabled(hotGlow, up >= 1 || (turning && turn > 0 && flicker > 0.4))
     }
 }
 #endif
