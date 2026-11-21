@@ -78,4 +78,63 @@ final class BaseballFlightBalanceTests: XCTestCase {
         XCTAssertGreaterThan(kids.forceOuts, games / 30)
         XCTAssertLessThan(kids.doublePlayRate, 0.7)
     }
+
+    // MARK: A home run needs a good swing
+
+    /// A modelled person at bat (not a computer): swings timed `timingSD` of the timing window either side of the
+    /// plate (a normal spread), the ring `aimSD` of its radius off the ball each way and `under` of its half-height
+    /// under it on average (a person soon learns that under the ball lifts it), at a power anywhere in `power`.
+    struct Batter {
+        var timingSD: Double, aimSD: Double, under: Double, power: ClosedRange<Double>
+        /// An ordinary swing from someone who has played a few games: in time most of the time (about half of
+        /// them Perfect), the ring on the ball and a little under it to lift it, loaded anywhere from light to full.
+        static let average = Batter(timingSD: 0.5, aimSD: 0.45, under: -0.35, power: 0.3...1)
+        /// The same, always fully loaded.
+        static let loaded = Batter(timingSD: 0.5, aimSD: 0.45, under: -0.35, power: 0.85...1)
+        /// A really good swing: right on time, the ball in the middle of the ring and just under it, fully loaded.
+        static let perfect = Batter(timingSD: 0.1, aimSD: 0.1, under: -0.4, power: 0.95...1)
+    }
+
+    /// Home runs a ball in play for `batter` on random pitches across the zone, with real flight.
+    static func homeRunShare(_ batter: Batter, swings: Int = 20000) -> Double {
+        var rng = GameRNG(seed: 7)
+        func gaussian() -> Double {
+            (0..<4).map { _ in Double.random(in: -1...1, using: &rng) }.reduce(0, +) * 0.866
+        }
+        var inPlay = 0, homeRuns = 0
+        for i in 0..<swings {
+            let kind = Baseball.PitchKind.allCases[i % 3]
+            let y = Double.random(in: -0.8...0.8, using: &rng), x = Double.random(in: -0.8...0.8, using: &rng)
+            let pitch = Baseball.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y)
+            let power = Double.random(in: batter.power, using: &rng)
+            let window = Baseball.timingWindow(flight: pitch.flight, power: power, difficulty: .easy)
+            let scale = Baseball.reachScale(power: power)
+            let time = pitch.plateTime + gaussian() * batter.timingSD * window
+            let height = y + (batter.under + gaussian() * batter.aimSD) * Baseball.reachHeight * scale
+            let side = x + gaussian() * batter.aimSD * Baseball.reachWidth * scale
+            let swing = Baseball.Swing(pitch: 1, time: time, height: height, power: power, x: side)
+            guard let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = Baseball.flightBattedBall(c, pitch: pitch, difficulty: .easy, rng: &rng)
+            guard !ball.isFoul else { continue }
+            inPlay += 1
+            let launch = Baseball.BallLaunch(speed: ball.speed, launch: ball.launch, spray: ball.spray)
+            if Baseball.BallFlight(launch).homeRun { homeRuns += 1 }
+        }
+        return Double(homeRuns) / Double(max(inPlay, 1))
+    }
+
+    /// Home runs were too easy for a person: before a big swing's power had to be earned (`Baseball.exitSpeed`),
+    /// an ordinary swing that got under the ball went out about one ball in play in four (0.266 for
+    /// `Batter.average`, 0.451 always fully loaded, 0.858 for a really good swing). Now an ordinary swing is a home
+    /// run well under half as often, and a really good one still nearly always is.
+    func testAHomeRunNeedsAGoodSwing() {
+        let average = Self.homeRunShare(.average), loaded = Self.homeRunShare(.loaded)
+        let perfect = Self.homeRunShare(.perfect)
+        print("Spoon Ball home runs a ball in play, a person's swing: average \(average), loaded \(loaded), "
+              + "perfect \(perfect)")
+        XCTAssertLessThan(average, 0.14, "an ordinary swing")
+        XCTAssertGreaterThan(average, 0.05, "but it still happens")
+        XCTAssertLessThan(loaded, 0.22, "loading up isn't enough")
+        XCTAssertGreaterThan(perfect, 0.7, "a really good swing is rewarded")
+    }
 }

@@ -953,78 +953,92 @@ final class BaseballFeelTests: XCTestCase {
     /// beat them, the same words as the call slot; and Safe calls do happen.
     @MainActor
     func testLatePickedThrowsAreCalledOutOrSafeForTheirRunner() async throws {
-        var safes = 0, outs = 0, homeOuts = 0
-        // Picks that beat the runner on time and lose them when slow: (seed, pitch, base).
-        var onTime: Set<[Int]> = [], turned = 0
+        var safes = 0, outs = 0, homeOuts = 0, turned = 0
         // Base running off (the old play: a late pick gives the runner time) and on (a race: its clock stands
         // still while the throw is picked, so the runners' own calls decide it).
         // Seeds with tag-ups home among their throw picks (a runner scoring is Safe at home), with base running off
-        // and on.
-        for (skills, seed, flight, running) in [([BotSkill.medium, .medium, .medium, .medium], UInt64(1), false, true),
-                                                ([.medium, .medium, .medium, .medium], 7, false, false),
-                                                ([.hard, .easy, .medium], 17, false, true),
-                                                ([.expert, .expert, .expert, .expert], 12, true, true)] {
-            let arena = BotArena<B>(skills: skills, seed: seed) {
-                $0.realFlightOn = flight
-                $0.runOn = running
-            }
-            var tried: Set<Int> = []
-            while arena.result == nil, arena.step(until: 3600) {
-                let state = arena.state
-                guard state.phase == .play, let choice = state.throwChoice, !tried.contains(state.pitchNumber) else {
-                    continue
-                }
-                tried.insert(state.pitchNumber)
-                for base in choice.targets {
-                    for slow in [false, true] {
-                        // Picked at the end of the window; `slow`: a late hold on the throw meter (the needle short of
-                        // the green as the window closes, `isLateHold`), which leaves `slowThrowSeconds` later.
-                        var settled = state
-                        _ = B.resolveThrow(&settled, to: base, at: choice.closes, release: slow ? 0 : nil, late: slow)
-                        let view = B.publicView(settled)
-                        guard let hit = view.hit, let plan = B.throwTimeline(hit) else {
-                            XCTFail("a throw to \(base) settles the play")
-                            continue
-                        }
-                        let tag = "seed \(seed) running \(running) slow \(slow) pitch \(view.pitchNumber) to \(base)"
-                        let call = B.throwCall(hit, run: view.run)
-                        let client = BaseballClient(me: arena.ids[0])
-                        client.receive(view, at: 0)
-                        let shown = Feel.playCalls(client: client, at: 0, all: true)
-                            .filter { $0.id.hasSuffix("-throw") }
-                        guard let call else {
-                            XCTAssertTrue(shown.isEmpty, "\(tag): nothing to call, nothing called")
-                            continue
-                        }
-                        XCTAssertEqual(call.base, base, tag)
-                        XCTAssertEqual(hit.runners[call.start], call.out ? 0 : base, "\(tag): the runner's own fate")
-                        XCTAssertEqual(shown.count, 1, tag)
-                        XCTAssertEqual(shown.first?.out, call.out, tag)
-                        XCTAssertEqual(shown.first?.at.x ?? 9_999, bag(base).x, accuracy: 1e-4, tag)
-                        XCTAssertEqual(shown.first?.at.z ?? 9_999, bag(base).z, accuracy: 1e-4, tag)
-                        XCTAssertEqual(B.throwCallText(hit, run: view.run),
-                                       "\(call.out ? "Out" : "Safe") at \(B.baseName(base))", tag)
-                        XCTAssertEqual(Feel.claimedOuts(client: client).contains(call.start), call.out,
-                                       "\(tag): the watch leaves the throw's out to it")
-                        // Not before the ball reaches the bag (on the drawn clock).
-                        let arrive = plan.arrive - client.motionTime(at: 0)
-                        if arrive > 0.06 {
-                            let early = Feel.playCalls(client: client, at: arrive - 0.05)
-                            XCTAssertFalse(early.contains { $0.id.hasSuffix("-throw") }, tag)
-                        }
-                        if call.out { outs += 1 } else { safes += 1 }
-                        if call.out, base == 4 { homeOuts += 1 }
-                        let pick = [Int(seed), view.pitchNumber, base]
-                        if !slow, call.out { onTime.insert(pick) }
-                        if slow, !call.out, onTime.contains(pick) { turned += 1 }
-                    }
-                }
-            }
+        // and on. (Re-found when the mercy rule and harder home runs changed whole games: seeds 1, 7, 17 and 12
+        // before.)
+        for (skills, seed, flight, running) in [([BotSkill.medium, .medium, .medium, .medium], UInt64(24), false, true),
+                                                ([.medium, .medium, .medium, .medium], 24, false, false),
+                                                ([.hard, .easy, .medium], 12, false, true),
+                                                ([.expert, .expert, .expert, .expert], 21, true, true)] {
+            let game = lateThrowCalls(skills: skills, seed: seed, flight: flight, running: running)
+            outs += game.outs
+            safes += game.safes
+            homeOuts += game.homeOuts
+            turned += game.turned
         }
         print("Spoon Ball late throws: outs \(outs), safes \(safes), out at home \(homeOuts), turned \(turned)")
         XCTAssertGreaterThanOrEqual(safes, 3, "runners beat throws, and are called Safe")
         XCTAssertGreaterThanOrEqual(turned, 1, "a throw that beat the runner, made late, is called Safe instead")
         XCTAssertGreaterThan(outs, 3, "and throws still beat runners")
         XCTAssertGreaterThan(homeOuts, 0, "including at the plate")
+    }
+
+    /// The late picked throws of one whole game (see `testLatePickedThrowsAreCalledOutOrSafeForTheirRunner`).
+    @MainActor
+    func lateThrowCalls(skills: [BotSkill], seed: UInt64, flight: Bool, running: Bool)
+        -> (outs: Int, safes: Int, homeOuts: Int, turned: Int) {
+        var safes = 0, outs = 0, homeOuts = 0
+        // Picks that beat the runner on time and lose them when slow: (seed, pitch, base).
+        var onTime: Set<[Int]> = [], turned = 0
+        let arena = BotArena<B>(skills: skills, seed: seed) {
+            $0.realFlightOn = flight
+            $0.runOn = running
+        }
+        var tried: Set<Int> = []
+        while arena.result == nil, arena.step(until: 3600) {
+            let state = arena.state
+            guard state.phase == .play, let choice = state.throwChoice, !tried.contains(state.pitchNumber) else {
+                continue
+            }
+            tried.insert(state.pitchNumber)
+            for base in choice.targets {
+                for slow in [false, true] {
+                    // Picked at the end of the window; `slow`: a late hold on the throw meter (the needle short of
+                    // the green as the window closes, `isLateHold`), which leaves `slowThrowSeconds` later.
+                    var settled = state
+                    _ = B.resolveThrow(&settled, to: base, at: choice.closes, release: slow ? 0 : nil, late: slow)
+                    let view = B.publicView(settled)
+                    guard let hit = view.hit, let plan = B.throwTimeline(hit) else {
+                        XCTFail("a throw to \(base) settles the play")
+                        continue
+                    }
+                    let tag = "seed \(seed) running \(running) slow \(slow) pitch \(view.pitchNumber) to \(base)"
+                    let call = B.throwCall(hit, run: view.run)
+                    let client = BaseballClient(me: arena.ids[0])
+                    client.receive(view, at: 0)
+                    let shown = Feel.playCalls(client: client, at: 0, all: true)
+                        .filter { $0.id.hasSuffix("-throw") }
+                    guard let call else {
+                        XCTAssertTrue(shown.isEmpty, "\(tag): nothing to call, nothing called")
+                        continue
+                    }
+                    XCTAssertEqual(call.base, base, tag)
+                    XCTAssertEqual(hit.runners[call.start], call.out ? 0 : base, "\(tag): the runner's own fate")
+                    XCTAssertEqual(shown.count, 1, tag)
+                    XCTAssertEqual(shown.first?.out, call.out, tag)
+                    XCTAssertEqual(shown.first?.at.x ?? 9_999, bag(base).x, accuracy: 1e-4, tag)
+                    XCTAssertEqual(shown.first?.at.z ?? 9_999, bag(base).z, accuracy: 1e-4, tag)
+                    XCTAssertEqual(B.throwCallText(hit, run: view.run),
+                                   "\(call.out ? "Out" : "Safe") at \(B.baseName(base))", tag)
+                    XCTAssertEqual(Feel.claimedOuts(client: client).contains(call.start), call.out,
+                                   "\(tag): the watch leaves the throw's out to it")
+                    // Not before the ball reaches the bag (on the drawn clock).
+                    let arrive = plan.arrive - client.motionTime(at: 0)
+                    if arrive > 0.06 {
+                        let early = Feel.playCalls(client: client, at: arrive - 0.05)
+                        XCTAssertFalse(early.contains { $0.id.hasSuffix("-throw") }, tag)
+                    }
+                    if call.out { outs += 1 } else { safes += 1 }
+                    if call.out, base == 4 { homeOuts += 1 }
+                    let pick = [Int(seed), view.pitchNumber, base]
+                    if !slow, call.out { onTime.insert(pick) }
+                    if slow, !call.out, onTime.contains(pick) { turned += 1 }
+                }
+            }
+        }
+        return (outs, safes, homeOuts, turned)
     }
 }

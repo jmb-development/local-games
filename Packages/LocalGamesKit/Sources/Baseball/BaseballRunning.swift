@@ -875,8 +875,8 @@ extension Baseball {
                  batter: state.batter, stats: state.batter.flatMap { state.stats[$0] })
     }
 
-    /// The half is over on the board (three outs or the run limit): nobody runs any more.
-    static func boardOver(_ state: State) -> Bool { state.outs >= outsPerHalf || state.halfRuns >= runLimit }
+    /// The half is over on the board (three outs): nobody runs any more.
+    static func boardOver(_ state: State) -> Bool { state.outs >= outsPerHalf }
 
     /// The race clock now: standing still from the release while a throw is picked.
     static func runClock(_ state: State) -> RunClock {

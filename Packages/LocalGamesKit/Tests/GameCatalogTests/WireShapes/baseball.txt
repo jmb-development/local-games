@@ -62,6 +62,9 @@ public.fl.df:str
 public.fl.f:num
 public.fl.fo:num
 public.fl.h:num
+public.fl.mt:num
+public.fl.mx:num
+public.fl.my:num
 public.fl.t:num
 public.fl.w:num
 public.fl.x:num

@@ -90,7 +90,8 @@ final class BaseballFlightTests: XCTestCase {
     func testWholeGamesFollowTheGate() throws {
         for flight in [false, true] {
             var balls = 0
-            for seed in 1...3 as ClosedRange<UInt64> {
+            // Four games: the mercy rule ends some early.
+            for seed in 1...4 as ClosedRange<UInt64> {
                 var players = [PlayerInfo].sample(2)
                 for i in players.indices { players[i].isBot = true }
                 var state = B.initialState(players: players, seed: seed, chase: true, flight: flight)

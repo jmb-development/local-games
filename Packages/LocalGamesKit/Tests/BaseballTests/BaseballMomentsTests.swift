@@ -446,7 +446,8 @@ final class BaseballMomentsTests: XCTestCase {
         XCTAssertEqual(inning.moment.duration, M.inningSeconds, accuracy: 1e-9)
         XCTAssertLessThanOrEqual(inning.moment.duration, B.switchSidesSeconds - M.endMargin)
 
-        // A home run with the bases loaded but the run limit two runs away: the host counts two.
+        // A home run with the bases loaded in a view that says the host counted two (`HitRecord.counted`): the card
+        // follows the host's count, not the runners who crossed.
         var pitch = view
         pitch.phase = .pitch
         pitch.runs = [3, 1]
@@ -779,13 +780,12 @@ final class BaseballMomentsTests: XCTestCase {
 
     // MARK: Runs that count
 
-    /// A grand slam with the team three runs into the half and the run limit at five: the host counts two and
+    /// A grand slam with the team three runs into the half (no cap on a half's runs): the host counts all four and
     /// sends that with the play (`HitRecord.counted`). A phone that joins mid-half, with no earlier view of it,
-    /// shows two on the home run card and in the call slot (`runsCounted`), what the scoreboard adds; the card
+    /// shows four on the home run card and in the call slot (`runsCounted`), what the scoreboard adds; the card
     /// speaks for the call, so the call slot leaves its own "Home run" out while it is up. A play that makes the
     /// third out counts none, and an old view without the field says every runner who crossed.
-    func testACappedGrandSlamShowsTheHostsCountOnAPhoneThatJoinsMidHalf() throws {
-        XCTAssertEqual(B.runLimit, 5)
+    func testAGrandSlamShowsTheHostsCountOnAPhoneThatJoinsMidHalf() throws {
         let sim = GameSimulator<B>(playerCount: 4, seed: 2)
         var state = sim.state
         state.phase = .pitch
@@ -795,18 +795,18 @@ final class BaseballMomentsTests: XCTestCase {
         let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.4, distance: 110, fielder: 7,
                               fieldX: 0, fieldY: 96, fieldTime: 2.4, runners: [4, 4, 4, 4], runs: 4)
         _ = B.applyHit(&state, hit)
-        XCTAssertEqual(state.runs, [5, 0], "the scoreboard adds two")
-        XCTAssertEqual(state.hit?.counted, 2)
+        XCTAssertEqual(state.runs, [7, 0], "the scoreboard adds four")
+        XCTAssertEqual(state.hit?.counted, 4)
         let play = B.publicView(state)
         XCTAssertEqual(play.phase, .play)
-        XCTAssertEqual(play.hit?.counted, 2, "sent with the play")
+        XCTAssertEqual(play.hit?.counted, 4, "sent with the play")
 
         let joiner = BaseballClient(me: sim[3])
         joiner.receive(play, at: 20)
-        XCTAssertEqual(M.runsCounted(on: play), 2, "what the call slot says")
+        XCTAssertEqual(M.runsCounted(on: play), 4, "what the call slot says")
         let m = try XCTUnwrap(joiner.moments.current)
-        XCTAssertEqual(m.card, .homeRun(batter: play.batter, team: 0, runs: 2))
-        XCTAssertEqual(M.text(for: m.card, me: nil, myTeam: nil) { _ in "Ava" }.detail, "2 runs")
+        XCTAssertEqual(m.card, .homeRun(batter: play.batter, team: 0, runs: 4))
+        XCTAssertEqual(M.text(for: m.card, me: nil, myTeam: nil) { _ in "Ava" }.detail, "4 runs")
         XCTAssertNotNil(joiner.moment(at: m.start + 0.1))
         XCTAssertTrue(joiner.moments.takesOverCall(for: play))
 
@@ -829,14 +829,12 @@ final class BaseballMomentsTests: XCTestCase {
     }
 
     /// In real games with computer players: on every phone, the one that loses views included, the runs it says
-    /// counted are exactly the runs the host added, the run limit and the third-out rule included, and the games
-    /// include plays the limit cut short.
+    /// counted are exactly the runs the host added. (These games used to include plays the five-run half-inning
+    /// limit cut short; there is no limit now, and a play the third out cuts short is checked in
+    /// `testAGrandSlamShowsTheHostsCountOnAPhoneThatJoinsMidHalf`: none turned up in 120 such games.)
     @MainActor
     func testRunsCountedMatchTheHostInWholeGames() async throws {
-        var capped = 0, plays = 0
-        // A cut-short play is rare (about one game in five), so the last two games are ones known to have one:
-        // seeds 2 and 18 since the batted ball slowed (`ballTempo`; it was seed 8 of this game and seed 2 of the
-        // four-player one).
+        var plays = 0
         for (skills, seed) in [([BotSkill.expert, .easy], UInt64(1)), ([.easy, .expert], 11),
                                ([.expert, .expert, .easy, .easy], 15), ([.expert, .medium], 5),
                                ([.expert, .expert, .expert, .expert], 12), ([.expert, .easy], 2),
@@ -849,7 +847,6 @@ final class BaseballMomentsTests: XCTestCase {
             }
             for (pitch, record) in truth {
                 plays += 1
-                if record.counted < record.hit.runs { capped += 1 }
                 for phone in phones.prefix(2) {
                     XCTAssertEqual(phone.counted[pitch], record.counted, "\(phone.name), pitch \(pitch), seed \(seed)")
                 }
@@ -858,8 +855,8 @@ final class BaseballMomentsTests: XCTestCase {
                 }
             }
         }
-        print("Spoon Ball runs counted: \(plays) plays, \(capped) cut short by the run limit")
-        XCTAssertGreaterThan(capped, 0, "the games include a play the run limit cut short")
+        print("Spoon Ball runs counted: \(plays) plays")
+        XCTAssertGreaterThan(plays, 100)
     }
 
     // MARK: A batter stepping in

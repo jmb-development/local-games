@@ -57,6 +57,10 @@ enum OldPlays {
 // each one the same way when nobody picks a base. One fix since: the bases-loaded double plays with one out
 // ("7 1 doublePlay") recorded the runners from second and third both on third ("0,0,3,3 0"); the runner from third
 // is forced home now ("0,0,3,4 1"), the run not counting on the third out (outsAfter and runsAfter unchanged).
+// And one change since: when home runs got harder (`Baseball.exitSpeed`: a loaded swing's extra only on good
+// contact, a spoon well under the ball glances), eight lifted flies with a runner on third (seeds 108, 209, 419,
+// 1578, 1582, 1718, 1890 and 2354) come off at a new speed, so the catch is somewhere else and the tag-up from third
+// goes the other way; re-recorded from the same setups.
 enum OldPlayFixture {
     static let lines = """
 1 1 1 doublePlay 0,0,-1,-1 0 3 0
@@ -81,7 +85,7 @@ enum OldPlayFixture {
 87 1 1 groundOut 0,2,-1,-1 0 2 0
 89 2 2 groundOut 0,-1,2,-1 0 3 0
 90 3 0 doublePlay 0,0,3,-1 0 2 0
-108 5 0 flyOut 0,1,-1,4 1 1 1
+108 5 0 flyOut 0,1,-1,3 0 1 0
 124 5 2 groundOut 0,2,-1,3 0 3 0
 128 7 0 doublePlay 0,0,3,4 1 2 1
 130 7 1 groundOut 0,2,3,4 1 2 1
@@ -102,7 +106,7 @@ enum OldPlayFixture {
 193 5 2 flyOut 0,1,-1,3 0 3 0
 198 6 0 groundOut 0,-1,2,3 0 1 0
 207 2 2 groundOut 0,-1,2,-1 0 3 0
-209 4 1 flyOut 0,-1,-1,3 0 2 0
+209 4 1 flyOut 0,-1,-1,4 1 2 1
 220 3 1 groundOut 0,2,3,-1 0 2 0
 224 6 1 flyOut 0,-1,2,3 0 2 0
 225 3 2 flyOut 0,1,2,-1 0 3 0
@@ -149,7 +153,7 @@ enum OldPlayFixture {
 410 7 0 doublePlay 0,0,3,4 1 2 1
 412 7 1 doublePlay 0,0,3,4 1 3 0
 418 6 0 groundOut 0,-1,2,3 0 1 0
-419 6 0 flyOut 0,-1,2,3 0 1 0
+419 6 0 flyOut 0,-1,2,4 1 1 1
 429 7 2 groundOut 0,2,3,4 1 3 0
 436 1 0 flyOut 0,1,-1,-1 0 1 0
 437 3 0 doublePlay 0,0,3,-1 0 2 0
@@ -392,8 +396,8 @@ enum OldPlayFixture {
 1558 7 0 flyOut 0,1,2,4 1 1 1
 1559 4 2 flyOut 0,-1,-1,3 0 3 0
 1567 1 2 groundOut 0,2,-1,-1 0 3 0
-1578 6 1 flyOut 0,-1,2,3 0 2 0
-1582 6 1 flyOut 0,-1,2,3 0 2 0
+1578 6 1 flyOut 0,-1,2,4 1 2 1
+1582 6 1 flyOut 0,-1,2,4 1 2 1
 1587 7 0 doublePlay 0,0,3,4 1 2 1
 1589 3 0 flyOut 0,1,2,-1 0 1 0
 1592 4 1 groundOut 0,-1,-1,3 0 2 0
@@ -425,7 +429,7 @@ enum OldPlayFixture {
 1712 5 1 flyOut 0,1,-1,4 1 2 1
 1715 1 0 doublePlay 0,0,-1,-1 0 2 0
 1717 6 1 groundOut 0,-1,2,3 0 2 0
-1718 4 0 flyOut 0,-1,-1,4 1 1 1
+1718 4 0 flyOut 0,-1,-1,3 0 1 0
 1727 1 2 groundOut 0,2,-1,-1 0 3 0
 1731 7 2 flyOut 0,1,2,3 0 3 0
 1734 3 1 doublePlay 0,0,3,-1 0 3 0
@@ -462,7 +466,7 @@ enum OldPlayFixture {
 1865 6 0 groundOut 0,-1,2,3 0 1 0
 1874 6 0 groundOut 0,-1,2,3 0 1 0
 1884 6 2 groundOut 0,-1,2,3 0 3 0
-1890 6 0 flyOut 0,-1,2,3 0 1 0
+1890 6 0 flyOut 0,-1,2,4 1 1 1
 1891 7 0 flyOut 0,1,2,3 0 1 0
 1893 3 2 flyOut 0,1,2,-1 0 3 0
 1897 3 0 doublePlay 0,0,3,-1 0 2 0
@@ -561,7 +565,7 @@ enum OldPlayFixture {
 2337 2 2 groundOut 0,-1,2,-1 0 3 0
 2350 2 2 groundOut 0,-1,2,-1 0 3 0
 2351 1 2 flyOut 0,1,-1,-1 0 3 0
-2354 4 0 flyOut 0,-1,-1,3 0 1 0
+2354 4 0 flyOut 0,-1,-1,4 1 1 1
 2359 3 0 doublePlay 0,0,3,-1 0 2 0
 2376 6 1 flyOut 0,-1,2,3 0 2 0
 2377 5 1 flyOut 0,1,-1,4 1 2 1

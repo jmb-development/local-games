@@ -221,6 +221,53 @@ final class BaseballGameTests: XCTestCase {
         }
     }
 
+    /// A home run needs a good swing, not just a loaded one: a fully loaded swing that is mistimed or off the
+    /// middle of the spoon comes off no harder than a half-power one (`powerTransfer`) and falls short of the
+    /// fence at its very best angle, on every pitch (getting well under the ball softens it too, `glancing`); Good timing near the middle reaches it only at a good angle;
+    /// a Perfect swing clears it at an ordinary line-drive angle, harder the more it is loaded.
+    func testAHomeRunNeedsAGoodSwing() throws {
+        func ball(_ kind: B.PitchKind, quality: Double, power: Double, launch: Double) -> B.BattedBall {
+            let p = B.PitchRecord(number: 1, kind: kind, x: 0, y: 0, aimX: 0, aimY: 0)
+            let c = B.Contact(quality: quality, timing: 0, grade: .good, spot: 0, under: 0, side: 0, power: power,
+                              height: 0)
+            var b = B.ballPreview(c, pitch: p, difficulty: .easy)
+            b.launch = launch
+            return b
+        }
+        func clears(_ b: B.BattedBall) -> Bool { B.carry(speed: b.speed, launch: b.launch) >= B.fenceDistance }
+        func flies(_ b: B.BattedBall) -> Bool {
+            B.BallFlight(B.BallLaunch(speed: b.speed, launch: b.launch, spray: 0)).homeRun
+        }
+        XCTAssertEqual(B.powerTransfer(quality: B.powerTransferFrom), 0)
+        XCTAssertEqual(B.powerTransfer(quality: B.powerTransferFull), 1)
+        XCTAssertEqual(ball(.swirl, quality: 1, power: 1, launch: 0).speed, B.maxExitSpeed * B.powerBoost(1),
+                       accuracy: 1e-9, "a perfect swing is as hard as ever")
+        XCTAssertEqual(B.glancing(under: -B.glancingFrom), 1, "the middle of the spoon costs nothing")
+        XCTAssertEqual(B.glancing(under: -1), 1 - B.glancingCost, accuracy: 1e-12)
+        // A mistimed big swing over the ball still beats it into the ground hard (never a home run).
+        let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
+        func topped(_ power: Double) -> B.BattedBall {
+            B.ballPreview(B.Contact(quality: 0.45, timing: 0, grade: .late, spot: 0.5, under: 0.5, side: 0,
+                                    power: power, height: 0), pitch: pitch, difficulty: .easy)
+        }
+        XCTAssertLessThan(topped(1).launch, B.liftedFrom)
+        XCTAssertEqual(topped(1).speed, topped(B.mediumSwingPower).speed * B.powerBoost(1), accuracy: 1e-9)
+        for kind in B.PitchKind.allCases {
+            // A loaded swing at an Early or Late quality (0.45), at the best angle: short of the fence.
+            let mistimed = ball(kind, quality: 0.45, power: 1, launch: 40)
+            XCTAssertFalse(clears(mistimed), "\(kind)")
+            XCTAssertFalse(flies(mistimed), "\(kind)")
+            XCTAssertEqual(mistimed.speed, ball(kind, quality: 0.45, power: B.mediumSwingPower, launch: 40).speed,
+                           accuracy: 1e-9, "no harder than half power")
+            // A loaded Perfect swing: gone on a line drive (20 degrees) as well as a fly.
+            XCTAssertTrue(clears(ball(kind, quality: 1, power: 1, launch: 20)), "\(kind)")
+            XCTAssertTrue(flies(ball(kind, quality: 1, power: 1, launch: 30)), "\(kind)")
+            // Good contact on a loaded swing reaches the fence at a good angle, not on a low line.
+            XCTAssertTrue(clears(ball(kind, quality: 0.85, power: 1, launch: 38)), "\(kind)")
+            XCTAssertFalse(clears(ball(kind, quality: 0.85, power: 1, launch: 12)), "\(kind)")
+        }
+    }
+
     /// Hold and release: the power rises quickly while the thumb is down and is full after `swingChargeSeconds`;
     /// a quick tap still swings, at the least power; and `swingHold` is the hold that loads a given power.
     func testHoldingLoadsTheSwing() {
@@ -689,26 +736,81 @@ final class BaseballGameTests: XCTestCase {
         return copy
     }
 
-    func testRunLimitEndsTheHalf() throws {
+    /// Three strikeouts in a row (the half's three outs), or until the game is over.
+    func strikeOutTheSide(_ sim: inout Table) throws {
+        for _ in 0..<(B.outsPerHalf * B.strikesForOut) {
+            try run(&sim, until: .aim)
+            if sim.isOver { return }
+            try pitch(&sim)
+            try run(&sim, until: .play)
+        }
+        try run(&sim, 3)
+    }
+
+    /// Only three outs switch sides: a team can score any number of runs in a half (no cap).
+    func testOnlyThreeOutsEndTheHalf() throws {
         var sim = Table(playerCount: 2, seed: 4)
         var state = sim.state
-        state.halfRuns = B.runLimit - 1
-        state.runs = [B.runLimit - 1, 0]
+        state.halfRuns = 6
+        state.runs = [6, 0]
         state.bases = 7
         state.balls = B.ballsForWalk - 1
         sim.overrideState(state)
         try pitch(&sim, x: 1.55, y: -1.55)
         try run(&sim, until: .play)
         XCTAssertEqual(sim.state.call, .walk)
-        try run(&sim, until: .switchSides)
+        XCTAssertEqual(sim.state.runs, [7, 0], "the seventh run counts")
+        try run(&sim, until: .aim)
+        XCTAssertEqual(sim.state.half, 0, "still the top half: nobody is out")
+        XCTAssertEqual(sim.state.bases, 7)
+        // Every run counts.
+        XCTAssertFalse(B.score(&state, 3, battedIn: false).isEmpty)
+        XCTAssertEqual(state.halfRuns, 9)
+        // A 9-run lead after a whole inning is not enough for the mercy rule.
+        var close = try fastForward(Table(playerCount: 2, seed: 4), toInning: 1, half: 1, runs: [B.mercyRuns - 1, 0])
+        try strikeOutTheSide(&close)
+        XCTAssertFalse(close.isOver)
+        XCTAssertEqual(close.state.inning, 2)
+    }
+
+    /// The mercy rule: a visiting team 10 ahead in the top half still lets the home team bat; after that whole
+    /// inning it is over, and the result and the announcement say why.
+    func testMercyRuleEndsTheGameOnceTheTrailingTeamHasBatted() throws {
+        var sim = try fastForward(Table(playerCount: 2, seed: 4), toInning: 1, half: 0, runs: [B.mercyRuns + 2, 0])
+        try strikeOutTheSide(&sim)
+        XCTAssertFalse(sim.isOver, "the home team gets its turn")
         XCTAssertEqual(sim.state.half, 1)
-        XCTAssertEqual(sim.state.line, [B.runLimit])
-        XCTAssertEqual(sim.state.bases, 0)
-        XCTAssertEqual(sim.state.batter, sim[1])
-        XCTAssertEqual(sim.state.pitcher, sim[0])
-        // Extra runs past the limit don't count.
-        XCTAssertEqual(B.score(&state, 3, battedIn: false).isEmpty, false)
-        XCTAssertEqual(state.halfRuns, B.runLimit)
+        try strikeOutTheSide(&sim)
+        let result = try XCTUnwrap(sim.result)
+        XCTAssertEqual(sim.state.ending, .mercy)
+        XCTAssertEqual(sim.state.inning, 1)
+        XCTAssertEqual(result.winners, [sim[0]])
+        XCTAssertEqual(result.headline, "Mercy rule: the Tomatoes win 12 to 0")
+        XCTAssertTrue(sim.effects.contains(.announce("Mercy rule. The Tomatoes are 12 runs ahead")))
+        XCTAssertEqual(try sim.codableRoundTrip(), sim.state)
+
+        // The home team 10 ahead after the top half: no need to bat.
+        var home = try fastForward(Table(playerCount: 2, seed: 4), toInning: 2, half: 0, runs: [1, B.mercyRuns + 1])
+        try strikeOutTheSide(&home)
+        XCTAssertEqual(home.state.ending, .mercy)
+        XCTAssertEqual(try XCTUnwrap(home.result).winners, [home[1]])
+        XCTAssertEqual(home.state.line.count, 3, "the bottom of the 2nd is never played")
+    }
+
+    /// The home team going 10 ahead in the bottom half ends the game at once, like a walk-off.
+    func testMercyRuleEndsTheBottomHalfTheMomentTheHomeTeamIsTenAhead() throws {
+        var sim = try fastForward(Table(playerCount: 2, seed: 4), toInning: 1, half: 1, runs: [0, B.mercyRuns - 1],
+                                  bases: 7, balls: B.ballsForWalk - 1)
+        try pitch(&sim, x: 1.55, y: 1.55)
+        try run(&sim, until: .play)
+        XCTAssertEqual(sim.state.call, .walk)
+        XCTAssertEqual(sim.state.runs, [0, B.mercyRuns])
+        try run(&sim, 3)
+        let result = try XCTUnwrap(sim.result)
+        XCTAssertEqual(sim.state.ending, .mercy)
+        XCTAssertEqual(result.winners, [sim[1]])
+        XCTAssertTrue(result.headline.hasPrefix("Mercy rule"))
+        XCTAssertEqual(sim.state.line, [0, 1], "the half is closed on the line score")
     }
 
     func testPitcherWhoWaitsTooLongThrowsAGentlePitch() throws {

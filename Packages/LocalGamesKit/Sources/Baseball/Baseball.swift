@@ -38,7 +38,15 @@ import RealtimeKit
 ///    decides out or safe; the pick costs no time in it. Nobody picks by the time the window closes on their phone
 ///    (plus their round trip and `fieldGrace`, `ThrowChoice.wait`) and the ball goes where the old play sent it
 ///    (`ThrowChoice.auto`).
-/// 4. **Switch sides** after 3 outs or `runLimit` runs in a half-inning.
+/// 4. **Switch sides** after 3 outs (and only then: there is no cap on a half's runs).
+///
+/// **Mercy rule** (`mercyRuns`, the Little League shape): the game ends early once a team leads by `mercyRuns` or
+/// more and the trailing team has had its turn in that inning. It is checked when the top half ends (the home team
+/// leads, so it need not bat), when the bottom half ends (either team leads, the inning complete), and the moment the
+/// home team goes `mercyRuns` ahead in the bottom half (like a walk-off: the visitors have had their turn). A
+/// visiting team that goes far ahead in the top half still lets the home team bat. In the last inning (or an extra
+/// one) the ordinary end comes first, so the rule only shortens a game. The result headline and an announcement say
+/// "Mercy rule" (`State.ending`).
 ///
 /// **Two on a side** (`BaseballRoles`, `defenseRoles`, test builds only): on defense one teammate pitches and the
 /// other runs the fielders, swapping every inning (`whoDefends`), and each phone says which job is theirs; a side
@@ -64,8 +72,8 @@ public enum Baseball: GameDefinition {
     /// Balls for a walk and strikes for a strikeout: a quick count keeps at-bats short.
     public static let ballsForWalk = 4
     public static let strikesForOut = 3
-    /// A half-inning also ends once the batting team has scored this many runs (keeps blowouts short).
-    public static let runLimit = 5
+    /// The mercy rule: a lead of this many runs ends the game once the trailing team has batted in that inning.
+    public static let mercyRuns = 10
 
     /// Seconds the pitcher has to aim before a gentle pitch is thrown for them: a person's own seconds, whatever
     /// the game's pace (`aimGameSeconds` on the game clock).
@@ -92,6 +100,14 @@ public enum Baseball: GameDefinition {
 
     public enum Phase: String, Codable, Sendable, Hashable {
         case aim, pitch, play, switchSides, over
+    }
+
+    /// Why a game ended before (or other than at) the end of its last inning.
+    public enum Ending: String, Codable, Sendable, Hashable {
+        /// The home team went ahead in the bottom of the last (or an extra) inning.
+        case walkOff
+        /// A lead of `mercyRuns` once the trailing team had batted in the inning.
+        case mercy
     }
 
     /// Original pitch types with a kitchen flavour. Faster pitches are harder to aim (shorter ring, more drift).
@@ -494,6 +510,8 @@ public enum Baseball: GameDefinition {
         public var atBatOver = false
         public var stats: [PlayerID: BatterStats] = [:]
         public var finished = false
+        /// Why the game ended, when it was not simply the last inning (the result headline says it). Host only.
+        public var ending: Ending?
         /// The level the host picked in the lobby (`SpoonBallDifficulty`), fixed for the match.
         public var difficulty: SpoonBallDifficulty = .easy
     }
@@ -596,7 +614,7 @@ public enum Baseball: GameDefinition {
         quickStart: [
             QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
             QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
-            QuickStep(symbol: "trophy.fill", text: "Most runs after 3 innings wins"),
+            QuickStep(symbol: "trophy.fill", text: "Three outs switch sides. Most runs after 3 innings wins"),
         ],
         symbol: "baseball.fill",
         categories: [.realtime, .party, .kids],
@@ -649,9 +667,10 @@ public enum Baseball: GameDefinition {
         frame closes on the strike box as the tomato comes in: let go when it meets the box. The tomato has to \
         pass inside your spoon ring. The longer you hold, the harder the swing: it hits the ball further, but the \
         ring shrinks and the timing is tighter. A quick tap is a light swing with the biggest ring and the most \
-        time. Right on time with the ball in the middle of the ring is Perfect. A little early pulls the ball to \
-        the left, a little late pushes it to the right. Spoon under the ball lifts it into the air, spoon over it \
-        hits it along the ground. To start out, watch where the tomato is heading, slide the ring there and tap. Leave a pitch outside \
+        time. Right on time with the ball in the middle of the ring is Perfect. A big swing only hits hard when \
+        it is on time and the ball is near the middle of the ring, so a home run takes a really good swing. A \
+        little early pulls the ball to the left, a little late pushes it to the right. Spoon under the ball lifts \
+        it into the air (too far under and it pops up softly), spoon over it hits it along the ground. To start out, watch where the tomato is heading, slide the ring there and tap. Leave a pitch outside \
         the box alone for a ball.
 
         Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, rises then \
@@ -665,8 +684,9 @@ public enum Baseball: GameDefinition {
         the lead runner is running to for a force out, or to first for the batter. On a deep catch with \
         a runner on third, throw home to race them in. If you don't pick, the throw goes to the usual base.\(runningText)\(stealingText)
 
-        Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
-        runs after 3 innings wins.
+        Four balls is a walk and three strikes is out. Three outs and the teams switch sides. Most runs after 3 \
+        innings wins. Mercy rule: if a team gets \(mercyRuns) runs ahead, the game ends early once the other team \
+        has had its turn to bat in that inning.
         """
     }
 
@@ -1263,14 +1283,12 @@ public enum Baseball: GameDefinition {
         return effects
     }
 
-    /// Adds runs for the batting team (capped by the run limit) and credits the batter.
+    /// Adds runs for the batting team and credits the batter.
     static func score(_ state: inout State, _ runs: Int, battedIn: Bool) -> [GameEffect] {
         guard runs > 0 else { return [] }
-        let counted = min(runs, runLimit - state.halfRuns)
-        guard counted > 0 else { return [] }
-        state.runs[state.half] += counted
-        state.halfRuns += counted
-        if battedIn, let batter = state.batter { state.stats[batter, default: .init()].runsBattedIn += counted }
+        state.runs[state.half] += runs
+        state.halfRuns += runs
+        if battedIn, let batter = state.batter { state.stats[batter, default: .init()].runsBattedIn += runs }
         return [.haptic(.success, players: state.teams[state.half])]
     }
 
@@ -1313,10 +1331,16 @@ public enum Baseball: GameDefinition {
         let walkOff = state.half == 1 && state.inning >= innings && state.runs[1] > state.runs[0]
         if walkOff {
             closeHalf(&state)
-            finish(&state)
+            finish(&state, .walkOff)
             return [.announce("Walk-off. The \(teamNames[1]) win")]
         }
-        if state.outs >= outsPerHalf || state.halfRuns >= runLimit {
+        // The home team goes `mercyRuns` ahead in the bottom half: the visitors have batted, so it is over now.
+        if state.half == 1, state.runs[1] - state.runs[0] >= mercyRuns {
+            closeHalf(&state)
+            finish(&state, .mercy)
+            return [mercyAnnouncement(state)]
+        }
+        if state.outs >= outsPerHalf {
             return endHalf(&state)
         }
         if state.atBatOver {
@@ -1346,8 +1370,15 @@ public enum Baseball: GameDefinition {
             finish(&state)
             return []
         }
-        // A steal can end the half in the middle of an at-bat (thrown out for the third out on a ball, or a steal of
-        // home that reaches the run limit): that batter's turn wasn't used, so they lead off next time.
+        // The mercy rule: after the top half with the home team that far ahead (it need not bat), or after a whole
+        // inning with either team that far ahead.
+        let lead = state.runs[1] - state.runs[0]
+        if state.half == 0 ? lead >= mercyRuns : abs(lead) >= mercyRuns {
+            finish(&state, .mercy)
+            return [mercyAnnouncement(state)]
+        }
+        // A steal can end the half in the middle of an at-bat (thrown out for the third out on a ball): that
+        // batter's turn wasn't used, so they lead off next time.
         if !state.atBatOver, state.steal != nil, state.battingOrder[state.half] > 0 {
             state.battingOrder[state.half] -= 1
         }
@@ -1379,7 +1410,15 @@ public enum Baseball: GameDefinition {
         return []
     }
 
-    static func finish(_ state: inout State) {
+    /// "Mercy rule. The Tomatoes are 10 runs ahead" (a toast on every phone).
+    static func mercyAnnouncement(_ state: State) -> GameEffect {
+        let leader = state.runs[0] > state.runs[1] ? 0 : 1
+        let lead = abs(state.runs[0] - state.runs[1])
+        return .announce("Mercy rule. The \(teamNames[leader]) are \(lead) runs ahead")
+    }
+
+    static func finish(_ state: inout State, _ ending: Ending? = nil) {
+        state.ending = ending
         state.finished = true
         state.phase = .over
         state.phaseStep = state.step
@@ -1479,7 +1518,9 @@ public enum Baseball: GameDefinition {
         }
         let high = max(state.runs[0], state.runs[1]), low = min(state.runs[0], state.runs[1])
         let headline: String
-        if let winner {
+        if let winner, state.ending == .mercy, teamPresent.allSatisfy({ !$0.isEmpty }) {
+            headline = "Mercy rule: the \(teamNames[winner]) win \(state.runs[winner]) to \(state.runs[1 - winner])"
+        } else if let winner {
             headline = "The \(teamNames[winner]) win \(state.runs[winner]) to \(state.runs[1 - winner])"
         } else {
             headline = "A tie, \(high) to \(low)"

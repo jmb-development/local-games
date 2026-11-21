@@ -858,7 +858,7 @@ final class BaseballChaseTests: XCTestCase {
             runs += 1
         }
         print("Spoon Ball long steered runs: \(runs), every one there and caught")
-        XCTAssertGreaterThan(runs, 20)
+        XCTAssertGreaterThan(runs, 10)   // 13 since home runs need a good swing (fewer deep flies)
     }
 
     private func heldThumbLiftedInTheBand(flight: Bool, _ premise: @escaping (B.FieldChance) -> Bool = { _ in true })

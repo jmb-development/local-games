@@ -121,8 +121,12 @@ extension Baseball {
     /// Seconds before a fielder starts to run at the crack of the spoon: 0.35 (the old rules' reach) plus 0.2 to
     /// give back what the slower ball (`ballTempo`) lends the fielders, so who reaches what stays about where it
     /// was (over 300 games at skills 0, 0.15 and 1: runs a game 0.85, 0.87 and 0.90 of the rules table's, hits a
-    /// ball in play within 0.05 of it; at 0.35 with the tempo, runs fell to 0.71 at skill 0.15).
-    public static let fieldReaction = 0.55
+    /// ball in play within 0.05 of it; at 0.35 with the tempo, runs fell to 0.71 at skill 0.15), then 0.15 more
+    /// when home runs got harder (`Baseball.exitSpeed`): the deep flies that no longer clear the fence drop for
+    /// doubles in the rules table but were run down at the wall here (at 0.55 runs fell to 0.76 to 0.82 of the
+    /// table's; at 0.7, over 300 games at skills 0, 0.15 and 1, runs are 0.88, 0.91 and 0.95 of it and hits a
+    /// ball in play within 0.042).
+    public static let fieldReaction = 0.7
     /// The soonest a fielding chance can come, for a ball in the air (`airReady`) or on the ground or a dive
     /// (`fieldReady`): no one could tap in time for anything quicker (the rules table's chances were never quicker
     /// either, and the moving camera needs that long to frame a force play's bases). A fielder who can get to the

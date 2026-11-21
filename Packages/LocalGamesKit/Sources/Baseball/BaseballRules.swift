@@ -96,6 +96,67 @@ extension Baseball {
         0.8 + 0.4 * min(max(power, 0), 1)
     }
 
+    // MARK: Exit speed (what makes a home run)
+
+    /// Contact quality from which the extra of a big swing (`powerBoost` over 1) starts to reach the ball, and the
+    /// quality at which all of it does (`powerTransfer`). A loaded swing that is mistimed or off the middle of the
+    /// spoon comes off no harder than a half-power one: the power only counts when the spoon squares the ball up.
+    public static let powerTransferFrom = 0.65
+    public static let powerTransferFull = 1.0
+    /// A spoon well under the ball (`Contact.under` below `-glancingFrom`) lifts it but glances off it: up to
+    /// `glancingCost` of the exit speed goes, all of it by `-glancingFull` (the ring's edge is -1).
+    public static let glancingCost = 0.15
+    public static let glancingFrom = 0.3
+    public static let glancingFull = 1.0
+
+    /// The share of a swing's power boost that reaches the ball at contact `quality` (0...1): none up to
+    /// `powerTransferFrom`, all of it at `powerTransferFull`, eased between.
+    public static func powerTransfer(quality: Double) -> Double {
+        smoothstep((quality - powerTransferFrom) / (powerTransferFull - powerTransferFrom))
+    }
+
+    /// How hard a swing of `power` sends the ball at contact `quality`: a light swing is lighter whatever the
+    /// contact (`powerBoost` under 1); the extra of a big one (over 1) only as far as the contact squares the
+    /// ball up (`powerTransfer`).
+    public static func powerBoost(_ power: Double, quality: Double) -> Double {
+        let boost = powerBoost(power)
+        return boost <= 1 ? boost : 1 + (boost - 1) * powerTransfer(quality: quality)
+    }
+
+    /// The share of the exit speed a spoon `under` the ball (`Contact.under`) keeps (see `glancingCost`).
+    public static func glancing(under: Double) -> Double {
+        1 - glancingCost * smoothstep((-under - glancingFrom) / (glancingFull - glancingFrom))
+    }
+
+    /// Launch angles (degrees, `ballPreview`'s) over which a mistimed big swing goes from keeping its whole power
+    /// boost (a ball beaten into the ground still comes off hard) to only what `powerTransfer` lets through (a
+    /// ball in the air). Grounders are never home runs, so they play exactly as before.
+    public static let liftedFrom = 0.0
+    public static let liftedFull = 12.0
+
+    /// Exit speed (field units per second) for contact `c` with a `kind` of pitch, leaving the spoon at `launch`.
+    ///
+    /// **Home runs need a good swing.** The fence (`fenceDistance` 98) is close for the speeds a loaded swing
+    /// makes: this was `maxExitSpeed (0.42 + 0.58 q)` times the whole `powerBoost`, and then a fully loaded swing
+    /// with the spoon under the ball cleared the fence from a contact quality of about 0.35 (an Early or Late swing
+    /// off the middle of the spoon). Batters who learned to hold the swing and get under the ball hit one every
+    /// four or five balls in play. Now a big swing's extra only reaches the ball as far as the contact is good
+    /// (`powerTransfer`), and getting well under it lifts it softly (`glancing`): a loaded swing needs Good timing
+    /// near the middle of the spoon to reach the fence at a good angle, and a Perfect one clears it on a line.
+    /// Contact up to half power, grounders (`liftedFrom`) and the middle of the spoon come off exactly as before.
+    public static func exitSpeed(_ c: Contact, kind: PitchKind, launch: Double) -> Double {
+        let full = powerBoost(c.power), squared = powerBoost(c.power, quality: c.quality)
+        let lifted = smoothstep((launch - liftedFrom) / (liftedFull - liftedFrom))
+        let boost = full + (squared - full) * lifted
+        return maxExitSpeed * (0.42 + 0.58 * c.quality) * boost * glancing(under: c.under) * kind.exitScale
+    }
+
+    /// 0 below 0, 1 above 1, eased between.
+    static func smoothstep(_ x: Double) -> Double {
+        let u = min(max(x, 0), 1)
+        return u * u * (3 - 2 * u)
+    }
+
     /// Where the spoon ring was against the ball: (up-down in ring half-heights, side to side in zone units, the
     /// distance from the ring's middle in ring radii). A swing without an aim (an older phone that only tapped)
     /// counts as aimed right at the ball.
@@ -259,7 +320,6 @@ extension Baseball {
     /// further, weak contact tops it into the ground or pops it up).
     public static func ballPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty) -> BattedBall {
         let window = timingWindow(flight: pitch.flight, power: c.power, difficulty: difficulty)
-        let speed = maxExitSpeed * (0.42 + 0.58 * c.quality) * powerBoost(c.power) * pitch.kind.exitScale
         let spray = c.timing / window * 50
         let weak = max(0, 0.6 - c.quality) / 0.45
         var launch = 12 + 11 * c.height - 26 * c.under
@@ -267,6 +327,7 @@ extension Baseball {
         let topped = c.under > 0.15 || (abs(c.under) <= 0.15 && c.height < 0)
         launch += topped ? -22 * weak : 34 * weak
         launch = min(max(launch, -12), 70)
+        let speed = exitSpeed(c, kind: pitch.kind, launch: launch)
         return BattedBall(speed: speed, launch: launch, spray: spray,
                           isFoul: abs(spray) > foulAngle || c.quality < 0.12)
     }
@@ -412,8 +473,8 @@ extension Baseball {
         /// Where the batter and the runners on first, second and third end up: -1 nobody, 0 out, 1...3 a base,
         /// 4 scored.
         public var runners: [Int]
-        /// Runners who crossed the plate on the play, and how many of them counted (the host's score change: the
-        /// run limit can cut some, and none count on a play that makes the third out). nil in a view from before
+        /// Runners who crossed the plate on the play, and how many of them counted (the host's score change: none
+        /// count on a play that makes the third out). nil in a view from before
         /// the field existed.
         public var runs: Int
         public var counted: Int? = nil

@@ -191,8 +191,8 @@ public struct SpoonBallMoments: Sendable, Equatable {
     // MARK: Runs
 
     /// The runs that counted on `view`'s play (nil: no settled play), as the host scored them
-    /// (`HitRecord.counted`): what the scoreboard adds, with the run limit (`Baseball.runLimit`) and the third-out
-    /// rule applied. A view from before the host sent them says every runner who crossed.
+    /// (`HitRecord.counted`): what the scoreboard adds, with the third-out rule applied (none count
+    /// on a play that makes the third out). A view from before the host sent them says every runner who crossed.
     public static func runsCounted(on view: Baseball.PublicView) -> Int? {
         guard view.phase == .play, let hit = view.hit else { return nil }
         // A play the runners reopened (base running) isn't decided yet: the board is back as it was before the
