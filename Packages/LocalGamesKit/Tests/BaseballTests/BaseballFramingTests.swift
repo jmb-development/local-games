@@ -1618,8 +1618,13 @@ class BaseballFramingTests: XCTestCase {
             rects.first { $0.0.contains(CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))) }?.1
         }
         let card = SpoonBallMomentLayout.nowBatting(in: phone.layout, place: .pitcherCorner)
+        // The hold mode's timing meter is up top-right under the scoreboard while the Throw half is held
+        // (`SpoonBallPitchingLayout.timingMeter`, the batting shot's power meter spot).
+        let meter = SpoonBallPitchingLayout(size: phone.layout.size, leading: phone.layout.leading,
+                                            trailing: phone.layout.trailing, bottom: phone.layout.bottom).timingMeter
         let aiming: [(CGRect, String)] = [(phone.chrome, "chrome"), (phone.scoreboard, "scoreboard"), (phone.chips, "chips"),
-                                          (phone.pad, "pad"), (card.insetBy(dx: -4, dy: -4), "now-batting card")]
+                                          (phone.pad, "pad"), (card.insetBy(dx: -4, dy: -4), "now-batting card"),
+                                          (meter.insetBy(dx: -2, dy: -2), "timing meter")]
         let thrown: [(CGRect, String)] = [(phone.chrome, "chrome"), (phone.scoreboard, "scoreboard"),
                                           (phone.callSlot, "bottom-left column")]
         for (name, p) in pitches {
@@ -2033,6 +2038,18 @@ class BaseballFramingTests: XCTestCase {
                                  (layout.plate, "plate")] {
                 XCTAssertTrue(pad.contains(rect), "\(name) \(rect) in the pad's corner \(pad) on \(at)")
             }
+            // The timing meter: top-right, right under the scoreboard (the batting shot's power meter spot), well
+            // clear of every thumb piece.
+            let batting = SpoonBallLayout(size: layout.size, leading: layout.leading, trailing: layout.trailing,
+                                          bottom: layout.bottom)
+            XCTAssertEqual(layout.timingMeter, batting.meterCard)
+            XCTAssertGreaterThan(layout.timingMeter.minY, batting.scoreboard.maxY, "under the scoreboard on \(at)")
+            XCTAssertEqual(layout.timingMeter.maxX, batting.scoreboard.maxX, "its right edge on the scoreboard's")
+            for (rect, name) in layout.pieces where name != "timing meter" {
+                XCTAssertFalse(layout.timingMeter.intersects(rect), "the timing meter clear of the \(name) on \(at)")
+            }
+            XCTAssertGreaterThan(layout.hint.minY, layout.timingMeter.maxY, "above the hint on \(at)")
+            XCTAssertGreaterThanOrEqual(layout.throwButton.minY - layout.timingMeter.maxY, 60, "far above the thumb on \(at)")
             XCTAssertGreaterThanOrEqual(L.chipSide, 44, "a chip is a whole touch target")
             XCTAssertGreaterThanOrEqual(layout.plate.width, 110, "the picture reads on \(at)")
             XCTAssertFalse(layout.hint.intersects(layout.meter.insetBy(dx: 0, dy: L.meterPad)), "on \(at)")

@@ -25,6 +25,149 @@ class BaseballSwingTests: XCTestCase {
         super.tearDown()
     }
 
+    // MARK: The spoon drawn on the zone (`SpoonBallSpoonMark`)
+
+    typealias M = SpoonBallSpoonMark
+
+    /// The drawn bowl is exactly the rules' hit area, for every power and level: a ball whose middle crosses just
+    /// inside the bowl's edge, in time, is hit; just outside, missed. So what is drawn is what counts, and the pip
+    /// on the ball's middle is what has to be in it (the ball itself is big against the bowl: its drawn radius is
+    /// over half the bowl's half-height at full power, which is why overlapping circles looked like contact).
+    func testTheDrawnBowlIsTheRulesHitArea() {
+        for difficulty in SpoonBallDifficulty.allCases {
+            for power in [B.minimumSwingPower, 0.5, 1] {
+                let radii = M.bowlRadii(power: power, difficulty: difficulty)
+                let drawn = F.aimRadii(power: power, difficulty: difficulty) / F.zoneScale
+                XCTAssertEqual(Float(radii.x), drawn.x, accuracy: 1e-5, "drawn as the rules' oval")
+                XCTAssertEqual(Float(radii.y), drawn.y, accuracy: 1e-5)
+                let aim = Vec2(0.2, -0.1)
+                for k in 0..<16 {
+                    let a = Double(k) * .pi / 8
+                    func swing(_ reach: Double) -> B.Contact? {
+                        let ball = aim + Vec2(radii.x * cos(a), radii.y * sin(a)) * reach
+                        let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: ball.x, y: ball.y, aimX: ball.x, aimY: ball.y)
+                        let s = B.Swing(pitch: 1, time: pitch.plateTime, height: aim.y, power: power, x: aim.x)
+                        return B.contact(pitch: pitch, swing: s, difficulty: difficulty)
+                    }
+                    XCTAssertNotNil(swing(0.96), "just inside the bowl is a hit (\(difficulty), \(power), \(k))")
+                    XCTAssertNil(swing(1.04), "just outside the bowl is a miss (\(difficulty), \(power), \(k))")
+                }
+            }
+        }
+        // The ball's middle is marked small: a point, not a second ring.
+        XCTAssertLessThan(M.ballPipRadius() / F.zoneScale, 0.08)
+        XCTAssertGreaterThan(M.ballPipRadius(), 0)
+    }
+
+    /// Where the swing met the ball, named from the rules' own offsets: the sweet spot, the bowl, its tip or
+    /// handle end (the batter is on the left, so the handle is left of the bowl), a miss on timing alone with the
+    /// ball's middle in the bowl, or the ball's middle past the bowl: above, below, beyond the tip, short at the
+    /// handle. Every result reads the same as the rules' hit or miss.
+    func testTheSpoonNamesWhereItMetTheBall() {
+        let d = SpoonBallDifficulty.easy
+        let r = M.bowlRadii(power: 0.5, difficulty: d)
+        func result(_ dx: Double, _ dy: Double, late: Double = 0) -> M.Result {
+            // The ball at (dx, dy) bowl radii from the spoon's middle.
+            let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: dx * r.x, y: dy * r.y, aimX: 0, aimY: 0)
+            let s = B.Swing(pitch: 1, time: pitch.plateTime + late, height: 0, power: 0.5, x: 0)
+            let named = M.result(pitch: pitch, swing: s, difficulty: d)
+            XCTAssertEqual(named.isHit, B.contact(pitch: pitch, swing: s, difficulty: d) != nil, "\(dx), \(dy), \(late)")
+            return named
+        }
+        XCTAssertEqual(result(0, 0), .sweetSpot)
+        XCTAssertEqual(result(0.1, 0.2), .sweetSpot)
+        XCTAssertEqual(result(0, 0.6), .bowl)
+        XCTAssertEqual(result(0.85, 0), .tip, "the ball right of the middle: toward the tip")
+        XCTAssertEqual(result(-0.85, 0), .handle, "left of the middle: toward the batter's hands")
+        XCTAssertEqual(result(0, 0, late: -0.4), .early)
+        XCTAssertEqual(result(0, 0, late: 0.4), .late)
+        XCTAssertEqual(result(0, 1.4), .spoonLow, "the ball over the bowl: the spoon was too low")
+        XCTAssertEqual(result(0, -1.4), .spoonHigh, "under the bowl: the spoon was too high")
+        XCTAssertEqual(result(1.4, 0), .pastTip)
+        XCTAssertEqual(result(-1.4, 0), .pastHandle)
+        XCTAssertTrue(M.Result.early.inBowl)
+        XCTAssertFalse(M.Result.spoonHigh.inBowl)
+        XCTAssertEqual(M.Result.tip.end, 1)
+        XCTAssertEqual(M.Result.handle.end, -1)
+        XCTAssertEqual(M.Result.bowl.end, 0)
+        // A phone that only tapped aimed right at the ball.
+        let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 1, y: 1, aimX: 1, aimY: 1)
+        XCTAssertEqual(M.result(pitch: pitch, swing: B.Swing(pitch: 1, time: pitch.plateTime), difficulty: d), .sweetSpot)
+    }
+
+    /// The line to a missed ball starts on the bowl's edge, toward the ball, so it never runs across the bowl; a
+    /// ball inside the bowl gets no line (its own point comes back).
+    func testTheMissLineStartsAtTheBowlsEdge() {
+        let centre = Vec2(0.3, -0.2), radii = Vec2(0.5, 0.4)
+        for k in 0..<12 {
+            let a = Double(k) * .pi / 6
+            let far = centre + Vec2(cos(a), sin(a)) * 1.5
+            let e = M.edge(of: centre, radii: radii, toward: far)
+            let u = (e.x - centre.x) / radii.x, v = (e.y - centre.y) / radii.y
+            XCTAssertEqual(u * u + v * v, 1, accuracy: 1e-9, "on the edge (\(k))")
+            // On the way from the middle to the ball.
+            let toBall = far - centre, toEdge = e - centre
+            XCTAssertEqual(toBall.x * toEdge.y - toBall.y * toEdge.x, 0, accuracy: 1e-9)
+            XCTAssertGreaterThan(toBall.x * toEdge.x + toBall.y * toEdge.y, 0)
+        }
+        let inside = centre + Vec2(0.1, 0.1)
+        XCTAssertEqual(M.edge(of: centre, radii: radii, toward: inside), inside)
+        XCTAssertEqual(M.edge(of: centre, radii: radii, toward: centre), centre)
+    }
+
+    /// The after-swing words say both parts in a child's words: the timing, and where the spoon was against the
+    /// ball (as the zone shows it: "aim lower" means the spoon was too high).
+    func testTheAfterSwingWordsSayTimingAndPlace() {
+        let d = SpoonBallDifficulty.easy
+        let r = M.bowlRadii(power: 0.5, difficulty: d)
+        func report(_ dx: Double, _ dy: Double, late: Double = 0) -> B.SwingReport {
+            let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: dx * r.x, y: dy * r.y, aimX: 0, aimY: 0)
+            let window = B.timingWindow(flight: pitch.flight, power: 0.5, difficulty: d)
+            return B.swingReport(pitch: pitch, swing: B.Swing(pitch: 1, time: pitch.plateTime + late * window, height: 0,
+                                                              power: 0.5, x: 0), difficulty: d)
+        }
+        XCTAssertEqual(report(0, 0).spoonWords, "Spoon right on it")
+        XCTAssertEqual(report(0, 0).timingWord, "On time")
+        XCTAssertEqual(report(0, -1.5).spoonWords, "Spoon too high", "the ball went under the spoon")
+        XCTAssertEqual(report(0, 1.5).spoonWords, "Spoon too low")
+        XCTAssertEqual(report(0, -0.8).spoonWords, "Spoon a bit high", "on the ball, toward its edge")
+        XCTAssertEqual(report(1.5, 0).spoonWords, "Spoon too far left", "the ball went by right of it")
+        XCTAssertEqual(report(-1.5, 0).spoonWords, "Spoon too far right")
+        XCTAssertEqual(report(0, 0, late: -1.3).timingWord, "Early")
+        XCTAssertEqual(report(0, 0, late: -1.3).missTitle, "Early")
+        XCTAssertEqual(report(0, -1.5).missTitle, "Good timing", "only the aim was off")
+        XCTAssertEqual(report(0, 0, late: 2).timingWord, "Way late")
+    }
+
+    /// The swing's power meter card (top-right): up while loading and until the bar has drained after a swing,
+    /// its ticks at a tap, half and full power along the bar, and its words for the size of the swing.
+    func testThePowerMeterCard() {
+        typealias W = SpoonBallSwingMeter
+        XCTAssertTrue(W.showsCard(loading: true, swungAt: nil, now: 0))
+        XCTAssertFalse(W.showsCard(loading: false, swungAt: nil, now: 0))
+        XCTAssertTrue(W.showsCard(loading: false, swungAt: 1, now: 1.3))
+        XCTAssertFalse(W.showsCard(loading: false, swungAt: 1, now: 1 + W.freeze + W.drain + 0.01), "gone once drained")
+        XCTAssertEqual(W.barMarks.first, 0)
+        XCTAssertEqual(W.barMarks.last, 1)
+        XCTAssertEqual(W.barMarks[1], W.share(B.mediumSwingPower), accuracy: 1e-9)
+        XCTAssertEqual(W.caption(0), "Easy")
+        XCTAssertEqual(W.caption(W.share(B.mediumSwingPower)), "Big")
+        XCTAssertEqual(W.caption(1), "Full!")
+        // The card sits under the scoreboard and above the Steal button, clear of every other batting piece, on
+        // the SE, the notched and Dynamic Island phones and a 12.9-inch iPad.
+        for layout in [SpoonBallLayout(size: CGSize(width: 667, height: 375)),
+                       SpoonBallLayout(size: CGSize(width: 852, height: 393), leading: 59, trailing: 59, bottom: 21),
+                       SpoonBallLayout(size: CGSize(width: 844, height: 390), leading: 47, trailing: 47, bottom: 21),
+                       SpoonBallLayout(size: CGSize(width: 1366, height: 1024), leading: 0, trailing: 0, bottom: 20)] {
+            let card = layout.meterCard
+            XCTAssertGreaterThan(card.minY, layout.scoreboard.maxY, "under the scoreboard on \(layout.size)")
+            XCTAssertLessThan(card.maxY, layout.stealButton.minY, "above the Steal button on \(layout.size)")
+            for (rect, name) in layout.battingHUD where name != "power meter" {
+                XCTAssertFalse(card.intersects(rect), "the power meter clear of the \(name) on \(layout.size)")
+            }
+        }
+    }
+
     /// Aims over the ring's whole range (zone units), a grid with the corners.
     private var aims: [Vec2] {
         let limit = B.batLimit

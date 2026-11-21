@@ -1910,6 +1910,7 @@ public struct SpoonBallCamera: Sendable {
 ///     "Aim" hint         x 12 to 104, y 217 to 257     x 71 to 163, y 214 to 254
 ///     call slot          x 475 to 655, y 197 to 257    x 601 to 781, y 194 to 254
 ///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
+///     meter card         x 559 to 655, y 52 to 112     x 685 to 781, y 52 to 112 (while a thumb holds)
 public struct SpoonBallLayout: Sendable, Hashable {
     public var size: CGSize
     public var leading: CGFloat
@@ -1944,14 +1945,28 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// the pitching stick's (`SpoonBallPitchingLayout.aimHint`). The pill itself may be narrower.
     public static let padLabelSize = CGSize(width: 92, height: 40)
     public static let padLabelGap: CGFloat = 4
-    /// The Swing disc and its margin from the corner of the safe area. The Swing button's power ring is drawn
-    /// inside the disc's edge (`SpoonBallSwingMeter`), so nothing reaches past it: a ring outside would reach
-    /// into the call slot just above, and the call slot can't move up without covering first base.
+    /// The Swing disc and its margin from the corner of the safe area. The swing's power is shown top-right in
+    /// the meter card (`meterCard`), where no thumb covers it, not round the disc: the ring that was just inside
+    /// the disc's edge hid under the thumb (and a ring outside would reach into the call slot just above).
     public static let discSize: CGFloat = 108
     public static let discMargin: CGFloat = 8
     /// The call slot in the batting shot, just over the Swing disc.
     public static let callSlotSize = CGSize(width: 180, height: 60)
     public static var callSlotBottom: CGFloat { discMargin + discSize + 2 }
+    /// The meter card: the swing's power while the Swing half is held (and a moment after the swing,
+    /// `SpoonBallSwingMeter`), and the pitch's hold-and-let-go meter while the Throw half is held
+    /// (`SpoonBallPitchingLayout.timingMeter`, the same place). Top-right, right under the scoreboard, at its
+    /// right edge: a small card (the button's symbol and one short word over the meter as a bar), clear of both
+    /// thumbs, the Steal button and the call slot below it, the zone and the spoon. Small because a bar as wide as
+    /// the scoreboard covered the first baseman, the right fielder and a runner on first in the batting shot, and
+    /// the now-batting card's band (96 wide it stays right of all of them: on the SE the first baseman's right
+    /// edge is at x 555, the card's left at 559), and short because the Steal button stands below it (its top at
+    /// y 119 on the SE, the card's bottom at 112). Up only while a thumb holds, so that corner of the picture is
+    /// free the rest of the time.
+    public static let meterCardSize = CGSize(width: 96, height: 60)
+    public static let meterCardGap: CGFloat = 6
+    /// How far the meter card's top is below the top of the safe area.
+    public static var meterCardTop: CGFloat { topMargin + scoreboardSize.height + meterCardGap }
 
     private var right: CGFloat { size.width - trailing }
     private var floor: CGFloat { size.height - bottom }
@@ -2000,11 +2015,18 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.sideMargin - Self.stealSide, y: floor - Self.stealBottom - Self.stealSide,
                width: Self.stealSide, height: Self.stealSide)
     }
-    /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base,
-    /// but the shot keeps clear of it always).
+    /// The meter card (`meterCardSize`): right under the scoreboard, its right edge on the scoreboard's, above the
+    /// Steal button.
+    public var meterCard: CGRect {
+        CGRect(x: scoreboard.maxX - Self.meterCardSize.width, y: Self.meterCardTop,
+               width: Self.meterCardSize.width, height: Self.meterCardSize.height)
+    }
+    /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base;
+    /// and the power meter, up only while the Swing half is held; the shot keeps clear of both always).
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
-         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (stealButton, "Steal button")]
+         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (stealButton, "Steal button"),
+         (meterCard, "power meter")]
     }
 
     /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone

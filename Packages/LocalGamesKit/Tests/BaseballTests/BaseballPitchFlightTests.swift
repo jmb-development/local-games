@@ -2,6 +2,9 @@ import XCTest
 import simd
 import GameCore
 import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
 @testable import Baseball
 
 /// The pitch's flight (`Baseball.PitchFlight`, `SpoonBallPitchPath`) and the host's scatter

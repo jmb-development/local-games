@@ -28,13 +28,17 @@ import RealtimeKit
 ///
 /// Reading the play: the tomato comes straight at the batting camera and grows; from a third of the way in, a
 /// chalk ring on the zone plane sits at the ball's current spot and closes to the ball's size exactly as it
-/// crosses (butter at the moment to let go, when the cutter's hairline lights too). The batter's spoon ring
-/// (where they aim; it shrinks as the swing loads, and an inner oval marks its Perfect part) faces the camera on
-/// the zone, and the batter's rigid wooden spoon lines up through it (`SpoonBallSwing`: the hands ride to the
-/// ring's height and the batter steps in for a far ring; the spoon never changes length). After a miss, a foul
-/// or a take, the ring freezes, a tomato mark shows where the pitch crossed and a chalk line joins the two. A
-/// take or a miss lands in the oven mitt with a pop; a home run spreads a ring on the cloth where it lands. The
-/// chocolate wall never moves: it is the rules' fence, so nothing ever knocks it.
+/// crosses (butter at the moment to let go, when the cutter's hairline lights too), with a chalk pip on the
+/// ball's middle. The batter's aim is drawn as the spoon's bowl on the zone (`SpoonBallSpoonMark`: the rules'
+/// reach oval exactly, so the pip inside it is a hit in time; it shrinks as the swing loads, its sweet spot filled
+/// deeper, a short neck toward the batter), and the batter's rigid wooden spoon lines up through it
+/// (`SpoonBallSwing`: the hands ride to the bowl's height and the batter steps in for a far one; the spoon never
+/// changes length). A hit lights the part of the spoon it met (sweet spot, bowl, tip or handle end). After a miss,
+/// a foul or a take, the bowl dims where it was, a tomato print with the pip shows where the ball's middle crossed
+/// and, if that was outside the bowl, a chalk line runs from the bowl's edge to it. The pitcher's target is a
+/// butter sight the dotted preview runs into. A take or a miss lands in the oven mitt with a pop; a home run
+/// spreads a ring on the cloth where it lands. The chocolate wall never moves: it is the rules' fence, so nothing
+/// ever knocks it.
 ///
 /// World mapping: field coordinates (home at the origin, +y out to centre field) sit at `(x, height, -y)`.
 /// Everything static is built once in `setUp`; nothing is created per frame.
@@ -164,27 +168,35 @@ final class SpoonBallScene {
     private lazy var pitchShadow = Entity()
 
     private lazy var zoneFrame = Entity()
-    /// The pitcher's target on the zone (a butter dot in a dark ring) and where the pitch actually crossed.
+    /// The pitcher's target on the zone: a butter sight (an open ring with four ticks pointing in, on a dark
+    /// edge) whose open middle is where the dotted preview's last dot, the ball crossing the plate, sits.
     private lazy var aimDot = Entity()
     /// The pitcher's dotted preview of the pitch being aimed (`SpoonBallPitchPreview`).
     private var previewDots: [ModelEntity] = []
+    /// Where the pitch's middle crossed: a soft tomato print of the ball with a chalk pip at its middle.
     private lazy var crossMark = Entity()
-    /// The batter's spoon ring on the zone (an oval of unit radius, scaled each frame to the swing's reach) and
-    /// the dot in its middle (the sweet spot).
+    /// The batter's spoon on the zone (`SpoonBallSpoonMark`): the bowl (unit radius, scaled each frame to the
+    /// rules' reach oval) with its sweet spot filled inside it and a short neck toward the batter, and the
+    /// flashes that light the part of it a swing met the ball with.
     private lazy var spoonRing = Entity()
     private lazy var spoonRingOval = Entity()
-    private lazy var spoonDot = Entity()
-    /// The thin chalk oval inside the spoon ring: the part that makes a Perfect, one per level, each built at its
-    /// true radius (`SpoonBallFraming.perfectOvalRadius`) so the chalk line is the same width on both; the
-    /// match's level's is shown.
-    private var perfectOvals: [SpoonBallDifficulty: Entity] = [:]
+    /// The sweet spot (unit radius, scaled to the level's `SpoonBallFraming.perfectOvalRadius`), and the bowl,
+    /// its end and the sweet spot lit up on contact.
+    private lazy var sweetSpot = Entity()
+    private lazy var bowlFlash = Entity()
+    private lazy var endFlash = Entity()
+    private lazy var sweetFlash = Entity()
+    /// The bowl's opacity as last set (dimmed after a miss).
+    private var spoonFade: Float = 1
     /// The batter's read: a ring on the zone plane at the ball's current spot that closes to the ball's size as
-    /// it crosses (unit radius, scaled every frame; chalk, or butter at the moment to let go).
+    /// it crosses (unit radius, scaled every frame; chalk, or butter at the moment to let go), with a pip on the
+    /// ball's middle: the pip is what has to be in the bowl.
     private lazy var closingRing = Entity()
     private lazy var closingChalk = Entity()
     private lazy var closingButter = Entity()
-    /// After a miss, a foul or a take: a chalk line from the ring's middle to where the pitch crossed (one unit
-    /// long, scaled and turned each time).
+    private lazy var closingPip = Entity()
+    /// After a miss, a foul or a take with the ball's middle outside the bowl: a chalk line from the bowl's edge
+    /// to where the ball's middle crossed (one unit long, scaled and turned each time).
     private lazy var missLine = Entity()
     /// The cutter's hairline: chalk, swapped for butter at the moment to let go.
     private lazy var hairlineChalk = Entity()
@@ -199,16 +211,11 @@ final class SpoonBallScene {
     /// shadow on the table at the glove spot, and a grounder's lane, a dotted chalk line from the plate to it.
     private lazy var landingShadow = Entity()
     private var laneDots: [Entity] = []
-    /// A ring of light that spreads on the table from the glove on a catch, and one facing the plate camera
-    /// that spreads from the point of contact (butter for Perfect, chalk for Good).
+    /// A ring of light that spreads on the table from the glove on a catch. (Contact lights the spoon itself,
+    /// `bowlFlash`, with the feel's flash spot; the ring that spread from the point of contact over the spoon's
+    /// ring was one more circle on the zone.)
     private lazy var shock = Entity()
-    private lazy var contactShock = Entity()
-    private lazy var contactShockButter = Entity()
-    private lazy var contactShockChalk = Entity()
     private lazy var burst = ModelEntity()
-    /// The pointer over my own figurine (the batter or the pitcher).
-    private lazy var pointer = ModelEntity()
-    private var pointerColour: Int?
     /// The feel's effects (`SpoonBallEffects`), built in `setUp`.
     private var effects: SpoonBallEffects?
 
@@ -534,12 +541,8 @@ final class SpoonBallScene {
         mitt.position = F.mittRest
         mitt.scale = SIMD3(repeating: SpoonBallProportions.figure)
         root.addChild(mitt)
-
-        pointer = ModelEntity(mesh: .generateCone(height: 1.8, radius: 0.95), materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
-        pointer.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])   // point down
-        pointer.components.set(DynamicLightShadowComponent(castsShadow: false))
-        pointer.isEnabled = false
-        root.addChild(pointer)
+        // (No pointer over my own piece: the cone in my colour that hung over the pitcher, big and blue in the
+        // pitcher's long-lens shot, said nothing the controls, the turn strip and the shot itself don't.)
     }
 
     private func makeBall() {
@@ -662,8 +665,15 @@ final class SpoonBallScene {
         closingRing.addChild(closingButter)
         closingRing.isEnabled = false
         root.addChild(closingRing)
+        // The pip on the ball's middle, drawn with the closing ring: the part of the ball that has to be in the
+        // bowl (`SpoonBallSpoonMark`). A chalk dot on a dark edge, at its true size (it is not scaled).
+        let pip = SpoonBallSpoonMark.ballPipRadius()
+        closingPip.addChild(Self.disc(radius: pip * 1.45, colour: KitchenPalette.rubber, opacity: 0.8, lift: 0))
+        closingPip.addChild(Self.disc(radius: pip, colour: KitchenPalette.chalk, opacity: 1, lift: 0.01))
+        closingPip.isEnabled = false
+        root.addChild(closingPip)
 
-        // The miss line: one chalk box a unit long along x, scaled and turned to join the ring to the mark.
+        // The miss line: one chalk box a unit long along x, scaled and turned to join the bowl's edge to the mark.
         let line = ModelEntity(mesh: .generateBox(width: 1, height: 0.12, depth: 0.02),
                                materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
         line.position = [0.5, 0, 0]
@@ -672,13 +682,28 @@ final class SpoonBallScene {
         missLine.isEnabled = false
         root.addChild(missLine)
 
-        let dot = ModelEntity(mesh: .generateCylinder(height: 0.05, radius: 0.45),
-                              materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
-        dot.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // face the camera
-        dot.components.set(DynamicLightShadowComponent(castsShadow: false))
-        aimDot.addChild(dot)
-        aimDot.addChild(Self.flatRing(radius: 0.6, width: 0.18, colour: KitchenPalette.rubber, opacity: 0.85,
-                                      upright: true, lift: 0.02))
+        // The pitcher's target: a sight, not a disc. An open butter ring (radius `aimMarkDrawn`, 0.6) on a dark
+        // edge, with four short ticks pointing in to its open middle, where the dotted preview's last dot (the
+        // ball crossing the plate) sits; so the preview runs into the sight instead of a red dot lying on a
+        // butter one.
+        aimDot.addChild(Self.flatRing(radius: 0.6, width: 0.26, colour: KitchenPalette.rubber, opacity: 0.8,
+                                      upright: true, lift: 0))
+        aimDot.addChild(Self.flatRing(radius: 0.6, width: 0.13, colour: KitchenPalette.butter, opacity: 1,
+                                      upright: true, lift: 0.01))
+        for k in 0..<4 {
+            let angle = Float(k) * .pi / 2
+            let tick = Entity()
+            for (w, h, colour, opacity, lift) in [(Float(0.34), Float(0.17), KitchenPalette.rubber, Float(0.8), Float(0.005)),
+                                                  (Float(0.28), Float(0.09), KitchenPalette.butter, Float(1), Float(0.015))] {
+                let bar = ModelEntity(mesh: .generateBox(width: w, height: h, depth: 0.01),
+                                      materials: [KitchenMaterial.unlit(colour, opacity: opacity)])
+                bar.position = [0.6 - 0.14, 0, lift]   // from the ring in toward the middle
+                bar.components.set(DynamicLightShadowComponent(castsShadow: false))
+                tick.addChild(bar)
+            }
+            tick.orientation = simd_quatf(angle: angle, axis: [0, 0, 1])
+            aimDot.addChild(tick)
+        }
         aimDot.isEnabled = false
         root.addChild(aimDot)
 
@@ -693,39 +718,65 @@ final class SpoonBallScene {
             previewDots.append(e)
         }
 
-        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.3 * F.zoneUnit, colour: KitchenPalette.rubber, opacity: 0.9,
-                                         upright: true, lift: 0.04))
-        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.14 * F.zoneUnit, colour: KitchenPalette.tomato, opacity: 1,
-                                         upright: true, lift: 0.05))
+        // Where the pitch's middle crossed (built at the ball's radius, scaled to the ball's size in the shot): a
+        // soft tomato print of the ball, a thin rim, and the chalk pip on its middle, the same pip the closing ring
+        // carried, so "was the pip in the bowl?" is the whole read. Filled, not a ring, so it never reads as a
+        // second ring crossing the spoon's.
+        crossMark.addChild(Self.disc(radius: F.ballRadius, colour: KitchenPalette.tomato, opacity: 0.45, lift: 0.04))
+        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.08 * F.zoneUnit, colour: KitchenPalette.tomato,
+                                         opacity: 0.9, upright: true, lift: 0.045))
+        let middle = F.ballRadius * SpoonBallSpoonMark.ballPipShare
+        crossMark.addChild(Self.disc(radius: middle * 1.45, colour: KitchenPalette.rubber, opacity: 0.8, lift: 0.05))
+        crossMark.addChild(Self.disc(radius: middle, colour: KitchenPalette.chalk, opacity: 1, lift: 0.055))
         crossMark.isEnabled = false
         root.addChild(crossMark)
 
-        // The spoon ring: a butter oval on a dark edge (it reads on the chalk pane and on the board behind), its
-        // line drawn in unit radius because the oval is scaled up to the reach (about 1.5 x 1.35 at half power).
-        // On the phone the first, thinner line (0.06 on 0.12) came out about 1 pt wide and was easy to miss.
+        // The spoon (`SpoonBallSpoonMark`), built at unit radius and scaled to the rules' reach oval: the bowl's
+        // soft butter face, its butter rim on a dark edge (it reads on the chalk pane and on the board behind; the
+        // rim is drawn in unit radius, about 2 pt on the phone), the sweet spot filled deeper, and a short neck out
+        // of its left side toward the batter's hands, thinner and fainter than the bowl (only the bowl counts).
+        let neck = SpoonBallSpoonMark.neckLength, neckHalf = SpoonBallSpoonMark.neckHalf
+        for (colour, opacity, grow, lift) in [(KitchenPalette.rubber, Float(0.5), Float(0.07), Float(-0.004)),
+                                              (KitchenPalette.butter, Float(0.6), Float(0), Float(-0.002))] {
+            let bar = ModelEntity(mesh: .generateBox(width: neck + 0.1, height: 2 * (neckHalf + grow), depth: 0.01,
+                                                     cornerRadius: 0.004),
+                                  materials: [KitchenMaterial.unlit(colour, opacity: opacity)])
+            bar.position = [-1 - neck / 2 + 0.05, 0, lift]
+            bar.components.set(DynamicLightShadowComponent(castsShadow: false))
+            spoonRingOval.addChild(bar)
+        }
+        spoonRingOval.addChild(Self.disc(radius: 1, colour: KitchenPalette.butter, opacity: 0.2, lift: 0))
         spoonRingOval.addChild(Self.flatRing(radius: 1, width: 0.24, colour: KitchenPalette.rubber, opacity: 0.75,
-                                             upright: true, lift: 0))
+                                             upright: true, lift: 0.004))
         spoonRingOval.addChild(Self.flatRing(radius: 1, width: 0.14, colour: KitchenPalette.butter, opacity: 1,
-                                             upright: true, lift: 0.01))
-        // The part of the ring that makes a Perfect (`Tuning.perfectSpot` of it): a thin chalk oval per level.
-        for difficulty in SpoonBallDifficulty.allCases {
-            let oval = Self.flatRing(radius: F.perfectOvalRadius(difficulty), width: 0.07, colour: KitchenPalette.chalk,
-                                     opacity: 0.9, upright: true, lift: 0.012)
-            oval.isEnabled = difficulty == .easy
-            perfectOvals[difficulty] = oval
-            spoonRingOval.addChild(oval)
+                                             upright: true, lift: 0.008))
+        // The sweet spot (`Tuning.perfectSpot` of the bowl), unit radius, scaled to the match's level each frame.
+        sweetSpot.addChild(Self.disc(radius: 1, colour: KitchenPalette.butter, opacity: 0.42, lift: 0.006))
+        spoonRingOval.addChild(sweetSpot)
+        // The flashes on contact (opacity set each frame): the whole bowl chalk, its end (the tip's or the
+        // handle's, moved to that side), the sweet spot butter.
+        bowlFlash.addChild(Self.disc(radius: 1, colour: KitchenPalette.chalk, opacity: 0.6, lift: 0.01))
+        endFlash.addChild(Self.disc(radius: 0.34, colour: KitchenPalette.chalk, opacity: 0.95, lift: 0.012))
+        sweetFlash.addChild(Self.disc(radius: 1, colour: KitchenPalette.butter, opacity: 1, lift: 0.011))
+        for flash in [bowlFlash, endFlash, sweetFlash] {
+            flash.isEnabled = false
+            spoonRingOval.addChild(flash)
         }
         spoonRing.addChild(spoonRingOval)
-        let sweet = ModelEntity(mesh: .generateCylinder(height: 0.04, radius: 0.22),
-                                materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
-        sweet.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // face the camera
-        sweet.components.set(DynamicLightShadowComponent(castsShadow: false))
-        spoonDot.addChild(sweet)
-        spoonDot.addChild(Self.flatRing(radius: 0.3, width: 0.1, colour: KitchenPalette.rubber, opacity: 0.85,
-                                        upright: true, lift: 0.01))
-        spoonRing.addChild(spoonDot)
         spoonRing.isEnabled = false
         root.addChild(spoonRing)
+    }
+
+    /// A flat disc of `radius` facing the plate camera (its face toward +z), `lift` in front of its holder.
+    private static func disc(radius: Float, colour: HexColor, opacity: Float, lift: Float) -> Entity {
+        let holder = Entity()
+        let e = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: radius),
+                            materials: [KitchenMaterial.unlit(colour, opacity: opacity)])
+        e.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // face the camera
+        e.position = [0, 0, lift]
+        e.components.set(DynamicLightShadowComponent(castsShadow: false))
+        holder.addChild(e)
+        return holder
     }
 
     /// The glove's timing rings (unit radius, scaled each frame): a dark edge under a butter line, so they read on
@@ -754,13 +805,6 @@ final class SpoonBallScene {
         shock.addChild(Self.flatRing(radius: 1, width: 0.16, colour: KitchenPalette.butter, opacity: 1, lift: 0.06))
         shock.isEnabled = false
         root.addChild(shock)
-
-        contactShockButter = Self.flatRing(radius: 1, width: 0.16, colour: KitchenPalette.butter, opacity: 1, upright: true)
-        contactShockChalk = Self.flatRing(radius: 1, width: 0.12, colour: KitchenPalette.chalk, opacity: 1, upright: true)
-        contactShock.addChild(contactShockButter)
-        contactShock.addChild(contactShockChalk)
-        contactShock.isEnabled = false
-        root.addChild(contactShock)
     }
 
     // MARK: Per frame
@@ -802,10 +846,10 @@ final class SpoonBallScene {
         let drawn = client.followedRunners(at: now, still: still)
         updateRunners(drawn, delta: delta, feel: feel, now: now, still: still)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
-        updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
+        updateZone(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
+                   pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
                     motionTime: motionTime, pitchTime: pitchTime)
-        updatePointer(client: client, view: view)
         updateFeel(client: client, feel: feel, view: view, hit: hit, drawn: drawn, ball: ballPosition, now: now,
                    motionTime: motionTime, pitchTime: pitchTime, still: still)
     }
@@ -1195,23 +1239,6 @@ final class SpoonBallScene {
             * simd_quatf(angle: pose.roll, axis: [1, 0, 0])
     }
 
-    /// The pointer over my figurine (the batter or the pitcher), in my colour, bobbing gently.
-    private func updatePointer(client: BaseballClient, view: Baseball.PublicView) {
-        var over: Entity?
-        // Not in the behind-the-plate shot: the pointer would be a cone hanging over the third baseman, and the
-        // aim stick already says whose swing it is.
-        if view.batter == client.me, batter.entity.isEnabled, rig.behindPlate < 0.5 { over = batter.entity }
-        if view.pitcher == client.me, view.phase == .aim || view.phase == .pitch { over = fielders.first?.entity }
-        Self.setEnabled(pointer, over != nil && !view.finished)
-        guard let over else { return }
-        if let index = colorIndex(of: client.me), index != pointerColour {
-            pointer.model?.materials = [KitchenMaterial.unlit(PlayerTint(index: index).hex)]
-            pointerColour = index
-        }
-        let height = over === batter.entity ? batter.height : fielders.first?.height ?? F.figureHeight
-        pointer.position = over.position + [0, height + 2.0 + Float(sin(time * 4)) * 0.3, 0]
-    }
-
     // MARK: Ball
 
     /// What the tomato is doing this frame.
@@ -1503,12 +1530,28 @@ final class SpoonBallScene {
     // MARK: Zone and rings
 
     /// The zone frame while a pitch is up; the pitcher's target (theirs while aiming and in flight, everyone's
-    /// once the call is in); where the pitch crossed, once it has; the batter's spoon ring; the closing ring at
-    /// the ball; and, after a miss, a foul or a take, the line from the ring to where the pitch went.
+    /// once the call is in); where the pitch's middle crossed, once it has; the batter's spoon (its bowl, lit
+    /// where a swing met the ball, dimmed after a miss); the closing ring and its pip at the ball; and, when the
+    /// ball's middle went by outside the bowl, the line from the bowl's edge to it (`SpoonBallSpoonMark`).
     private func updateZone(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
-                            chance: Baseball.FieldChance?, now: Double, pitchTime: Double) {
+                            chance: Baseball.FieldChance?, now: Double, playTime: Double, pitchTime: Double) {
         let callShowing = view.phase == .play && hit == nil && chance == nil
-        Self.setEnabled(zoneFrame, view.phase == .aim || view.phase == .pitch || callShowing)
+        // The swing's result on the spoon: mine at once, anyone's once the play is in.
+        var swung: Baseball.Swing?
+        if view.batter == client.me, let mine = client.mySwing { swung = mine }
+        if swung == nil, view.phase == .play, let swing = view.swing { swung = swing }
+        var result: SpoonBallSpoonMark.Result?
+        if let swung, let pitch = view.pitch, swung.pitch == pitch.number {
+            result = SpoonBallSpoonMark.result(pitch: pitch, swing: swung, difficulty: view.level)
+        }
+        // A hit lights the part of the spoon it met for a moment, the zone held up meanwhile (the play's view can
+        // arrive at once on a solo game, and the shot holds a moment longer itself).
+        var flash: Double?
+        if let result, result.isHit, let age = contactAge(view: view, client: client, now: now, playTime: playTime),
+           age >= 0, age < SpoonBallSpoonMark.flashSeconds {
+            flash = 1 - age / SpoonBallSpoonMark.flashSeconds
+        }
+        Self.setEnabled(zoneFrame, view.phase == .aim || view.phase == .pitch || callShowing || flash != nil)
         let ballSize = plateScale
         /// A zone point on the plane, `lift` in front of it, never lower than a ball there could be drawn.
         func onPlane(_ p: Vec2, lift: Float, floor: Bool = false) -> SIMD3<Float> {
@@ -1561,27 +1604,50 @@ final class SpoonBallScene {
             if abs(crossMark.scale.x - ballSize) > 0.001 { crossMark.scale = [ballSize, ballSize, 1] }
         }
 
-        // The spoon ring: mine while I bat (it follows my thumb and shrinks as my swing loads), everyone's once the
-        // call is in. Through a call it is frozen where the swing (or the take) left it.
+        // The spoon: mine while I bat (it follows my thumb and its bowl shrinks as my swing loads), everyone's once
+        // the call is in. Through a call it is frozen where the swing (or the take) left it.
         let ring = zoneFrame.isEnabled ? spoonAim(client: client, view: view, now: now) : nil
         Self.setEnabled(spoonRing, ring != nil)
         if let ring {
             let p = F.aimWorld(ring.aim)
             if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
-            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`), and inside it that level's
-            // Perfect oval.
+            // The bowl is the rules' reach oval at the match's level (`SpoonBallDifficulty.Tuning.reach`), exactly:
+            // the ball's middle inside it is a hit in time. Inside it, that level's sweet spot.
             let r = F.aimRadii(power: ring.power, difficulty: view.level)
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
-            for (difficulty, oval) in perfectOvals { Self.setEnabled(oval, difficulty == view.level) }
+            let s = F.perfectOvalRadius(view.level)
+            if abs(sweetSpot.scale.x - s) > 0.0001 {
+                sweetSpot.scale = [s, s, 1]
+                sweetFlash.scale = [s, s, 1]
+            }
+            // A miss (or a take) dims the bowl where it was swung; a hit lights the part of it that met the ball.
+            let dimmed = (result.map { !$0.isHit } ?? false) || (callShowing && swung == nil)
+            let fade: Float = dimmed ? SpoonBallSpoonMark.missedBowl : 1
+            if spoonFade != fade {
+                spoonFade = fade
+                spoonRingOval.components.set(OpacityComponent(opacity: fade))
+            }
+            let lit = flash.map { Float($0) }
+            Self.setEnabled(sweetFlash, lit != nil && result == .sweetSpot)
+            Self.setEnabled(bowlFlash, lit != nil && result == .bowl)
+            Self.setEnabled(endFlash, lit != nil && (result?.end ?? 0) != 0)
+            if let lit, let result {
+                let on: Entity = result == .sweetSpot ? sweetFlash : result == .bowl ? bowlFlash : endFlash
+                on.components.set(OpacityComponent(opacity: lit))
+                if result.end != 0 { endFlash.position = [Float(result.end) * 0.66, 0, 0] }
+            }
         }
 
-        // Where I was against where it was: a chalk line from the ring's middle to the crossing mark, on a miss,
-        // a foul or a take (not while a swing of mine that met the ball is on its way out).
+        // Where the spoon was against where the ball's middle went: on a miss, a foul or a take with the ball's
+        // middle outside the bowl, a chalk line from the bowl's edge (never across the bowl) to the ball's print
+        // (not while a swing of mine that met the ball is on its way out).
         var missed: (from: SIMD3<Float>, to: SIMD3<Float>)?
         if let ring, let crossed, callShowing || (passed && client.mySwing != nil) {
-            let from = onPlane(ring.aim, lift: 0.13), to = onPlane(crossed, lift: 0.13, floor: true)
-            if simd_distance(from, to) > 0.3 { missed = (from, to) }
+            let radii = SpoonBallSpoonMark.bowlRadii(power: ring.power, difficulty: view.level)
+            let edge = SpoonBallSpoonMark.edge(of: ring.aim, radii: radii, toward: crossed)
+            let from = onPlane(edge, lift: 0.13), to = onPlane(crossed, lift: 0.13, floor: true)
+            if edge != crossed, simd_distance(from, to) > 0.05 { missed = (from, to) }
         }
         Self.setEnabled(missLine, missed != nil)
         if let missed {
@@ -1613,7 +1679,11 @@ final class SpoonBallScene {
             closingRing.components.set(OpacityComponent(opacity: opacity))
             Self.setEnabled(closingButter, glow >= 0.99)
             Self.setEnabled(closingChalk, glow < 0.99)
+            // The pip on the ball's middle, just in front of the ring.
+            closingPip.position = closingRing.position + [0, 0, 0.02]
+            closingPip.components.set(OpacityComponent(opacity: opacity))
         }
+        Self.setEnabled(closingPip, closing != nil)
         Self.setEnabled(zoneGlow, glow > 0.01)
         if glow > 0.01 { zoneGlow.components.set(OpacityComponent(opacity: glow)) }
         Self.setEnabled(hairlineButter, glow >= 0.99)
@@ -1669,24 +1739,8 @@ final class SpoonBallScene {
             dot.position = Self.ground(end * u) + [0, 0.03, 0]
         }
 
-        // The ring of light at the point of contact (Perfect butter, Good chalk), facing the plate camera.
-        var struck: (age: Double, butter: Bool)?
-        if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.45,
-           let pitch = view.pitch {
-            let grade = client.myContact?.grade
-                ?? view.swing.flatMap { Baseball.contact(pitch: pitch, swing: $0, difficulty: view.level)?.grade }
-            if grade == .perfect || grade == .good { struck = (age, grade == .perfect) }
-        }
-        Self.setEnabled(contactShock, struck != nil)
-        if let struck, let pitch = view.pitch {
-            let u = Float(struck.age / 0.45)
-            let r = F.contactRingRadius * (1 + 1.6 * u)
-            contactShock.position = contactPoint(pitch) + [0, 0, 0.2]
-            contactShock.scale = [r, r, 1]
-            contactShock.components.set(OpacityComponent(opacity: 1 - u))
-            Self.setEnabled(contactShockButter, struck.butter)
-            Self.setEnabled(contactShockChalk, !struck.butter)
-        }
+        // (Contact lights the spoon where it met the ball, in `updateZone`, with the feel's flash spot; no ring of
+        // light spreads over the zone any more.)
 
         // The ring of light on the table at the glove, on a catch.
         var caught: (centre: SIMD3<Float>, age: Double)?

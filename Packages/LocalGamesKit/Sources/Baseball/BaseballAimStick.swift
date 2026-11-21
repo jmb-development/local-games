@@ -12,9 +12,9 @@ import RealtimeKit
 ///   whenever the thumb landed or let go.
 /// - A floating stick has no fixed middle, so a position stick would have to start each touch from the old aim,
 ///   wasting half its throw when the ring is near an edge. A speed stick always has the whole range either way.
-/// - Small pushes nudge finely (`curve`) and a full push crosses the whole range in under a second (0.94 s):
-///   quick enough to set the ring while the pitcher winds up and still follow a pitch that drifts a little, and
-///   still slow enough that a full push stops where the thumb lets go (it stops in `stop`).
+/// - Small pushes nudge finely (`curve`) and a full push crosses the whole range in about 0.8 real seconds:
+///   quick enough to line the spoon or the target up while the pitcher winds up and still follow a pitch that
+///   drifts a little, and still slow enough that a full push stops where the thumb lets go (it stops in `stop`).
 /// - **Real seconds.** The stick is the thumb's, not the game's: it runs on real time whatever the game's pace
 ///   (`Baseball.pace`, `realSeconds`), as the swing's hold and the time left do. On the match clock it ran at
 ///   0.75 speed, and a full push took 1.5 s to cross (the playtest: "moving the bat around feels slow").
@@ -33,13 +33,15 @@ public enum SpoonBallAimStick {
     /// The middle share of the stick that does nothing (a resting thumb never creeps the ring): the fielding
     /// stick's (`SpoonBallStick.deadZone`).
     public static var deadZone: Double { SpoonBallStick.deadZone }
-    /// Zone units a (real) second at full push: the whole range (2 x `Baseball.batLimit`, 3.2) in 0.94 s. It was
-    /// 2.9 (1.1 s, and 1.5 s seen through the game's pace).
-    public static let topSpeed = 3.4
-    /// How a push becomes speed: speed = push ^ curve, so a half push is about a third of the speed.
-    public static let curve = 1.6
-    /// Seconds for the ring to catch up with a new push (to about two thirds of the way).
-    public static let ramp = 0.06
+    /// Zone units a (real) second at full push: the whole range (2 x `Baseball.batLimit`, 3.2) in 0.8 s. It was
+    /// 3.4 (0.94 s), and 2.9 before that (1.1 s, and 1.5 s seen through the game's pace); John still found lining
+    /// up "a tad slow" on both the spoon and the pitch target.
+    public static let topSpeed = 4.0
+    /// How a push becomes speed: speed = push ^ curve, so a half push is about two fifths of the speed (was 1.6,
+    /// a third: mid pushes crawled). A tenth of a push still moves only about a fifth of a zone unit a second.
+    public static let curve = 1.3
+    /// Real seconds for the ring to catch up with a new push (to about two thirds of the way; was 0.06).
+    public static let ramp = 0.04
     /// Seconds for the ring to stop once the stick is let go (or pulled back to the middle).
     public static let stop = 0.03
     /// The longest step taken at once (a stalled frame never throws the ring across the zone).

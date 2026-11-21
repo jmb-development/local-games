@@ -466,16 +466,18 @@ public enum SpoonBallDrawPitch {
 /// The pitching controls' places (`PitchingControls`), worked out here so they are tested on Linux against the
 /// pitching shot's keep-clear rectangles (`BaseballFramingTests`: the chips' bottom-left and the pad's
 /// bottom-right). Both modes share the left thumb and the hint; under the right thumb the hold mode's Throw disc
-/// (with its meter round it) and the draw mode's picture plate sit in the same spot, so the right thumb rests in
-/// one place whichever mode a phone uses.
+/// and the draw mode's picture plate sit in the same spot, so the right thumb rests in one place whichever mode a
+/// phone uses. The hold mode's timing meter is not under the thumb: it is the meter card top-right under the
+/// scoreboard (`timingMeter`, the batting shot's power meter spot), up while the Throw half is held.
 ///
 ///                        667 x 375 (no insets)          852 x 393 (59 / 59 / 21)
 ///     aim stick at rest  x 12 to 116, y 261 to 365      x 71 to 175, y 258 to 362   (the batting stick's spot)
 ///     pitch chips        x 124 to 176, y 197 to 365     x 183 to 235, y 194 to 362  (three 52 pt discs)
 ///     hint               x 475 to 655, y 201 to 241     x 601 to 781, y 198 to 238
-///     meter round Throw  x 501 to 655, y 238 to 360     x 627 to 781, y 235 to 357
+///     right-thumb frame  x 501 to 655, y 238 to 360     x 627 to 781, y 235 to 357  (`meter`; the arc was here)
 ///     Throw disc         x 528 to 628, y 265 to 365     x 654 to 754, y 262 to 362
 ///     picture plate      x 518 to 639, y 244 to 365     x 644 to 765, y 241 to 362
+///     timing meter       x 559 to 655, y 52 to 112      x 685 to 781, y 52 to 112   (while the Throw half is held)
 ///
 /// Under a thumb, the aim stick is drawn where the thumb lands on the left half, and the draw mode's guide where
 /// it lands on the right half: each is a touch anywhere on its half, as the batting stick and Swing are.
@@ -496,8 +498,9 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
     public static let chipSide: CGFloat = 52
     public static let chipGap: CGFloat = 6
     public static let stickToChips: CGFloat = 8
-    /// The Throw disc and the meter's track round it (the radius of the track's middle, and its width: the kit's
-    /// `HoldMeter` track), with the pad the meter's frame keeps round the track for its knob.
+    /// The Throw disc and the frame round it, sized as the arc meter that used to wrap the disc was (the radius
+    /// of the track's middle, its width and the pad round it), so the hint, the disc and the picture plate keep
+    /// their places now the meter is the top-right card (`timingMeter`).
     public static let throwSide: CGFloat = 100
     public static let meterRadius: CGFloat = 64
     public static let meterTrack: CGFloat = 14
@@ -582,9 +585,16 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
         return CGRect(x: meterCentre.x - side / 2, y: floor - side, width: side, height: side)
     }
 
+    /// Hold mode's timing meter (the kit's `HoldMeter` bar in a `MeterCard`): top-right under the scoreboard,
+    /// exactly where the batting shot's power meter is (`SpoonBallLayout.meterCard`), so a meter is always in
+    /// one place; up only while the Throw half is held.
+    public var timingMeter: CGRect {
+        SpoonBallLayout(size: size, leading: leading, trailing: trailing, bottom: bottom).meterCard
+    }
+
     /// Every piece, named, in either mode.
     public var pieces: [(rect: CGRect, name: String)] {
         [(stick, "aim stick"), (aimHint, "Aim label"), (chips, "pitch chips"), (hint, "hint"), (meter, "meter"),
-         (throwButton, "Throw disc"), (plate, "picture plate")]
+         (throwButton, "Throw disc"), (plate, "picture plate"), (timingMeter, "timing meter")]
     }
 }

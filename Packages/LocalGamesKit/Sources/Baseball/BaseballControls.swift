@@ -39,7 +39,8 @@ private struct TapAnywhere: View {
 /// pushed; let go, the ring stays where it is. At rest the kit's stick face is drawn bottom-left, where the thumb
 /// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the kit's "Aim" hint over it while I am
 /// learning. Bottom-right is the kit's Swing button (`SwingButton`): the thumb going down anywhere on the right
-/// half starts loading the swing (the ring round the button fills, and the spoon ring shrinks as the power grows),
+/// half starts loading the swing (the power meter fills top-right under the scoreboard, `SwingPowerCard`, where
+/// the thumb doesn't hide it, and the spoon's bowl on the zone shrinks as the power grows),
 /// and the thumb lifting swings, timed by the release, with the power loaded so far. A quick tap still swings,
 /// lightly, with the biggest ring. The controls stay up through a ball, strike or foul call, so nothing comes and
 /// goes between pitches. Places and sizes: `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
@@ -90,6 +91,12 @@ struct BattingControls: View {
                 .padding(SpoonBallLayout.discMargin)
                 .spoonBallThumbReach(.bottomTrailing)
                 .allowsHitTesting(false)
+        }
+        // The power meter where the thumb isn't: top-right, right under the scoreboard (`SpoonBallLayout.meterCard`).
+        .overlay(alignment: .topTrailing) {
+            SwingPowerCard(client: client, clock: clock)
+                .padding(.top, SpoonBallLayout.meterCardTop)
+                .padding(.trailing, SpoonBallLayout.sideMargin)
         }
         .defersSystemGestures(on: .bottom)
         // The load ended without the thumb's release reaching us (the pitch went by, a cancelled touch): the next
@@ -243,17 +250,40 @@ private struct RestingAimStick: View {
 }
 
 /// The Swing button: the kit's primary action button in my team's colour, the whole Swing disc
-/// (`SpoonBallLayout.swingDisc`, 108 across), with the kit's timing ring just inside its edge as the power meter
-/// (`SpoonBallSwingMeter`: ink ticks at a tap, half and full power, the ring filling clockwise from the top while
-/// the thumb is down, then holding at the power swung and draining). The ring's track runs only as far round as
-/// the meter sweeps, so full power reads full. Inside the edge, so nothing reaches past the disc (the call slot is
-/// just above it). "Let go" while loading; an oat disc when a swing can't be made. It redraws per frame only while
-/// a swing is loading, just after one, or during the first-pitch ghost hold (which shows a ghost press and swells
-/// it a little). Drawn only: the right half takes the touch.
+/// (`SpoonBallLayout.swingDisc`, 108 across). The power meter is not on it (it hid under the thumb): it is the
+/// meter card top-right (`SwingPowerCard`). The disc's own cue is its word and its press: "Let go" and pressed
+/// while loading; an oat disc when a swing can't be made. It redraws per frame only during the first-pitch ghost
+/// hold (which shows a ghost press and swells it a little). Drawn only: the right half takes the touch.
 private struct SwingButton: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
+
+    var body: some View {
+        let loading = client.chargeStart != nil
+        let ghost = client.ghostStart != nil && !client.ghostDone
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !ghost)) { _ in
+            let ghostFill = client.ghostTime(at: clock.now()).flatMap { SpoonBallAimDemo.ghostHold(at: $0) }
+            SpoonBallKit.ActionButton(loading ? "Let go" : "Swing", systemImage: "hand.tap.fill", tint: tint.color,
+                                      size: SpoonBallLayout.discSize, showsPressed: loading || ghostFill != nil,
+                                      onPress: {}, onRelease: {})
+                .disabled(!(client.canSwing || loading))
+                .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The swing's power meter, top-right under the scoreboard (`SpoonBallLayout.meterCard`), where the right thumb
+/// doesn't cover it: the kit's meter card with a power bar (`SpoonBallSwingMeter`: filling left to right while the
+/// thumb is down, ink ticks at a tap, half and full power, then holding at the power swung and draining) and the
+/// size of the swing in words ("Easy swing", "Big swing", "Full power!"). Up only while the swing loads and for a
+/// moment after (`SpoonBallSwingMeter.showsCard`), and during the first-pitch ghost hold so the lesson shows where
+/// to look. Redraws per frame only then. Drawn only.
+private struct SwingPowerCard: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let loading = client.chargeStart != nil
@@ -264,14 +294,16 @@ private struct SwingButton: View {
             let fill = ghostFill ?? SpoonBallSwingMeter.fill(loading: client.chargePower(at: now),
                                                              swung: client.mySwing?.power, swungAt: client.mySwingAt,
                                                              now: now)
-            SpoonBallKit.ActionButton(loading ? "Let go" : "Swing", systemImage: "hand.tap.fill", tint: tint.color,
-                                      size: SpoonBallLayout.discSize, progress: SpoonBallSwingMeter.progress(fill),
-                                      marks: SpoonBallSwingMeter.marks, ringSpan: SpoonBallSwingMeter.sweep,
-                                      ringInside: true, showsPressed: loading || ghostFill != nil,
-                                      onPress: {}, onRelease: {})
-                .disabled(!(client.canSwing || loading))
-                .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
+            let shown = ghostFill != nil
+                || SpoonBallSwingMeter.showsCard(loading: loading, swungAt: client.mySwingAt, now: now)
+            SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(fill), systemImage: "hand.tap.fill") {
+                SpoonBallKit.PowerBar(value: fill, marks: SpoonBallSwingMeter.barMarks)
+            }
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.92, anchor: .topTrailing)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: shown)
         }
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

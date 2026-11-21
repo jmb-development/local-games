@@ -838,10 +838,14 @@ private struct CallSlot: View {
             let anchor: UnitPoint = alignment == .bottomTrailing ? .bottomTrailing : .bottomLeading
             ZStack(alignment: alignment) {
                 if let item {
+                    // One card at a time: the old card goes at once (no fade out) while the new one sets down,
+                    // so two never show on top of each other (John saw "Foul ball" drawn over the swing's
+                    // "A bit early" card mid-crossfade).
                     card(item)
                         .id(item.key)
-                        .transition(reduceMotion ? AnyTransition.opacity
-                                    : AnyTransition.scale(scale: 0.85, anchor: anchor).combined(with: .opacity))
+                        .transition(.asymmetric(insertion: reduceMotion ? AnyTransition.opacity
+                                                    : AnyTransition.scale(scale: 0.85, anchor: anchor).combined(with: .opacity),
+                                                removal: .identity))
                 }
             }
             .frame(maxWidth: .infinity, alignment: alignment)
@@ -995,7 +999,12 @@ private struct CallSlot: View {
             case .perfect?: return contact("Perfect", "star.fill", DesignTokens.Accent.butter.light)
             case .good?: return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
             case .early?, .late?: return contact(report.line, "circle.lefthalf.filled", nil)
-            case nil: return Item(title: report.line, symbol: "xmark.circle.fill", fill: nil, isCall: false, big: false)
+            case nil:
+                // A miss says both parts: the timing on top, where the spoon was under it ("A bit early" over
+                // "Spoon too low"), as the zone shows it (`SpoonBallSpoonMark`).
+                return Item(title: report.missTitle, sub: report.spoonWords, symbol: "xmark.circle.fill", fill: nil,
+                            isCall: false, big: true,
+                            spoken: "Missed. \(report.missTitle). \(report.spoonWords).")
             }
         }
         // What to do now.
@@ -1052,6 +1061,13 @@ private struct CallSlot: View {
         return Baseball.swingReport(pitch: pitch, swing: swing, difficulty: view.level)
     }
 
+    /// The call's second line after a swing: its timing, then the count ("A bit early · 1 and 1"); the count
+    /// alone when nobody swung.
+    private func swingCount(_ count: String) -> String {
+        guard let report = swingReport else { return count }
+        return "\(report.timingWord) · \(count)"
+    }
+
     /// The contact readout for the swing `swingReport` describes (nil for a miss): mine at once, from my own
     /// judgment; anyone's from the pitch and swing in the view, the same numbers the host used.
     private var contactReadout: Baseball.ContactReadout? {
@@ -1081,8 +1097,10 @@ private struct CallSlot: View {
         switch view.call {
         case .ball: return item("Ball", count, DesignTokens.Accent.sage.light)
         case .strike: return item("Strike", count, pitching)
-        case .whiff: return item("Swing and a miss", count, pitching)
-        case .foul: return item("Foul ball", count, DesignTokens.Accent.terracotta.light)
+        // After a swing the call keeps its timing beside the count ("A bit early · 1 and 1"), so the readout
+        // isn't lost when the call takes the slot.
+        case .whiff: return item("Swing and a miss", swingCount(count), pitching)
+        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.terracotta.light)
         case .walk: return item("Walk", "Take your base", batting, big: true)
         case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:

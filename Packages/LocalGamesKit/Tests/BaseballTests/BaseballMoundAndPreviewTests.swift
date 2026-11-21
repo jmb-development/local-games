@@ -3,6 +3,9 @@ import simd
 import Foundation
 import GameCore
 import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
 @testable import Baseball
 
 /// The cookie mound's sizes (`SpoonBallMound`), the pitcher's points carried onto it (`SpoonBallFraming.onMound`),

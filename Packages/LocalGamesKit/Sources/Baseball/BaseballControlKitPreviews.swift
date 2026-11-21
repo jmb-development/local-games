@@ -410,15 +410,54 @@ private struct KitScreen<Content: View>: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 18) {
                 SpoonBallKit.HintPill(text: "Strike 1", systemImage: "circle.fill")
-                // As `BattingControls` draws it: the whole Swing disc (108 pt), its power ring just inside the edge,
-                // the track only as far round as the meter goes.
+                // As `BattingControls` draws it: the whole Swing disc (108 pt), pressed while loading; its power is
+                // the meter card top-right, not a ring under the thumb.
                 SpoonBallKit.ActionButton("Let go", systemImage: "hand.tap.fill", tint: KitTint.tomatoes,
-                                          size: SpoonBallLayout.discSize, progress: SpoonBallSwingMeter.progress(0.6),
-                                          marks: SpoonBallSwingMeter.marks, ringSpan: SpoonBallSwingMeter.sweep,
-                                          ringInside: true, showsPressed: true, onPress: {}, onRelease: {})
+                                          size: SpoonBallLayout.discSize, showsPressed: true, onPress: {}, onRelease: {})
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
+        // The power meter card, right under the scoreboard (`SpoonBallLayout.meterCard`, 6 pt below it).
+        .overlay(alignment: .topTrailing) {
+            SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(0.6), systemImage: "hand.tap.fill") {
+                SpoonBallKit.PowerBar(value: 0.6, marks: SpoonBallSwingMeter.barMarks)
+            }
+            .offset(y: SpoonBallLayout.meterCardTop - 60)   // `KitScreen` pads its content 60 down
+        }
+    }
+}
+
+#Preview("Kit: Meter cards") {
+    let zones = SpoonBallKit.HoldMeter.Zones.pitch(.sizzler)
+    return KitPage {
+        HStack(alignment: .top, spacing: 28) {
+            Specimen(title: "Swing, easy") {
+                SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(0.15), systemImage: "hand.tap.fill") {
+                    SpoonBallKit.PowerBar(value: 0.15, marks: SpoonBallSwingMeter.barMarks)
+                }
+            }
+            Specimen(title: "Swing, full") {
+                SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(1), systemImage: "hand.tap.fill") {
+                    SpoonBallKit.PowerBar(value: 1, marks: SpoonBallSwingMeter.barMarks)
+                }
+            }
+            Specimen(title: "Pitch, building") {
+                SpoonBallKit.MeterCard(caption: "Hold", systemImage: Baseball.PitchKind.sizzler.symbol) {
+                    SpoonBallKit.HoldMeter(value: 0.35, zones: zones, style: .bar, isHolding: true)
+                }
+            }
+            Specimen(title: "Pitch, in the gold") {
+                SpoonBallKit.MeterCard(caption: "Now!", systemImage: Baseball.PitchKind.sizzler.symbol) {
+                    SpoonBallKit.HoldMeter(value: zones.perfect.lowerBound + 0.01, zones: zones, style: .bar,
+                                           isHolding: true)
+                }
+            }
+            Specimen(title: "Pitch, boiled over") {
+                SpoonBallKit.MeterCard(caption: "Wild!", systemImage: Baseball.PitchKind.sizzler.symbol) {
+                    SpoonBallKit.HoldMeter(value: 0.98, zones: zones, style: .bar)
+                }
+            }
+        }
     }
 }
 

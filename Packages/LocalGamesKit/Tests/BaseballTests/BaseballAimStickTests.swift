@@ -46,8 +46,8 @@ final class BaseballAimStickTests: XCTestCase {
         XCTAssertEqual(S.knob(from: origin, to: origin + Vec2(3 * S.radius, 0)).x, origin.x + S.radius, accuracy: 1e-9)
     }
 
-    /// Velocity, not position: a full push crosses the ring's whole range in under a second (0.94 s, still slow
-    /// enough to stop where the thumb lets go),
+    /// Velocity, not position: a full push crosses the ring's whole range in about 0.8 real seconds (quick to line
+    /// up, still slow enough to stop where the thumb lets go; it was 0.94 s, which John still found a tad slow),
     /// gliding up to speed rather than jumping; a small push nudges finely; let go, the ring stops almost at once
     /// and stays there; pushed past the edge it stops at the edge.
     func testTheRingMovesAsFastAsTheStickIsPushed() {
@@ -56,11 +56,11 @@ final class BaseballAimStickTests: XCTestCase {
         let firstStep = S.step(aim: start, velocity: .zero, stick: Vec2(1, 0), dt: 1.0 / 60)
         XCTAssertGreaterThan(firstStep.velocity.x, 0)
         XCTAssertLessThan(firstStep.velocity.x, S.topSpeed / 2, "it glides up to speed, never jumps")
-        XCTAssertEqual(2 * B.batLimit / S.topSpeed, 0.94, accuracy: 0.02, "0.94 s edge to edge")
-        let crossed = run(1.05, stick: Vec2(1, 0), from: start)
-        XCTAssertEqual(crossed.aim.x, B.batLimit, accuracy: 1e-9, "across the whole range in about a second")
-        let short = run(0.85, stick: Vec2(1, 0), from: start)
-        XCTAssertLessThan(short.aim.x, B.batLimit, "not quicker: 0.94 s edge to edge")
+        XCTAssertEqual(2 * B.batLimit / S.topSpeed, 0.8, accuracy: 0.02, "about 0.8 s edge to edge")
+        let crossed = run(0.9, stick: Vec2(1, 0), from: start)
+        XCTAssertEqual(crossed.aim.x, B.batLimit, accuracy: 1e-9, "across the whole range in 0.9 s")
+        let short = run(0.7, stick: Vec2(1, 0), from: start)
+        XCTAssertLessThan(short.aim.x, B.batLimit, "not quicker: about 0.8 s edge to edge")
         XCTAssertEqual(crossed.velocity.x, 0, "stopped at the edge, not pressing on")
         // A small push is slow: well under a quarter of full speed.
         let nudge = run(0.5, stick: Vec2(0, 0.3))
@@ -86,15 +86,18 @@ final class BaseballAimStickTests: XCTestCase {
         XCTAssertLessThanOrEqual(stall.aim.x, S.topSpeed * S.longestStep + 1e-9)
     }
 
-    /// The speed curve: nothing for no push, full speed for a full push, a half push about a third of it, and
+    /// The speed curve: nothing for no push, full speed for a full push, a half push about two fifths of it (more
+    /// than the third it was, so mid pushes line up quicker), a tenth of a push still a fine nudge, and
     /// always the way the stick points.
     func testTheSpeedCurve() {
         XCTAssertEqual(S.speed(for: .zero), .zero)
         XCTAssertEqual(S.speed(for: Vec2(1, 0)).x, S.topSpeed, accuracy: 1e-9)
         let half = S.speed(for: Vec2(0, -0.5))
         XCTAssertEqual(half.x, 0, accuracy: 1e-12)
-        XCTAssertLessThan(half.y, -0.3 * S.topSpeed)
-        XCTAssertGreaterThan(half.y, -0.4 * S.topSpeed)
+        XCTAssertLessThan(half.y, -0.36 * S.topSpeed)
+        XCTAssertGreaterThan(half.y, -0.45 * S.topSpeed)
+        XCTAssertLessThan(S.speed(for: Vec2(0.1, 0)).x, 0.25, "a tenth of a push is a fine nudge (zone units a second)")
+        XCTAssertGreaterThan(S.speed(for: Vec2(0.5, 0)).x, 1.5, "a half push lines up quickly (was under 1)")
         XCTAssertEqual(S.speed(for: Vec2(5, 0)).x, S.topSpeed, accuracy: 1e-9, "never past full")
         XCTAssertEqual(S.speed(for: Vec2(.infinity, 0)), .zero)
     }

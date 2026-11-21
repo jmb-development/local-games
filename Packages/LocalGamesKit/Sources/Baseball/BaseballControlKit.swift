@@ -924,6 +924,91 @@ extension SpoonBallKit {
     }
 }
 
+// MARK: - 3b. Meter card (a meter where the thumb isn't)
+
+extension SpoonBallKit {
+    /// A meter shown top-right while a thumb holds a button (`SpoonBallLayout.meterCard`, right under the
+    /// scoreboard, above the Steal button), so the thumb never covers it: a small plate with the button's symbol
+    /// and one short word in headline type ("Big", "Now!") over the meter as a bar filling to the right, so the
+    /// meter is never read by its colour or length alone. The caller fades it in and out; it takes no touches and
+    /// is hidden from VoiceOver (the button it belongs to carries the value).
+    ///
+    ///     SpoonBallKit.MeterCard(caption: "Big", systemImage: "hand.tap.fill") {
+    ///         SpoonBallKit.PowerBar(value: fill, marks: SpoonBallSwingMeter.barMarks)
+    ///     }
+    struct MeterCard<Meter: View>: View {
+        let caption: String
+        var systemImage: String? = nil
+        @ViewBuilder let meter: Meter
+
+        var body: some View {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 14, weight: .bold))
+                    }
+                    Text(caption)
+                        .font(.headline.weight(.heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .frame(height: 22)
+                meter
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .fontDesign(.rounded)
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+            .frame(width: SpoonBallLayout.meterCardSize.width, height: SpoonBallLayout.meterCardSize.height)
+            .spoonBallPlate(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// A power bar (the swing's load): an oat track with a chalk edge, filled from the left in neutral ink (never
+    /// a team colour, and no gold: power isn't timed), ink ticks across it at `marks`, and a chalk knob at the
+    /// fill's end. The `HoldMeter` bar's look, without its zones.
+    struct PowerBar: View {
+        /// The fill, 0 ... 1.
+        let value: Double
+        /// Ticks along the track (shares, 0 ... 1, from the left).
+        var marks: [Double] = []
+
+        var body: some View {
+            Canvas { ctx, size in
+                let lw = max(6, min(Metrics.meterTrack, size.height - 16))
+                let inset = lw * 0.9 + 3
+                let track = CGRect(x: inset, y: (size.height - lw) / 2, width: max(1, size.width - 2 * inset), height: lw)
+                let v = CGFloat(min(max(value, 0), 1))
+                func x(_ share: CGFloat) -> CGFloat { track.minX + share * track.width }
+                let shape = Path(roundedRect: track, cornerRadius: lw / 2, style: .continuous)
+                ctx.stroke(shape, with: .color(Palette.chalk.opacity(0.92)), lineWidth: 5)
+                ctx.fill(shape, with: .color(Palette.track))
+                var inside = ctx
+                inside.clip(to: shape)
+                inside.fill(Path(CGRect(x: track.minX, y: track.minY, width: x(v) - track.minX, height: track.height)),
+                            with: .color(Palette.progress))
+                for mark in marks {
+                    let at = x(CGFloat(min(max(mark, 0), 1)))
+                    var tick = Path()
+                    tick.move(to: CGPoint(x: at, y: track.minY - 4))
+                    tick.addLine(to: CGPoint(x: at, y: track.maxY + 4))
+                    ctx.stroke(tick, with: .color(Palette.ink.opacity(0.8)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                }
+                let r = lw * 0.85
+                let knob = Path(ellipseIn: CGRect(x: x(v) - r, y: track.midY - r, width: 2 * r, height: 2 * r))
+                ctx.fill(knob, with: .color(Palette.chalk))
+                ctx.stroke(knob, with: .color(Palette.ink.opacity(0.85)), lineWidth: 2)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 // MARK: - 4. Base picker
 
 extension SpoonBallKit {

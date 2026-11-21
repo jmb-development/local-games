@@ -17,9 +17,9 @@ import RealtimeKit
 /// - three round pitch chips beside it (Sizzler, Swirl, Simmer); the hint names the one picked.
 ///
 /// Under the right thumb, anywhere on the right half:
-/// - **hold**: hold, and the knob runs round the meter wrapped over the Throw disc (the old wind-up gauge: the same
-///   needle and bands); let go on the gold for a Perfect pitch, on the blue for a Good one. Too early hangs, too
-///   late goes wild, held to the top throws itself.
+/// - **hold**: hold the Throw disc, and the knob runs along the meter card top-right under the scoreboard (the old
+///   wind-up gauge as a bar: the same needle and bands), where the thumb doesn't cover it; let go on the gold for a
+///   Perfect pitch, on the blue for a Good one. Too early hangs, too late goes wild, held to the top throws itself.
 /// - **draw**: draw the pitch's shape (`SpoonBallDrawPitch`). The plate shows the shape; where the thumb lands
 ///   the shape is laid under it as a dashed guide with a target ring at its end, and the trail follows the thumb.
 ///   Lifting throws, scored on the shape, the pace and the finish. A tap throws nothing.
@@ -106,6 +106,12 @@ struct PitchingControls: View {
         }
         .overlay(alignment: .bottomLeading) { leftCluster }
         .overlay(alignment: .bottomTrailing) { rightCluster }
+        // Hold mode's meter where the thumb isn't: top-right, right under the scoreboard.
+        .overlay(alignment: .topTrailing) {
+            timingCard
+                .padding(.top, SpoonBallLayout.meterCardTop)
+                .padding(.trailing, SpoonBallLayout.sideMargin)
+        }
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.selection, trigger: client.pitchKind)
         .sensoryFeedback(.impact(weight: .light), trigger: client.windStart != nil) { _, winding in winding }
@@ -344,23 +350,47 @@ struct PitchingControls: View {
         }
     }
 
-    /// Hold mode: the meter wrapped over the Throw disc, the knob running round it while the thumb holds.
+    /// Hold mode: the Throw disc under the thumb. The meter is not round it any more (the thumb hid it): it is the
+    /// meter card top-right (`timingCard`). The disc keeps a small cue of its own: its word ("Hold", then "Now!"
+    /// in the gold) and its press.
     private var holdPiece: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: client.windStart == nil)) { _ in
             let needle = client.needle(at: clock.now()) ?? 0
-            let zones = SpoonBallKit.HoldMeter.Zones.pitch(client.pitchKind)
-            let zone = zones.zone(of: needle)
-            ZStack(alignment: .top) {
-                SpoonBallKit.HoldMeter(value: needle, zones: zones, style: .arc, isHolding: client.windStart != nil)
-                    .frame(width: L.meterWidth, height: L.meterHeight)
-                SpoonBallKit.ActionButton(client.windStart == nil ? "Throw" : zone == .perfect ? "Now!" : "Hold",
-                                          systemImage: client.pitchKind.symbol, tint: tint.color,
-                                          size: L.throwSide, showsPressed: client.windStart != nil,
-                                          onPress: {}, onRelease: {})
-                    .padding(.top, L.throwTop)
-            }
-            .frame(width: L.meterWidth, height: L.clusterHeight, alignment: .top)
+            let zone = SpoonBallKit.HoldMeter.Zones.pitch(client.pitchKind).zone(of: needle)
+            SpoonBallKit.ActionButton(client.windStart == nil ? "Throw" : zone == .perfect ? "Now!" : "Hold",
+                                      systemImage: client.pitchKind.symbol, tint: tint.color,
+                                      size: L.throwSide, showsPressed: client.windStart != nil,
+                                      onPress: {}, onRelease: {})
+                .padding(.top, L.throwTop)
+                .frame(width: L.meterWidth, height: L.clusterHeight, alignment: .top)
         }
+    }
+
+    /// Hold mode's timing meter, top-right under the scoreboard (`SpoonBallPitchingLayout.timingMeter`, where the
+    /// batting shot's power meter is), where no thumb covers it: the kit's meter card with the hold meter as a
+    /// bar filling as the thumb holds (the same needle and bands: blue for Good, gold with a chalk edge for
+    /// Perfect, plum past the top) and the zone in one word. Up only while the Throw half is held.
+    private var timingCard: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: client.windStart == nil)) { _ in
+            let holding = client.windStart != nil
+            let needle = client.needle(at: clock.now()) ?? 0
+            let zones = SpoonBallKit.HoldMeter.Zones.pitch(client.pitchKind)
+            let caption: String = {
+                switch zones.zone(of: needle) {
+                case .building: return "Hold"
+                case .good: return "Good"
+                case .perfect: return "Now!"
+                case .over: return "Wild!"
+                }
+            }()
+            SpoonBallKit.MeterCard(caption: caption, systemImage: client.pitchKind.symbol) {
+                SpoonBallKit.HoldMeter(value: needle, zones: zones, style: .bar, isHolding: holding)
+            }
+            .opacity(holding && mode == .hold ? 1 : 0)
+            .animation(AppTheme.Motion.state, value: holding)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Draw mode: the plate with the picked pitch's shape on it (its start dot, the dashed guide, the target ring),
