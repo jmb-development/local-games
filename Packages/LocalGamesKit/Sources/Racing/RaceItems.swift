@@ -109,7 +109,8 @@ enum RaceItems {
     /// Syrup splashes every other kart this close to where it lands, too.
     static let syrupSplash: Double = 60
     /// Hit reach of corks and marbles (from a kart's centre).
-    static let hitReach: Double = RacePhysics.carRadius + 8
+    /// Kept at its old size when karts got smaller, so items hit as often as before.
+    static let hitReach: Double = 19
 
     static func step(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         for i in s.racers.indices where s.racers[i].shield > 0 { s.racers[i].shield -= 1 }
@@ -186,7 +187,7 @@ enum RaceItems {
             case .marbleDrop:
                 // Laid across the road behind the kart, all on the road even when the kart hugs an edge.
                 let track = course.track
-                let spot = r.car.position - r.car.forward * (RacePhysics.carRadius + 16)
+                let spot = r.car.position - r.car.forward * 27
                 let proj = RacePhysics.project(spot, track: track, segment: r.segment)
                 let edge = track.halfWidth - 8
                 let middle = min(max(signedLateral(spot, proj: proj, track: track), -edge + marbleSpread),

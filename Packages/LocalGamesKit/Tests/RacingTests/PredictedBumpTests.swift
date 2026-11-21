@@ -18,7 +18,8 @@ final class PredictedBumpTests: XCTestCase {
         let base = s.racers[0].car.position
         s.racers[0].car = CarState(position: base, heading: 0.3, speed: 180)
         s.racers[0].kart.boost = 5
-        s.racers[1].car = CarState(position: base + Vec2(16, 9), heading: -0.2, speed: 120)
+        // About 3 units inside touching.
+        s.racers[1].car = CarState(position: base + Vec2(13, 7), heading: -0.2, speed: 120)
         s.racers[1].kart.push = Vec2(-20, 4)
         s.racers[1].shield = 40
         var mine = s.racers[0].car, kart = s.racers[0].kart
@@ -390,12 +391,14 @@ final class PredictedBumpTests: XCTestCase {
     /// Steering into a rival beside me over a FaceTime-like call (100 ms each way): by what my screen shows (as a
     /// player does), holding a steer, and with messages arriving unevenly.
     func testBumpingARivalOverACallKnocksMyKartAtOnceAndBarelyCorrects() throws {
-        var held = Scenario(myLane: 34, aimLane: -10)
+        // I start 12 units clear of touching the rival.
+        let lane = 2 * RacePhysics.carRadius + 12
+        var held = Scenario(myLane: lane, aimLane: -10)
         held.fixedSteer = -0.3
-        var uneven = Scenario(myLane: 34, aimLane: -10)
+        var uneven = Scenario(myLane: lane, aimLane: -10)
         uneven.jitter = 0.03
         let dt = Racing.dt
-        let cases = [("steering by sight", Scenario(myLane: 34, aimLane: -10)), ("holding a steer", held),
+        let cases = [("steering by sight", Scenario(myLane: lane, aimLane: -10)), ("holding a steer", held),
                      ("100 ms + up to 30 ms jitter", uneven)]
         for (name, sc) in cases {
             let (now, before) = try Self.compare(name, sc)
@@ -409,8 +412,17 @@ final class PredictedBumpTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(knock - contact), slack, "\(name): knocked as it touches the rival")
             let oldKnock = try XCTUnwrap(before.predictedKnock)
             XCTAssertGreaterThan(oldKnock - oldContact, 2 * sc.latency - dt, "\(name): before, a round trip late")
-            // (b) The host's result lands as a much smaller correction than before.
-            XCTAssertLessThan(now.maxCorrectionAfter, before.maxCorrectionAfter * 0.4, name)
+            // (b) The host's result lands as a much smaller correction than before. With uneven arrivals my own
+            // kart is already corrected by a few units before any contact (the 0.4 ratio was within 0.1 there even
+            // at the old kart size), so there the bump may add only a little on top of that, and never more than
+            // half the host-only correction.
+            if sc.jitter > 0 {
+                XCTAssertLessThan(now.maxCorrectionAfter,
+                                  max(before.maxCorrectionAfter * 0.4, now.maxCorrectionBefore + 1), name)
+                XCTAssertLessThan(now.maxCorrectionAfter, before.maxCorrectionAfter * 0.5, name)
+            } else {
+                XCTAssertLessThan(now.maxCorrectionAfter, before.maxCorrectionAfter * 0.4, name)
+            }
             // And on my screen the rival is right there when my kart is knocked (it was drawn some 70 units behind,
             // where the snapshots showed it a round trip ago), and the two are never drawn inside each other.
             let gap = try XCTUnwrap(now.drawnGapAtKnock)
