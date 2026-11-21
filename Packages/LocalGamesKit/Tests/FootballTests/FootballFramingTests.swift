@@ -117,4 +117,25 @@ final class FootballFramingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(pitch, 35)
         XCTAssertLessThanOrEqual(pitch, 55)
     }
+
+    func testTheEdgeArrowShowsOnlyWhenIAmOffScreenAndSitsOnScreenPointingAtMe() {
+        let aspect = 667.0 / 375
+        // On screen: no arrow.
+        XCTAssertNil(FootballFraming.edgeMarker(me: Vec2(40, 20), cameraX: 0, focusZ: 0, aspect: aspect))
+        for me in [Vec2(-400, 200), Vec2(400, -220), Vec2(-410, 0), Vec2(0, 230)] {
+            let cx = me.x > 0 ? -300.0 : 300, fz = me.y > 100 ? -120.0 : 0
+            guard let at = FootballFraming.edgeMarker(me: me, cameraX: cx, focusZ: fz, aspect: aspect) else {
+                return XCTFail("\(me) is off screen, so it gets an arrow")
+            }
+            // On screen, on the way from the middle of the view toward me.
+            let q = FootballFraming.project(x: at.x, height: 0, y: at.y, cameraX: cx, focusZ: fz, width: 667,
+                                            screenHeight: 375)
+            XCTAssertNotNil(q)
+            if let q { XCTAssertTrue(q.x > 0 && q.x < 667 && q.y > 0 && q.y < 375, "\(me): arrow at \(q)") }
+            let toMe = me - Vec2(cx, fz), toArrow = at - Vec2(cx, fz)
+            XCTAssertGreaterThan(toMe.dot(toArrow), 0)
+            XCTAssertLessThan(toArrow.length, toMe.length)
+        }
+        XCTAssertNil(FootballFraming.edgeMarker(me: Vec2(.nan, 0), cameraX: 0, focusZ: 0, aspect: aspect))
+    }
 }

@@ -34,7 +34,8 @@ var targets: [Target] = [
     .testTarget(name: "NetworkingTests", dependencies: ["Networking", "GameCore", "TicTacToe"]),
 
     // MARK: App shell (lobby, home, game container, shared screen template)
-    .target(name: "AppUI", dependencies: ["GameCore", "Networking", "Cards"]),
+    // RealtimeKit for the shared toy figure (`ToyFigure`), which AppUI/Kitchen builds in RealityKit.
+    .target(name: "AppUI", dependencies: ["GameCore", "Networking", "Cards", "RealtimeKit"]),
     .testTarget(name: "AppUITests", dependencies: ["AppUI", "Networking"]),
 
     // MARK: Reference game
