@@ -26,9 +26,9 @@ final class RaceLapsTests: XCTestCase {
     func testTheRaceSetsItsLapsAndTheViewAndFinishFollowThem() throws {
         let players = (0..<2).map { PlayerInfo(id: PlayerID("p\($0)"), name: "P\($0)", colorIndex: $0) }
         var s = Racing.initialState(players: players, seed: 5)
-        Racing.startRace(&s, on: .classic(0))   // Breakfast Table, the 4,500 lap
-        XCTAssertEqual(s.laps, 5)
-        XCTAssertEqual(Racing.publicView(s).laps, 5)
+        Racing.startRace(&s, on: .classic(0))   // Setting Up, a 5,650 lap
+        XCTAssertEqual(s.laps, 4)
+        XCTAssertEqual(Racing.publicView(s).laps, 4)
         Racing.startRace(&s, on: .classic(2))   // Cookie Jar Valley, the longest
         XCTAssertEqual(s.laps, 3)
         XCTAssertEqual(Racing.publicView(s).laps, 3)
