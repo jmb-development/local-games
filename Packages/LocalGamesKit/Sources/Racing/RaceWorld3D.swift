@@ -867,7 +867,7 @@ final class Race3DScene {
     private static let rocketMesh = MeshResource.generateCone(height: 24, radius: 3.6)
     private static let rocketCoreMesh = MeshResource.generateCone(height: 12, radius: 1.8)
     private static let shieldMesh = MeshResource.generateSphere(radius: 20)
-    private static let syrupMesh = MeshResource.generateBox(width: 18, height: 1.5, depth: 13, cornerRadius: 0.7)
+    private static let syrupMesh = MeshResource.generateBox(width: 18, height: 1.5, depth: 10, cornerRadius: 0.7)
 
     // MARK: Name signs
 
@@ -920,7 +920,7 @@ final class Race3DScene {
             let s = min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
             if abs(s - rig.badgeScale) > 0.02 {
                 badge.scale = [s, s, s]
-                // The sign's bottom edge stays at 26, just over the tallest kart (a driver's helmet tops out near 23).
+                // The sign's bottom edge stays at `badgeLift`, just over the tallest kart's helmet.
                 badge.position = [0, Self.badgeLift + Self.badgeSize * s / 2, 0]
                 updated.badgeScale = s
             }
