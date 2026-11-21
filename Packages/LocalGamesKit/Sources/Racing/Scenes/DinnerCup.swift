@@ -7,7 +7,7 @@ import RealtimeKit
 /// (`RaceScenes.slots`) as it is finished.
 public enum DinnerCup {
     /// The finished scenes, in story order.
-    public static let scenes: [RaceScene] = [settingUp, cooking, dinnerTable]
+    public static let scenes: [RaceScene] = [settingUp, cooking, dinnerTable, cleanup]
 
     // MARK: Hazard and platform looks (what `DinnerCupArt` draws for each)
 
@@ -34,6 +34,20 @@ public enum DinnerCup {
         static let gravyPour = 10
         /// An arm reaching across the table for the salt, sweeping across the road.
         static let reachingHand = 11
+        /// A dirty plate rolling on its edge off a teetering stack.
+        static let rollingPlate = 12
+        /// A hand scraping leftovers off a plate, sweeping across the road.
+        static let scraper = 13
+        /// A hand slotting a clean plate into the drying rack.
+        static let rackHand = 14
+        /// The tap on full: a jet of water across the road (once it's been turned on).
+        static let tapJet = 15
+        /// A tea towel wiping along the counter.
+        static let wiper = 16
+        /// Things floating in the sink to drive across: a plate, a sponge, a baking tray.
+        static let floatingPlate = 17
+        static let floatingSponge = 18
+        static let floatingTray = 19
     }
 
     // MARK: 1. Setting Up
@@ -255,4 +269,92 @@ public enum DinnerCup {
         road: RaceRGB(0.95, 0.93, 0.88), kerb: RaceRGB(0.84, 0.34, 0.38), ground: RaceRGB(0.93, 0.9, 0.84),
         groundAlt: RaceRGB(0.86, 0.82, 0.75), barrier: RaceRGB(0.6, 0.42, 0.28), prop: RaceRGB(0.97, 0.95, 0.9),
         propAlt: RaceRGB(0.55, 0.16, 0.2), sky: RaceRGB(1, 0.86, 0.68), pattern: .tiles, props: .cups)
+
+    // MARK: 4. Cleanup
+
+    /// After dinner. Along the dish counter between the stacks of dirty plates (one rolls off now and then, and a
+    /// hand scrapes the leftovers off another), down the draining board, across the sudsy sink on the plates,
+    /// sponge and baking tray floating in it (or a risky jump from the spoon on the outside lane, clean over the
+    /// first of them), past the tap, through the drying rack where clean plates are slotted in, and home along the
+    /// tea towel being used to dry up. On lap 2 or 3 someone turns the tap on full: a jet of water across the road
+    /// by the tap, and the draining board is slick with it.
+    static let cleanup = RaceScene(
+        cup: .dinner, order: 3, name: "Cleanup", symbol: "bubbles.and.sparkles.fill", theme: cleanupTheme,
+        track: RaceScene.filleted([Vec2(-1000, -450), Vec2(800, -450), Vec2(800, 950), Vec2(-1000, 950)],
+                                  radii: [260, 260, 260, 260], start: 0.3),
+        art: "dinner.cleanup",
+        // The risky jump: a ladle's handle as a ramp on the outside lane, its lip at the sink's edge; and a sponge
+        // left on the counter.
+        pieces: [RaceScene.Piece(.ramp, at: Cleanup.rampAt, lateral: -44),
+                 RaceScene.Piece(.butter, at: 0.93, lateral: 26)],
+        levels: [RaceScene.Level(at: 0.0, height: 30), RaceScene.Level(at: Cleanup.sink.from, height: 30),
+                 // The suds lie lower than the counter; the floating things ride on them.
+                 RaceScene.Level(at: Cleanup.sink.from + 0.004, height: 12),
+                 RaceScene.Level(at: Cleanup.sink.to - 0.004, height: 12),
+                 RaceScene.Level(at: Cleanup.sink.to, height: 30)],
+        sections: [
+            // The dish counter.
+            RaceScene.Section(from: 0.97, to: 0.2, surface: .wood),
+            // The draining board down to the sink, wet once the tap's been on full.
+            RaceScene.Section(from: 0.2, to: Cleanup.sink.from, surface: .steel, after: (event: 0, surface: wetSteel)),
+            // The sink: nothing but suds and what floats on them.
+            .gap(from: Cleanup.sink.from, to: Cleanup.sink.to, surface: .suds),
+            // Past the tap, on the sink's far edge.
+            RaceScene.Section(from: Cleanup.sink.to, to: 0.42, surface: .steel, after: (event: 0, surface: wetSteel)),
+            // Through the drying rack.
+            RaceScene.Section(from: 0.42, to: 0.7, surface: .plastic),
+            // The tea towel laid along the counter.
+            RaceScene.Section(from: 0.7, to: 0.97, surface: .cloth),
+        ],
+        // Five things afloat, end to end across the suds and tucked under the sink's rim at each end, so a kart
+        // that keeps to them never touches the water; they bob and drift, so the line across shifts every lap.
+        platforms: [
+            RaceScene.Platform(at: 0.2769, lateral: 8, halfLength: 56, halfWidth: 56, swing: 14, drift: 5,
+                               period: 210, phase: 0, look: Look.floatingPlate),
+            RaceScene.Platform(at: 0.2915, lateral: -8, halfLength: 56, halfWidth: 52, swing: 18, drift: 5,
+                               period: 240, phase: 0.4, look: Look.floatingSponge),
+            RaceScene.Platform(at: 0.3061, lateral: 0, halfLength: 56, halfWidth: 60, swing: 10, drift: 5,
+                               period: 270, phase: 0.7, look: Look.floatingTray),
+            RaceScene.Platform(at: 0.3207, lateral: 10, halfLength: 56, halfWidth: 56, swing: 16, drift: 5,
+                               period: 225, phase: 0.2, look: Look.floatingPlate),
+            RaceScene.Platform(at: 0.3354, lateral: -6, halfLength: 56, halfWidth: 52, swing: 14, drift: 5,
+                               period: 250, phase: 0.55, look: Look.floatingSponge),
+        ],
+        hazards: [
+            // A plate rolling off a teetering stack, across the counter.
+            RaceScene.Hazard(at: 0.07, halfLength: 22, halfWidth: 60, round: false, period: 150, offset: 0, warn: 36,
+                             active: 14, effect: .knock(-280), look: Look.rollingPlate),
+            // A hand scraping leftovers off a plate: a shove from the other side.
+            RaceScene.Hazard(at: 0.135, halfLength: 22, halfWidth: 70, round: false, period: 150, offset: 70,
+                             warn: 36, active: 16, effect: .knock(260), look: Look.scraper),
+            // Clean plates being slotted into the rack, from either side.
+            RaceScene.Hazard(at: 0.5, lateral: -30, halfLength: 24, halfWidth: 34, period: 135, offset: 0, warn: 33,
+                             active: 14, effect: .spin, look: Look.rackHand),
+            RaceScene.Hazard(at: 0.56, lateral: 30, halfLength: 24, halfWidth: 34, period: 135, offset: 65, warn: 33,
+                             active: 14, effect: .spin, look: Look.rackHand),
+            RaceScene.Hazard(at: 0.62, lateral: -30, halfLength: 24, halfWidth: 34, period: 135, offset: 30,
+                             warn: 33, active: 14, effect: .spin, look: Look.rackHand),
+            // The tea towel wiping along the counter, sweeping karts aside.
+            RaceScene.Hazard(at: 0.8, halfLength: 26, halfWidth: 70, round: false, period: 160, offset: 40, warn: 36,
+                             active: 18, effect: .knock(-260), look: Look.wiper),
+            // The tap on full: a jet of water across the road by the tap.
+            RaceScene.Hazard(at: 0.37, halfLength: 26, halfWidth: 70, round: false, period: 120, offset: 0, warn: 40,
+                             active: 20, effect: .knock(-300), event: 0, look: Look.tapJet),
+        ],
+        events: [RaceScene.Event(laps: 2...3, warn: 90)])
+
+    /// Where Cleanup's sink is, and the ladle ramp whose lip meets its edge.
+    enum Cleanup {
+        static let sink = (from: 0.27, to: 0.342)
+        static let rampAt = 0.2656
+    }
+
+    /// The draining board once the tap's been on full.
+    static let wetSteel = RaceScene.Surface(.steel, grip: 0.78)
+
+    /// Bright washing-up: white tiles, sink steel, sponge yellow, suds blue.
+    static let cleanupTheme = RaceTheme(
+        road: RaceRGB(0.86, 0.88, 0.9), kerb: RaceRGB(0.95, 0.72, 0.2), ground: RaceRGB(0.9, 0.93, 0.95),
+        groundAlt: RaceRGB(0.8, 0.86, 0.9), barrier: RaceRGB(0.4, 0.62, 0.82), prop: RaceRGB(0.97, 0.97, 0.98),
+        propAlt: RaceRGB(0.4, 0.62, 0.82), sky: RaceRGB(0.86, 0.92, 1), pattern: .tiles, props: .cups)
 }
