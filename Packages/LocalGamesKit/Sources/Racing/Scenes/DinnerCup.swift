@@ -7,7 +7,7 @@ import RealtimeKit
 /// (`RaceScenes.slots`) as it is finished.
 public enum DinnerCup {
     /// The finished scenes, in story order.
-    public static let scenes: [RaceScene] = [settingUp, cooking]
+    public static let scenes: [RaceScene] = [settingUp, cooking, dinnerTable]
 
     // MARK: Hazard and platform looks (what `DinnerCupArt` draws for each)
 
@@ -28,6 +28,12 @@ public enum DinnerCup {
         static let flame = 7
         /// Hot oil spitting in the pan (once the stove is on).
         static let oil = 8
+        /// A diner's fork stabbing down at their dinner.
+        static let fork = 9
+        /// The gravy boat being passed round, pouring a stream of gravy across the road.
+        static let gravyPour = 10
+        /// An arm reaching across the table for the salt, sweeping across the road.
+        static let reachingHand = 11
     }
 
     // MARK: 1. Setting Up
@@ -173,4 +179,80 @@ public enum DinnerCup {
         road: RaceRGB(0.62, 0.45, 0.3), kerb: RaceRGB(0.85, 0.45, 0.2), ground: RaceRGB(0.9, 0.87, 0.8),
         groundAlt: RaceRGB(0.8, 0.76, 0.68), barrier: RaceRGB(0.55, 0.57, 0.6), prop: RaceRGB(0.94, 0.92, 0.88),
         propAlt: RaceRGB(0.85, 0.45, 0.2), sky: RaceRGB(1, 0.84, 0.66), pattern: .tiles, props: .cups)
+
+    // MARK: 3. Dinner Table
+
+    /// Dinner is served. Round the edge of the table between the place settings, where forks keep stabbing down at
+    /// dinner, past the gravy boat being passed round, right round the carving board with the roast chicken
+    /// on it, along the far side where hands reach over for the salt, and a jump off a folded napkin clean over
+    /// the bread basket. On lap 2 or 3 seconds go round: the gravy boat pours again and the cloth by it is a slow
+    /// gravy puddle from then on.
+    static let dinnerTable = RaceScene(
+        cup: .dinner, order: 2, name: "Dinner Table", symbol: "fork.knife.circle.fill", theme: dinnerTableTheme,
+        track: RaceScene.filleted([Vec2(-1000, -500), Vec2(800, -500), Vec2(800, 250), Vec2(250, 250),
+                                   Vec2(250, 900), Vec2(-1000, 900)],
+                                  radii: [260, 260, 220, 200, 280, 260], start: 0.3),
+        art: "dinner.table",
+        // A slab of roast on the carving board, and three napkin ramps across the road before the bread basket.
+        pieces: [RaceScene.Piece(.steak, at: 0.5, lateral: 32),
+                 RaceScene.Piece(.ramp, at: DinnerTable.rampAt, lateral: -44), RaceScene.Piece(.ramp, at: DinnerTable.rampAt),
+                 RaceScene.Piece(.ramp, at: DinnerTable.rampAt, lateral: 44)],
+        levels: [RaceScene.Level(at: 0.0, height: 0),
+                 // Up the carving board's bevelled edge, round its top and down off it again.
+                 RaceScene.Level(at: 0.395, height: 0), RaceScene.Level(at: 0.408, height: 20),
+                 RaceScene.Level(at: 0.597, height: 20), RaceScene.Level(at: 0.612, height: 0),
+                 // Up the folded napkins to the jump, down onto the placemat beyond the bread basket.
+                 RaceScene.Level(at: 0.735, height: 0), RaceScene.Level(at: 0.765, height: 35),
+                 RaceScene.Level(at: DinnerTable.gap.from, height: 35),
+                 RaceScene.Level(at: DinnerTable.gap.to, height: 10), RaceScene.Level(at: 0.84, height: 10),
+                 RaceScene.Level(at: 0.86, height: 0)],
+        sections: [
+            RaceScene.Section(from: 0.0, to: 0.24, surface: .cloth),
+            // By the gravy boat: gravy everywhere once seconds have gone round.
+            RaceScene.Section(from: 0.24, to: 0.32, surface: .cloth, after: (event: 0, surface: .gravy)),
+            RaceScene.Section(from: 0.32, to: 0.408, surface: .cloth),
+            // The round carving board in the middle of the table, open all round.
+            .ledge(from: 0.408, to: 0.597, surface: .board, thickness: 20),
+            RaceScene.Section(from: 0.597, to: 0.735, surface: .cloth),
+            // The folded napkins up to the jump, open both sides.
+            .ledge(from: 0.735, to: DinnerTable.gap.from, surface: .paper, thickness: 35),
+            .gap(from: DinnerTable.gap.from, to: DinnerTable.gap.to, surface: .cloth),
+            // The placemat on the far side.
+            .ledge(from: DinnerTable.gap.to, to: 0.84, surface: .board, thickness: 10),
+            RaceScene.Section(from: 0.84, to: 1.0, surface: .cloth),
+        ],
+        hazards: [
+            // Forks stabbing down at someone's dinner, from the left place setting and then the right.
+            RaceScene.Hazard(at: 0.06, lateral: -28, halfLength: 22, halfWidth: 30, period: 130, offset: 0, warn: 33,
+                             active: 14, effect: .spin, look: Look.fork),
+            RaceScene.Hazard(at: 0.12, lateral: 28, halfLength: 22, halfWidth: 30, period: 130, offset: 65, warn: 33,
+                             active: 14, effect: .spin, look: Look.fork),
+            // The gravy boat being passed: a pour across the road that bogs you down.
+            RaceScene.Hazard(at: 0.28, halfLength: 34, halfWidth: 60, round: false, period: 180, offset: 30, warn: 40,
+                             active: 30, effect: .slow, look: Look.gravyPour),
+            // A carving fork on the board.
+            RaceScene.Hazard(at: 0.46, lateral: -26, halfLength: 22, halfWidth: 30, period: 140, offset: 40, warn: 33,
+                             active: 14, effect: .spin, look: Look.fork),
+            // Hands reaching across for the salt and pepper, sweeping karts aside.
+            RaceScene.Hazard(at: 0.62, halfLength: 22, halfWidth: 70, round: false, period: 150, offset: 0, warn: 36,
+                             active: 16, effect: .knock(-260), look: Look.reachingHand),
+            RaceScene.Hazard(at: 0.68, halfLength: 22, halfWidth: 70, round: false, period: 150, offset: 75, warn: 36,
+                             active: 16, effect: .knock(260), look: Look.reachingHand),
+            // Seconds: the gravy comes round again and pours twice as long.
+            RaceScene.Hazard(at: 0.26, lateral: 20, halfLength: 34, halfWidth: 50, round: false, period: 150,
+                             offset: 100, warn: 40, active: 40, effect: .slow, event: 0, look: Look.gravyPour),
+        ],
+        events: [RaceScene.Event(laps: 2...3, warn: 90)])
+
+    /// Where the Dinner Table's jump is: the gap over the bread basket, and the napkin ramps whose lips meet it.
+    enum DinnerTable {
+        static let gap = (from: 0.78, to: 0.796)
+        static let rampAt = 0.7752
+    }
+
+    /// Candlelight on a white cloth: warm cream, burgundy napkins.
+    static let dinnerTableTheme = RaceTheme(
+        road: RaceRGB(0.95, 0.93, 0.88), kerb: RaceRGB(0.84, 0.34, 0.38), ground: RaceRGB(0.93, 0.9, 0.84),
+        groundAlt: RaceRGB(0.86, 0.82, 0.75), barrier: RaceRGB(0.6, 0.42, 0.28), prop: RaceRGB(0.97, 0.95, 0.9),
+        propAlt: RaceRGB(0.55, 0.16, 0.2), sky: RaceRGB(1, 0.86, 0.68), pattern: .tiles, props: .cups)
 }
