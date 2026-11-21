@@ -9,6 +9,9 @@ import Foundation
 ///
 /// Wraps another clock (`LiveBotClock` in the app, `ManualBotClock` in tests), whose time it reads and whose
 /// timers it uses. `HostSession` pauses it in `pauseClocks` and resumes it in `resumeClocks`.
+///
+/// With a `rate` (a game played slower or faster than real time, `GameInfo.timeScale`), `now` and every delay
+/// are game seconds: `rate` of them pass each second of the base clock.
 @MainActor
 public final class PausableBotClock: BotClock {
     private struct Item {
@@ -27,16 +30,22 @@ public final class PausableBotClock: BotClock {
     private var armed: [Int: BotTimer] = [:]
     private var nextOrder = 0
 
-    /// A clock over `base`, running.
-    public init(base: any BotClock) { self.base = base }
+    /// Game seconds a second of the base clock (1: the base clock's own time).
+    public let rate: Double
+
+    /// A clock over `base`, running, `rate` game seconds a second of it (`GameInfo.clockRate`).
+    public init(base: any BotClock, rate: Double = 1) {
+        self.base = base
+        self.rate = GameInfo.clockRate(rate)
+    }
 
     /// True while paused.
     public var isPaused: Bool { pausedAt != nil }
     /// Seconds of base time spent paused so far (not counting a pause still going on).
     public var pausedSeconds: TimeInterval { pausedTotal }
 
-    /// The base clock's time minus every pause, frozen while paused.
-    public var now: TimeInterval { (pausedAt ?? base.now) - pausedTotal }
+    /// The base clock's time minus every pause, frozen while paused, at `rate`.
+    public var now: TimeInterval { ((pausedAt ?? base.now) - pausedTotal) * rate }
 
     public func schedule(after delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> BotTimer {
         let order = nextOrder
@@ -77,8 +86,9 @@ public final class PausableBotClock: BotClock {
         }
     }
 
+    /// Arms the base clock's timer for `delay` game seconds from now.
     private func arm(_ order: Int, after delay: TimeInterval) {
-        armed[order] = base.schedule(after: delay) { [weak self] in
+        armed[order] = base.schedule(after: delay / rate) { [weak self] in
             guard let self, let item = self.items.removeValue(forKey: order) else { return }
             self.armed[order] = nil
             item.work()

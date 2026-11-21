@@ -585,13 +585,17 @@ final class BaseballFlightTests: XCTestCase {
 
     /// Every phone draws the ball the host judged: on its way to the glove it is the flight, nudged at most the
     /// glove spot's rounding and exactly on the glove spot when it gets there; on any other play it follows the
-    /// flight to wherever it is picked up (eased onto the recorded spot at the end), and a home run is the flight
-    /// itself. Nothing the phones draw ever jumps.
+    /// flight to wherever it is picked up (eased onto the recorded spot at the end), past a glove that missed it the
+    /// ball glancing off that glove (`misplayFlight`, the ball the host's pick-up was judged on), and a home run is
+    /// the flight itself. Nothing the phones draw ever jumps.
     func testTheDrawnBallIsTheJudgedBall() {
         var settled = 0
         for p in Self.plays {
             let flight = p.flight
-            var records: [B.HitRecord] = [p.auto]
+            // The host draws a play with a chance by how the chance went (`resolveCatch`: the fielded or the missed
+            // record, the chance on it), never its untapped `auto` record (a dive's drop: the missed ending, picked
+            // up off the loose ball, without the chance that ball comes off).
+            var records: [B.HitRecord] = p.contest == nil ? [p.auto] : []
             if let contest = p.contest {
                 let chance = contest.chance
                 var t = 0.0
@@ -614,6 +618,8 @@ final class BaseballFlightTests: XCTestCase {
                 settled += 1
                 XCTAssertEqual(hit.flightLaunch, p.launch)
                 let caughtInAir = hit.chance.map { hit.fielded == true && $0.hang > 0 } ?? false
+                // Past a glove that didn't hold it, the judged ball is the one glancing off it (`misplayFlight`).
+                let loose = hit.kind == .homeRun ? nil : hit.chance.flatMap { hit.fielded == true ? nil : B.misplayFlight($0) }
                 let end = hit.kind == .homeRun ? flight.end.time : hit.fieldTime
                 var t = 0.0, last: Vec2?
                 var lastHeight = 0.0
@@ -627,7 +633,7 @@ final class BaseballFlightTests: XCTestCase {
                     last = drawn.position
                     lastHeight = drawn.height
                     if t <= end, !(caughtInAir && t > hit.chance!.time) {
-                        let q = flight.position(at: t)
+                        let q = (loose != nil && t > hit.chance!.time ? loose! : flight).position(at: t)
                         let off = (drawn.position - Vec2(q.x, q.y)).length
                         // The glove spot's nudge (a tenth's rounding) easing out, the pick-up spot's easing in.
                         XCTAssertLessThanOrEqual(off, hit.kind == .homeRun ? 1e-12 : 0.15, "\(p.launch) \(hit.kind) at \(t)")
