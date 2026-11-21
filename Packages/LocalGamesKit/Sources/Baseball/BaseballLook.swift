@@ -142,31 +142,49 @@ enum SpoonBallLook {
     /// The cloth: gingham woven thread over thread (the check's colour in the threads on top, so a single band is
     /// half coloured and the crossings fully), rounded threads in light and shade, a soft sheen. 24 repeats.
     static var clothMaterial: any RealityKit.Material {
-        KitchenMaterial.surface(.gingham, base: KitchenPalette.linen,
-                                second: KitchenPalette.linen.mixed(with: Tint.clothCheck, amount: 0.55),
-                                roughness: 0.95, repeats: 24, sheen: 0.3, slope: 0.35, key: "spoonball-cloth")
+        surface(cloth, roughness: 0.95, repeats: 24, sheen: 0.3, key: "spoonball-cloth")
     }
 
     /// The bread board: long grain with latewood lines, pores and a few knife marks, a light oiled coat.
     static var boardMaterial: any RealityKit.Material {
-        KitchenMaterial.surface(.board, base: KitchenPalette.woodLight,
-                                second: KitchenPalette.woodLight.mixed(with: KitchenPalette.chocolate, amount: 0.3),
-                                roughness: 0.6, repeats: 1.5, clearcoat: (0.2, 0.4), slope: 0.25, key: "spoonball-board")
+        surface(board, roughness: 0.6, repeats: 1.5, clearcoat: (0.2, 0.4), key: "spoonball-board")
     }
 
     /// The chocolate wall's face: two raised squares side by side, bevelled down to a darker groove, lit from
     /// the top left, and glossier than food (tempered chocolate shines): roughness 0.35 with a clearcoat.
     static var chocolateMaterial: any RealityKit.Material {
-        KitchenMaterial.surface(.chocolate, base: Tint.chocolate,
-                                second: Tint.chocolate.mixed(with: KitchenPalette.chocolate, amount: 0.35),
-                                roughness: 0.35, clearcoat: (0.5, 0.15), slope: 0.45, key: "spoonball-chocolate")
+        surface(chocolate, roughness: 0.35, clearcoat: (0.5, 0.15), key: "spoonball-chocolate")
     }
 
     /// The cookie mound's top: crumb and pits at a few sizes, toasted in patches.
     static var cookieMaterial: any RealityKit.Material {
-        KitchenMaterial.surface(.cookie, base: KitchenPalette.cookie,
-                                second: KitchenPalette.cookie.mixed(with: KitchenPalette.chocolate, amount: 0.3),
-                                roughness: 0.85, repeats: 2, slope: 0.4, key: "spoonball-mound")
+        surface(cookie, roughness: 0.85, repeats: 2, key: "spoonball-mound")
+    }
+
+    private static let cloth = KitchenTextures.SurfaceWork(
+        .gingham, base: KitchenPalette.linen, second: KitchenPalette.linen.mixed(with: Tint.clothCheck, amount: 0.55),
+        slope: 0.35)
+    private static let board = KitchenTextures.SurfaceWork(
+        .board, base: KitchenPalette.woodLight,
+        second: KitchenPalette.woodLight.mixed(with: KitchenPalette.chocolate, amount: 0.3), slope: 0.25)
+    private static let chocolate = KitchenTextures.SurfaceWork(
+        .chocolate, base: Tint.chocolate, second: Tint.chocolate.mixed(with: KitchenPalette.chocolate, amount: 0.35),
+        slope: 0.45)
+    private static let cookie = KitchenTextures.SurfaceWork(
+        .cookie, base: KitchenPalette.cookie,
+        second: KitchenPalette.cookie.mixed(with: KitchenPalette.chocolate, amount: 0.3), slope: 0.4)
+
+    private static func surface(_ work: KitchenTextures.SurfaceWork, roughness: Float, repeats: Float = 1,
+                                clearcoat: (Float, Float)? = nil, sheen: Float? = nil,
+                                key: String) -> any RealityKit.Material {
+        KitchenMaterial.surface(work.pattern, base: work.base, second: work.second, roughness: roughness,
+                                repeats: repeats, clearcoat: clearcoat, sheen: sheen, slope: work.slope, key: key)
+    }
+
+    /// Works out the four surfaces' textures ahead, off the main thread (`KitchenTextures.prewarmSurfaces`), so
+    /// building the scene doesn't hitch on them. Awaited before the scene is built.
+    static func prewarmSurfaces() async {
+        await KitchenTextures.prewarmSurfaces([cloth, board, chocolate, cookie])
     }
 
     private static var panel: ModelEntity?

@@ -256,8 +256,10 @@ What makes a toy-scale game read as *things happening*, not pieces sliding about
 version (`SpoonBallFeel` and `SpoonBallFeelWatch`, platform-free and unit-tested; `SpoonBallEffects` draws it; see
 `BaseballFeel.swift`). Other games follow the same rules.
 
-- **Warn first, then hit.** Anything coming at the player gets a warning they can time to: a glint on the ball that
-  swells over the last quarter of its flight and peaks a beat *before* the moment to act, gone a moment after; a
+- **Warn first, then hit.** Anything coming at the player gets a warning they can time to: a glint beside the ball
+  (its centre 1.3 radii off, at most 2.4 radii across and 80 % opaque, its bright core clear of the ball, so the
+  ball is never covered) that swells over the last quarter of its flight and peaks a beat *before* the moment to
+  act, gone a moment after; a
   landing marker on the table under anything falling (a dashed chalk ring on a dark edge with a dot, growing from a
   third to full as it comes down). Dashed means "coming"; solid rings mean "here, now".
 - **Every impact makes something of the kitchen fly.** Contact: a quick flash (butter on a perfect hit, chalk
@@ -269,15 +271,18 @@ version (`SpoonBallFeel` and `SpoonBallFeelWatch`, platform-free and unit-tested
 - **Calls on the field.** An out or a safe runner gets a small chip over the bag, runner or glove for under a second,
   the HUD's cream chip with the word and its symbol (cross for Out in tomato, tick for Safe in sage, so colour is
   never the only cue). It sets down with one small overshoot; under Reduce Motion it only fades. It never holds the
-  play up, and it says the same words as the call slot.
+  play up, and it says the same words as the call slot, for the same runner (the one the throw raced there). A
+  player's own catch is called at once from their phone's judgement, but once the host's play arrives the call is
+  the host's: never Out on a ball the host has dropped.
 - **Big moments are short and skippable.** A home run throws sprinkles from where it lands, at most 1.5 s, a tap on
-  the field fades them in 0.15 s. A diving catch or a double play gets a pinch.
+  the field fades them in 0.15 s. A diving catch gets a pinch at the glove, a double play at the bag where its
+  last out is made.
 - **The camera nudges, never shakes.** A push in of at most 3 % of the distance to what it looks at, with at most 0.5°
   of roll, up in about 0.07 s and back by 0.24 s, half as much on a phone that only watches. Off under Reduce Motion.
 - **Timing and budget.** Every effect is a pure function of state the phone already has (the latest view and its own
   clocks), so it costs no wire change and shows on every phone together. Effects last 0.3 to 0.6 s (sprinkles
   1.4 s). Pools are built once and sized by the tier (`GraphicsProfile.particles`: crumbs 24, puffs 28, sprinkles 30
-  at full), nothing is allocated per frame, nothing casts a shadow, and a full pool draws fewer pieces rather than
+  at full), no new lists are built per frame, nothing casts a shadow, and a full pool draws fewer pieces rather than
   making more. Seeds come from the pitch, so every phone draws the same burst.
 - **Reduce Motion.** No camera nudge, no footfall puffs, half the particles, half the speed and fall, sprinkles drop
   instead of fountaining, calls fade without the pop.
@@ -347,7 +352,8 @@ averages out to its palette colour from across the table, tiles exactly, and giv
 
 Unlike the kit's other detail maps, a surface's normal map is added on the **standard** tier too (iPhone 12): it is a
 handful of textures for the scene's largest surfaces, not one per prop. The simple tier keeps a flat colour at the
-pattern's average.
+pattern's average. The textures are worked out off the main thread before the scene is built
+(`KitchenTextures.prewarmSurfaces`, awaited in the `RealityView`'s make), so the first frame doesn't hitch.
 
 ### 8d. Camera, background, haze
 

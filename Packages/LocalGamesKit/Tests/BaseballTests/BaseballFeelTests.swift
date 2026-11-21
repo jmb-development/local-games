@@ -230,6 +230,36 @@ final class BaseballFeelTests: XCTestCase {
         XCTAssertNil(Feel.whiff(client: batter, at: swingAt + 0.05), "a contact is not a whiff")
         watch.update(client: batter, runners: [], at: swingAt + 0.6)
         XCTAssertFalse(watch.bursts.contains { $0.kind == .contact }, "gone after half a second")
+
+        // A watcher's phone (the pitcher's): nothing until the play arrives, then the same contact at the plate,
+        // from the host's play (its contact and grade), starting as it arrives.
+        let watcher = SpoonBallFeelWatch()
+        let sent = clock.now() + 0.08
+        watcher.update(client: pitcher, runners: [], at: sent)
+        XCTAssertFalse(watcher.bursts.contains { $0.kind == .contact }, "nothing on a watcher's phone before the play")
+        XCTAssertNil(Feel.contact(client: pitcher, at: sent))
+        try sim.send(.swing(try XCTUnwrap(batter.mySwing)), as: sim[0])
+        let play = sim.publicView()
+        let percent = try XCTUnwrap(play.contact, "the host has the contact")
+        XCTAssertEqual(Double(percent) / 100, mine.quality, accuracy: 0.01, "the host's contact is the batter's")
+        pitcher.receive(play, at: sent)
+        let seen = try XCTUnwrap(Feel.contact(client: pitcher, at: sent + 0.05))
+        XCTAssertEqual(seen.age, 0.05, accuracy: 0.02, "from when the play arrived")
+        XCTAssertEqual(seen.grade, mine.grade)
+        XCTAssertEqual(seen.quality, Double(percent) / 100, accuracy: 1e-9)
+        watcher.update(client: pitcher, runners: [], at: sent + 0.05)
+        let watched = try XCTUnwrap(watcher.bursts.first { $0.kind == .contact },
+                                    "the contact shows on the watcher's phone")
+        XCTAssertEqual(watched.strength, shown.strength, accuracy: 0.01)
+        XCTAssertEqual(watched.at.x, shown.at.x, accuracy: 1e-4)
+        XCTAssertEqual(watched.at.z, shown.at.z, accuracy: 1e-4)
+        XCTAssertEqual(Feel.contactHaptic(grade: seen.grade, quality: seen.quality).weight,
+                       Feel.contactHaptic(grade: mine.grade, quality: mine.quality).weight)
+        XCTAssertLessThan(Feel.cameraNudge(age: seen.age, quality: seen.quality, mine: false, still: false).push,
+                          Feel.cameraNudge(age: contact.age, quality: contact.quality, mine: true, still: false).push,
+                          "a watcher's nudge is the smaller one")
+        watcher.update(client: pitcher, runners: [], at: sent + 0.6)
+        XCTAssertFalse(watcher.bursts.contains { $0.kind == .contact }, "gone after half a second there too")
     }
 
     /// A swing that misses: a whiff puff on the batter's phone at once, where the spoon went through, and no
@@ -311,6 +341,45 @@ final class BaseballFeelTests: XCTestCase {
         var problems: [String] = []
     }
 
+    /// What is wrong with `call` on the play in `view`, if anything: every call is checked against the play the
+    /// host settled, for the runner it names and the bag it floats over (the throw's call for the runner the throw
+    /// raced there, `Baseball.throwCall`; a relay's and the plain throw's for the batter at first; a steal's for
+    /// the runner stealing; a runner leaving the field for a runner the play put out).
+    private func wrongCall(_ call: Feel.Call, view: B.PublicView) -> String? {
+        func near(_ base: Int) -> Bool {
+            let w = bag(base)
+            return abs(call.at.x - w.x) < 1e-3 && abs(call.at.z - w.z) < 1e-3
+        }
+        let kind = call.id.split(separator: "-").dropFirst().joined(separator: "-")
+        let hit = view.hit
+        switch kind {
+        case "catch":
+            guard call.out, Feel.hostFielded(view) != false else { return "\(call.id): a catch the host has dropped" }
+        case "throw":
+            guard let hit, let thrown = B.throwCall(hit, run: view.run) else { return "\(call.id): no throw to call" }
+            guard thrown.out == call.out, hit.runners[thrown.start] == (thrown.out ? 0 : thrown.base), near(thrown.base)
+            else { return "\(call.id): \(call.out) at \(call.at) for \(thrown) on \(hit.runners)" }
+        case "relay", "first":
+            guard let hit, call.out ? hit.runners[0] == 0 : hit.runners[0] > 0, near(1) else {
+                return "\(call.id): \(call.out) for the batter on \(hit?.runners ?? [])"
+            }
+        case "steal":
+            guard let steal = view.steal, let pitch = view.pitch, let thrown = B.stealThrow(steal, pitch: pitch),
+                  thrown.out == call.out, near(thrown.base) else { return "\(call.id): not the steal's call" }
+        default:
+            guard kind.hasPrefix("left-"), let start = Int(kind.dropFirst(5)), call.out else {
+                return "\(call.id): unknown call"
+            }
+            let stealOut = view.steal.flatMap { steal in
+                view.pitch.flatMap { B.stealThrow(steal, pitch: $0) }
+            }.map { $0.runner == start && $0.out == true } ?? false
+            guard stealOut || hit?.runners[start] == 0 else {
+                return "\(call.id): runner \(start) left the field on \(hit?.runners ?? [])"
+            }
+        }
+        return nil
+    }
+
     /// Plays a whole game and steps a watch on one on-time phone at every host step, as the scene would.
     @MainActor
     private func watchGame(skills: [BotSkill], seed: UInt64, flight: Bool) -> Seen {
@@ -352,6 +421,7 @@ final class BaseballFeelTests: XCTestCase {
                 if call.out { seen.outCalls[pitch, default: []].insert(call.id) } else {
                     seen.safeCalls[pitch, default: []].insert(call.id)
                 }
+                if let problem = wrongCall(call, view: shown) { seen.problems.append(problem) }
             }
             for burst in watch.bursts {
                 seen.kinds[burst.kind, default: 0] += 1
@@ -492,5 +562,382 @@ final class BaseballFeelTests: XCTestCase {
             skippedOne = true
         }
         XCTAssertTrue(skippedOne, "the game had a home run to skip")
+    }
+
+    // MARK: Who the throw went for, and where the last out is made
+
+    private func record(_ kind: B.HitKind, hang: Double = 0, runners: [Int]) -> B.HitRecord {
+        B.HitRecord(kind: kind, speed: 30, launch: hang > 0 ? 40 : 5, spray: 0, hang: hang, distance: 60, fielder: 7,
+                    fieldX: 0, fieldY: 40, fieldTime: max(hang, 1), runners: runners,
+                    runs: runners.filter { $0 == 4 }.count)
+    }
+
+    /// A fly caught at `catchAt` (shallow, 40 out) with a runner on `base`: sent at `goAt` (a Go while the fly is
+    /// up sends them the moment it is caught; after it, a tag-up), or, with `stealJump`, stealing when the ball
+    /// was hit (that long on the way: off the bag, so the catch sends them back), as `stealIntoPlay` has it.
+    private func caughtFly(runnerOn base: Int, goAt: Double = 0, catchAt: Double = 2.0,
+                           stealJump: Double? = nil) -> (B.RunPlay, B.FieldChance) {
+        let bases = 1 << (base - 1)
+        var run = B.RunPlay(by: nil, bases: bases, outs: 0, hold: catchAt,
+                            plan: B.contactPlan(bases: bases, hold: true), planAt: nil)
+        if let stealJump {
+            run.steal = 1 << base
+            run.jump = stealJump
+        }
+        var plan = [0, -1, -1, -1]
+        plan[base] = base
+        run.setPlan(record(.flyOut, hang: catchAt, runners: plan), caught: true)
+        run.planAt = catchAt
+        run.calls = stealJump == nil ? [B.RunCall(pitch: 1, seq: 1, runners: 1 << base, go: true, time: goAt)] : []
+        let chance = B.FieldChance(fielder: 4, x: 0, y: 40, time: catchAt, window: 0.3, hang: catchAt, dive: false)
+        return (run, chance)
+    }
+
+    /// The settled raced play the host makes of a throw to `base` (`Baseball.race`, as `resolveRacedThrow`).
+    private func racedThrow(_ run: B.RunPlay, chance: B.FieldChance, to base: Int) -> B.HitRecord {
+        let release = chance.time + B.throwRelease
+        let thrown = release + 0.2
+        let outcome = B.race(run, clock: B.RunClock(release: release, thrown: thrown), from: chance.point, to: base,
+                             outs: 0)
+        var hit = record(.flyOut, hang: chance.hang, runners: outcome.ends)
+        hit.kind = B.racedKind(hit, ends: outcome.ends, batterTarget: 1)
+        hit.chance = chance
+        hit.fielded = true
+        hit.throwTo = base
+        hit.throwAt = thrown
+        hit.relay = outcome.relay
+        return hit
+    }
+
+    /// A settled play on a real view (the host's own view, with this play put on it).
+    private func playView(_ hit: B.HitRecord, run: B.RunPlay?) -> B.PublicView {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 1)
+        var view = sim.publicView()
+        view.phase = .play
+        view.hit = hit
+        view.run = run
+        view.chance = nil
+        view.throwChoice = nil
+        view.steal = nil
+        return view
+    }
+
+    private func bag(_ base: Int) -> SIMD3<Float> { F.world(B.basePosition(base % 4), height: 0) }
+
+    /// After a caught fly a stealer off first must get back, and the throw goes to first for them, not for the
+    /// batter (caught out already): Out at first when the ball beats them back, Safe at first when they make it,
+    /// on the call slot and over the bag alike. The old play's reading (the runner one base back: the batter)
+    /// would have said Out at first both times.
+    func testAThrowIsCalledForTheRunnerItRaced() throws {
+        var seen: Set<Bool> = []
+        for (jump, catchAt) in [(0.0, 0.5), (0.0, 0.8), (0.3, 1.2), (0.5, 2.0), (1.0, 2.5)] {
+            let (run, chance) = caughtFly(runnerOn: 1, catchAt: catchAt, stealJump: jump)
+            let release = chance.time + B.throwRelease
+            let back = try XCTUnwrap(B.runTrace(run, clock: B.RunClock(release: release), at: release)
+                .first { $0.start == 1 })
+            XCTAssertEqual(back.target, 1, "off the bag on the catch: back to first")
+            let hit = racedThrow(run, chance: chance, to: 1)
+            XCTAssertEqual(hit.runners[0], 0, "the batter is out on the catch")
+            XCTAssertEqual(B.throwCall(hit, run: nil)?.start, 0, "the old play's reading: the batter")
+            let call = try XCTUnwrap(B.throwCall(hit, run: run), "jump \(jump), caught at \(catchAt)")
+            XCTAssertEqual(call.base, 1)
+            XCTAssertEqual(call.start, 1, "the throw went for the runner going back")
+            XCTAssertEqual(call.out, hit.runners[1] == 0)
+            XCTAssertEqual(B.throwCallText(hit, run: run), call.out ? "Out at first" : "Safe at first")
+            seen.insert(call.out)
+            // Over the bag, as the ball gets there.
+            let client = BaseballClient(me: PlayerID("watcher"))
+            client.receive(playView(hit, run: run), at: 0)
+            let calls = Feel.playCalls(client: client, at: 0, all: true).filter { $0.id.hasSuffix("-throw") }
+            XCTAssertEqual(calls.count, 1)
+            XCTAssertEqual(calls.first?.out, call.out)
+            XCTAssertEqual(calls.first?.at.x ?? 0, bag(1).x, accuracy: 1e-4)
+            XCTAssertEqual(calls.first?.at.z ?? 0, bag(1).z, accuracy: 1e-4)
+            XCTAssertEqual(Feel.claimedOuts(client: client).contains(1), call.out)
+        }
+        XCTAssertEqual(seen, [true, false], "both an out and a safe runner back at first")
+    }
+
+    /// A runner tagging up from third and thrown out at home stops on the plate (drawn at 4, so never "left the
+    /// field"): the throw's own call says Out over the plate, and the watch doesn't call them again.
+    func testARunnerOutAtThePlateIsCalled() throws {
+        var called = false
+        for (goAt, y) in [(2.05, 40.0), (2.05, 20.0), (2.3, 20.0)] {
+            let (run, fly) = caughtFly(runnerOn: 3, goAt: goAt)
+            var chance = fly
+            chance.y = y
+            let hit = racedThrow(run, chance: chance, to: 4)
+            guard hit.runners[3] == 0 else { continue }
+            let call = try XCTUnwrap(B.throwCall(hit, run: run))
+            XCTAssertEqual(call.start, 3)
+            XCTAssertTrue(call.out)
+            let client = BaseballClient(me: PlayerID("watcher"))
+            client.receive(playView(hit, run: run), at: 0)
+            let calls = Feel.playCalls(client: client, at: 0, all: true).filter { $0.id.hasSuffix("-throw") }
+            XCTAssertEqual(calls.first?.out, true)
+            XCTAssertEqual(calls.first?.at.x ?? 9, bag(4).x, accuracy: 1e-4)
+            XCTAssertEqual(calls.first?.at.z ?? 9, bag(4).z, accuracy: 1e-4)
+            XCTAssertTrue(Feel.claimedOuts(client: client).contains(3))
+            called = true
+        }
+        XCTAssertTrue(called, "a tag-up thrown out at home")
+    }
+
+    /// A double play's sprinkles burst at the bag where its last out is made, as the ball gets there: home for a
+    /// tag-up thrown out there, second for a runner the race had going there, first for a relay. Never on an
+    /// empty first-base bag.
+    func testADoublePlayCelebratesWhereTheLastOutIsMade() throws {
+        // The old play: a caught fly, the runner on third tagging, out at home.
+        var home = record(.doublePlay, hang: 2.0, runners: [0, -1, -1, 0])
+        home.chance = B.FieldChance(fielder: 7, x: 0, y: 60, time: 2.0, window: 0.3, hang: 2.0, dive: false)
+        home.fielded = true
+        home.throwTo = 4
+        home.throwAt = 2.6
+        let homePlan = try XCTUnwrap(B.throwTimeline(home))
+        XCTAssertNil(homePlan.relayArrive)
+        let atHome = try XCTUnwrap(Feel.celebration(playView(home, run: nil)))
+        let plate = Feel.fieldPoint(B.basePosition(4), height: B.gloveHeight)
+        XCTAssertEqual(simd_distance(atHome.at, plate), 0, accuracy: 1e-4, "at home")
+        XCTAssertEqual(atHome.time, homePlan.arrive, accuracy: 1e-9)
+        XCTAssertGreaterThan(simd_distance(atHome.at, Feel.fieldPoint(B.basePosition(1), height: B.gloveHeight)), 10)
+
+        // Raced: the batter caught, the runner on first tagging up after the catch, thrown out at second.
+        let (run, chance) = caughtFly(runnerOn: 1, goAt: 2.05)
+        let second = racedThrow(run, chance: chance, to: 2)
+        XCTAssertEqual(second.runners[0], 0)
+        XCTAssertEqual(second.runners[1], 0, "the throw beats the tag-up to second")
+        XCTAssertEqual(second.kind, .doublePlay)
+        let secondPlan = try XCTUnwrap(B.throwTimeline(second))
+        XCTAssertNil(secondPlan.relayArrive, "no relay: the batter is out already")
+        let atSecond = try XCTUnwrap(Feel.celebration(playView(second, run: run)))
+        XCTAssertEqual(simd_distance(atSecond.at, Feel.fieldPoint(B.basePosition(2), height: B.gloveHeight)), 0,
+                       accuracy: 1e-4, "at second")
+        XCTAssertEqual(atSecond.time, secondPlan.arrive, accuracy: 1e-9)
+
+        // A relay: the last out is the batter at first, as the relay gets there.
+        var relay = record(.doublePlay, runners: [0, 0, -1, -1])
+        relay.chance = B.FieldChance(fielder: 6, x: -10, y: 30, time: 1.2, window: 0, hang: 0, dive: false)
+        relay.fielded = true
+        relay.throwTo = 2
+        relay.throwAt = 1.6
+        relay.relay = true
+        let relayPlan = try XCTUnwrap(B.throwTimeline(relay))
+        let atFirst = try XCTUnwrap(Feel.celebration(playView(relay, run: nil)))
+        XCTAssertEqual(simd_distance(atFirst.at, Feel.fieldPoint(B.basePosition(1), height: B.gloveHeight)), 0,
+                       accuracy: 1e-4)
+        XCTAssertEqual(atFirst.time, try XCTUnwrap(relayPlan.relayArrive), accuracy: 1e-9)
+    }
+
+    /// The fielder's own phone: the puff and the Out over the glove at once from their own judgement; once the
+    /// host's play arrives the call is the host's, so a catch the host has as dropped is never called Out (the
+    /// puff, already shown, stays as it was).
+    func testTheFieldersOwnOutFollowsTheHost() throws {
+        var found: (GameSimulator<B>, B.FieldChance)?
+        search: for seed in 1...300 as ClosedRange<UInt64> {
+            for y in [-0.4, 0.0, 0.3] {
+                var sim = GameSimulator<B>(playerCount: 2, seed: seed)
+                try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: y, accuracy: 1)), as: sim[1])
+                let pitch = try XCTUnwrap(sim.state.pitch)
+                for _ in 0..<Int((pitch.plateTime + 0.1) * B.stepRate) { try sim.tick(B.dt) }
+                try sim.send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime)), as: sim[0])
+                if let chance = sim.publicView().chance, chance.hang > 0.6 {
+                    found = (sim, chance)
+                    break search
+                }
+            }
+        }
+        let start = try XCTUnwrap(found, "a fly ball to catch")
+        var sim = start.0
+        let chance = start.1
+        let fielder = BaseballClient(me: sim[1])
+        fielder.steeringEnabled = false
+        fielder.receive(sim.publicView(), at: 50)
+        XCTAssertNotNil(fielder.field(at: 50 + chance.time))
+        XCTAssertEqual(fielder.myCatchMade, true, "a catch on the fielder's phone")
+        let now = 50 + chance.time + 0.1
+        // At once: the puff and the Out, before the host has said.
+        var bursts: [Feel.Burst] = []
+        Feel.bursts(client: fielder, at: now, into: &bursts)
+        XCTAssertTrue(bursts.contains { $0.kind == .glovePop }, "the puff at once")
+        XCTAssertTrue(Feel.playCalls(client: fielder, at: now).contains { $0.id.hasSuffix("-catch") && $0.out })
+        XCTAssertTrue(Feel.claimedOuts(client: fielder).contains(0))
+        // The host never got the try (or judged it otherwise): the ball drops.
+        var guardSteps = 0
+        while sim.publicView().hit == nil, guardSteps < 2000 {
+            try sim.tick(B.dt)
+            guardSteps += 1
+        }
+        let dropped = sim.publicView()
+        let hit = try XCTUnwrap(dropped.hit)
+        XCTAssertNotEqual(hit.fielded, true, "the host has it dropped")
+        XCTAssertEqual(dropped.pitchNumber, fielder.view?.pitchNumber)
+        fielder.receive(dropped, at: now + 0.05)
+        XCTAssertEqual(fielder.myCatchMade, true, "the phone still has its own try")
+        XCTAssertEqual(Feel.hostFielded(fielder.view!), false)
+        for t in stride(from: now + 0.05, through: now + 3, by: 0.05) {
+            XCTAssertFalse(Feel.playCalls(client: fielder, at: t).contains { $0.id.hasSuffix("-catch") && $0.out },
+                           "never Out on a ball the host dropped (at \(t))")
+        }
+        XCTAssertFalse(Feel.playCalls(client: fielder, at: now, all: true).contains { $0.id.hasSuffix("-catch") })
+        XCTAssertEqual(Feel.claimedOuts(client: fielder).contains(0), hit.runners[0] == 0 && hit.throwTo != nil,
+                       "the batter isn't the catch's out")
+        // The fielder's own glove event (the puff, the haptic) is still their own try.
+        XCTAssertEqual(Feel.gloveEvent(client: fielder, view: fielder.view!, now: now + 0.1)?.made, true)
+    }
+
+    /// The host's catch haptic goes to the fielding side but not to the catcher, whose own phone gave a tap
+    /// scaled to how it went: one tap, not two.
+    func testTheCatchersPhoneGetsOneTap() throws {
+        var checked = false
+        search: for seed in 1...300 as ClosedRange<UInt64> {
+            var sim = GameSimulator<B>(playerCount: 4, seed: seed)
+            guard let pitcher = sim.state.pitcher else { continue }
+            try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1)), as: pitcher)
+            let pitch = try XCTUnwrap(sim.state.pitch)
+            for _ in 0..<Int((pitch.plateTime + 0.1) * B.stepRate) { try sim.tick(B.dt) }
+            guard let batter = sim.state.batter else { continue }
+            try sim.send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime)), as: batter)
+            guard let chance = sim.publicView().chance, chance.hang > 0.6 else { continue }
+            let side = sim.state.teams[1 - sim.state.half]
+            let catcher = BaseballClient(me: chance.by ?? pitcher)
+            catcher.steeringEnabled = false
+            catcher.receive(sim.publicView(), at: 0)
+            while B.phaseElapsed(sim.state) < chance.time { try sim.tick(B.dt) }
+            guard let action = catcher.field(at: chance.time), catcher.myCatchMade == true else { continue }
+            let before = sim.effects.count
+            try sim.send(action, as: catcher.me)
+            let taps = sim.effects[before...].compactMap { effect -> [PlayerID]? in
+                if case let .haptic(.medium, players) = effect { return players }
+                return nil
+            }
+            guard let tapped = taps.first else { continue }
+            XCTAssertFalse(tapped.contains(catcher.me), "not the catcher's phone: it tapped already")
+            XCTAssertFalse(tapped.isEmpty, "an empty list would go to everyone")
+            XCTAssertEqual(Set(tapped), Set(side.filter { $0 != catcher.me }), "the rest of the fielding side")
+            checked = true
+            break search
+        }
+        XCTAssertTrue(checked, "a catch to check")
+    }
+
+    /// The glint sits beside the tomato and never covers it at the moment to swing: its centre more than a
+    /// radius off the ball's, its bright core clear of the ball, never more than 2.4 radii across, never more
+    /// than 0.8 opaque.
+    func testTheGlintNeverCoversTheBall() {
+        for k in 0...20 {
+            let amount = Float(k) / 20
+            let place = Feel.glintPlacement(amount: amount)
+            let off = simd_length(place.offset)
+            XCTAssertGreaterThanOrEqual(off, 1.1)
+            XCTAssertLessThanOrEqual(place.size, 2.4 + 1e-6)
+            XCTAssertLessThanOrEqual(place.opacity, 0.8 + 1e-6)
+            XCTAssertGreaterThanOrEqual(off - Feel.glintCore * place.size, 1, "the core clears the ball")
+            XCTAssertGreaterThan(place.offset.y, 0, "above the ball, not in front of the spoon's line")
+        }
+        XCTAssertGreaterThan(Feel.glintPlacement(amount: 1).size, Feel.glintPlacement(amount: 0.2).size, "it swells")
+    }
+
+    /// The runners' last strides are forgotten each pitch (a runner's id is the play's), so a new play's first
+    /// step never puffs off an old stride; the fielders' (negative ids) carry on.
+    func testRunnersStridesAreForgottenEachPitch() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 3)
+        let client = BaseballClient(me: sim[0])
+        var view = sim.publicView()
+        client.receive(view, at: 0)
+        let watch = SpoonBallFeelWatch()
+        watch.update(client: client, runners: [], at: 0)
+        watch.footfall(id: 7, stride: 0.1, run: 1, feet: [0, 0.6, -20], at: 0, still: false)
+        watch.footfall(id: -2, stride: 0.1, run: 1, feet: [0, 0.6, -20], at: 0, still: false)
+        view.pitchNumber += 1
+        client.receive(view, at: 0.1)
+        watch.update(client: client, runners: [], at: 0.1)
+        watch.footfall(id: 7, stride: 3.5, run: 1, feet: [0, 0.6, -20], at: 0.1, still: false)
+        watch.update(client: client, runners: [], at: 0.15)
+        XCTAssertTrue(watch.bursts.filter { $0.kind == .footfall }.isEmpty, "a runner's first stride of a play")
+        watch.footfall(id: -2, stride: 3.5, run: 1, feet: [0, 0.6, -20], at: 0.15, still: false)
+        watch.update(client: client, runners: [], at: 0.2)
+        XCTAssertEqual(watch.bursts.filter { $0.kind == .footfall }.count, 1, "a fielder's stride carries on")
+    }
+
+    /// Late picked throws in real games: at each throw pick of whole games with computer players, a throw to
+    /// each base it offers, picked at the end of its window (and a late, slow one off the throw meter), as the
+    /// host settles it. Every call is the one the
+    /// play made, over the right bag for the right runner: Safe where that runner made it, Out where the ball
+    /// beat them, the same words as the call slot; and Safe calls do happen.
+    @MainActor
+    func testLatePickedThrowsAreCalledOutOrSafeForTheirRunner() async throws {
+        var safes = 0, outs = 0, homeOuts = 0
+        // Picks that beat the runner on time and lose them when slow: (seed, pitch, base).
+        var onTime: Set<[Int]> = [], turned = 0
+        // Base running off (the old play: a late pick gives the runner time) and on (a race: its clock stands
+        // still while the throw is picked, so the runners' own calls decide it).
+        // Seeds with tag-ups home among their throw picks (a runner scoring is Safe at home), with base running off
+        // and on.
+        for (skills, seed, flight, running) in [([BotSkill.medium, .medium, .medium, .medium], UInt64(1), false, true),
+                                                ([.medium, .medium, .medium, .medium], 7, false, false),
+                                                ([.hard, .easy, .medium], 17, false, true),
+                                                ([.expert, .expert, .expert, .expert], 12, true, true)] {
+            let arena = BotArena<B>(skills: skills, seed: seed) {
+                $0.realFlightOn = flight
+                $0.runOn = running
+            }
+            var tried: Set<Int> = []
+            while arena.result == nil, arena.step(until: 3600) {
+                let state = arena.state
+                guard state.phase == .play, let choice = state.throwChoice, !tried.contains(state.pitchNumber) else {
+                    continue
+                }
+                tried.insert(state.pitchNumber)
+                for base in choice.targets {
+                    for slow in [false, true] {
+                        // Picked at the end of the window; `slow`: a late hold on the throw meter (the needle short of
+                        // the green as the window closes, `isLateHold`), which leaves `slowThrowSeconds` later.
+                        var settled = state
+                        _ = B.resolveThrow(&settled, to: base, at: choice.closes, release: slow ? 0 : nil, late: slow)
+                        let view = B.publicView(settled)
+                        guard let hit = view.hit, let plan = B.throwTimeline(hit) else {
+                            XCTFail("a throw to \(base) settles the play")
+                            continue
+                        }
+                        let tag = "seed \(seed) running \(running) slow \(slow) pitch \(view.pitchNumber) to \(base)"
+                        let call = B.throwCall(hit, run: view.run)
+                        let client = BaseballClient(me: arena.ids[0])
+                        client.receive(view, at: 0)
+                        let shown = Feel.playCalls(client: client, at: 0, all: true)
+                            .filter { $0.id.hasSuffix("-throw") }
+                        guard let call else {
+                            XCTAssertTrue(shown.isEmpty, "\(tag): nothing to call, nothing called")
+                            continue
+                        }
+                        XCTAssertEqual(call.base, base, tag)
+                        XCTAssertEqual(hit.runners[call.start], call.out ? 0 : base, "\(tag): the runner's own fate")
+                        XCTAssertEqual(shown.count, 1, tag)
+                        XCTAssertEqual(shown.first?.out, call.out, tag)
+                        XCTAssertEqual(shown.first?.at.x ?? 9_999, bag(base).x, accuracy: 1e-4, tag)
+                        XCTAssertEqual(shown.first?.at.z ?? 9_999, bag(base).z, accuracy: 1e-4, tag)
+                        XCTAssertEqual(B.throwCallText(hit, run: view.run),
+                                       "\(call.out ? "Out" : "Safe") at \(B.baseName(base))", tag)
+                        XCTAssertEqual(Feel.claimedOuts(client: client).contains(call.start), call.out,
+                                       "\(tag): the watch leaves the throw's out to it")
+                        // Not before the ball reaches the bag (on the drawn clock).
+                        let arrive = plan.arrive - client.motionTime(at: 0)
+                        if arrive > 0.06 {
+                            let early = Feel.playCalls(client: client, at: arrive - 0.05)
+                            XCTAssertFalse(early.contains { $0.id.hasSuffix("-throw") }, tag)
+                        }
+                        if call.out { outs += 1 } else { safes += 1 }
+                        if call.out, base == 4 { homeOuts += 1 }
+                        let pick = [Int(seed), view.pitchNumber, base]
+                        if !slow, call.out { onTime.insert(pick) }
+                        if slow, !call.out, onTime.contains(pick) { turned += 1 }
+                    }
+                }
+            }
+        }
+        print("Spoon Ball late throws: outs \(outs), safes \(safes), out at home \(homeOuts), turned \(turned)")
+        XCTAssertGreaterThanOrEqual(safes, 3, "runners beat throws, and are called Safe")
+        XCTAssertGreaterThanOrEqual(turned, 1, "a throw that beat the runner, made late, is called Safe instead")
+        XCTAssertGreaterThan(outs, 3, "and throws still beat runners")
+        XCTAssertGreaterThan(homeOuts, 0, "including at the plate")
     }
 }

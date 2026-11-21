@@ -147,7 +147,11 @@ struct SpoonBallView: View {
                     sendThrow(held)
                 }
                 // A still thumb steering the fielder aims again as the camera glides under it.
-                if let mark = client.chaseTick(now: clock.now()) { context.send(mark) }
+                // A try that waited for its moment goes now, with its tap (the host leaves the catcher's out).
+                if let mark = client.chaseTick(now: clock.now()) {
+                    context.send(mark)
+                    if case .field = mark { catchTap() }
+                }
                 // A runner call that waited for its send slot.
                 if let call = client.runTick(now: clock.now()) { context.send(call) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
@@ -1087,15 +1091,9 @@ private struct CallSlot: View {
                     sub = chance.hang > 0 ? "Dropped" : "Through the infield"
                 }
             }
-            if let base = hit.throwTo, (1...4).contains(base), hit.runners.count == 4 {
-                // Out or safe where the ball went: the runner racing it there.
-                let fate = hit.runners[base - 1]
-                if fate == 0 {
-                    sub = "Out at \(Baseball.baseName(base))"
-                } else if fate == base {
-                    sub = "Safe at \(Baseball.baseName(base))"
-                }
-            }
+            // Out or safe where the ball went: the runner racing it there (on a raced play, whoever the race had
+            // going there, `Baseball.throwCall`).
+            if let call = Baseball.throwCallText(hit, run: view.run) { sub = call }
             // The runs that counted (the run limit can cut some), as the scoreboard and the home run card say.
             let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs
             if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }

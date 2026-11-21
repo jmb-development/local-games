@@ -33,6 +33,61 @@ final class KitchenSurfacesTests: XCTestCase {
         }
     }
 
+    /// How much a pattern changes stepping across a line at `at` (u, or v with `alongV`), averaged along it, for
+    /// shade, mix and height: just before the line against just after. At 0 that is the seam, where the texture's
+    /// last column meets its first when it repeats (`sample` wraps, so u = 1 − ε and u = ε are the two sides).
+    private func step(_ sample: (Float, Float) -> S.Sample, at: Float, alongV: Bool) -> SIMD3<Float> {
+        let e: Float = 1 / 1024
+        var total = SIMD3<Float>(repeating: 0)
+        let n = 256
+        for k in 0..<n {
+            let w = (Float(k) + 0.5) / Float(n)
+            let before = at == 0 ? 1 - e : at - e, after = at + e
+            let a = alongV ? sample(w, before) : sample(before, w)
+            let b = alongV ? sample(w, after) : sample(after, w)
+            total += SIMD3(abs(a.shade - b.shade), abs(a.mix - b.mix), abs(a.height - b.height))
+        }
+        return total / Float(n)
+    }
+
+    /// Whether the seam (u or v at 0) steps no more than the same line through the middle of the tile (0.5, where
+    /// every pattern's structure repeats as it does at the edge: the gingham's band edge and a thread's, the
+    /// chocolate's groove, the wood's and the cookie's smooth noise), so where the texture repeats on the cloth
+    /// and the board it looks like any other line of it.
+    private func seamless(_ sample: (Float, Float) -> S.Sample) -> Bool {
+        for alongV in [false, true] {
+            let seam = step(sample, at: 0, alongV: alongV), inside = step(sample, at: 0.5, alongV: alongV)
+            for c in 0..<3 where seam[c] > inside[c] * 1.5 + 0.01 { return false }
+        }
+        return true
+    }
+
+    /// Each pattern is continuous across its own seam, in u and in v: just inside one edge (u = 1 − ε) against just
+    /// inside the other (u = ε), it changes no more than across the tile's middle. And the check has teeth: the
+    /// same patterns squeezed so they don't repeat on the tile's edge show a seam.
+    func testEveryPatternIsContinuousAcrossItsSeam() {
+        for pattern in S.Pattern.allCases {
+            XCTAssertTrue(seamless { S.sample(pattern, u: $0, v: $1) }, "\(pattern)")
+        }
+        // The smooth ones (no thread or band edge drawn on the tile's edge) change across it no more than across a
+        // typical line of the tile (the wood's fine grain lines and knife marks are steep anywhere).
+        for pattern in [S.Pattern.board, .cookie, .chocolate] {
+            let sample: (Float, Float) -> S.Sample = { S.sample(pattern, u: $0, v: $1) }
+            for alongV in [false, true] {
+                let seam = step(sample, at: 0, alongV: alongV)
+                var typical = SIMD3<Float>(repeating: 0)
+                for k in 1..<16 { typical += step(sample, at: Float(k) / 16, alongV: alongV) / 15 }
+                for c in 0..<3 {
+                    XCTAssertLessThanOrEqual(seam[c], typical[c] * 2 + 0.002, "\(pattern) along v \(alongV): \(c)")
+                }
+            }
+        }
+        // Not a whole number of repeats across the tile: the seam shows.
+        for pattern in [S.Pattern.board, .cookie, .chocolate] {
+            XCTAssertFalse(seamless { S.sample(pattern, u: $0 * 0.87, v: $1 * 0.87) }, "\(pattern) squeezed")
+        }
+    }
+
     /// The light and shade average out (within a few percent), so a material keeps its palette colour from
     /// across the table and on the simple tier's flat stand-in; the gingham's dyed threads average to half the
     /// cloth (half of each single band, all of each crossing, none elsewhere).

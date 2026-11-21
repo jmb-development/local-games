@@ -173,7 +173,8 @@ final class SpoonBallEffects {
             ctx.fillPath()
             // A round bright core.
             ctx.setFillColor(KitchenPalette.chalk.uiColor.cgColor)
-            ctx.fillEllipse(in: CGRect(x: c.x - s * 0.11, y: c.y - s * 0.11, width: s * 0.22, height: s * 0.22))
+            let core = s * CGFloat(Feel.glintCore)
+            ctx.fillEllipse(in: CGRect(x: c.x - core, y: c.y - core, width: core * 2, height: core * 2))
         }
     }
 
@@ -247,12 +248,14 @@ final class SpoonBallEffects {
             if glint.isEnabled { glint.isEnabled = false }
             return
         }
-        glint.position = ball + SIMD3<Float>(-0.55, 0.6, 0) * radius
-        glint.scale = SIMD3(repeating: radius * (1.2 + 2.2 * amount))
+        // Beside the ball, never over it (`Feel.glintPlacement`): the ball must be plain at the moment to swing.
+        let place = Feel.glintPlacement(amount: amount)
+        glint.position = ball + place.offset * radius
+        glint.scale = SIMD3(repeating: radius * place.size)
         // The holder faces the camera along its +z; turning the star about z spins it in the view.
         let turn: Float = still ? 0.3 : 0.3 + Float(time.truncatingRemainder(dividingBy: 6)) * 1.1
         star.orientation = simd_quatf(angle: turn, axis: [0, 0, 1])
-        Self.fade(glint, min(1, 0.25 + amount))
+        Self.fade(glint, place.opacity)
         if !glint.isEnabled { glint.isEnabled = true }
     }
 

@@ -50,6 +50,8 @@ struct BaseballWorld3DView: View {
         let scene = self.scene, client = self.client, clock = self.clock, feel = self.feel
         RealityView { [scene] content in
             content.camera = .virtual
+            // The surfaces' textures first, worked out off the main thread (the kitchen wall shows meanwhile).
+            await SpoonBallLook.prewarmSurfaces()
             scene.setUp()
             content.add(scene.root)
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in

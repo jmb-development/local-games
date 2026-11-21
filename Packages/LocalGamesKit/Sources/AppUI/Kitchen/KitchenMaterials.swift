@@ -15,8 +15,11 @@ import UIKit
 ///
 /// Material richness follows the app-wide graphics tier (`GraphicsSettings.profile.materials`): `simple` on low
 /// phones (the old `lite` switch), physically based on standard ones, and physically based with generated normal
-/// and roughness detail (cloth weave, wood grain, plaster, stone, glaze ripple) on high ones. Without
-/// transparency (low tier) glass and translucent food render opaque.
+/// and roughness detail (cloth weave, wood grain, plaster, stone, glaze ripple) on high ones. One exception: the
+/// surfaces with depth (`surface`: a scene's few biggest surfaces, such as Spoon Ball's cloth, bread board,
+/// chocolate wall and cookie mound) get their normal maps on the standard tier too, a handful of textures in all
+/// (`KitchenTextures.prewarmSurfaces` works them out ahead, off the main thread). Without transparency (low tier)
+/// glass and translucent food render opaque.
 @MainActor
 public enum KitchenMaterial {
     /// Forces a material quality for scenes built from now on (nil: follow the graphics tier). For testing.

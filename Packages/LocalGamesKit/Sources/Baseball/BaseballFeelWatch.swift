@@ -44,37 +44,43 @@ extension SpoonBallFeel {
     /// its age, for tests and for `claimedOuts`): a fly caught (Out at the glove, as the ball goes in), the out or
     /// safe at the bag a picked throw went to (as the ball gets there, the same words as the call slot's "Out at
     /// second"), a relay to first on a double play, the plain play's throw to first on a ground out, and a
-    /// steal's throw (caught stealing, or in safe). With base running on and nobody choosing, the play is the old
-    /// one and is called the same; once a call reopens it (`RunPlay.raced`) the race decides, and its outs, like
-    /// any other runner put out, are the watch's (`SpoonBallFeelWatch`), from the drawn runners.
+    /// steal's throw (caught stealing, or in safe). The throw's call is for the runner it raced there
+    /// (`Baseball.throwCall`): on the old play the one forced there, on a raced one (`RunPlay.raced`) whoever the
+    /// race had going there. Any other runner put out is the watch's (`SpoonBallFeelWatch`), from the drawn
+    /// runners. The catch's Out is the fielder's own try until the host has said, then the host's
+    /// (`calledGloveEvent`).
     public static func playCalls(client: BaseballClient, at now: Double, all: Bool = false) -> [Call] {
-        guard let view = client.view, !view.finished else { return [] }
         var calls: [Call] = []
-        let tag = "\(view.pitchNumber)"
+        playCalls(client: client, at: now, all: all, into: &calls)
+        return calls
+    }
+
+    /// `playCalls`, appended to `calls` (the watch's own list, kept between frames).
+    static func playCalls(client: BaseballClient, at now: Double, all: Bool = false, into calls: inout [Call]) {
+        guard let view = client.view, !view.finished else { return }
         func add(_ id: String, out: Bool, spot: SIMD3<Float>, age: Double) {
             guard all || (age >= 0 && age < callSeconds) else { return }
-            calls.append(Call(id: tag + "-" + id, out: out, at: spot, age: age))
+            calls.append(Call(id: "\(view.pitchNumber)-\(id)", out: out, at: spot, age: age))
         }
         func bag(_ base: Int) -> SIMD3<Float> {
             let w = F.world(Baseball.basePosition(base % 4), height: 0)
             return [w.x, groundHeight(x: w.x, z: w.z), w.z]
         }
-        if view.phase == .play, let event = gloveEvent(client: client, view: view, now: now), event.made,
+        if view.phase == .play, let event = calledGloveEvent(client: client, view: view, now: now), event.made,
            let chance = view.chance ?? view.hit?.chance, chance.hang > 0 {
             add("catch", out: true, spot: [event.at.x, groundHeight(x: event.at.x, z: event.at.z), event.at.z],
                 age: event.age)
         }
-        if view.phase == .play, let hit = view.hit, view.run?.raced != true, hit.runners.count == 4 {
+        if view.phase == .play, let hit = view.hit, hit.runners.count == 4 {
             let clock = client.motionTime(at: now)
             if let plan = Baseball.throwTimeline(hit) {
-                let fate = hit.runners[plan.base - 1]
-                if fate == 0 || fate == plan.base {
-                    add("throw", out: fate == 0, spot: bag(plan.base), age: clock - plan.arrive)
+                if let call = Baseball.throwCall(hit, run: view.run) {
+                    add("throw", out: call.out, spot: bag(plan.base), age: clock - plan.arrive)
                 }
                 if let relay = plan.relayArrive, hit.runners[0] >= 0 {
                     add("relay", out: hit.runners[0] == 0, spot: bag(1), age: clock - relay)
                 }
-            } else if let arrive = autoThrowArrival(hit), hit.runners[0] == 0 {
+            } else if view.run?.raced != true, let arrive = autoThrowArrival(hit), hit.runners[0] == 0 {
                 add("first", out: true, spot: bag(1), age: clock - arrive)
             }
         }
@@ -82,24 +88,28 @@ extension SpoonBallFeel {
            let pitch = view.pitch, let thrown = Baseball.stealThrow(steal, pitch: pitch), let out = thrown.out {
             add("steal", out: out, spot: bag(thrown.base), age: client.pitchTime(at: now) - thrown.arrive)
         }
-        return calls
     }
 
     /// The runners (`DrawnRunner.start`) whose outs `playCalls` already calls on this play, so the watch does not
     /// call them again when they leave the field.
     public static func claimedOuts(client: BaseballClient) -> Set<Int> {
-        guard let view = client.view, view.phase == .play else { return [] }
-        var starts = Set<Int>()
-        let picking = view.hit == nil && view.throwChoice != nil && view.chance?.misplayTouch == nil
+        let mask = claimedOutMask(client: client)
+        return Set((0...3).filter { mask & (1 << $0) != 0 })
+    }
+
+    /// `claimedOuts` as bits (`1 << start`), for every frame.
+    static func claimedOutMask(client: BaseballClient) -> Int {
+        guard let view = client.view, view.phase == .play else { return 0 }
+        var starts = ClaimedOuts()
         if let chance = view.chance ?? view.hit?.chance, chance.hang > 0,
-           client.myCatchMade == true || view.hit?.fielded == true || picking {
+           hostFielded(view) ?? (client.myCatchMade == true) {
             starts.insert(0)
         }
-        if let hit = view.hit, view.run?.raced != true, hit.runners.count == 4 {
+        if let hit = view.hit, hit.runners.count == 4 {
             if let plan = Baseball.throwTimeline(hit) {
-                if hit.runners[plan.base - 1] == 0 { starts.insert(plan.base - 1) }
+                if let call = Baseball.throwCall(hit, run: view.run), call.out { starts.insert(call.start) }
                 if plan.relayArrive != nil, hit.runners[0] == 0 { starts.insert(0) }
-            } else if autoThrowArrival(hit) != nil, hit.runners[0] == 0 {
+            } else if view.run?.raced != true, autoThrowArrival(hit) != nil, hit.runners[0] == 0 {
                 starts.insert(0)
             }
         }
@@ -107,7 +117,13 @@ extension SpoonBallFeel {
            let thrown = Baseball.stealThrow(steal, pitch: pitch), thrown.out == true {
             starts.insert(thrown.runner)
         }
-        return starts
+        return starts.bits
+    }
+
+    /// Runner starts (0 ... 3) as bits.
+    private struct ClaimedOuts {
+        var bits = 0
+        mutating func insert(_ start: Int) { if (0...3).contains(start) { bits |= 1 << start } }
     }
 }
 
@@ -116,8 +132,9 @@ extension SpoonBallFeel {
 /// What the feel needs to remember from frame to frame (everything else is read fresh each frame from the client):
 /// runners leaving the field (an Out where they were, unless the play's own call has it), a slide's start (its
 /// dust), the hard-running feet (their puffs), and a skipped celebration. One per match, stepped by the scene
-/// every frame (`update`, `footfall`), read by the scene (`bursts`) and the field calls (`calls`). Its storage is
-/// kept between frames (fixed-size pools, arrays emptied but not freed), so a frame allocates nothing new.
+/// every frame (`update`, `footfall`), read by the scene (`bursts`) and the field calls (`calls`). Its lists are
+/// kept between frames (fixed-size pools, arrays emptied but not freed) and a frame builds no new ones; a call's
+/// short id is the one thing made per frame while a call shows.
 ///
 /// Observable only through `callIDs`, which changes when a call appears or goes (not every frame), so the call
 /// overlay wakes for a call and sleeps between them.
@@ -174,17 +191,19 @@ public final class SpoonBallFeelWatch {
                 leftOuts.removeAll(keepingCapacity: true)
                 slides.removeAll(keepingCapacity: true)
                 runnerSeen.removeAll(keepingCapacity: true)
+                // Runners' strides (positive ids) are a play's; the fielders' (negative) stay with them.
+                for id in strides.keys where id >= 0 { strides[id] = nil }
             }
             playKey = key
         }
         let live = view.phase == .play || view.phase == .pitch
-        let claimed = Feel.claimedOuts(client: client)
+        let claimed = Feel.claimedOutMask(client: client)
         for runner in runners {
             let before = runnerSeen[runner.id]
             runnerSeen[runner.id] = (runner.visible, runner.s)
             guard live else { continue }
             // Off the field short of home, having been on it: out.
-            if let before, before.visible, !runner.visible, runner.s < 3.95, !claimed.contains(runner.start),
+            if let before, before.visible, !runner.visible, runner.s < 3.95, claimed & (1 << runner.start) == 0,
                !leftOuts.contains(where: { $0.start == runner.start }) {
                 let w = F.world(Baseball.basePath(before.s), height: 0)
                 leftOuts.append((runner.start, [w.x, Feel.groundHeight(x: w.x, z: w.z), w.z], now))
@@ -200,14 +219,13 @@ public final class SpoonBallFeelWatch {
         }
         // The calls: the play's own, then the runners who left the field.
         calls.removeAll(keepingCapacity: true)
-        calls.append(contentsOf: Feel.playCalls(client: client, at: now))
+        Feel.playCalls(client: client, at: now, into: &calls)
         for left in leftOuts where now - left.time < Feel.callSeconds {
             calls.append(Feel.Call(id: "\(view.pitchNumber)-left-\(left.start)", out: true, at: left.at,
                                    age: now - left.time))
         }
         if view.finished { calls.removeAll(keepingCapacity: true) }
-        let ids = calls.map(\.id)
-        if ids != callIDs { callIDs = ids }
+        if !calls.lazy.map(\.id).elementsEqual(callIDs) { callIDs = calls.map(\.id) }
 
         // The bursts: the play's, then the slides and the feet (last, so a full pool drops them first).
         let skip = skipped.flatMap { $0.pitch == view.pitchNumber ? $0.at : nil }

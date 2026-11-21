@@ -371,6 +371,26 @@ public enum SpoonBallFeel {
     public static let glintFrom = 0.72
     public static let glintPeak = 0.97
 
+    /// Where the glint sits and how it shows at `amount` (`pitchGlint`), in tomato radii: its centre up and to
+    /// the side of the ball's (`offset`, `glintOffset` radii out), its size across (`size`, never over
+    /// `glintMaxSize`) and its opacity (never over `glintMaxOpacity`). Its bright core always clears the ball and
+    /// only the thin, see-through tips of its arms ever cross it, so the ball is never covered at the moment to
+    /// swing.
+    public static func glintPlacement(amount: Float) -> (offset: SIMD3<Float>, size: Float, opacity: Float) {
+        let a = min(max(amount, 0), 1)
+        let direction = simd_normalize(SIMD3<Float>(-0.55, 0.6, 0))
+        return (direction * glintOffset, glintMaxSize * (0.5 + 0.5 * a), glintMaxOpacity * min(1, 0.3 + a))
+    }
+
+    /// How far the glint's centre sits from the ball's (tomato radii).
+    public static let glintOffset: Float = 1.3
+    /// The glint's largest size across (tomato radii).
+    public static let glintMaxSize: Float = 2.4
+    /// The glint's strongest opacity.
+    public static let glintMaxOpacity: Float = 0.8
+    /// The glint star's bright core, as a share of its size across (`SpoonBallEffects`' star texture).
+    public static let glintCore: Float = 0.11
+
     /// A fly ball's landing marker: where it will come down (field point), its size (0 ... 1 of full, growing as
     /// the ball comes down) and its opacity. For a ball in the air that a fielder goes for and that has no glove
     /// ring of its own (`SpoonBallScene`'s rings mark a fielding chance's glove spot): a settled play's fly or
@@ -449,10 +469,12 @@ extension SpoonBallFeel {
 
     /// The ball meeting the glove on the play this phone draws: whether it was held, seconds since (negative:
     /// still to come), where (world), and whether it was a dive. Nil with no fielding chance, or a try that didn't
-    /// get to the ball (it goes on past).
-    public static func gloveEvent(client: BaseballClient, view: Baseball.PublicView, now: Double)
+    /// get to the ball (it goes on past). On the fielder's own phone it is their own try, judged there at once
+    /// (`mine`, the default: the puff and the haptic don't wait for the host); with `mine` false, always the
+    /// play as the host has it.
+    public static func gloveEvent(client: BaseballClient, view: Baseball.PublicView, now: Double, mine: Bool = true)
         -> (made: Bool, age: Double, at: SIMD3<Float>, dive: Bool)? {
-        if let made = client.myCatchMade, let attempt = client.myCatch, attempt.pitch == view.pitchNumber,
+        if mine, let made = client.myCatchMade, let attempt = client.myCatch, attempt.pitch == view.pitchNumber,
            let chance = view.chance ?? view.hit?.chance {
             // Out of reach: the ball goes on by, nothing at the glove.
             if !made, client.myCatchReached != true { return nil }
@@ -472,6 +494,23 @@ extension SpoonBallFeel {
         // settled play (held back to the throw, `BaseballClient.motionTime`) doesn't pop it again.
         let clock = hit.throwAt != nil ? client.playTime(at: now) : client.motionTime(at: now)
         return (fielded, clock - chance.time, gloveSpot(chance), chance.dive || chance.layout != nil)
+    }
+
+    /// Whether the fielder held the ball, as the host has it: the settled play's `fielded`, or, while a throw
+    /// is being picked, held (not a misplay picked up). Nil until the host has said (a chance still open).
+    public static func hostFielded(_ view: Baseball.PublicView) -> Bool? {
+        if let hit = view.hit { return hit.chance == nil ? nil : hit.fielded }
+        if view.throwChoice != nil, let chance = view.chance { return chance.misplayTouch == nil }
+        return nil
+    }
+
+    /// The ball meeting the glove for the Out call over it: this phone's own try until the host has said, then
+    /// the host's play (`hostFielded`), so the call never says Out on a ball the host has dropped.
+    public static func calledGloveEvent(client: BaseballClient, view: Baseball.PublicView, now: Double)
+        -> (made: Bool, age: Double, at: SIMD3<Float>, dive: Bool)? {
+        let event = gloveEvent(client: client, view: view, now: now)
+        guard let host = hostFielded(view), event?.made != host else { return event }
+        return gloveEvent(client: client, view: view, now: now, mine: false)
     }
 
     /// Where a chance's ball meets the glove, in the world (as the scene draws a ball in play).
@@ -495,24 +534,28 @@ extension SpoonBallFeel {
     /// `Baseball.ballInPlay` draws it), and a steal's throw to the bag (`Baseball.stealThrow`).
     public static func arrivals(_ view: Baseball.PublicView) -> [Arrival] {
         var found: [Arrival] = []
+        eachArrival(view) { found.append($0) }
+        return found
+    }
+
+    /// `arrivals`, one at a time (no list to build, for every frame).
+    static func eachArrival(_ view: Baseball.PublicView, _ body: (Arrival) -> Void) {
         if view.phase == .play, let hit = view.hit {
             if let plan = Baseball.throwTimeline(hit) {
-                found.append(Arrival(spot: plan.target, base: plan.base, at: plan.arrive, wide: plan.miss != nil,
-                                     onPitchClock: false))
+                body(Arrival(spot: plan.target, base: plan.base, at: plan.arrive, wide: plan.miss != nil,
+                             onPitchClock: false))
                 if let relay = plan.relayArrive {
-                    found.append(Arrival(spot: Baseball.basePosition(1), base: 1, at: relay, wide: false,
-                                         onPitchClock: false))
+                    body(Arrival(spot: Baseball.basePosition(1), base: 1, at: relay, wide: false, onPitchClock: false))
                 }
             } else if let at = autoThrowArrival(hit) {
-                found.append(Arrival(spot: Baseball.basePosition(1), base: 1, at: at, wide: false, onPitchClock: false))
+                body(Arrival(spot: Baseball.basePosition(1), base: 1, at: at, wide: false, onPitchClock: false))
             }
         }
         // A steal's throw is drawn once the steal is settled on the pitch (the ball into the mitt, then thrown).
         if view.phase == .play, let steal = view.steal, steal.ends != nil, let pitch = view.pitch, view.hit == nil,
            view.chance == nil, let thrown = Baseball.stealThrow(steal, pitch: pitch) {
-            found.append(Arrival(spot: thrown.bag, base: thrown.base, at: thrown.arrive, wide: false, onPitchClock: true))
+            body(Arrival(spot: thrown.bag, base: thrown.base, at: thrown.arrive, wide: false, onPitchClock: true))
         }
-        return found
     }
 
     /// When the plain play's throw to first reaches the bag on a ground out or a double play (picked up at
@@ -526,15 +569,17 @@ extension SpoonBallFeel {
 
     static func throwBursts(client: BaseballClient, view: Baseball.PublicView, now: Double, seed: UInt64,
                             into out: inout [Burst]) {
-        for (k, arrival) in arrivals(view).enumerated() {
+        var k: UInt64 = 0
+        eachArrival(view) { arrival in
+            defer { k += 1 }
             let clock = arrival.onPitchClock ? client.pitchTime(at: now) : client.motionTime(at: now)
             let age = clock - arrival.at
-            guard age >= 0, age < Kind.baseThud.seconds else { continue }
+            guard age >= 0, age < Kind.baseThud.seconds else { return }
             let height = arrival.wide ? Baseball.wideThrowRest : Baseball.gloveHeight
             let at = fieldPoint(arrival.spot, height: height)
             out.append(Burst(kind: .baseThud, at: at, age: age, strength: arrival.wide ? 0.4 : 0.8,
                              size: F.ballRadius * 1.4, floor: groundHeight(x: at.x, z: at.z),
-                             seed: seed ^ (6 &+ UInt64(k))))
+                             seed: seed ^ (6 &+ k)))
         }
     }
 
@@ -549,9 +594,18 @@ extension SpoonBallFeel {
             let w = F.world(spot, height: 0)
             return ([w.x, groundHeight(x: w.x, z: w.z), w.z], hit.hang, 1)
         }
+        // A double play: at the bag where the last out is made, as the ball gets there. A picked throw's relay
+        // to first; otherwise the bag the throw went to (home on a tag-up thrown out there, second on a race the
+        // throw won there), if the throw put its runner out (`Baseball.throwCall`); the plain play's throw to first.
         if hit.kind == .doublePlay, hit.outs >= 2 {
-            let at = Baseball.throwTimeline(hit)?.end ?? autoThrowArrival(hit)
-            if let at {
+            if let plan = Baseball.throwTimeline(hit) {
+                if let relay = plan.relayArrive {
+                    return (fieldPoint(Baseball.basePosition(1), height: Baseball.gloveHeight), relay, smallSprinkles)
+                }
+                guard plan.miss == nil, Baseball.throwCall(hit, run: view.run)?.out == true else { return nil }
+                return (fieldPoint(plan.target, height: Baseball.gloveHeight), plan.arrive, smallSprinkles)
+            }
+            if let at = autoThrowArrival(hit) {
                 return (fieldPoint(Baseball.basePosition(1), height: Baseball.gloveHeight), at, smallSprinkles)
             }
         }
