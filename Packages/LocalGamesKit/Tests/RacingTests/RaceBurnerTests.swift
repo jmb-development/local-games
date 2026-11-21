@@ -49,7 +49,7 @@ final class RaceBurnerTests: XCTestCase {
         // The views' smooth clock agrees with the host's steps.
         for step in stride(from: 1, to: 2 * RaceBurner.cycleSteps, by: 7) {
             for f in pair {
-                XCTAssertEqual(RaceBurner.look(f, raceTime: Double(step) * Racing.dt + 0.001).phase,
+                XCTAssertEqual(RaceBurner.look(f, raceTime: (Double(step) * Racing.dt * 100).rounded() / 100).phase,
                                RaceBurner.phase(f, step: step), "step \(step)")
             }
         }
@@ -76,6 +76,15 @@ final class RaceBurnerTests: XCTestCase {
         XCTAssertEqual(s.racers[1].kart.spin, 0, "the shield took it")
         XCTAssertEqual(s.racers[1].shield, 0)
         XCTAssertEqual(s.racers[2].kart.spin, 0, "the other lane is clear")
+        // Sitting in the same flame, the shielded kart isn't caught again, and the burnt one isn't spun a second
+        // time when its spin-out ends.
+        for _ in 1..<RaceBurner.litSteps {
+            s.raceSteps += 1
+            s.racers[0].kart.spin = max(0, s.racers[0].kart.spin - 1)
+            RaceSimulation.burn(&s, course: stove, effects: &effects)
+            XCTAssertEqual(s.racers[1].kart.spin, 0, "one flame, one hit")
+        }
+        XCTAssertEqual(s.racers[0].kart.spin, 0, "not burnt again in the same flame")
         // Unlit, nothing happens.
         let darkStep = try XCTUnwrap((0..<RaceBurner.cycleSteps).first { RaceBurner.phase(burner, step: $0) == .off })
         s.raceSteps = darkStep

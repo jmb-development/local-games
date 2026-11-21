@@ -145,6 +145,8 @@ final class Race3DScene {
     private var corks: [Entity] = []
     private var syrups: [SyrupRig] = []
     private var burners: [BurnerRig] = []
+    /// The race clock the burners are drawn on.
+    private var hazardClock = RaceSmoothClock()
     private var lamps: [(off: Entity, red: Entity, green: Entity)] = []
     private var lampState = -1
     private var steams: [RaceTrackside.Steam] = []
@@ -448,10 +450,14 @@ final class Race3DScene {
             box.orientation = simd_quatf(angle: Float(time * 1.6) + Float(i), axis: [0, 1, 0])
             box.position.y = (i < boxBase.count ? boxBase[i] : 0) + Self.deckTop + 12 + Float(sin(time * 3 + Double(i))) * 2
         }
-        // Stove burners glow, then flare up, on the race clock (`RaceBurner`), so every phone shows the same flame.
+        // Stove burners glow, then flare up, on the race clock (`RaceBurner`), so every phone shows the same flame:
+        // the host's newest clock run on smoothly between snapshots (`RaceSmoothClock`), not the drawn snapshot's,
+        // which sits behind it. The throb and flicker run on the display's own clock.
+        let hazardTime = hazardClock.advance(snapshot: frame.latest.raceTime, racing: frame.latest.phase == .racing,
+                                             dt: Double(dt))
         let burnerRadius = Float(CourseFeature.burnerRadius)
         for (i, rig) in burners.enumerated() {
-            let look = view.phase == .racing ? RaceBurner.look(rig.feature, raceTime: time)
+            let look = hazardTime > 0 ? RaceBurner.look(rig.feature, raceTime: hazardTime)
                 : (phase: RaceBurner.Phase.off, through: 0.0)
             Self.setEnabled(rig.glow, look.phase != .off)
             Self.setEnabled(rig.jets, look.phase == .lit)
@@ -462,14 +468,14 @@ final class Race3DScene {
             case .warming:
                 // The ring heats up: the glow spreads and throbs faster as it gets close to lighting.
                 let through = Float(look.through)
-                let throb = 0.85 + 0.15 * Float(sin(time * (8 + 14 * look.through)))
+                let throb = 0.85 + 0.15 * Float(sin(displayTime * (8 + 14 * look.through)))
                 let spread = burnerRadius * (0.55 + 0.4 * through) * throb
                 rig.glow.scale = [spread, 0.6, spread]
             case .lit:
                 // Whoomph up, flicker, then die back down.
                 let through = Float(look.through)
                 let rise = min(1, through * 8) * min(1, (1 - through) * 5)
-                let flicker = 1 + 0.12 * Float(sin(time * 31 + Double(i) * 1.7))
+                let flicker = 1 + 0.12 * Float(sin(displayTime * 31 + Double(i) * 1.7))
                 rig.glow.scale = [burnerRadius, 0.6, burnerRadius]
                 rig.flame.scale = [flicker, 6 + 44 * rise * flicker, flicker]
             }

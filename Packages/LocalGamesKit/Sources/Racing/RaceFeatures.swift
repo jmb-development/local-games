@@ -389,9 +389,11 @@ public enum RaceBurner {
     /// (0 to 1) for drawing the glow building and the flame rising and dying.
     public static func look(_ f: CourseFeature, raceTime: Double) -> (phase: Phase, through: Double) {
         guard f.kind == .burner, raceTime.isFinite, raceTime > 0 else { return (.off, 0) }
+        // The host's clock is a whole number of steps, sent rounded to a hundredth, so the nearest step is the
+        // step; what is left over is a smooth clock running on between snapshots (`RaceSmoothClock`).
         let exact = raceTime / Racing.dt
-        let step = Int(exact.rounded(.down))
-        let frac = exact - Double(step)
+        let step = Int(exact.rounded())
+        let frac = max(0, exact - Double(step))
         let t = Double(cycleStep(f, step: step)) + frac
         let litFrom = Double(cycleSteps - litSteps), warmFrom = litFrom - Double(warmSteps)
         if t >= litFrom { return (.lit, min(1, (t - litFrom) / Double(litSteps))) }
