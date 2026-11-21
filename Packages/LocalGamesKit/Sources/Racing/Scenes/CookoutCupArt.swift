@@ -10,6 +10,7 @@ enum CookoutCupArt {
     static let arts: [String: RaceSceneArt.Type] = [
         CookoutCup.PatioPicnic.art: PatioPicnicArt.self,
         CookoutCup.GrillsOn.art: GrillsOnArt.self,
+        CookoutCup.GardenGames.art: GardenGamesArt.self,
     ]
 }
 
@@ -56,7 +57,8 @@ enum CookoutKit {
 
     /// The sky, the lawn, the decking under the circuit, and the fence and shrubs round the edge, sized from the
     /// circuit's room plan. Switches off the kitchen room and its haze, which would only show as a warm band.
-    static func yard(_ kit: RaceSceneKit) -> Entity {
+    /// Without `decking` the circuit runs over the lawn itself, mown in stripes.
+    static func yard(_ kit: RaceSceneKit, decking: Bool = true) -> Entity {
         if let world = kit.root.parent {
             for child in world.children where child.name == "kitchenRoom" || child.name == "hazeCurtain" {
                 Race3DScene.setEnabled(child, false)
@@ -91,8 +93,23 @@ enum CookoutKit {
         grass.position = centre + [0, 0.3, 0]
         root.addChild(grass)
 
+        // Mowing stripes over the lawn round the circuit.
+        if !decking, let bounds = kit.scene.track.bounds {
+            let pad: Float = 400, stripe: Float = 110
+            let x0 = Float(bounds.min.x) - pad, x1 = Float(bounds.max.x) + pad
+            let z0 = Float(bounds.min.y) - pad, z1 = Float(bounds.max.y) + pad
+            let mown = KitchenMaterial.matteFood(lawn.mixed(with: hedgeLight, amount: 0.55))
+            var x = x0
+            while x < x1 {
+                let band = ModelEntity(mesh: .generatePlane(width: stripe, depth: z1 - z0), materials: [mown])
+                band.position = [x + stripe / 2, 0.5, (z0 + z1) / 2]
+                root.addChild(band)
+                x += stripe * 2
+            }
+        }
+
         // Decking under the circuit, with world-space grain, and a darker rim where it meets the lawn.
-        if let bounds = kit.scene.track.bounds {
+        if decking, let bounds = kit.scene.track.bounds {
             let pad: Float = 220
             let x0 = Float(bounds.min.x) - pad, x1 = Float(bounds.max.x) + pad
             let z0 = Float(bounds.min.y) - pad, z1 = Float(bounds.max.y) + pad
@@ -1149,6 +1166,617 @@ final class GrillsOnArt: RaceSceneArt {
         // The coals flicker brighter while it's turning, then stay bright.
         let flicker = turning ? 0.5 + 0.5 * sin(Float(displayTime) * 12) : 1
         Race3DScene.setEnabled(hotGlow, up >= 1 || (turning && turn > 0 && flicker > 0.4))
+    }
+}
+
+// MARK: - The sprinkler and the ball
+
+/// Where an oscillating sprinkler's spray lands across the road (the road's lateral) at race step `step`, and
+/// whether it's spraying: it sweeps from the lawn beyond the road's far side back across the road toward the
+/// sprinkler, right to left, so it crosses each of the three lanes as that lane's hazard acts (and shoves you to
+/// the right, out of its way, rather than along with it), then ticks back with the water off.
+enum SprinklerSweep {
+    /// The sweep's period in race steps (the hazards' period).
+    static let period = 150.0
+    /// The step in the cycle it's over the middle lane, and how far it moves leftward across the road each step
+    /// (the three lanes are 42 apart and act 12 steps apart).
+    static let middle = 126.0
+    static let speed = 3.5
+    /// Where it starts, far out on the lawn on the right (spraying), and where it ends, just past the left lane.
+    static let farRight = 300.0
+    static let end = -(period - middle) * speed
+
+    static func spray(step: Double) -> (lateral: Double, on: Bool) {
+        let s = step - floor(step / period) * period
+        let start = middle - farRight / speed
+        if s >= start { return ((middle - s) * speed, true) }
+        // Ticking back from the left lane to the far right, dry.
+        return (end + (farRight - end) * s / start, false)
+    }
+}
+
+/// One lane of the sprinkler's spray (a hazard's model): the road darkens wet through the warning, and while the
+/// hazard acts the water drums down on it in a burst of splashes. (The streams arcing over from the sprinkler are
+/// drawn by the scene, since one sweep crosses all three lanes.)
+@MainActor
+final class SprinklerSplashRig {
+    let root: Entity
+    private let wet: Entity
+    private let drops: [(entity: Entity, base: SIMD3<Float>, phase: Float)]
+
+    init(_ kit: RaceSceneKit, trap: RaceSceneCourse.Trap) {
+        let r = Float(min(trap.hazard.halfLength, trap.hazard.halfWidth))
+        let made = Entity()
+        let patch = ModelEntity(mesh: kit.cylinder,
+                                materials: [KitchenMaterial.glazedFood(GardenGamesArt.water.mixed(with: HexColor(0x000000),
+                                                                                                    amount: 0.3),
+                                                                      opacity: 0.45)])
+        patch.scale = [r * 1.1, 0.3, r * 1.1]
+        patch.position = [0, 0.6, 0]
+        made.addChild(patch)
+        let water = KitchenMaterial.unlit(GardenGamesArt.water, opacity: 0.8)
+        var list: [(entity: Entity, base: SIMD3<Float>, phase: Float)] = []
+        for k in 0..<9 {
+            let a = Float(k) * 2.4, d = r * (0.25 + 0.7 * Float((k * 5) % 9) / 9)
+            let drop: Entity = ModelEntity(mesh: kit.sphere, materials: [water])
+            drop.scale = [3, 5, 3]
+            list.append((drop, [cos(a) * d, 0, sin(a) * d], Float(k) * 0.37))
+            made.addChild(drop)
+        }
+        root = made
+        wet = patch
+        drops = list
+        KitchenProps.castsShadows(root, false)
+        pose(phase: .idle, through: 0, time: 0)
+    }
+
+    func pose(phase: RaceSceneCourse.Phase, through: Double, time: Double) {
+        let t = Float(through)
+        let wetness: Float
+        switch phase {
+        case .idle: wetness = 0
+        case .warning: wetness = 0.3 + 0.7 * t
+        case .acting: wetness = 1
+        }
+        Race3DScene.setEnabled(wet, wetness > 0)
+        if wet.components[OpacityComponent.self]?.opacity != wetness {
+            wet.components.set(OpacityComponent(opacity: wetness))
+        }
+        let splashing = phase == .acting
+        for d in drops {
+            Race3DScene.setEnabled(d.entity, splashing)
+            guard splashing else { continue }
+            // Each drop bounces up off the road and falls again, fast.
+            let c = (Float(time) * 3.2 + d.phase).truncatingRemainder(dividingBy: 1)
+            d.entity.position = d.base + [0, 2 + 26 * c * (1 - c) * 4, 0]
+        }
+    }
+}
+
+/// The kids' beach ball (a hazard's model): through the warning it comes bouncing in high from the right, its
+/// shadow sliding onto the road under it; while the hazard acts it lands and rolls right across the road to the
+/// left, spinning, and on off the far side.
+@MainActor
+final class BallRig {
+    let root: Entity
+    private let ball: Entity
+    private let radius: Float = 52
+    /// Where it lands (on the right verge) and where it's rolled to by the end (just past the left edge), across
+    /// the road from the hazard's middle.
+    private let landing: Float
+    private let gone: Float
+
+    init(_ kit: RaceSceneKit, trap: RaceSceneCourse.Trap) {
+        let made = Entity()
+        let r = radius
+        kit.part(kit.sphere, KitchenMaterial.toyPaint(KitchenPalette.chalk), size: [r, r, r], at: .zero, in: made)
+        // Three coloured gores round it (lenses through its poles), and a cap at each pole.
+        let gores: [HexColor] = [HexColor(0xE8412F), HexColor(0xF6C42B), HexColor(0x2F7FC9)]
+        for (k, colour) in gores.enumerated() {
+            kit.part(kit.sphere, KitchenMaterial.toyPaint(colour), size: [r * 1.03, r * 1.03, r * 0.6], at: .zero,
+                     in: made, turn: simd_quatf(angle: Float(k) * .pi / 3, axis: [0, 1, 0]))
+        }
+        for pole in [-1.0, 1.0] as [Float] {
+            kit.part(kit.sphere, KitchenMaterial.toyPaint(KitchenPalette.chalk), size: [r * 0.3, r * 0.3, r * 0.3],
+                     at: [0, pole * r * 0.9, 0], in: made)
+        }
+        root = Entity()
+        ball = made
+        root.addChild(ball)
+        landing = Float(kit.course.track.halfWidth) + 40 - Float(trap.hazard.lateral)
+        gone = -Float(kit.course.track.halfWidth) - radius - 40 - Float(trap.hazard.lateral)
+        KitchenProps.castsShadows(root, false)
+        pose(phase: .idle, through: 0, time: 0)
+    }
+
+    func pose(phase: RaceSceneCourse.Phase, through: Double, time: Double) {
+        let t = Float(through)
+        let r = radius
+        var z: Float = 0, y: Float = r, spin: Float = 0
+        switch phase {
+        case .idle:
+            Race3DScene.setEnabled(ball, false)
+            return
+        case .warning:
+            // In from the far right in two bounces, the second landing on the verge as the warning ends.
+            // (Already in the air as it comes into sight, clear of the road behind.)
+            z = landing + (1 - t) * 330
+            let hop = t < 0.45 ? 0.3 + 0.7 * t / 0.45 : (t - 0.45) / 0.55
+            let height: Float = t < 0.45 ? 260 : 150
+            y = r + height * 4 * hop * (1 - hop) + (t < 0.45 ? 60 * (1 - t / 0.45) : 0)
+            spin = (landing - z) / r
+        case .acting:
+            // Rolling across to the left and away.
+            z = landing + (gone - landing) * t
+            y = r + 12 * abs(sin(t * .pi * 2))
+            spin = (landing - z) / r
+        }
+        Race3DScene.setEnabled(ball, true)
+        ball.position = [0, y, z]
+        // Rolling toward -z: it turns about -x.
+        ball.orientation = simd_quatf(angle: spin, axis: [-1, 0, 0])
+    }
+}
+
+// MARK: - 3. Garden Games
+
+/// The back lawn, mown in stripes: the oscillating sprinkler by the start, the raised herb bed you drive up a
+/// trowel onto and round, the paddling pool you jump off its end, the croquet hoops, the kids' beach ball, and the
+/// hose with its leaky join. On lap 2 or 3 a hand turns the tap on and the mud spreads back up the road.
+@MainActor
+final class GardenGamesArt: RaceSceneArt {
+    private typealias G = CookoutCup.GardenGames
+    static let water = HexColor(0x7CC4EE)
+    static let soil = HexColor(0x5B3D26)
+    static let hose = HexColor(0x3E9B3A)
+    private var splashes: [ObjectIdentifier: SprinklerSplashRig] = [:]
+    private var balls: [ObjectIdentifier: BallRig] = [:]
+    // The sprinkler.
+    private var sprinklerBar: Entity?
+    private var sprinklerAt = SIMD3<Float>()
+    private var streams: [Entity] = []
+    // The tap, the hand that turns it, the leak's spray and the spreading mud.
+    private var tapHandle: Entity?
+    private var tapHand: Entity?
+    private var tapAt = SIMD3<Float>()
+    private var tapTurn = simd_quatf(angle: 0, axis: [0, 1, 0])
+    private var leak: [Entity] = []
+    private var leakAt = SIMD3<Float>()
+    private var spreadMud: Entity?
+
+    override func build(in kit: RaceSceneKit) {
+        let u = CookoutKit.unit
+        kit.root.addChild(CookoutKit.yard(kit, decking: false))
+        let props = Entity()
+        props.name = "gardenGames"
+        kit.root.addChild(props)
+        let f = kit.frame
+        let lawnY: Float = 0.6
+        func onLawn(_ at: Double, _ lateral: Double) -> SIMD3<Float> {
+            var p = kit.roadPoint(at: at, lateral: lateral)
+            p.y = lawnY
+            return p
+        }
+
+        // The herb bed: dark soil inside the road's U round it, a sleeper side along its open end, and herbs.
+        let bedTop = Race3DScene.deckTop + CookoutKit.roadHeight(kit, at: 0.3) - 2
+        let inner = Float(kit.course.track.halfWidth)
+        let southZ = kit.roadPoint(at: 0.24, lateral: 0).z + inner
+        let eastX = kit.roadPoint(at: 0.35, lateral: 0).x - inner
+        let northZ = kit.roadPoint(at: 0.44, lateral: 0).z - inner
+        let westSouth = kit.roadPoint(at: G.trowel.to, lateral: 0).x
+        let westNorth = kit.roadPoint(at: G.pool.from, lateral: 0).x + 20
+        let soil = KitchenMaterial.matteFood(Self.soil)
+        let sleeper = KitchenMaterial.wood(.dark, grain: true, grainRepeats: 2)
+        if let mesh = CookoutKit.flat([[westSouth, bedTop, southZ], [eastX, bedTop, southZ],
+                                       [westNorth, bedTop, northZ], [eastX, bedTop, northZ]], uvScale: 1 / 200) {
+            props.addChild(ModelEntity(mesh: mesh, materials: [soil]))
+        }
+        // The sleeper along the bed's open end, from the rail by the trowel to the pool.
+        let rail = Float(RaceTrackShape.railInner(halfWidth: kit.course.track.halfWidth))
+        let sleeperFrom = SIMD3<Float>(westSouth + (westNorth - westSouth) * (rail - inner) / max(1, northZ - southZ),
+                                       0, southZ + rail - inner)
+        CookoutKit.panel(kit, from: sleeperFrom, to: [westNorth, 0, northZ], top: bedTop + 6,
+                         thickness: 16, material: sleeper, in: props)
+        // Clear of the rails all round (and the corners' arcs).
+        func clear(_ x: Float, _ z: Float, by margin: Float) -> Bool {
+            abs(kit.scene.track.lateralOffset(of: Vec2(Double(x), Double(z)))) > Double(rail + margin)
+        }
+        // Herbs in rows: round basil, spiky chives, dark rosemary, with a label stick at the end of each row.
+        var rng = TrackRandom(seed: 0x6A8D_E7)
+        let basil = KitchenMaterial.matteFood(HexColor(0x6FBF5E))
+        let chive = KitchenMaterial.matteFood(KitchenPalette.leaf.mixed(with: CookoutKit.hedge, amount: 0.4))
+        let rosemary = KitchenMaterial.matteFood(HexColor(0x4B6B48))
+        let flower = KitchenMaterial.matteFood(HexColor(0xB58AD8))
+        var row = 0
+        var z = southZ + 70
+        while z < northZ - 50 {
+            let west = westSouth + (westNorth - westSouth) * (z - southZ) / max(1, northZ - southZ) + 70
+            var x = west
+            while x < eastX - 50 {
+                guard clear(x, z, by: 60) else { x += 95; continue }
+                let plant = Entity()
+                plant.position = [x + Float(rng.double(-12...12)), bedTop, z + Float(rng.double(-12...12))]
+                switch row % 3 {
+                case 0:
+                    for _ in 0..<6 {
+                        let a = Float(rng.unit()) * 2 * .pi, d = Float(rng.double(4...26)), s = Float(rng.double(18...28))
+                        kit.part(kit.sphere, basil, size: [s, s * 0.55, s], at: [cos(a) * d, 20 + Float(rng.double(0...40)),
+                                                                                 sin(a) * d], in: plant)
+                    }
+                case 1:
+                    for k in 0..<9 {
+                        let a = Float(k) * 0.7, d = Float(rng.double(0...16)), h = Float(rng.double(70...110))
+                        kit.part(kit.cylinder, chive, size: [2.5, h, 2.5], at: [cos(a) * d, h / 2, sin(a) * d],
+                                 in: plant, turn: simd_quatf(angle: Float(rng.double(-0.25...0.25)), axis: [cos(a), 0, sin(a)]))
+                        if k % 3 == 0 {
+                            kit.part(kit.sphere, flower, size: [7, 7, 7], at: [cos(a) * d, h, sin(a) * d], in: plant)
+                        }
+                    }
+                default:
+                    for k in 0..<5 {
+                        let a = Float(k) * 1.3, h = Float(rng.double(80...120))
+                        let lean = simd_quatf(angle: 0.3, axis: [sin(a), 0, -cos(a)])
+                        kit.part(kit.roundBox, rosemary, size: [9, h, 9], at: lean.act([0, h / 2, 0]), in: plant,
+                                 turn: lean)
+                    }
+                }
+                props.addChild(plant)
+                x += 95
+            }
+            if clear(west - 40, z, by: 20) {
+                kit.part(kit.box, KitchenMaterial.toyPaint(KitchenPalette.chalk), size: [22, 34, 2],
+                         at: [west - 40, bedTop + 26, z], in: props, turn: simd_quatf(angle: -0.15, axis: [0, 0, 1]))
+            }
+            row += 1
+            z += 85
+        }
+        // A watering can on the lawn outside the bed's far corner.
+        let can = Self.wateringCan(kit)
+        can.position = onLawn(0.33, -240)
+        can.orientation = kit.roadTurn(at: 0.33) * simd_quatf(angle: 2.2, axis: [0, 1, 0])
+        props.addChild(can)
+
+        // The trowel's blade turns up at its open edge; its wooden handle lies back on the lawn to the left.
+        let steel = KitchenMaterial.steelBrushed
+        let blade = CookoutKit.segments(kit, in: [(from: G.trowel.from - 0.002, to: G.trowel.to)])
+        // (Only on the open left: on the right the verge runs on to the bed's rail.)
+        for side in [-1.0] {
+            if let mesh = Race3DScene.wallMesh(f.points, f.rights, offset: side * 74, height: Race3DScene.deckTop + 7,
+                                               heights: f.heights, from: Race3DScene.deckTop - 1,
+                                               only: { blade.contains($0) }) {
+                props.addChild(ModelEntity(mesh: mesh, materials: [steel]))
+            }
+        }
+        let neck = onLawn(G.trowel.from, -70), grip = onLawn(G.trowel.from - 0.03, -190)
+        let handleLength = simd_length(grip - neck)
+        kit.part(kit.cylinder, KitchenMaterial.wood(.light), size: [11, handleLength, 11],
+                 at: (neck + grip) * 0.5 + [0, 11, 0], in: props,
+                 turn: simd_quatf(from: [0, 1, 0], to: simd_normalize(grip - neck)))
+        kit.part(kit.cylinder, steel, size: [13, 30, 13], at: neck + simd_normalize(grip - neck) * 15 + [0, 11, 0],
+                 in: props, turn: simd_quatf(from: [0, 1, 0], to: simd_normalize(grip - neck)))
+
+        // The paddling pool under the jump: blue water and a striped inflatable ring round it, its middle under the
+        // road (the road jumps straight over).
+        let poolMid = (kit.roadPoint(at: G.pool.from, lateral: 0) + kit.roadPoint(at: G.pool.to, lateral: 0)) * 0.5
+        let poolTurn = kit.roadTurn(at: (G.pool.from + G.pool.to) / 2)
+        let half = SIMD2<Float>(48, 125)
+        let pool = ModelEntity(mesh: kit.cylinder, materials: [KitchenMaterial.glazedFood(Self.water, opacity: 0.9)])
+        pool.scale = [half.x, 0.4, half.y]
+        pool.position = [poolMid.x, 1.6, poolMid.z]
+        pool.orientation = poolTurn
+        props.addChild(pool)
+        let ringBlue = KitchenMaterial.toyPaint(HexColor(0x3C8FD8)), ringWhite = KitchenMaterial.toyPaint(KitchenPalette.chalk)
+        let pieces = 28
+        for k in 0..<pieces {
+            let a = Float(k) / Float(pieces) * 2 * .pi
+            let local = SIMD3<Float>(cos(a) * (half.x + 14), 16, sin(a) * (half.y + 14))
+            // Not where the road crosses over (on the landing side, its verges run out to the rails).
+            if abs(local.z) < (local.x > 0 ? rail + 18 : inner + 18) { continue }
+            kit.part(kit.sphere, k % 2 == 0 ? ringBlue : ringWhite, size: [18, 17, 18],
+                     at: [poolMid.x, 0, poolMid.z] + poolTurn.act(local), in: props)
+        }
+        // A rubber duck floating in it, beside the road.
+        let duck = Self.duck(kit)
+        duck.position = [poolMid.x, 1.6, poolMid.z] + poolTurn.act([6, 0, -(inner + 40)])
+        duck.orientation = poolTurn * simd_quatf(angle: 0.8, axis: [0, 1, 0])
+        props.addChild(duck)
+
+        // Croquet: two hoops over the road, the winning post, balls and a mallet on the lawn.
+        let hoopWhite = KitchenMaterial.toyPaint(KitchenPalette.chalk)
+        for at in [0.505, 0.56] {
+            kit.place(CookoutKit.arch(kit, radius: 152, thickness: 7, pieces: 16, material: hoopWhite), at: at,
+                      lateral: 0, up: -4)
+        }
+        let post = Entity()
+        let stripes: [HexColor] = [HexColor(0x2F7FC9), HexColor(0xE8412F), HexColor(0x26231F), HexColor(0xF6C42B)]
+        for (k, colour) in stripes.enumerated() {
+            kit.part(kit.cylinder, KitchenMaterial.toyPaint(colour), size: [12, 40, 12], at: [0, 20 + Float(k) * 40, 0],
+                     in: post)
+        }
+        kit.part(kit.sphere, KitchenMaterial.toyPaint(KitchenPalette.chalk), size: [13, 13, 13], at: [0, 162, 0],
+                 in: post)
+        post.position = onLawn(0.6, 200)
+        props.addChild(post)
+        for (k, spot) in [(0.50, 200.0), (0.515, 230.0), (0.585, -205.0)].enumerated() {
+            let ball = ModelEntity(mesh: kit.sphere, materials: [KitchenMaterial.toyPaint(stripes[k])])
+            ball.scale = [27, 27, 27]
+            ball.position = onLawn(spot.0, spot.1) + [0, 27, 0]
+            props.addChild(ball)
+        }
+        let mallet = Entity()
+        kit.part(kit.cylinder, KitchenMaterial.wood(.dark), size: [16, 140, 16], at: [0, 16, 0], in: mallet,
+                 turn: simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        kit.part(kit.cylinder, KitchenMaterial.wood(.light), size: [5, 540, 5], at: [0, 6, -270], in: mallet,
+                 turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+        mallet.position = onLawn(0.53, -230)
+        mallet.orientation = kit.roadTurn(at: 0.53) * simd_quatf(angle: 0.3, axis: [0, 1, 0])
+        props.addChild(mallet)
+
+        // The sprinkler on the lawn left of the road by the start: a green sled with a bar of nozzles along the
+        // road that rocks as it sweeps, and the streams arcing from it over the road.
+        let sled = Entity()
+        let green = KitchenMaterial.toyPaint(HexColor(0x2E8B3D)), yellow = KitchenMaterial.toyPaint(HexColor(0xF2C230))
+        kit.part(kit.roundBox, green, size: [190, 16, 50], at: [0, 8, 0], in: sled)
+        for end in [-1.0, 1.0] as [Float] {
+            kit.part(kit.roundBox, green, size: [16, 46, 30], at: [end * 88, 30, 0], in: sled)
+        }
+        let bar = Entity()
+        kit.part(kit.cylinder, yellow, size: [7, 170, 7], at: .zero, in: bar,
+                 turn: simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        for k in 0..<9 {
+            kit.part(kit.cylinder, yellow, size: [2.5, 9, 2.5], at: [Float(k - 4) * 19, 8, 0], in: bar)
+        }
+        bar.position = [0, 44, 0]
+        sled.addChild(bar)
+        sprinklerAt = onLawn(G.sprinkler, -175)
+        sled.position = sprinklerAt
+        sled.orientation = kit.roadTurn(at: G.sprinkler)
+        props.addChild(sled)
+        sprinklerBar = bar
+        let waterDrop = KitchenMaterial.unlit(Self.water, opacity: 0.75)
+        for _ in 0..<(5 * 8) {
+            let drop = ModelEntity(mesh: kit.sphere, materials: [waterDrop])
+            drop.scale = [3.5, 3.5, 3.5]
+            props.addChild(drop)
+            streams.append(drop)
+        }
+
+        // The tap on its post to the right of the bend before the puddle, and the hose from it along the verge,
+        // across the road at its leaky join and off across the lawn.
+        let tapPost = Entity()
+        kit.part(kit.box, KitchenMaterial.wood(.dark, grain: true), size: [36, 230, 36], at: [0, 115, 0], in: tapPost)
+        let brass = KitchenMaterial.enamel(tint: HexColor(0xC8A040))
+        kit.part(kit.cylinder, brass, size: [7, 40, 7], at: [0, 170, 30], in: tapPost,
+                 turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+        kit.part(kit.cylinder, brass, size: [7, 30, 7], at: [0, 158, 48], in: tapPost)
+        let handle = Entity()
+        kit.part(kit.box, KitchenMaterial.toyPaint(HexColor(0xD23A2A)), size: [36, 6, 8], at: [0, 0, 0], in: handle)
+        handle.position = [0, 186, 30]
+        tapPost.addChild(handle)
+        tapAt = onLawn(G.puddle.from - 0.028, 200)
+        tapPost.position = tapAt
+        let toward = kit.roadPoint(at: G.puddle.from - 0.028, lateral: 0) - tapAt
+        tapPost.orientation = simd_quatf(angle: atan2(toward.x, toward.z), axis: [0, 1, 0])
+        tapTurn = tapPost.orientation
+        props.addChild(tapPost)
+        tapHandle = handle
+        let reach = CookoutKit.hand(kit)
+        reach.scale = [0.6, 0.6, 0.6]
+        props.addChild(reach)
+        Race3DScene.setEnabled(reach, false)
+        tapHand = reach
+
+        let hoseMaterial = KitchenMaterial.glazedFood(Self.hose)
+        let leakFraction = (G.puddle.from + G.puddle.to) / 2
+        var path: [SIMD3<Float>] = [tapAt + simd_normalize(SIMD3<Float>(toward.x, 0, toward.z)) * 50 + [0, 5, 0]]
+        var g = G.puddle.from - 0.024
+        while g < leakFraction - 0.004 {
+            path.append(onLawn(g, 180) + [0, 5, 0])
+            g += 0.006
+        }
+        path.append(onLawn(leakFraction, 168) + [0, 5, 0])
+        for k in 1..<path.count {
+            let a = path[k - 1], b = path[k]
+            kit.part(kit.cylinder, hoseMaterial, size: [5, simd_length(b - a) + 4, 5], at: (a + b) * 0.5, in: props,
+                     turn: simd_quatf(from: [0, 1, 0], to: simd_normalize(b - a)))
+        }
+        // Across the road and its verges, pressed flat, with the join in the middle.
+        let across = Entity()
+        kit.part(kit.box, hoseMaterial, size: [10, 1.2, 2 * rail + 4], at: [0, 0.6, 0], in: across)
+        kit.part(kit.cylinder, brass, size: [7, 16, 7], at: [0, 2, 0], in: across,
+                 turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+        kit.place(across, at: leakFraction, lateral: 0)
+        leakAt = kit.roadPoint(at: leakFraction, lateral: 0, up: 3)
+        for (k, lateral) in [(0, -168.0), (1, -228.0), (2, -288.0)] {
+            let a = onLawn(leakFraction + Double(k) * 0.004, lateral) + [0, 5, 0]
+            let b = onLawn(leakFraction + Double(k + 1) * 0.004, lateral - 60) + [0, 5, 0]
+            kit.part(kit.cylinder, hoseMaterial, size: [5, simd_length(b - a) + 4, 5], at: (a + b) * 0.5, in: props,
+                     turn: simd_quatf(from: [0, 1, 0], to: simd_normalize(b - a)))
+        }
+        for k in 0..<12 {
+            let drop = ModelEntity(mesh: kit.sphere, materials: [waterDrop])
+            drop.scale = [3, 3, 3]
+            drop.name = "leak\(k)"
+            props.addChild(drop)
+            leak.append(drop)
+        }
+        // The mud: darker blobs in the puddle, and the stretch it spreads over once the tap's on.
+        let mud = KitchenMaterial.glazedFood(HexColor(0x5E3C1E), opacity: 0.85)
+        for k in 0..<5 {
+            let at = G.puddle.from + (G.puddle.to - G.puddle.from) * (Double(k) + 0.5) / 5
+            kit.part(kit.sphere, mud, size: [60, 0.8, 34], at: kit.roadPoint(at: at, lateral: Double(k % 3 - 1) * 30, up: 0.4),
+                     in: props, turn: kit.roadTurn(at: at) * simd_quatf(angle: Float(k) * 0.7, axis: [0, 1, 0]))
+        }
+        let spread = CookoutKit.segments(kit, in: [G.spread])
+        if let mesh = Race3DScene.strip(f.points, f.rights, from: -64, to: 64, y: Race3DScene.deckTop + 0.5,
+                                        heights: f.heights, segments: { spread.contains($0) }) {
+            let entity = ModelEntity(mesh: mesh, materials: [mud])
+            props.addChild(entity)
+            Race3DScene.setEnabled(entity, false)
+            spreadMud = entity
+        }
+
+        // A gnome by the first bend, and pots of flowers about the lawn.
+        let gnome = Self.gnome(kit)
+        gnome.position = onLawn(0.10, -175)
+        gnome.orientation = kit.roadTurn(at: 0.10) * simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
+        props.addChild(gnome)
+        let pots: [(at: Double, lateral: Double)] = [(0.15, 300), (0.62, -260), (0.85, 260), (0.9, -265),
+                                                     (0.95, 260), (0.12, -280)]
+        for (k, spot) in pots.enumerated() {
+            let pot = CookoutKit.planter(kit, seed: k + 3)
+            pot.position = onLawn(spot.at, spot.lateral)
+            props.addChild(pot)
+            // Flowers standing up out of the herbs.
+            let petals = KitchenMaterial.toyPaint([HexColor(0xF46A8A), HexColor(0xFFFFFF), HexColor(0xF6C42B)][k % 3])
+            for j in 0..<3 {
+                let a = Float(j) * 2.1
+                let top = SIMD3<Float>(cos(a) * 30, 25 * u + 90 + Float(j) * 15, sin(a) * 30)
+                let stem = SIMD3<Float>(top.x, top.y - 22 * u, top.z)
+                kit.part(kit.cylinder, KitchenMaterial.matteFood(KitchenPalette.leaf), size: [2.5, simd_length(stem), 2.5],
+                         at: [top.x * 0.5, (top.y + 22 * u) / 2, top.z * 0.5], in: pot,
+                         turn: simd_quatf(from: [0, 1, 0], to: simd_normalize(stem)))
+                kit.part(kit.sphere, petals, size: [22, 8, 22], at: top, in: pot)
+                kit.part(kit.sphere, KitchenMaterial.toyPaint(HexColor(0xF2A33A)), size: [8, 6, 8], at: top + [0, 4, 0],
+                         in: pot)
+            }
+        }
+        KitchenProps.castsShadows(props, false)
+    }
+
+    // MARK: Props
+
+    /// A green plastic watering can about 40 cm long: a tub, a long spout out to +x with a rose on its end and an
+    /// arched handle over the top. Origin on the ground.
+    static func wateringCan(_ kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let paint = KitchenMaterial.toyPaint(HexColor(0x3A9E5C))
+        let body: [SIMD2<Float>] = [[0, 0], [70, 0], [74, 6], [70, 150], [62, 156], [0, 156]]
+        root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: body, segments: 28), paint, name: "can"))
+        kit.part(kit.cylinder, paint, size: [9, 170, 9], at: [120, 120, 0], in: root,
+                 turn: simd_quatf(angle: -1.0, axis: [0, 0, 1]))
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0x2E7C47)), size: [22, 10, 22], at: [192, 168, 0],
+                 in: root, turn: simd_quatf(angle: -1.0, axis: [0, 0, 1]))
+        let grip = CookoutKit.arch(kit, radius: 60, thickness: 12, pieces: 8, material: paint)
+        grip.position = [-10, 150, 0]
+        grip.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+        root.addChild(grip)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// A rubber duck about 10 cm long, facing +x, floating on its origin.
+    static func duck(_ kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let yellow = KitchenMaterial.toyPaint(HexColor(0xF8CF2A))
+        kit.part(kit.sphere, yellow, size: [34, 22, 26], at: [0, 14, 0], in: root)
+        kit.part(kit.sphere, yellow, size: [16, 16, 16], at: [22, 40, 0], in: root)
+        kit.part(kit.roundBox, KitchenMaterial.toyPaint(HexColor(0xF07E22)), size: [14, 5, 10], at: [38, 38, 0],
+                 in: root)
+        for side in [-1.0, 1.0] as [Float] {
+            kit.part(kit.sphere, KitchenMaterial.toyPaint(HexColor(0x1E1A18)), size: [2.5, 2.5, 2.5],
+                     at: [32, 45, side * 9], in: root)
+        }
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// A garden gnome about 35 cm tall: red hat, white beard, blue coat, facing +x. Origin on the ground.
+    static func gnome(_ kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0x2D5DA8)), size: [30, 80, 26], at: [0, 40, 0],
+                 in: root)
+        kit.part(kit.sphere, KitchenMaterial.toyPaint(KitchenPalette.skin), size: [24, 24, 24], at: [0, 100, 0],
+                 in: root)
+        kit.part(kit.sphere, KitchenMaterial.toyPaint(KitchenPalette.chalk), size: [20, 30, 22], at: [12, 78, 0],
+                 in: root)
+        kit.part(kit.sphere, KitchenMaterial.toyPaint(HexColor(0xE07A6A)), size: [6, 6, 6], at: [24, 100, 0],
+                 in: root)
+        let hat: [SIMD2<Float>] = [[0, 0], [27, 0], [16, 40], [3, 86], [0, 90]]
+        let made = KitchenProps.model(KitchenMeshes.lathe(profile: hat, segments: 18),
+                                      KitchenMaterial.toyPaint(HexColor(0xD23A2A)), name: "hat")
+        made.position = [-2, 112, 0]
+        made.orientation = simd_quatf(angle: 0.25, axis: [0, 0, 1])
+        root.addChild(made)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    // MARK: Hazards
+
+    override func hazard(_ trap: RaceSceneCourse.Trap, kit: RaceSceneKit) -> Entity? {
+        switch trap.hazard.look {
+        case CookoutCup.Look.sprinkler:
+            let rig = SprinklerSplashRig(kit, trap: trap)
+            splashes[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        case CookoutCup.Look.ball:
+            let rig = BallRig(kit, trap: trap)
+            balls[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        default:
+            return nil
+        }
+    }
+
+    override func animate(_ object: Entity, trap: RaceSceneCourse.Trap, phase: RaceSceneCourse.Phase,
+                          through: Double, time: Double) -> Bool {
+        let key = ObjectIdentifier(object)
+        if let rig = splashes[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        if let rig = balls[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        return false
+    }
+
+    override func update(time: Double, displayTime: Double, events: RaceSceneMoment, kit: RaceSceneKit) {
+        let step = time / Racing.dt
+        // The sprinkler: the bar tilts toward where the spray lands, and the streams arc over to it.
+        let spray = time > 0 ? SprinklerSweep.spray(step: step) : (lateral: SprinklerSweep.farRight, on: false)
+        // (Tilted toward the right, +z, by how far over from the sprinkler at -175 the spray lands.)
+        let tilt = Float(atan2(spray.lateral + 175, 220))
+        sprinklerBar?.orientation = simd_quatf(angle: tilt, axis: [1, 0, 0])
+        let perStream = streams.count / 5
+        for (k, drop) in streams.enumerated() {
+            Race3DScene.setEnabled(drop, spray.on)
+            guard spray.on else { continue }
+            let stream = k / perStream, along = Double(stream - 2) * 0.004
+            let from = sprinklerAt + kit.roadTurn(at: CookoutCup.GardenGames.sprinkler).act([Float(stream - 2) * 38, 50, 0])
+            var to = kit.roadPoint(at: CookoutCup.GardenGames.sprinkler + along, lateral: spray.lateral)
+            to.y = max(to.y, 0.6)
+            let c = (Float(displayTime) * 1.6 + Float(k % perStream) / Float(perStream)).truncatingRemainder(dividingBy: 1)
+            let high = 60 + simd_length(to - from) * 0.35
+            drop.position = from + (to - from) * c + [0, high * 4 * c * (1 - c), 0]
+        }
+
+        // The tap: through its warning a hand comes down and turns it; once it's on the leak sprays and the mud
+        // spreads back up the road.
+        guard let tapHandle, let tapHand else { return }
+        let warn = Double(max(1, CookoutCup.gardenGames.events[G.tap].warn))
+        var turned = 0.0
+        if let on = events.onStep(G.tap) { turned = min(1, max(0, 1 - (Double(on) - step) / warn)) }
+        let k = Float(turned)
+        let turning = turned > 0 && turned < 1
+        Race3DScene.setEnabled(tapHand, turning)
+        if turning {
+            let down = min(1, k / 0.5)
+            let eased = down * down * (3 - 2 * down)
+            // Fingertips down onto the handle (on the road side of the post), then twisting it.
+            tapHand.position = tapAt + tapTurn.act([0, 192 + 400 * (1 - eased), 30])
+            tapHand.orientation = tapTurn * simd_quatf(angle: Float(max(0, k - 0.5) * 3), axis: [0, 1, 0])
+        }
+        tapHandle.orientation = simd_quatf(angle: Float(max(0, (k - 0.5) / 0.5)) * .pi / 2, axis: [0, 1, 0])
+        let on = turned >= 1
+        if let spreadMud { Race3DScene.setEnabled(spreadMud, on) }
+        // A trickle at the join before; a spray once it's on.
+        for (j, drop) in leak.enumerated() {
+            let shown = on || j < 3
+            Race3DScene.setEnabled(drop, shown)
+            guard shown else { continue }
+            let c = (Float(displayTime) * (on ? 2.2 : 1.1) + Float(j) / Float(leak.count)).truncatingRemainder(dividingBy: 1)
+            let a = Float(j) * 2.4
+            let spread: Float = on ? 34 : 6, height: Float = on ? 70 : 8
+            drop.position = leakAt + [cos(a) * spread * c, height * 4 * c * (1 - c), sin(a) * spread * c]
+        }
     }
 }
 #endif
