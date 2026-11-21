@@ -31,6 +31,9 @@ public struct KartState: Codable, Hashable, Sendable {
     public var air: Int = 0
     /// How many steps the whole flight lasts (set at take-off; 0 on the ground). With `air` it gives the height.
     public var airSteps: Int = 0
+    /// Extra top speed in thousandths, from tucking in behind another kart and from being far behind
+    /// (`RaceKart.lift`). Set by the host every step; rides along so my phone's prediction drives the same kart.
+    public var lift: Int = 0
 
     public init() {}
 
@@ -210,6 +213,7 @@ public enum RaceKart {
             p.acceleration *= build.accelFactor
             p.turnRate *= build.gripFactor
         }
+        if kart.lift > 0 { p.maxSpeed *= 1 + Double(min(kart.lift, maxLift)) / 1000 }
         if kart.rocket > 0 {
             p.maxSpeed = rocketSpeed
             p.acceleration = rocketAcceleration
@@ -230,6 +234,50 @@ public enum RaceKart {
         guard left > 0, total > 0 else { return 0 }
         let t = Double(total - min(left, total)) / Double(total)
         return amplitude * sin(2 * Double.pi * cycles * t) * (1 - t)
+    }
+}
+
+// MARK: - Slipstream and catch-up
+
+extension RaceKart {
+    // Two small helps so a race stays open, both a few percent of top speed (boosts are untouched):
+    //
+    // - Slipstream: tucked in behind another kart (close, nearly straight behind, both moving) raises my top
+    //   speed, so the kart behind can draw level and try a pass.
+    // - Catch-up: a kart well behind the leader on the road gets a little more top speed, growing with the gap
+    //   and fading as it closes in. Never for the leader, never in a time trial, never once finished.
+
+    /// Slipstream: the extra top speed (thousandths) right behind another kart...
+    public static let slipstreamLift = 40
+    /// ...when it is between these distances ahead along my nose...
+    public static let slipstreamRange: ClosedRange<Double> = 18...110
+    /// ...within this far either side of my line...
+    public static let slipstreamWidth: Double = 20
+    /// ...and both karts are faster than this.
+    public static let slipstreamMinSpeed: Double = 150
+    /// Catch-up: none within `catchUpFrom` road units of the leader, growing evenly to `catchUpLift`
+    /// thousandths at `catchUpFull` behind.
+    public static let catchUpFrom: Double = 150
+    public static let catchUpFull: Double = 1200
+    public static let catchUpLift = 50
+    /// The most the two add up to.
+    public static let maxLift = 80
+
+    /// True when a kart at `me` heading `heading` is in the slipstream of a kart at `other` (`speeds`: both).
+    public static func inSlipstream(me: Vec2, heading: Double, other: Vec2, mySpeed: Double, otherSpeed: Double) -> Bool {
+        guard mySpeed >= slipstreamMinSpeed, otherSpeed >= slipstreamMinSpeed else { return false }
+        let forward = Vec2(cos(heading), sin(heading))
+        let d = other - me
+        let ahead = d.dot(forward)
+        let side = abs(d.x * forward.y - d.y * forward.x)
+        return slipstreamRange.contains(ahead) && side <= slipstreamWidth
+    }
+
+    /// Catch-up (thousandths) for a kart `behind` road units behind the leader.
+    public static func catchUp(behind: Double) -> Int {
+        guard behind.isFinite, behind > catchUpFrom else { return 0 }
+        let t = min((behind - catchUpFrom) / (catchUpFull - catchUpFrom), 1)
+        return Int((Double(catchUpLift) * t).rounded())
     }
 }
 

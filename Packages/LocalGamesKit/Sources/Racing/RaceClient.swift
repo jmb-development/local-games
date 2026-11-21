@@ -408,7 +408,9 @@ public final class RaceClient {
                 finishedRecorded = true
                 predictor.record(.none, at: time)
             }
-            predictor.reconcile(server: mine.carState, kart: mine.kart, at: time,
+            var kart = mine.kart
+            kart.lift = myLift
+            predictor.reconcile(server: mine.carState, kart: kart, at: time,
                                 course: course ?? RaceCourse(bare: track),
                                 others: view.cars, me: me, tick: view.tick,
                                 shielded: mine.isShielded, finished: mine.isFinished)
@@ -445,6 +447,9 @@ public final class RaceClient {
         itemPresses += 1
     }
 
+    /// My slipstream and catch-up from the latest private view (`KartState.lift`), for predicting my top speed.
+    private var myLift = 0
+
     /// Both views of one host update arrived. The private view goes first, so my car's snapshot is reconciled
     /// knowing exactly which of my inputs the host had at that moment.
     public func receive(_ view: Racing.PublicView, _ priv: Racing.PrivateView, at time: Double) {
@@ -455,6 +460,7 @@ public final class RaceClient {
     /// A private view arrived (its `ack` measures the round trip).
     public func receive(_ priv: Racing.PrivateView, at time: Double) {
         predictor.continueSequence(after: priv.ack)
+        myLift = min(max(priv.lift ?? 0, 0), RaceKart.maxLift)
         // A rebuilt race screen keeps counting item presses from where the host has got to (plus any taps made
         // before it heard from the host).
         if !itemsSynced {

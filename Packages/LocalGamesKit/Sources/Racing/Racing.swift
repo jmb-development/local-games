@@ -19,8 +19,21 @@ import RealtimeKit
 public enum Racing: GameDefinition {
     // MARK: Constants
 
-    /// Laps to win.
-    public static let laps = 3
+    /// Laps to win range from 3 on the longest tracks to 5 on the shortest (`laps(lapLength:)`).
+    public static let lapRange = 3...5
+    /// How long a race aims to last for a quick driver (seconds).
+    public static let raceSeconds = 90.0
+    /// A quick driver's average speed round a lap (units per second): the best bots average 245 to 271 on every
+    /// classic, near enough the same whatever the corners.
+    public static let lapPace = 255.0
+
+    /// Laps for a track whose lap is `lapLength` long: whichever count brings a quick driver nearest a
+    /// `raceSeconds` race (a 4,500 lap gets 5, a 5,800 lap 4, a 6,700 lap 3).
+    public static func laps(lapLength: Double) -> Int {
+        guard lapLength.isFinite, lapLength > 0 else { return lapRange.lowerBound }
+        let ideal = (raceSeconds * lapPace / lapLength).rounded()
+        return Int(min(max(ideal, Double(lapRange.lowerBound)), Double(lapRange.upperBound)))
+    }
     /// Host simulation rate (steps per second) — also `info.tickRate`.
     public static let stepRate: Double = 30
     /// Seconds per simulation step.
@@ -104,6 +117,9 @@ public enum Racing: GameDefinition {
         public var wantsItem = false
         /// Steps until a bump may buzz this player's phone again.
         public var bumpCooldown: Int = 0
+        /// Steps before a stove burner (or another timed hazard) can catch this kart again: one flame, one hit,
+        /// even when a Jelly Shield took it.
+        public var hazardCooldown: Int = 0
         /// A computer player (it doesn't vote and is never waited for).
         public var isBot = false
         /// This player's pick in the setup phase.
@@ -166,6 +182,8 @@ public enum Racing: GameDefinition {
         /// The circuit "Random" means, drawn when the match was created (so it is the same track the match would
         /// have raced on before there was a choice).
         public var randomTrack: RaceTrackID = 0
+        /// Laps to win this race (`Racing.laps(lapLength:)`, set as it starts).
+        public var laps: Int = Racing.lapRange.lowerBound
         /// Steps left in the setup phase or on the cup standings.
         public var waitSteps: Int = 0
         /// The cup race being run, 0-based.
@@ -461,9 +479,12 @@ public enum Racing: GameDefinition {
         /// The highest "use item" press count the host has seen from this player (a rebuilt race screen continues
         /// counting from here); nil before the first press.
         public var uses: Int?
+        /// My slipstream and catch-up, thousandths of top speed (`KartState.lift`; nil at 0). Only my own phone
+        /// needs it (to predict my top speed), so it rides here rather than on every car in the public view.
+        public var lift: Int?
 
-        public init(bestLap: Double? = nil, place: Int? = nil, ack: Int = 0, uses: Int? = nil) {
-            self.bestLap = bestLap; self.place = place; self.ack = ack; self.uses = uses
+        public init(bestLap: Double? = nil, place: Int? = nil, ack: Int = 0, uses: Int? = nil, lift: Int? = nil) {
+            self.bestLap = bestLap; self.place = place; self.ack = ack; self.uses = uses; self.lift = lift
         }
     }
 
@@ -474,7 +495,7 @@ public enum Racing: GameDefinition {
         title: "Racing",
         tagline: "Kart round giant kitchen tables — race one track or a whole cup",
         rules: """
-        Everyone races little karts round the same track — a breakfast table, a toy box, a bubble bath and lots more. Finish 3 laps before anyone else to win. Playing on your own? It's a time trial — try to beat your best time.
+        Everyone races little karts round the same track — a breakfast table, a toy box, a bubble bath and lots more. Finish the laps before anyone else to win: 3 to 5 of them, about a minute and a half of racing. Playing on your own? It's a time trial — try to beat your best time.
 
         First, pick what to race. Tap a Cup for four races in a row: every finish scores points (10 for 1st, then 7, 5, 3, 2 and 1) and the most points after the last race wins the cup. Or tap Single race and pick a track, or Surprise me. Everyone taps their favourite and the most votes wins; tap another card to change your mind. The race starts as soon as everyone has picked.
 
@@ -495,7 +516,7 @@ public enum Racing: GameDefinition {
         A lap only counts if you drive the whole way round in the right direction. When the first kart finishes, everyone else has 20 seconds to cross the line.
         """,
         quickStart: [
-            QuickStep(symbol: "car.fill", text: "Race your kart 3 laps round the track"),
+            QuickStep(symbol: "car.fill", text: "Race your kart round the track for 3 to 5 laps"),
             QuickStep(symbol: "hand.tap.fill", text: "Hold the left or right side of the screen to steer"),
             QuickStep(symbol: "flag.checkered", text: "Finish first to win the race"),
         ],
@@ -686,7 +707,7 @@ public enum Racing: GameDefinition {
         var view = PublicView(
             tick: state.stepper.tick, phase: state.phase,
             countdown: countdown,
-            raceTime: round2(Double(state.raceSteps) * dt), trackID: state.trackID, laps: laps,
+            raceTime: round2(Double(state.raceSteps) * dt), trackID: state.trackID, laps: state.laps,
             closing: state.closingAt.map { round2(Double(max(0, $0 - state.raceSteps)) * dt) },
             cars: cars, boxesTaken: taken != 0 ? taken : nil, shots: shots.isEmpty ? nil : shots,
             traps: traps.isEmpty ? nil : traps, noItems: state.itemsOn ? nil : true)
@@ -719,7 +740,7 @@ public enum Racing: GameDefinition {
         guard let r = state.racers.first(where: { $0.id == player && !$0.hasLeft }) else { return PrivateView() }
         let place = liveOrder(state).firstIndex { $0.id == player }.map { $0 + 1 }
         return PrivateView(bestLap: r.bestLap.map(round2), place: place, ack: r.lastSeq,
-                           uses: r.usesSeen > 0 ? r.usesSeen : nil)
+                           uses: r.usesSeen > 0 ? r.usesSeen : nil, lift: r.kart.lift > 0 ? r.kart.lift : nil)
     }
 
     /// Rounds to 2 decimals; non-finite values become 0 (`GameCoding` cannot encode NaN/∞).
@@ -764,7 +785,7 @@ public enum Racing: GameDefinition {
                 detail = "Left the race"
             } else {
                 rank += 1
-                detail = "DNF — lap \(min(r.lap + 1, laps)) of \(laps)"
+                detail = "DNF — lap \(min(r.lap + 1, state.laps)) of \(state.laps)"
             }
             standings.append(PlayerStanding(playerID: r.id, rank: rank, detail: detail))
         }
