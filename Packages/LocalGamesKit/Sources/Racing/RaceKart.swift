@@ -413,14 +413,24 @@ public final class RaceCourse: Sendable {
     public static let boxRespawnSteps = 75
 
     /// A course with pads and boxes placed for `track` (seeded by `id`). Distances and offsets are kept to a
-    /// tenth of a unit, as they are sent.
+    /// tenth of a unit, as they are sent. On a scene's slot only the ones karts can reach are kept
+    /// (`RaceScenes.isReachable`).
     public init(id: RaceTrackID, track: Track) {
         self.id = id
         self.track = track
         var rng = TrackRandom(seed: UInt64(bitPattern: Int64(id.wireValue)) &* 0x2545_F491_4F6C_DD1D ^ 0xB005_7ED0)
-        let pads = Self.placePads(track, rng: &rng)
+        var pads = Self.placePads(track, rng: &rng)
+        var boxes = Self.placeBoxes(track, avoiding: pads, rng: &rng)
+        if case let .classic(index) = id {
+            let n = RaceTracks.count
+            if let scene = RaceScenes.scene(slot: ((index % n) + n) % n) {
+                let rules = RaceSceneCourse(scene: scene, track: track)
+                pads = pads.filter { RaceScenes.isReachable(distance: $0.distance, lateral: $0.lateral, scene: rules) }
+                boxes = boxes.filter { RaceScenes.isReachable(distance: $0.distance, lateral: $0.lateral, scene: rules) }
+            }
+        }
         self.pads = pads
-        self.boxes = Self.placeBoxes(track, avoiding: pads, rng: &rng)
+        self.boxes = boxes
         self.features = []
         self.obstacles = []
         self.hills = []

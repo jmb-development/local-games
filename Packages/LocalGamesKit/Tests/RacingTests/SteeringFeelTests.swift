@@ -42,7 +42,10 @@ struct HumanDriveRun {
         var seen: [(time: Double, car: Racing.CarView)] = []
         var held = 0.0
         var offSteps = 0, steps = 0, hitWall = false
-        var carYaw: [Double] = [], camYaw: [Double] = [], camPos: [Vec2] = []
+        var carYaw: [Double] = [], camYaw: [Double] = [], camPos: [Vec2?] = []
+        // Until when the host has the kart knocked, spun or falling on purpose (a scene's hazards and drops): the
+        // drawn car jumps then by design, so judder leaves those moments out.
+        var shovedUntil = -1.0
 
         // A tiny deterministic LCG for the render-timing jitter.
         var state: UInt64 = 12345
@@ -83,6 +86,7 @@ struct HumanDriveRun {
                 if r.offTrack { offSteps += 1 }
                 let proj = track.closestPoint(to: r.car.position)
                 if proj.distance > track.halfWidth + RacePhysics.grassWidth - RacePhysics.carRadius - 0.5 { hitWall = true }
+                if r.hazardCooldown > 0 || r.kart.fall > 0 { shovedUntil = nextStep + latency + 0.6 }
                 toClient.append((nextStep + latency, sim.publicView(), sim.privateView(for: me)))
                 nextStep += Racing.dt
             }
@@ -97,7 +101,7 @@ struct HumanDriveRun {
             seen.append((t, mine))
             carYaw.append(mine.heading)
             camYaw.append(f.cameraHeading)
-            camPos.append(mine.position)
+            camPos.append(t < shovedUntil ? nil : mine.position)
             if let past = seen.last(where: { $0.time <= t - reaction }) {
                 let want = decide(from: past.car)
                 if want != held { held = want; push(t) }
@@ -117,13 +121,15 @@ struct HumanDriveRun {
             }
             return ((sum / Double(rates.count - 1)).squareRoot(), peak)
         }
-        var judder = 0.0
+        var judder = 0.0, samples = 0
         if camPos.count > 2 {
             for i in 2..<camPos.count {
-                let d = camPos[i] - camPos[i - 1] * 2 + camPos[i - 2]
+                guard let a = camPos[i - 2], let b = camPos[i - 1], let c = camPos[i] else { continue }
+                let d = c - b * 2 + a
                 judder += d.length * d.length
+                samples += 1
             }
-            judder = (judder / Double(camPos.count - 2)).squareRoot()
+            judder = samples > 0 ? (judder / Double(samples)).squareRoot() : 0
         }
         let car = jerk(carYaw), cam = jerk(camYaw)
         return HumanDriveRun(offTrackFraction: Double(offSteps) / Double(max(steps, 1)), hitWall: hitWall,

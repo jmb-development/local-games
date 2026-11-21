@@ -370,8 +370,21 @@ final class RaceSceneTests: XCTestCase {
     func testPadsAndBoxesStayOutOfGapsAndHazards() {
         let spots = [RaceCircuit.Spot(distance: 0.33 * lap, lateral: 0), RaceCircuit.Spot(distance: 0.45 * lap, lateral: 0),
                      RaceCircuit.Spot(distance: 0.05 * lap, lateral: 0)]
-        let kept = RaceScenes.keepReachable(spots, scene: scene)
+        let kept = spots.filter { RaceScenes.isReachable(distance: $0.distance, lateral: $0.lateral, scene: scene) }
         XCTAssertEqual(kept.map(\.distance), [spots[2].distance])
+        // Placing a scene's pads and boxes keeps only reachable ones, the same however its course is built.
+        for scene in RaceScenes.all {
+            let course = RaceCourse.course(.classic(scene.slot))
+            guard let rules = course.scene else { XCTFail("\(scene.name): raced as a scene"); continue }
+            for pad in course.pads {
+                XCTAssertTrue(RaceScenes.isReachable(distance: pad.distance, lateral: pad.lateral, scene: rules))
+            }
+            for box in course.boxes {
+                XCTAssertTrue(RaceScenes.isReachable(distance: box.distance, lateral: box.lateral, scene: rules))
+            }
+            XCTAssertEqual(RaceCourse(id: course.id, track: course.track).pads, course.pads, scene.name)
+            XCTAssertEqual(RaceCourse(id: course.id, track: course.track).boxes, course.boxes, scene.name)
+        }
     }
 
     func testScenesTakeTheirCupsClassicSlotsOneAtATime() {
