@@ -783,6 +783,9 @@ final class Race3DScene {
         // The model's forward is +x, like a 2D car at heading 0: the driver's kitchen kart in their colour.
         let kart = KartModel.make(build: build, colorIndex: colorIndex ?? 0)
         chassis.addChild(kart.model)
+        // Everything on the chassis (the kart, its flames, sparks and syrup) is built at full size and drawn small.
+        let size = KartModel.displayScale
+        chassis.scale = [size, size, size]
 
         // Boost flames out of both exhausts: a hot core inside a longer flame, pointing backwards along -x. The
         // holder sits at the exhaust's tip, so stretching it along x lengthens the flame from there.
@@ -816,7 +819,7 @@ final class Race3DScene {
         let sparks = RaceLook.sparks.enumerated().map { index, color -> Entity in
             var batch = RaceBatch()
             batch.add("spark\(index)", KitchenMaterial.unlit(color)) { g in
-                for z in [-8.5, 8.5] as [Float] {
+                for z in [-KartModel.rearTrack, KartModel.rearTrack] {
                     for k in 0..<sparkCount {
                         g.box([2.6, 2.6, 2.6], place: RaceGeometry.Place(at: [-10 - Float(k) * 3.5, 1.5 + Float(k), z],
                                                                          turn: simd_quatf(angle: Float(k) * 0.7, axis: [1, 1, 0])))
@@ -830,7 +833,8 @@ final class Race3DScene {
         }
 
         let shield = ModelEntity(mesh: Self.shieldMesh, materials: [KitchenMaterial.enamel(tint: RaceLook.shield)])
-        shield.position = [0, 9, 0]
+        shield.position = [0, 9 * size, 0]
+        shield.scale = [size, size, size]
         shield.components.set(OpacityComponent(opacity: 0.3))
         shield.components.set(DynamicLightShadowComponent(castsShadow: false))
         shield.isEnabled = false
@@ -842,7 +846,7 @@ final class Race3DScene {
         syrup.isEnabled = false
         chassis.addChild(syrup)
 
-        let contact = KitchenProps.contactShadow(radius: 18)
+        let contact = KitchenProps.contactShadow(radius: 18 * size)
         let contactHolder = Entity()
         contactHolder.scale = [1, 1, 0.72]
         contactHolder.position.y = 0.2
@@ -863,11 +867,13 @@ final class Race3DScene {
     private static let rocketMesh = MeshResource.generateCone(height: 24, radius: 3.6)
     private static let rocketCoreMesh = MeshResource.generateCone(height: 12, radius: 1.8)
     private static let shieldMesh = MeshResource.generateSphere(radius: 20)
-    private static let syrupMesh = MeshResource.generateBox(width: 18, height: 1.5, depth: 13, cornerRadius: 0.7)
+    private static let syrupMesh = MeshResource.generateBox(width: 18, height: 1.5, depth: 10, cornerRadius: 0.7)
 
     // MARK: Name signs
 
-    /// Sign height in world units at full size (a kart is 28 long; the sign is three times as wide).
+    /// How high over a kart's middle its name sign's foot hangs (clear of the tallest kart's helmet, about 19 up).
+    private static let badgeLift: Float = 23
+    /// Sign height in world units at full size (a kart draws about 22 long; the sign is three times as wide).
     private static let badgeSize: Float = 12
     /// Within this distance of the camera a sign shrinks with the distance, so its size on screen never grows past
     /// what it is here: 36 x 12 units at 170 is about 100 x 33 pt on a landscape phone (473 pt per unit at
@@ -889,7 +895,7 @@ final class Race3DScene {
         guard look != rig.badgeLook else { return }
         guard let badge = KitchenProps.nameBadge(for: player, height: Self.badgeSize) else { return }
         rig.badge?.removeFromParent()
-        badge.position = [0, 26 + Self.badgeSize / 2, 0]
+        badge.position = [0, Self.badgeLift + Self.badgeSize / 2, 0]
         rig.root.addChild(badge)
         rig.badge = badge
         rig.badgeLook = look
@@ -914,13 +920,13 @@ final class Race3DScene {
             let s = min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
             if abs(s - rig.badgeScale) > 0.02 {
                 badge.scale = [s, s, s]
-                // The sign's bottom edge stays at 26, just over the tallest kart (a driver's helmet tops out near 23).
-                badge.position = [0, 26 + Self.badgeSize * s / 2, 0]
+                // The sign's bottom edge stays at `badgeLift`, just over the tallest kart's helmet.
+                badge.position = [0, Self.badgeLift + Self.badgeSize * s / 2, 0]
                 updated.badgeScale = s
             }
             var show = badgesAllowed && rig.fade > 0.9
             if show {
-                let c = rig.root.position + [0, 26 + Self.badgeSize * updated.badgeScale / 2, 0]
+                let c = rig.root.position + [0, Self.badgeLift + Self.badgeSize * updated.badgeScale / 2, 0]
                 if let p = RaceFraming.project((Double(c.x), Double(c.y), Double(c.z)),
                                                eye: (Double(eye.x), Double(eye.y), Double(eye.z)),
                                                target: (Double(to.x), Double(to.y), Double(to.z)),
@@ -964,7 +970,7 @@ final class Race3DScene {
         setEnabled(rig.shield, car.isShielded)
         if car.isShielded {
             let wobble = 1 + 0.04 * Float(sin(time * 9))
-            rig.shield.scale = [wobble, 1 / wobble, wobble]
+            rig.shield.scale = SIMD3<Float>(wobble, 1 / wobble, wobble) * KartModel.displayScale
         }
         setEnabled(rig.syrup, kart.sticky > 0)
     }
@@ -1017,7 +1023,8 @@ final class Race3DScene {
             return
         }
         let turn = Self.rotation(heading: car.heading) * rig.chassis.orientation
-        let wheels = [SIMD3<Float>(-8.5, 0, -8.5), SIMD3<Float>(-8.5, 0, 8.5)].map { rig.root.position + turn.act($0) }
+        let wheel = SIMD3<Float>(-8.5, 0, KartModel.rearTrack) * KartModel.displayScale
+        let wheels = [SIMD3<Float>(wheel.x, wheel.y, -wheel.z), wheel].map { rig.root.position + turn.act($0) }
 
         if drifting && onDeck && !marks.isEmpty {
             let points = wheels.map { $0 + [0, 0.12, 0] }
@@ -1604,8 +1611,8 @@ final class Race3DScene {
     }
 
     /// Counter-top scale for the kitchen kit's props (`unit` = scene units per cm), the same as the landmarks
-    /// beside the road (`RaceScenery.landmarkUnit`): a mug is 43 tall (a kart is 28 long, a 4 cm toy), a cookie
-    /// 35 across. Each prop is built once per unit and then cloned, so keep these few and fixed.
+    /// beside the road (`RaceScenery.landmarkUnit`): a mug is 43 tall (a kart draws about 22 long, a 4 cm toy), a
+    /// cookie 35 across. Each prop is built once per unit and then cloned, so keep these few and fixed.
     private enum PropUnit {
         static let crockery: Float = 4.5
         static let cutlery: Float = 4.5
