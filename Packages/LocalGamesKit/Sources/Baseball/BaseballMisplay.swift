@@ -140,21 +140,30 @@ extension Baseball {
         return misplayFlight(chance, glove: nil, time: chance.time, touch: 0.5)
     }
 
-    /// The ball off a steered fielder's glove (`Baseball.misplay`'s `Misplay` for the try on `chance`).
+    /// The ball off a steered fielder's glove (`Baseball.misplay`'s `Misplay` for the try on `chance`): from where
+    /// the ball met it, off the edge the fielder's glove put it on.
     public static func misplayFlight(_ chance: FieldChance, misplay m: Misplay) -> BallFlight? {
-        misplayFlight(chance, glove: m.spot, time: m.time, touch: m.touch)
+        misplayFlight(chance, glove: m.spot, time: m.time, touch: m.touch, hand: m.glove)
     }
+
+    /// How far (field units) the fielder's glove may be off the ball's line and still meet it square on: the edge
+    /// it struck is then the chance's own (`misplaySide`).
+    static let misplayCentred = 0.05
 
     /// The ball off the glove after a try at `chance` that got a glove on it at `glove` (field units: where the
     /// ball met the glove, `Baseball.Misplay`'s `spot`) at `time` (play clock, `Misplay.time`) with `touch` (0 a
-    /// brush ... 1 all but held): the steered fielder's misplay. The loose ball starts from that spot; which edge
-    /// of the glove it struck is the chance's own (`misplaySide`, as for a tap), turned more the firmer the touch.
-    /// `glove` nil: the tap model's (`misplayFlight(_:)`), from the chance's glove spot.
+    /// brush ... 1 all but held): the steered fielder's misplay. The loose ball starts from that spot. Which edge of
+    /// the glove it struck is where the fielder's glove was (`hand`, `Misplay.glove`): off to one side of the ball,
+    /// across the fielder's front, the ball strikes its other edge, the more so the further off over their reach,
+    /// and glances that way; square on (within `misplayCentred`) or not known, it is the chance's own
+    /// (`misplaySide`, as for a tap). Turned more the firmer the touch. `glove` nil: the tap model's
+    /// (`misplayFlight(_:)`), from the chance's glove spot.
     public static func misplayFlight(_ chance: FieldChance, glove: Vec2?, time: Double,
-                                     touch: Double) -> BallFlight? {
+                                     touch: Double, hand: Vec2? = nil) -> BallFlight? {
         guard let launch = chance.flight else { return nil }
         var key = MisplayKey(chance: chance)
         key.glove = glove
+        key.hand = hand
         key.at = time
         key.touch = touch
         return misplayCache.flight(key) {
@@ -167,8 +176,15 @@ extension Baseball {
             let ball = glove ?? (at == chance.time ? chance.point : Vec2(q.x, q.y))
             let toward = Vec2(-v.x, -v.y)
             let facing = toward.length > 1 ? toward : ball.length > 1e-9 ? ball * -1 : Vec2(0, -1)
+            var side = misplaySide(chance)
+            if let hand {
+                let f = facing * (1 / facing.length)
+                let right = Vec2(f.y, -f.x)
+                let across = (ball - hand).dot(right)
+                if abs(across) > misplayCentred { side = min(max(across / fielderReach, -1), 1) }
+            }
             return misplay(velocity: v, at: SIMD3(ball.x, ball.y, q.z), time: at, contact: misplayContact(chance),
-                           facing: facing, side: misplaySide(chance), touch: touch, launch: launch)
+                           facing: facing, side: side, touch: touch, launch: launch)
         }
     }
 
@@ -182,6 +198,7 @@ extension Baseball {
         var hang: Double
         var dive: Bool
         var glove: Vec2?
+        var hand: Vec2?
         var at: Double = 0
         var touch: Double = 0.5
 

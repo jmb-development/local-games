@@ -1138,8 +1138,9 @@ public enum Baseball: GameDefinition {
         plain.layoutX = nil
         plain.layoutY = nil
         guard let m = misplay(attempt, chance: plain, route: state.route) else { return }
-        state.chance?.misplayX = round(m.spot.x, 2)
-        state.chance?.misplayY = round(m.spot.y, 2)
+        let glove = m.glove ?? m.spot
+        state.chance?.misplayX = round(glove.x, 2)
+        state.chance?.misplayY = round(glove.y, 2)
         state.chance?.misplayTouch = round(m.touch, 3)
         guard let missed = state.ifMissed, let marked = state.chance, chance.foul != true else { return }
         // The bases at the pitch, as the missed ending had them (a runner's end is -1 only on an empty base).

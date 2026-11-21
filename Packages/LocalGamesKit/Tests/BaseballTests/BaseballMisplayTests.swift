@@ -163,14 +163,17 @@ final class BaseballMisplayTests: XCTestCase {
         }
     }
 
-    /// A steered fielder's misplay (`Baseball.Misplay`: where the ball met the glove, when, how firm): the loose
-    /// ball starts from that spot, a brush keeps more of the ball's speed than a firm touch, a chance carrying the
-    /// host's mark of it (`FieldChance.steeredMisplay`) gives that same ball, and the plain tap model is the touch
-    /// 0.5 ball from the glove spot.
+    /// A steered fielder's misplay (`Baseball.Misplay`: where the ball met the glove, when, how firm, and where the
+    /// fielder's glove was): the loose ball starts from that spot, a brush keeps more of the ball's speed than a
+    /// firm touch, a glove off to one side of the ball turns it the other way (square on: the chance's own side,
+    /// `misplaySide`), a chance carrying the host's mark of it (`FieldChance.steeredMisplay`) gives that same ball,
+    /// and the plain tap model is the touch 0.5 ball from the glove spot.
     func testASteeredMisplayGoesByTheGloveAndTheTouch() throws {
         for (chance, _) in contests(count: 300) {
             let v = Self.velocity(chance)
-            guard Vec2(v.x, v.y).length > 5 else { continue }
+            let f = Vec2(-v.x, -v.y)
+            guard f.length > 5 else { continue }
+            let right = Vec2(f.y, -f.x) * (1 / f.length)
             let brush = try XCTUnwrap(B.misplayFlight(chance, glove: chance.point, time: chance.time, touch: 0))
             let firm = try XCTUnwrap(B.misplayFlight(chance, glove: chance.point, time: chance.time, touch: 1))
             XCTAssertGreaterThan(Self.speed(brush.knots[0].vOut), Self.speed(firm.knots[0].vOut))
@@ -181,11 +184,31 @@ final class BaseballMisplayTests: XCTestCase {
             let start = off.position(at: chance.time)
             XCTAssertEqual(start.x, spot.x, accuracy: 1e-9)
             XCTAssertEqual(start.y, spot.y, accuracy: 1e-9)
+            // The stick's mark: the fielder's glove a little to their right of the ball, the ball strikes its left
+            // side and goes left; to their left, it goes right; square on, the chance's own side.
+            func stick(_ glove: Vec2) -> B.Misplay {
+                B.Misplay(fielder: chance.fielder, time: chance.time, spot: chance.point, touch: 0.5, glove: glove)
+            }
+            let left = try XCTUnwrap(B.misplayFlight(chance, misplay: stick(chance.point + right * 1.5)))
+            let w = left.knots[0].vOut
+            XCTAssertLessThan(w.x * right.x + w.y * right.y, 0)
+            let rightward = try XCTUnwrap(B.misplayFlight(chance, misplay: stick(chance.point - right * 1.5)))
+            let u = rightward.knots[0].vOut
+            XCTAssertGreaterThan(u.x * right.x + u.y * right.y, 0)
+            XCTAssertEqual(B.misplayFlight(chance, misplay: stick(chance.point))?.knots,
+                           B.misplayFlight(chance, glove: chance.point, time: chance.time, touch: 0.5)?.knots)
+            // The host's mark on the chance (the glove, and the touch): the same ball, off the spot nearer the glove.
+            let glove = chance.point + right * 1.5
             var marked = chance
-            marked.misplayX = spot.x
-            marked.misplayY = spot.y
+            marked.misplayX = glove.x
+            marked.misplayY = glove.y
             marked.misplayTouch = 0.7
-            XCTAssertEqual(B.misplayFlight(marked)?.knots, off.knots)
+            let host = try XCTUnwrap(marked.steeredMisplay)
+            XCTAssertEqual(host.glove, glove)
+            XCTAssertEqual(host.spot, B.nearerSpot(chance, to: glove))
+            let stickBall = B.misplayFlight(chance, misplay: B.Misplay(fielder: chance.fielder, time: chance.time,
+                                                                       spot: host.spot, touch: 0.7, glove: glove))
+            XCTAssertEqual(B.misplayFlight(marked)?.knots, stickBall?.knots)
             XCTAssertEqual(B.misplayFlight(chance)?.knots, B.misplayFlight(chance, glove: nil, time: chance.time,
                                                                           touch: 0.5)?.knots)
         }
@@ -236,6 +259,8 @@ final class BaseballMisplayTests: XCTestCase {
             let host = try XCTUnwrap(marked.steeredMisplay, "seed \(seed): the host marks the bobble")
             XCTAssertEqual(host.spot.x, mine.spot.x, accuracy: 0.005)
             XCTAssertEqual(host.spot.y, mine.spot.y, accuracy: 0.005)
+            let hostGlove = try XCTUnwrap(host.glove), myGlove = try XCTUnwrap(mine.glove)
+            XCTAssertLessThan((hostGlove - myGlove).length, 0.015, "seed \(seed): the glove the ball glanced off")
             XCTAssertEqual(host.touch, mine.touch, accuracy: 1e-9)
             found += 1
             // The host's ball and the one the fielder's phone works out from its own try: the same ball.

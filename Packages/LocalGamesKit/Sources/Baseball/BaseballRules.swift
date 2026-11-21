@@ -347,9 +347,10 @@ extension Baseball {
         public var layoutX: Double?
         public var layoutY: Double?
         /// A steered fielder's try that got a glove on the ball and didn't hold it (`Baseball.misplay`, set by the
-        /// host with the try): where the ball met the glove (`misplayX`, `misplayY`) and how firm the touch was
-        /// (`misplayTouch`, 0 a brush to 1 all but held), so the host's pick-up and every phone's drawn ball come
-        /// off the glove the same way (`Baseball.misplayFlight`). nil for every other try.
+        /// host with the try): where the fielder's glove was as the ball arrived (`misplayX`, `misplayY`; the spot
+        /// the ball met it follows from that, `Baseball.nearerSpot`) and how firm the touch was (`misplayTouch`, 0
+        /// a brush to 1 all but held), so the host's pick-up and every phone's drawn ball come off the glove the
+        /// same way, off the edge it struck (`Baseball.misplayFlight`). nil for every other try.
         public var misplayX: Double?
         public var misplayY: Double?
         public var misplayTouch: Double?
@@ -381,7 +382,9 @@ extension Baseball {
         /// The steered fielder's misplay on this chance (`misplayX`, `misplayY`, `misplayTouch`; nil: none).
         public var steeredMisplay: Misplay? {
             guard let misplayX, let misplayY, let misplayTouch else { return nil }
-            return Misplay(fielder: fielder, time: time, spot: Vec2(misplayX, misplayY), touch: misplayTouch)
+            let glove = Vec2(misplayX, misplayY)
+            return Misplay(fielder: fielder, time: time, spot: Baseball.nearerSpot(self, to: glove),
+                           touch: misplayTouch, glove: glove)
         }
 
         /// The way a stick dive went (`layoutX`, `layoutY`; nil: none).

@@ -309,13 +309,16 @@ extension Baseball {
 
     /// A ball the glove got to but didn't hold: a Catch with the fielder there a little off the window, or a dive
     /// that covered the ball out of time. Who touched it (`fielder`), when the ball met the glove (play clock),
-    /// where (field units) and how firm the touch was (`touch`, 0 a brush to 1 all but held). Only what happened:
-    /// where the ball goes from there is the misplayed ball's own flight, worked out elsewhere.
+    /// where (field units) and how firm the touch was (`touch`, 0 a brush to 1 all but held), and where the
+    /// fielder's glove was then (`glove`, the run's spot as the ball arrived; nil: not known): off to one side of
+    /// the ball, the ball strikes the glove's other edge and glances that way (`misplayFlight`). Only what
+    /// happened: where the ball goes from there is the misplayed ball's own flight, worked out elsewhere.
     public struct Misplay: Sendable, Hashable {
         public var fielder: Int
         public var time: Double
         public var spot: Vec2
         public var touch: Double
+        public var glove: Vec2? = nil
     }
 
     /// The misplay (if any) of `attempt` on `chance` run along `route`: nil for a catch, for a try with the fielder
@@ -348,7 +351,8 @@ extension Baseball {
         plain.layoutX = nil
         plain.layoutY = nil
         let at = steeredPosition(route: route, fielder: chance.fielder, chance: plain, at: chance.time)
+        // The glove in whole hundredths, as the host marks it on the chance, so every phone's ball is the host's.
         return Misplay(fielder: chance.fielder, time: chance.time, spot: nearerSpot(chance, to: at),
-                       touch: round(min(1, touch), 3))
+                       touch: round(min(1, touch), 3), glove: Vec2(round(at.x, 2), round(at.y, 2)))
     }
 }
