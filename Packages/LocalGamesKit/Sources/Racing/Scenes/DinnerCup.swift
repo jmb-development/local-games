@@ -110,30 +110,34 @@ public enum DinnerCup {
         // A knob of butter melting in the pan, and a meatball that rolled off the board onto the counter.
         pieces: [RaceScene.Piece(.butter, at: 0.4, lateral: -35), RaceScene.Piece(.meatball, at: 0.86, lateral: -30)],
         levels: [RaceScene.Level(at: 0.0, height: 25), RaceScene.Level(at: 0.125, height: 25),
-                 RaceScene.Level(at: 0.15, height: 0), RaceScene.Level(at: 0.325, height: 0),
-                 // Up the outside of the pan, over its rim and down onto its floor; out again the same way.
-                 RaceScene.Level(at: 0.35, height: 80), RaceScene.Level(at: 0.358, height: 80),
-                 RaceScene.Level(at: 0.372, height: 30), RaceScene.Level(at: 0.528, height: 30),
-                 RaceScene.Level(at: 0.545, height: 80), RaceScene.Level(at: 0.552, height: 80),
-                 // Up the handle onto the upturned bowl, and down the wooden spoon.
-                 RaceScene.Level(at: 0.6, height: 110), RaceScene.Level(at: 0.74, height: 110),
-                 RaceScene.Level(at: 0.795, height: 0), RaceScene.Level(at: 0.945, height: 0),
+                 RaceScene.Level(at: 0.15, height: 0), RaceScene.Level(at: 0.32, height: 0),
+                 // Up the outside of the pan and over its rim (held above the lip while either edge of the road is
+                 // still crossing it), down onto its floor once the whole road is inside; out again the same way.
+                 RaceScene.Level(at: 0.343, height: 88), RaceScene.Level(at: 0.368, height: 88),
+                 RaceScene.Level(at: 0.386, height: 30), RaceScene.Level(at: 0.516, height: 30),
+                 RaceScene.Level(at: 0.534, height: 88), RaceScene.Level(at: 0.559, height: 88),
+                 // Up the handle onto the upturned bowl, and down the wooden spoon once it is clear of the bowl.
+                 RaceScene.Level(at: 0.6, height: 110), RaceScene.Level(at: 0.755, height: 110),
+                 RaceScene.Level(at: 0.81, height: 0), RaceScene.Level(at: 0.945, height: 0),
                  RaceScene.Level(at: 0.97, height: 25)],
         sections: [
             // The chopping board, across the start.
             RaceScene.Section(from: 0.97, to: 0.125, surface: .board),
             // Down onto the counter and through the spice jars.
-            RaceScene.Section(from: 0.125, to: 0.33, surface: .wood),
-            // Up the outside of the frying pan and over its rim.
-            RaceScene.Section(from: 0.33, to: 0.36, surface: .steel),
-            // Round inside the pan (its side is the wall) and back over the rim, slick with hot oil once the
-            // stove is on.
-            RaceScene.Section(from: 0.36, to: 0.552, surface: .steel, after: (event: 0, surface: hotPan)),
+            RaceScene.Section(from: 0.125, to: 0.32, surface: .wood),
+            // Up the outside of the frying pan and over its rim: a bridge, open both sides.
+            RaceScene.Section(from: 0.32, to: 0.388, surface: .steel, left: .open, right: .open,
+                              after: (event: 0, surface: hotPan)),
+            // Round inside the pan (its side is the wall), slick with hot oil once the stove is on.
+            RaceScene.Section(from: 0.388, to: 0.516, surface: .steel, after: (event: 0, surface: hotPan)),
+            // Back up over the rim.
+            RaceScene.Section(from: 0.516, to: 0.559, surface: .steel, left: .open, right: .open,
+                              after: (event: 0, surface: hotPan)),
             // The pan's handle, the upturned bowl's top and the wooden spoon: in the air, open both sides.
-            .ledge(from: 0.552, to: 0.618, surface: .plastic, thickness: 14),
-            .ledge(from: 0.618, to: 0.735, surface: .ceramic, thickness: 45),
-            .ledge(from: 0.735, to: 0.795, surface: .wood, thickness: 14),
-            RaceScene.Section(from: 0.795, to: 0.97, surface: .wood),
+            .ledge(from: 0.559, to: 0.618, surface: .plastic, thickness: 14),
+            .ledge(from: 0.618, to: 0.755, surface: .ceramic, thickness: 45),
+            .ledge(from: 0.755, to: 0.81, surface: .wood, thickness: 14),
+            RaceScene.Section(from: 0.81, to: 0.97, surface: .wood),
         ],
         hazards: [
             // The knife chopping carrots, on the left of the board and then the right.
@@ -144,7 +148,7 @@ public enum DinnerCup {
             // A hand shaking chilli flakes over the middle of the chicane.
             RaceScene.Hazard(at: 0.255, halfLength: 34, halfWidth: 34, period: 150, offset: 20, warn: 36, active: 20,
                              effect: .spin, look: Look.shaker),
-            // A spatula sweeping across the pan, shoving karts toward its side.
+            // A spatula sweeping across the pan, shoving karts in toward the onions in the middle.
             RaceScene.Hazard(at: 0.417, halfLength: 18, halfWidth: 70, round: false, period: 135, offset: 0, warn: 36,
                              active: 14, effect: .knock(280), look: Look.spatula),
             RaceScene.Hazard(at: 0.496, halfLength: 18, halfWidth: 70, round: false, period: 135, offset: 70,

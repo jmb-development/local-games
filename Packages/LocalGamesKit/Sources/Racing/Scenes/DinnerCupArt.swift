@@ -382,6 +382,9 @@ final class CookingArt: RaceSceneArt {
     static let bowlCentre = Vec2(-770, 810)
     /// The pan's rim radius, just outside the road's outer rail round the corner (290 + 140).
     static let panRim: Float = 445
+    /// The spice jars (by place along the chicane and side) left out because the chicane's other leg passes too
+    /// close behind them.
+    static let jarGaps: Set<String> = ["0,1", "1,-1", "4,1", "5,1", "6,1", "7,1", "9,-1"]
 
     private let carrot = HexColor(0xEE7A2A)
     /// What comes on with the stove: the burner's glowing ring, the little flames round the pan's base, the steam.
@@ -410,15 +413,16 @@ final class CookingArt: RaceSceneArt {
         let fills = [HexColor(0xB8321F), HexColor(0xD9A23A), HexColor(0x6E8B3D), HexColor(0x7A4A26),
                      HexColor(0xE0C27A), HexColor(0x9C2A2A)]
         var n = 0
-        var jarAt = 0.17
+        var jarAt = 0.17, k = 0
         while jarAt < 0.32 {
-            for side in [-1.0, 1.0] {
+            for side in [-1.0, 1.0] where !Self.jarGaps.contains("\(k),\(Int(side))") {
                 let jar = KitchenProps.jar(unit: u, fill: fills[n % fills.count], level: 0.55 + Float(n % 3) * 0.12,
                                            height: 14 + Float(n % 2) * 3, radius: 5)
                 DinnerCupArt.onWorktop(jar, kit: kit, at: jarAt, lateral: side * 182, turn: Float(n) * 0.7)
                 n += 1
             }
             jarAt += 0.016
+            k += 1
         }
 
         // The stove: a dark glass hob under the pan, its knobs at the front.
@@ -472,8 +476,8 @@ final class CookingArt: RaceSceneArt {
         // The frying pan: a wide cast-iron skillet, its floor the road's height, its rim above the road's rails.
         let pan = Entity()
         let iron = KitchenMaterial.matteFood(KitchenPalette.castIron)
-        let profile: [SIMD2<Float>] = [[0, 9], [400, 9], [430, 45], [Self.panRim, 82], [Self.panRim + 7, 84],
-                                       [Self.panRim - 6, 86], [428, 50], [396, 30], [0, 30]]
+        let profile: [SIMD2<Float>] = [[0, 9], [420, 9], [440, 45], [Self.panRim, 82], [Self.panRim + 7, 84],
+                                       [Self.panRim - 6, 86], [436, 50], [430, 30], [0, 30]]
         if let mesh = KitchenProps.lathe(profile: profile, segments: 64) {
             pan.addChild(ModelEntity(mesh: mesh, materials: [iron]))
         }
@@ -529,7 +533,7 @@ final class CookingArt: RaceSceneArt {
         // The wooden spoon's bowl, lying on the counter past where it comes down.
         let scoop = Entity()
         kit.part(kit.sphere, KitchenMaterial.wood(.light), size: [70, 14, 54], at: [0, 6, 0], in: scoop)
-        DinnerCupArt.onWorktop(scoop, kit: kit, at: 0.785, lateral: -205)
+        DinnerCupArt.onWorktop(scoop, kit: kit, at: 0.8, lateral: -205)
 
         // Along the counter home: a kettle and a utensil crock.
         DinnerCupArt.onWorktop(KitchenProps.kettle(unit: u), kit: kit, at: 0.91, lateral: -230, turn: 0.4)
@@ -627,7 +631,7 @@ final class CookingArt: RaceSceneArt {
             kit.part(kit.box, KitchenMaterial.matteFood(HexColor(0x1A1A1C)), size: [22, 5, 3], at: [0, 2.5, z],
                      in: root)
         }
-        let lean = simd_quatf(angle: 0.8, axis: [1, 0, 0])
+        let lean = simd_quatf(angle: -0.8, axis: [1, 0, 0])
         kit.part(kit.cylinder, black, size: [8, 200, 8], at: [0, 72, -90], in: root, turn: lean)
         kit.part(kit.cylinder, KitchenMaterial.wood(.dark), size: [12, 90, 12], at: [0, 175, -210], in: root,
                  turn: lean)
@@ -700,7 +704,7 @@ final class CookingArt: RaceSceneArt {
                 }
             }
         case DinnerCup.Look.spatula:
-            // Sweeps across from the inside of the pan to its wall (the way its shove goes).
+            // Sweeps across from the pan's wall in toward the onions in the middle (the way its shove goes).
             let reach = Float(trap.hazard.halfWidth) + 40
             switch phase {
             case .idle:
