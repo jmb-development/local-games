@@ -273,9 +273,19 @@ extension Baseball {
         let run = settledRun(start: start, end: end, hit: hit)
         let s = run.at(time)
         guard end == 0 else { return (s, false) }
-        // Out: runs most of the way to the next base (or stops where the catch found them), then is tagged.
-        return (s, time >= max(run.knots.last?.t ?? 0, hit.baseDuration - 0.8))
+        return (s, time >= settledOutAt(run, hit: hit))
     }
+
+    /// When a runner who is out on a settled play (`runner`, `end` 0) is put out: as the old play had it
+    /// (`baseDuration - 0.8`, the ball beating them there), or once they have stopped if that is later; but always
+    /// `outBeat` before the play ends, so every out is seen made, never a runner who just isn't there at the next
+    /// pitch. One still on the way then (the out runner's run isn't in the play's length) is put out on the way.
+    static func settledOutAt(_ run: SettledRun, hit: HitRecord) -> Double {
+        min(max(run.knots.last?.t ?? 0, hit.baseDuration - outBeat), hit.duration - outBeat)
+    }
+
+    /// Seconds before a settled play ends that its outs are made, at the latest.
+    public static let outBeat = 0.8
 
     /// A runner's path on a settled play (no throw picked, not a home run's trot), as knots (play-clock second,
     /// bases) joined by straight runs at a runner's pace.

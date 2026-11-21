@@ -29,6 +29,120 @@ final class BaseballMotionTests: XCTestCase {
 
     /// Over many swings: every kind of play happens, a good share hangs on a fielding tap, and the hit rate
     /// depends on the fielders (all taps made versus none) while staying in a sensible range.
+    /// The longest a settled play lasts: a triple's batter on third (`batterReaches(3)`, 3.4 + 2 * 2.6 game
+    /// seconds after the crack), then the beat after (`trotSettle`).
+    static let longestPlay = 9.05
+
+    /// A settled play's length: more than a moment, never under the ball's own play (`baseDuration`), and never
+    /// past `longestPlay`; its animation stays finite and ends where the record says. `ballRunDown`: a real
+    /// flight, whose ball can take longer than that to run down (off the wall, into a corner; `baseDuration`, as
+    /// before the runners' pace counted): such a play lasts as the ball does, and the runners never add to it.
+    private func checkLength(_ hit: B.HitRecord, ballRunDown: Bool = false,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(hit.runners.count, 4, file: file, line: line)
+        XCTAssertGreaterThan(hit.duration, 1, "\(hit.kind)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(hit.duration, hit.baseDuration, "\(hit.kind)", file: file, line: line)
+        XCTAssertLessThanOrEqual((B.settledRunEnd(hit) ?? 0) + B.trotSettle, Self.longestPlay + 1e-9,
+                                 "\(hit.kind): the runners' part", file: file, line: line)
+        if ballRunDown, hit.duration > Self.longestPlay + 1e-9 {
+            XCTAssertEqual(hit.duration, hit.baseDuration, "\(hit.kind): the ball's own", file: file, line: line)
+            XCTAssertLessThanOrEqual(hit.baseDuration, hit.fieldTime + 1.1 + 1e-9, file: file, line: line)
+        } else {
+            XCTAssertLessThanOrEqual(hit.duration, Self.longestPlay + 1e-9, "\(hit.kind) \(hit.duration)",
+                                     file: file, line: line)
+        }
+        let (end, height) = B.ballInPlay(hit, at: hit.duration)
+        XCTAssertTrue(end.x.isFinite && end.y.isFinite && height.isFinite, file: file, line: line)
+    }
+
+    /// Fair real-flight balls in play (`flightBattedBall`, `flightPlay`) with each way they can end as the host
+    /// settles them: the auto play, or a chance's try held and dropped (`chance` and `fielded` set, as
+    /// `resolveCatch` does).
+    static func flightEndings(count: Int, seed: UInt64) -> [B.HitRecord] {
+        var rng = GameRNG(seed: seed)
+        var out: [B.HitRecord] = []
+        for _ in 0..<count {
+            let y = Double.random(in: -1...1, using: &rng)
+            let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
+            let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.2...0.2, using: &rng),
+                                height: y, power: Double.random(in: 0.15...1, using: &rng))
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.flightBattedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
+            guard !ball.isFoul else { continue }
+            let bases = Int.random(in: 0...7, using: &rng), outs = Int.random(in: 0...2, using: &rng)
+            let play = B.flightPlay(ball, bases: bases, outs: outs, difficulty: .easy, rng: &rng)
+            guard let contest = play.contest else {
+                out.append(play.auto)
+                continue
+            }
+            var fielded = contest.fielded, missed = contest.missed
+            fielded.chance = contest.chance
+            fielded.fielded = true
+            missed.chance = contest.chance
+            missed.fielded = false
+            out += [fielded, missed]
+        }
+        return out
+    }
+
+    /// Rules-table balls in play (`battedBall`, `fieldBall`, `fieldingChance`) with each way they can end, as
+    /// `flightEndings`.
+    static func tableEndings(count: Int, seed: UInt64) -> [B.HitRecord] {
+        var rng = GameRNG(seed: seed)
+        var out: [B.HitRecord] = []
+        for _ in 0..<count {
+            let y = Double.random(in: -1...1, using: &rng)
+            let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
+            let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.2...0.2, using: &rng))
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
+            guard !ball.isFoul else { continue }
+            let bases = Int.random(in: 0...7, using: &rng), outs = Int.random(in: 0...2, using: &rng)
+            let auto = B.fieldBall(ball, bases: bases, outs: outs, rng: &rng)
+            guard let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, difficulty: .easy,
+                                                 rng: &rng) else {
+                out.append(auto)
+                continue
+            }
+            var fielded = contest.fielded, missed = contest.missed
+            fielded.chance = contest.chance
+            fielded.fielded = true
+            missed.chance = contest.chance
+            missed.fielded = false
+            out += [fielded, missed]
+        }
+        return out
+    }
+
+    /// Every out on a settled play (no throw picked) is seen made: the runner is marked out (tagged, then gone)
+    /// well before the play ends, never one who is simply missing at the next pitch. Across a seeded sweep of
+    /// swings, on the rules' table and on the ball's real flight.
+    func testEverySettledOutIsSeenMadeBeforeThePlayEnds() {
+        var outs = 0, onTheWay = 0
+        let plays = Self.tableEndings(count: 3000, seed: 3) + Self.flightEndings(count: 3000, seed: 3)
+        for hit in plays where hit.kind != .homeRun && B.throwTimeline(hit) == nil {
+            for start in 0..<4 where hit.runners[start] == 0 {
+                outs += 1
+                var madeAt: Double?
+                for i in 0...Int((hit.duration * 100).rounded(.up)) {
+                    let t = Double(i) / 100
+                    if B.runner(start: start, end: 0, hit: hit, at: t).out { madeAt = t; break }
+                }
+                guard let madeAt else {
+                    XCTFail("\(hit.kind) runner from \(start): never marked out in \(hit.duration) s")
+                    continue
+                }
+                XCTAssertLessThanOrEqual(madeAt, hit.duration - 0.5,
+                                         "\(hit.kind) runner from \(start): out at \(madeAt) of \(hit.duration) s")
+                // Once out, out to the end.
+                XCTAssertTrue(B.runner(start: start, end: 0, hit: hit, at: hit.duration).out)
+                if hit.duration > hit.baseDuration { onTheWay += 1 }
+            }
+        }
+        XCTAssertGreaterThan(outs, 500, "the sweep has outs to look at")
+        XCTAssertGreaterThan(onTheWay, 0, "and some on plays longer than the ball's own (the case that hid them)")
+    }
+
     func testFieldingOutcomesCoverTheGame() {
         var rng = GameRNG(seed: 1)
         var kinds: [B.HitKind: Int] = [:]
@@ -61,18 +175,19 @@ final class BaseballMotionTests: XCTestCase {
             }
             for hit in endings {
                 kinds[hit.kind, default: 0] += 1
-                XCTAssertEqual(hit.runners.count, 4)
-                // As long as the rules' runners take to get where they are going (`settledRunEnd`: a triple's
-                // batter is on third `batterReaches(3)` after the crack), then a beat; never longer.
-                XCTAssertTrue(hit.duration > 1, "\(hit.kind) \(hit.duration)")
-                XCTAssertLessThanOrEqual(hit.duration, max(5, (B.settledRunEnd(hit) ?? 0) + B.trotSettle) + 1e-9,
-                                         "\(hit.kind)")
-                XCTAssertLessThanOrEqual(hit.duration, B.batterReaches(3) + B.trotSettle + 1e-9, "\(hit.kind)")
-                // Animation stays finite and ends where the record says.
-                let (end, height) = B.ballInPlay(hit, at: hit.duration)
-                XCTAssertTrue(end.x.isFinite && end.y.isFinite && height.isFinite)
+                checkLength(hit)
             }
         }
+        // Real-flight plays (the ball's own flight, the host's `flightPlay`), each ending as the host settles it.
+        var flightPlays = 0, ranDown = 0
+        for hit in Self.flightEndings(count: 3000, seed: 1) {
+            flightPlays += 1
+            if hit.duration > Self.longestPlay + 1e-9 { ranDown += 1 }
+            checkLength(hit, ballRunDown: true)
+        }
+        XCTAssertGreaterThan(flightPlays, 1000)
+        XCTAssertLessThan(ranDown, 5, "a ball run down that long is rare")
+        XCTAssertEqual(B.batterReaches(3) + B.trotSettle, Self.longestPlay, accuracy: 1e-9)
         let caughtRate = Double(hitsIfFielded) / Double(fair), droppedRate = Double(hitsIfMissed) / Double(fair)
         print("Spoon Ball outcomes: \(kinds.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }), fouls=\(fouls), chances \(Double(chances) / Double(fair)) (dives \(dives)), hit rate \(caughtRate) if every chance is taken, \(droppedRate) if none")
         for kind in [B.HitKind.single, .double, .homeRun, .groundOut, .flyOut, .lineOut] {
