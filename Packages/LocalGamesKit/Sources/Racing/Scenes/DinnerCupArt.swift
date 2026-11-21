@@ -1174,10 +1174,12 @@ final class CleanupArt: RaceSceneArt {
             DinnerCupArt.slabRun(from: sink.from, to: sink.to, lateral: side * 160, width: 20, height: rim,
                                  material: steel, kit: kit, fromWorktop: true)
         }
-        // Its ends: steel walls under the counter's edges, so the counter reads as the sink's rim.
+        // Its ends: steel walls under the counter's edges (just below the road), so the counter reads as the
+        // sink's rim.
+        let under = Race3DScene.deckTop + 30 - 0.3
         for d in [sink.from * lap - 3, sink.to * lap + 3] {
             let wall = Entity()
-            kit.part(kit.box, steel, size: [6, rim - 0.5, 340], at: [0, (rim - 0.5) / 2, 0], in: wall)
+            kit.part(kit.box, steel, size: [6, under, 340], at: [0, under / 2, 0], in: wall)
             var p = kit.roadPoint(distance: d, lateral: 0)
             p.y = 0
             wall.position = p
@@ -1185,7 +1187,7 @@ final class CleanupArt: RaceSceneArt {
             KitchenProps.castsShadows(wall, false)
             kit.root.addChild(wall)
         }
-        // Foam heaped along both sides and the ends of the basin, clear of the road.
+        // Foam heaped along both sides of the basin, clear of the road.
         let foamWhite = KitchenMaterial.unlit(HexColor(0xFBFDFF), opacity: 0.95)
         let foamBlue = KitchenMaterial.matteFood(HexColor(0xD6E8F4))
         var k = 0
@@ -1202,6 +1204,7 @@ final class CleanupArt: RaceSceneArt {
                 var p = kit.roadPoint(at: f, lateral: lateral)
                 p.y = sudsTop
                 blob.position = p
+                blob.orientation = kit.roadTurn(at: f)
                 KitchenProps.castsShadows(blob, false)
                 kit.root.addChild(blob)
                 foam.append((blob, sudsTop, Double(k) * 0.9))
@@ -1209,7 +1212,7 @@ final class CleanupArt: RaceSceneArt {
             }
             f += 0.0045
         }
-        // A mug and a glass sunk in the suds, the mug's handle and the glass's rim just showing.
+        // A mug sunk in the suds by the right-hand side, its rim and handle just showing.
         let mug = KitchenProps.mug(unit: u, tint: KitchenPalette.glazes[2])
         mug.orientation = simd_quatf(angle: 0.5, axis: [0, 0, 1])
         let sunk = Entity()
@@ -1275,6 +1278,7 @@ final class CleanupArt: RaceSceneArt {
                 let e = Entity()
                 kit.part(kit.sphere, water, size: [60, 0.8, 44 + Float(j % 3) * 8], at: .zero, in: e)
                 kit.place(e, at: g, lateral: Double((j * 41) % 70) - 35, up: 0.3)
+                KitchenProps.castsShadows(e, false)
                 Race3DScene.setEnabled(e, false)
                 wet.append(e)
                 g += 0.008
@@ -1288,7 +1292,7 @@ final class CleanupArt: RaceSceneArt {
         // rack's handle over the road.
         let plastic = KitchenMaterial.toyPaint(rackBlue)
         for side in [-1.0, 1.0] {
-            DinnerCupArt.slabRun(from: 0.43, to: 0.69, lateral: side * 200, width: 110, height: 10, base: 30,
+            DinnerCupArt.slabRun(from: 0.43, to: 0.69, lateral: side * 200, width: 110, height: 40, base: 0,
                                  material: plastic, kit: kit, fromWorktop: true)
         }
         var g = 0.436
@@ -1355,39 +1359,40 @@ final class CleanupArt: RaceSceneArt {
         let p = raft.platform
         let l = Float(p.halfLength), w = Float(p.halfWidth)
         let e = Entity()
+        // Neighbouring platforms overlap along the road, and each bobs on its own: each kind sits a hair lower than
+        // the last (plate, sponge, tray, and no two of a kind side by side) so their tops never fight.
         switch p.look {
         case DinnerCup.Look.floatingPlate:
-            // A dinner plate stretched to the platform, its well at the top.
+            // A dinner plate stretched over the platform (wide enough to cover its corners), flattened so its rim
+            // is only a low lip at the ends karts drive on and off, its well at the top.
             let unit = l / 13
             let plate = KitchenProps.plate(unit: unit, tint: KitchenPalette.glazes[1])
-            plate.scale = [1, 1, w / l]
-            plate.position = [0, -0.8 * unit, 0]
+            plate.scale = [1.2, 0.3, 1.2 * w / l]
+            plate.position = [0, -0.8 * unit * 0.3, 0]
             e.addChild(plate)
             kit.part(kit.sphere, KitchenMaterial.unlit(HexColor(0xFBFDFF), opacity: 0.9), size: [14, 6, 10],
-                     at: [l * 0.8, 2, w * 0.4], in: e)
+                     at: [l * 0.3, -2, w * 1.2 + 10], in: e)
         case DinnerCup.Look.floatingSponge:
             // A yellow sponge with its green scourer on top.
             kit.part(kit.roundBox, KitchenMaterial.matteFood(HexColor(0xF2D04A)), size: [2 * l, 18, 2 * w],
-                     at: [0, -13, 0], in: e)
+                     at: [0, -13.8, 0], in: e)
             kit.part(kit.roundBox, KitchenMaterial.matteFood(HexColor(0x3E8E4A)), size: [2 * l * 0.98, 5, 2 * w * 0.98],
-                     at: [0, -2.5, 0], in: e)
+                     at: [0, -3.3, 0], in: e)
             for q in 0..<6 {
                 let x = (Float(q) - 2.5) * l * 0.32
                 kit.part(kit.sphere, KitchenMaterial.matteFood(HexColor(0xC9A73A)), size: [4, 4, 2],
                          at: [x, -12, w + 0.5], in: e)
             }
         case DinnerCup.Look.floatingTray:
-            // A baking tray: its flat base and a low rim round it, baked-on bits here and there.
-            kit.part(kit.box, KitchenMaterial.steelBrushed, size: [2 * l, 4, 2 * w], at: [0, -2, 0], in: e)
+            // A baking tray: its flat base, a low rim along its sides (its ends are open, where karts drive on
+            // and off), baked-on bits here and there.
+            kit.part(kit.box, KitchenMaterial.steelBrushed, size: [2 * l, 4, 2 * w], at: [0, -3.6, 0], in: e)
             for z in [-w, w] {
-                kit.part(kit.box, KitchenMaterial.steelBrushed, size: [2 * l, 7, 3], at: [0, 0.5, z], in: e)
-            }
-            for x in [-l, l] {
-                kit.part(kit.box, KitchenMaterial.steelBrushed, size: [3, 7, 2 * w], at: [x, 0.5, 0], in: e)
+                kit.part(kit.box, KitchenMaterial.steelBrushed, size: [2 * l, 7, 3], at: [0, -1.1, z], in: e)
             }
             for q in 0..<4 {
                 kit.part(kit.sphere, KitchenMaterial.glazedFood(HexColor(0x6B3A1E)), size: [12, 0.6, 8],
-                         at: [(Float(q) - 1.5) * l * 0.45, 0.3, Float((q * 17) % 30) - 15], in: e)
+                         at: [(Float(q) - 1.5) * l * 0.45, -1.3, Float((q * 17) % 30) - 15], in: e)
             }
         default:
             return nil
@@ -1442,16 +1447,16 @@ final class CleanupArt: RaceSceneArt {
         switch held {
         case .scraper:
             // The scraper's red blade on the road, its white handle up into the fist.
-            kit.part(kit.roundBox, KitchenMaterial.toyPaint(HexColor(0xD8402E)), size: [60, 26, 6], at: [0, 13, -24],
+            kit.part(kit.roundBox, KitchenMaterial.toyPaint(HexColor(0xD8402E)), size: [46, 26, 6], at: [0, 13, -24],
                      in: arm)
             kit.part(kit.cylinder, KitchenMaterial.toyPaint(KitchenPalette.chalk), size: [5, 40, 5], at: [0, 33, -5],
                      in: arm, turn: simd_quatf(angle: 1.22, axis: [1, 0, 0]))
             kit.part(kit.roundBox, skin, size: [26, 26, 30], at: [0, 40, 20], in: arm)
         case .towel:
             // A bunched tea towel flat on the road under the palm, its stripes along it.
-            kit.part(kit.roundBox, KitchenMaterial.linen(tint: KitchenPalette.linen), size: [90, 14, 50],
+            kit.part(kit.roundBox, KitchenMaterial.linen(tint: KitchenPalette.linen), size: [56, 14, 50],
                      at: [0, 7, -6], in: arm)
-            kit.part(kit.box, KitchenMaterial.linen(tint: HexColor(0x2E5FA6)), size: [92, 14.5, 6], at: [0, 7, -14],
+            kit.part(kit.box, KitchenMaterial.linen(tint: HexColor(0x2E5FA6)), size: [57, 14.5, 6], at: [0, 7, -14],
                      in: arm)
             kit.part(kit.roundBox, skin, size: [40, 14, 40], at: [0, 20, 0], in: arm)
             for q in 0..<4 {
@@ -1523,7 +1528,7 @@ final class CleanupArt: RaceSceneArt {
         root.addChild(jet)
         let spray = Entity()
         spray.name = "spray"
-        kit.part(kit.sphere, water, size: [40, 3, 0.5], at: .zero, in: spray)
+        kit.part(kit.sphere, water, size: [26, 3, 0.5], at: .zero, in: spray)
         root.addChild(spray)
         KitchenProps.castsShadows(root, false)
         return root

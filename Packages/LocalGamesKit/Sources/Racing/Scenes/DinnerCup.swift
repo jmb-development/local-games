@@ -322,17 +322,17 @@ public enum DinnerCup {
         ],
         hazards: [
             // A plate rolling off a teetering stack, across the counter.
-            RaceScene.Hazard(at: 0.07, halfLength: 22, halfWidth: 60, round: false, period: 150, offset: 0, warn: 36,
+            RaceScene.Hazard(at: 0.07, halfLength: 12, halfWidth: 60, round: false, period: 150, offset: 0, warn: 36,
                              active: 14, effect: .knock(-280), look: Look.rollingPlate),
             // A hand scraping leftovers off a plate: a shove from the other side.
             RaceScene.Hazard(at: 0.135, halfLength: 22, halfWidth: 70, round: false, period: 150, offset: 70,
                              warn: 36, active: 16, effect: .knock(260), look: Look.scraper),
             // Clean plates being slotted into the rack, from either side.
-            RaceScene.Hazard(at: 0.5, lateral: -30, halfLength: 24, halfWidth: 34, period: 135, offset: 0, warn: 33,
+            RaceScene.Hazard(at: 0.5, lateral: -30, halfLength: 12, halfWidth: 34, period: 135, offset: 0, warn: 33,
                              active: 14, effect: .spin, look: Look.rackHand),
-            RaceScene.Hazard(at: 0.56, lateral: 30, halfLength: 24, halfWidth: 34, period: 135, offset: 65, warn: 33,
+            RaceScene.Hazard(at: 0.56, lateral: 30, halfLength: 12, halfWidth: 34, period: 135, offset: 65, warn: 33,
                              active: 14, effect: .spin, look: Look.rackHand),
-            RaceScene.Hazard(at: 0.62, lateral: -30, halfLength: 24, halfWidth: 34, period: 135, offset: 30,
+            RaceScene.Hazard(at: 0.62, lateral: -30, halfLength: 12, halfWidth: 34, period: 135, offset: 30,
                              warn: 33, active: 14, effect: .spin, look: Look.rackHand),
             // The tea towel wiping along the counter, sweeping karts aside.
             RaceScene.Hazard(at: 0.8, halfLength: 26, halfWidth: 70, round: false, period: 160, offset: 40, warn: 36,
