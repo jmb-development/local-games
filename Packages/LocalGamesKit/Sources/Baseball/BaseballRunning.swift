@@ -29,6 +29,11 @@ import AppUI
 ///   on their bag is doubled off there. A runner who reaches the base while the throw is still on its way is safe
 ///   (a tie, within `runnerTie`, goes to the runner); one who runs into a base where the ball is already held is
 ///   tagged out. The Out or Safe goes on the play (`RunPlay.events`) at that moment, never before.
+/// - **Covers**: an out at a base needs a fielder on it with the ball. From contact one fielder runs to each bag
+///   (`LiveCovers`, by who plays the ball: the pitcher takes first when the first baseman has the ball), and a
+///   throw is made to get there as they do (`resolveLiveThrow`: the fielder holds it while the cover runs over),
+///   so the ball is never caught at a bag before its cover is on it. A bag nobody can get to in time is not
+///   offered for a throw (`liveThrowTargets`), and every phone draws the same runs (`fielderPosition`).
 /// - **Tag-ups**: a caught fly puts the batter out and sends every runner who was off their bag back to it
 ///   (`LiveRunner.retouch`); sent on before they get there, they touch the bag first and then go. A runner on
 ///   their bag at the catch can go at once.
@@ -119,10 +124,14 @@ extension Baseball {
         return max(hit.fieldTime, chance.time + fumbleRecover)
     }
 
-    /// The soonest the fielder with the ball at `chance` can have it away: the release, and an outfielder's gather.
+    /// The soonest the fielder with the ball at `chance` can have it away: the release, and an outfielder's gather;
+    /// after a dive or a lay-out, once they are up (`diveUpAt`) and set (`diveThrowBeat`), so no throw leaves a
+    /// fielder still on the grass.
     public static func liveRelease(_ chance: FieldChance) -> Double {
         let gather = chance.flight != nil ? outfieldGather : rulesTableGather
-        return chance.time + throwRelease + (chance.fielder >= 6 ? gather : 0)
+        let release = chance.time + throwRelease + (chance.fielder >= 6 ? gather : 0)
+        guard chance.dive || chance.layout != nil else { return release }
+        return max(release, diveUpAt(chance) + diveThrowBeat)
     }
 
     /// How close to too late the fielder throws on their own when nobody has picked (`stepLive`): a throw that
@@ -346,10 +355,22 @@ extension Baseball {
         public var calmSince: Double?
         /// How many calls the host has taken.
         public var calls: Int?
+        /// The fielder playing the ball at contact: their teammates cover the bases (`covers`). Nil on a play from
+        /// before covers were drawn (the old cover drawing then).
+        public var ballFielder: Int?
+        /// After a missed chance, the fielder who goes for the loose ball when it isn't `ballFielder`, and the
+        /// play-clock second they go (the miss): if they were covering a bag, someone else takes it.
+        public var pickupFielder: Int?
+        public var pickupFrom: Double?
         enum CodingKeys: String, CodingKey {
             case by, bases = "b", outs = "o", hold = "h", caughtAt = "ca", dropped = "dr", runners = "rr"
             case events = "ev", seen = "sq", done = "x", steal = "st", throwsMade = "tw", judged = "jd"
-            case calmSince = "cs", calls = "cl"
+            case calmSince = "cs", calls = "cl", ballFielder = "bf", pickupFielder = "pf", pickupFrom = "pt"
+        }
+
+        /// Who covers each bag on this play, and when they are on it (nil: an old play, with no `ballFielder`).
+        public var covers: LiveCovers? {
+            ballFielder.map { LiveCovers(ball: $0, pickup: pickupFielder, pickupFrom: pickupFrom ?? 0) }
         }
 
         public init(by: PlayerID?, bases: Int, outs: Int, hold: Double?) {
@@ -373,6 +394,67 @@ extension Baseball {
         public var outsMade: Int { runners.filter { $0.out != nil }.count }
         /// No more throws: the ball is in, and nobody may be sent on.
         public var ballIn: Bool { (throwsMade ?? 0) >= Baseball.liveThrows }
+    }
+
+    /// **Covering the bases** on a live play: an out at a bag needs a fielder on it with the ball. From contact,
+    /// one fielder heads for each bag (`liveCoverer`, by who plays the ball) and runs there at fielder speed
+    /// (`liveCoverAt`); a throw is caught there no sooner than the cover is on the bag (`onBag`), and the host's
+    /// and the computers' throws (and a person's pick) leave so as to get there as the cover does
+    /// (`resolveLiveThrow`). If the fielder sent for a loose ball after a miss was covering a bag, the pitcher
+    /// takes it from the miss when free; otherwise that bag is open (`onBag` nil: no out can be made there, and
+    /// no throw goes there for one). Every phone draws the same runs (`position`), from the play alone.
+    public struct LiveCovers: Sendable, Hashable {
+        public var ball: Int
+        public var pickup: Int?
+        public var pickupFrom: Double
+
+        /// The fielder covering `base` (1 ... 4) and the play-clock second they set off for it; nil: nobody.
+        public func cover(_ base: Int) -> (fielder: Int, setOff: Double)? {
+            let c = Baseball.liveCoverer(of: base, ball: ball)
+            guard let pickup, c == pickup else { return (c, 0) }
+            // Their cover went for the ball: the pitcher, if free.
+            let pitcherFree = ball != 0 && pickup != 0
+                && !(1...4).contains { Baseball.liveCoverer(of: $0, ball: ball) == 0 }
+            return pitcherFree ? (0, pickupFrom) : nil
+        }
+
+        /// When the fielder covering `base` is on the bag (nil: nobody covers it).
+        public func onBag(_ base: Int) -> Double? {
+            guard (1...4).contains(base), let c = cover(base) else { return nil }
+            let d = (Baseball.coverSpot(base) - Baseball.fielderHomes[c.fielder]).length
+            return c.setOff + Baseball.coverReaction + Baseball.coverRunSeconds(d)
+        }
+
+        /// Where fielder `index` is at `time` if they cover a bag (nil: they don't).
+        public func position(_ index: Int, at time: Double) -> Vec2? {
+            guard index != ball, index != pickup,
+                  let base = (1...4).first(where: { cover($0)?.fielder == index }), let c = cover(base) else {
+                return nil
+            }
+            let from = Baseball.fielderHomes[index], to = Baseball.coverSpot(base)
+            let d = (to - from).length
+            guard d > 1e-9 else { return to }
+            let run = Baseball.coverRunDistance(d, after: time - c.setOff - Baseball.coverReaction)
+            return from + (to - from) * (run / d)
+        }
+    }
+
+    /// When a ball thrown to `base` is caught there on `run`: as it gets there (`arrive`), or once the cover is on
+    /// the bag if that is later. Infinity: nobody covers it (no out there). An old play (no covers): `arrive`.
+    public static func caughtAt(_ run: RunPlay, base: Int, arrive: Double) -> Double {
+        guard let covers = run.covers else { return arrive }
+        guard let on = covers.onBag(base) else { return .infinity }
+        return max(arrive, on)
+    }
+
+    /// Whether a throw to `base` leaving now (`LiveBall`, `at`) would still get someone, the cover's run counted:
+    /// for the throw pad to show a lit base that no longer would as spent (the pad offers only bases that did,
+    /// `liveThrowTargets`, and a base never leaves it).
+    public static func liveThrowGetsOut(_ view: PublicView, base: Int, at t: Double) -> Bool {
+        guard let run = view.run, let ball = liveBall(chance: view.chance, choice: view.throwChoice, hit: view.hit,
+                                                      run: run, at: t) else { return false }
+        let arrive = caughtAt(run, base: base, arrive: ball.leaves + throwFlight(from: ball.from, to: base))
+        return arrive.isFinite && outsOnArrival(run, base: base, at: arrive) > 0
     }
 
     /// One runner as the phones draw and run them (`runnerSpots`): where they are on the base path (`s`), the base
@@ -488,19 +570,27 @@ extension Baseball {
         return outsAt(then, base: base, at: t).count
     }
 
+    /// How many runners a throw to `base` from `from` leaving at `leaves` would put out, caught there as it arrives
+    /// or once the cover is on the bag (`caughtAt`): none at a bag nobody covers.
+    static func throwOuts(_ run: RunPlay, from: Vec2, leaves: Double, to base: Int) -> Int {
+        let caught = caughtAt(run, base: base, arrive: leaves + throwFlight(from: from, to: base))
+        return caught.isFinite ? outsOnArrival(run, base: base, at: caught) : 0
+    }
+
     /// The bases worth a throw from `from` with the ball leaving at `leaves`: of the bases a throw could matter at
-    /// (`liveTargets`), the ones where it would get someone if nobody changes their mind. What the throw pad lights
-    /// and the camera frames.
+    /// (`liveTargets`), the ones where it would get someone if nobody changes their mind, the cover's run to the
+    /// bag counted (a throw to a bag nobody can cover in time is not offered). What the throw pad lights and the
+    /// camera frames.
     public static func liveThrowTargets(_ run: RunPlay, from: Vec2, leaves: Double) -> [Int] {
-        liveTargets(run, at: leaves).filter { outsOnArrival(run, base: $0, at: leaves + throwFlight(from: from, to: $0)) > 0 }
+        liveTargets(run, at: leaves).filter { throwOuts(run, from: from, leaves: leaves, to: $0) > 0 }
     }
 
     /// The best base to throw to from `from` with the ball leaving at `leaves`: the most outs, the lead runner's
-    /// base on a tie. Nil when no throw would get anyone.
+    /// base on a tie (the cover's run counted). Nil when no throw would get anyone.
     public static func bestLiveThrow(_ run: RunPlay, from: Vec2, leaves: Double) -> Int? {
         var best: (value: Double, base: Int)?
         for base in liveTargets(run, at: leaves) {
-            let outs = outsOnArrival(run, base: base, at: leaves + throwFlight(from: from, to: base))
+            let outs = throwOuts(run, from: from, leaves: leaves, to: base)
             guard outs > 0 else { continue }
             let value = Double(outs) * 10 + Double(base)
             if best.map({ value > $0.value }) ?? true { best = (value, base) }
@@ -672,8 +762,9 @@ extension Baseball {
             on.touch(r.target, at: reach)
             reach = on.leaves + on.timeTo(Double(base))
         }
-        // Going on is a tag play (the force is only to the next base, and the runner takes that anyway).
-        return ball.arrival(at: base) + tagSeconds - reach
+        // Going on is a tag play (the force is only to the next base, and the runner takes that anyway), made once
+        // the ball is there and so is the fielder covering it.
+        return caughtAt(run, base: base, arrive: ball.arrival(at: base)) + tagSeconds - reach
     }
 
     // MARK: Who runs them
@@ -708,6 +799,7 @@ extension Baseball {
         guard state.runOn else { return }
         state.run = contactRun(bases: state.bases, outs: state.outs, hold: chance.hang > 0 ? chance.time : nil,
                                by: chooseRunBy(state))
+        state.run?.ballFielder = chance.fielder
         state.runDone = false
     }
 
@@ -722,6 +814,7 @@ extension Baseball {
         state.atBatOver = true
         beginPhase(&state, .play, seconds: liveLongest)
         state.run = contactRun(bases: state.bases, outs: state.outs, hold: nil, by: chooseRunBy(state))
+        state.run?.ballFielder = hit.fielder
         state.runDone = false
         return true
     }
@@ -827,6 +920,13 @@ extension Baseball {
         record.fielded = false
         record.route = state.route.isEmpty ? nil : state.route
         record.counted = nil
+        // Someone else goes for the loose ball, from the miss: if they were covering a bag, it is taken over
+        // (`LiveCovers.cover`).
+        if record.fielder != chance.fielder, var run = state.run {
+            run.pickupFielder = record.fielder
+            run.pickupFrom = round(chance.time, 3)
+            state.run = run
+        }
         state.chance = nil
         state.ifFielded = nil
         state.ifMissed = nil
@@ -879,14 +979,20 @@ extension Baseball {
         // than `runCallReach`.
         let picked = round(max(time, now - runCallReach, liveRelease(chance)), 2)
         let late = strength == .strong ? 0 : slowThrowSeconds
+        // The ball goes to the fielder covering the bag: thrown so it gets there as they do, never before (they
+        // hold it while the cover runs over; `LiveCovers`). Rounded up, so it is never caught before they're on it.
+        let cover = run.covers.map { $0.onBag(base) }
+        let leaves = cover.flatMap { $0 }.map { max(picked, $0 - throwFlight(from: chance.point, to: base)) } ?? picked
         if !choice.targets.contains(base) { choice.targets = (choice.targets + [base]).sorted() }
         var hit = record
         hit.chance = chance
         hit.fielded = chance.window > 0 ? true : record.fielded
         hit.choice = choice
         hit.throwTo = base
-        hit.throwAt = round(picked + late, 2)
-        hit.wide = strength == .wide ? true : nil
+        hit.throwAt = ((leaves + late) * 100).rounded(.up) / 100
+        // A bag nobody covers: the throw gets nobody, and drops beside it (as a wide one).
+        let open = cover.map { $0 == nil } ?? false
+        hit.wide = strength == .wide || open ? true : nil
         hit.slow = strength == .slow ? true : nil
         hit.relayTo = 0
         hit.relayAt = nil
@@ -950,7 +1056,9 @@ extension Baseball {
             let leaves = max(now, liveRelease(chance))
             // The pick's time is up: the fielder throws for them, to whoever it gets (or to stop the lead runner).
             if now >= choice.closes + choice.wait,
-               let base = bestLiveThrow(run, from: chance.point, leaves: leaves) ?? liveTargets(run, at: leaves).last {
+               let base = bestLiveThrow(run, from: chance.point, leaves: leaves)
+                ?? liveTargets(run, at: leaves).last(where: { b in run.covers.map { $0.onBag(b) != nil } ?? true })
+                ?? liveTargets(run, at: leaves).last {
                 return effects + resolveLiveThrow(&state, to: base, at: now)
             }
             // Never a sure out let go: with the ball in hand and no pick yet, the fielder throws on their own at the
@@ -969,7 +1077,9 @@ extension Baseball {
                let base = bestLiveThrow(run, from: basePosition(plan.base), leaves: now), base != plan.base {
                 var relayed = hit
                 relayed.relayTo = base
-                relayed.relayAt = round(now, 2)
+                // To meet the fielder covering that bag, as the first throw does (`resolveLiveThrow`).
+                let meet = (run.covers?.onBag(base)).map { $0 - throwFlight(from: basePosition(plan.base), to: base) }
+                relayed.relayAt = (max(now, meet ?? now) * 100).rounded(.up) / 100
                 if var choice = relayed.choice, !choice.targets.contains(base) {
                     choice.targets = (choice.targets + [base]).sorted()
                     relayed.choice = choice

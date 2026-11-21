@@ -9,18 +9,19 @@ import Foundation
 /// - **Today** (the people at 1.0): exactly the kitchen kit's 7 cm cookie at kit unit 1.2 (`KitchenProps.cookie`):
 ///   4.2 in radius, 1.08 thick, six chips 0.84 x 0.42 x 0.72.
 /// - **At the toy scale** (the people at 0.4, 2.4 to the cap): the playtest found that cookie oversized, a slab
-///   nearly half a person thick whose chips were as big as the pitcher's legs, filling the pitcher's view. The toy
-///   cookie is 2.6 in radius (a little over two people's height across: a real mound is about three, and a
-///   cookie that big reads as a giant), 0.45 thick (a fifth of a person, so the pitcher stands on it rather than up on a step),
-///   with ten small chips about a shoe across (0.3), spread over the top so it still reads as a chocolate-chip
-///   cookie from the batting shot 22 units off.
+///   nearly half a person thick whose chips were as big as the pitcher's legs, filling the pitcher's view; and
+///   then the next cookie (2.6 in radius, 0.45 thick) still "a tad oversized". The toy cookie is 2.0 in radius
+///   (about one and two thirds people's height across: a toy mound the pitcher stands in the middle of, with a
+///   stride's room all round, not a stage), 0.36 thick (about a seventh of a person, so the pitcher stands on it
+///   rather than up on a step), with ten small chips a little under a shoe across (0.26), spread over the top so
+///   it still reads as a chocolate-chip cookie from the batting shot 22 units off.
 public enum SpoonBallMound {
     typealias F = SpoonBallFraming
 
     /// The cookie's radius (world units).
-    public static var radius: Float { F.designed(4.2, toy: 2.6) }
+    public static var radius: Float { F.designed(4.2, toy: 2.0) }
     /// How thick it is: its top is this far above the board (`SpoonBallFraming.moundTop`).
-    public static var thickness: Float { F.designed(1.08, toy: 0.45) }
+    public static var thickness: Float { F.designed(1.08, toy: 0.36) }
 
     /// One chocolate chip: where its middle sits on the cookie's top (x, z from the cookie's middle, before the
     /// cookie's turn), and its size (width, height, depth). Each is a rounded box half sunk into the top.
@@ -38,8 +39,8 @@ public enum SpoonBallMound {
     /// up from the plate.
     static let toySpots: [SIMD2<Float>] = [[0.62, 0.18], [0.12, 0.66], [-0.55, 0.40], [-0.60, -0.28], [-0.05, -0.68],
                                            [0.52, -0.46], [0.24, -0.08], [-0.22, 0.16], [0.80, -0.10], [-0.30, -0.78]]
-    /// A toy chip's size: about a toy shoe across.
-    static let toyChip: SIMD3<Float> = [0.30, 0.14, 0.26]
+    /// A toy chip's size: a little under a toy shoe across.
+    static let toyChip: SIMD3<Float> = [0.26, 0.12, 0.22]
 
     /// The chips to draw: today's kit chips exactly at today's size, the toy cookie's otherwise.
     public static var chips: [Chip] {

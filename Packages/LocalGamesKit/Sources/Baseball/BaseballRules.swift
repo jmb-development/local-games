@@ -954,10 +954,10 @@ extension Baseball {
     /// fresh touch on a base, and the moving camera needs that beat to settle with the bases in the picture (with
     /// steering off a pick used to open the moment the ball was in the glove, a live pick-up's too, while the
     /// camera was still arriving, so first or third sat off the edge or under the column for its first frames).
-    /// And after a lay-out once they are up (`diveGetUp`). And never sooner than `earliestPick` after contact.
+    /// And after a dive or a lay-out once they are up (`diveUpAt`). And never sooner than `earliestPick` after contact.
     public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
         let fresh = chance.time + steeredThrowDelay
-        let up = chance.layout == nil ? 0 : chance.time + diveGetUp
+        let up = diveUpAt(chance)
         return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), fresh, up,
                    earliestPick)
     }

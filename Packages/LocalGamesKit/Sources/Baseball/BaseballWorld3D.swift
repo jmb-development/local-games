@@ -1001,9 +1001,11 @@ final class SpoonBallScene {
                                     scale: scale)
                 lift = Fig.layoutLift * Float(min(max(layout.down, 0), 1))
             } else if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
-                // A dive: stretch out through the moment the ball arrives, then lie there a beat.
-                let d = playTime - c.time
-                if d > -0.3 { tip = 1.15 * Float(min(1, (d + 0.3) / 0.25)) }
+                // A dive: stretch out through the moment the ball arrives, lie there a beat, and get up before the
+                // throw (`Baseball.diveDown`; sooner after a miss, to chase the ball).
+                let pickup = hit.flatMap { $0.fielded == false && $0.fielder == i ? $0.fieldTime : nil }
+                let up = Baseball.diveUpAt(c, pickup: pickup)
+                tip = 1.15 * Float(Baseball.diveDown(c, upAt: up, at: playTime))
             }
             if i == 0, view.phase == .pitch { tip = Fig.pitcherRock(time: pitchTime) }
             let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: lift, scale: scale)

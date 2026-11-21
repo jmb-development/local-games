@@ -298,6 +298,35 @@ extension Baseball {
     public static let diveGetUp = 1.0
     /// Seconds a lay-out takes to stretch full length (the body flies out, `layoutPose`).
     public static let layoutStretch = 0.22
+    /// Seconds a fielder on the ground takes to get back up (the end of `diveGetUp`, or quicker after a miss).
+    public static let getUpSeconds = 0.45
+    /// Seconds from being up after a dive to the ball leaving the hand (set the feet and throw): a throw after a
+    /// dive is never drawn from the ground (`liveRelease`).
+    public static let diveThrowBeat = 0.2
+
+    /// The play-clock second a fielder who dived or laid out for `chance` (`FieldChance.dive`, `layout`) is back on
+    /// their feet: `diveGetUp` after the ball when they have it (no throw before then, `throwOpens`,
+    /// `liveRelease`); after a miss (`pickup`: when the ball they then chase is picked up) sooner, half way to it at
+    /// most, so they scramble up and run rather than slide along lying down. The ball's moment for anyone else.
+    public static func diveUpAt(_ chance: FieldChance, pickup: Double? = nil) -> Double {
+        guard chance.dive || chance.layout != nil else { return chance.time }
+        guard let pickup else { return chance.time + diveGetUp }
+        return chance.time + min(0.6, max(0.25, (pickup - chance.time) / 2))
+    }
+
+    /// How far down a fielder who dived (the old tap dive, `FieldChance.dive`, no lay-out) is drawn at play-clock
+    /// `time` (0 upright ... 1 stretched out): over the 0.3 s up to the ball, held there, and back up over
+    /// `getUpSeconds` by `upAt` (`diveUpAt`). It used to stay down for the rest of the play, so the throw was made
+    /// lying on the grass.
+    public static func diveDown(_ chance: FieldChance, upAt: Double, at time: Double) -> Double {
+        guard chance.dive, chance.layout == nil else { return 0 }
+        let d = time - chance.time
+        guard d > -0.3, time < upAt else { return 0 }
+        let down = min(1, (d + 0.3) / 0.25)
+        let rise = min(getUpSeconds, max(0.05, upAt - chance.time))
+        guard time > upAt - rise else { return down }
+        return down * (1 - Easing.easeInOut(Easing.clamp01((time - (upAt - rise)) / rise)))
+    }
 
     /// Whether a try on this run is a lay-out: the player steered (an empty route never is, so with steering off
     /// nothing changes), and the fielder ends up just out of reach of the ball, within `fielderReach` plus
@@ -341,7 +370,8 @@ extension Baseball {
     /// The lay-out pose at play-clock `time` (nil: not laid out): how far down (0 upright, 1 full length
     /// `layoutStretch` after the try, held past the ball, then up again by `diveGetUp` after it) and the way they dived (field units,
     /// unit length), for the 3D view to tilt the piece.
-    public static func layoutPose(route: [ChaseMark], chance: FieldChance, at time: Double)
+    /// `pickup`: after a miss, when the ball they chase is picked up (`diveUpAt`: up sooner, before they run).
+    public static func layoutPose(route: [ChaseMark], chance: FieldChance, pickup: Double? = nil, at time: Double)
         -> (down: Double, toward: Vec2)? {
         let stickDive = chance.layoutToward.flatMap { isTargetRoute(route) ? nil : $0 }
         guard let start = chance.layout, time >= start, !route.isEmpty || stickDive != nil else { return nil }
@@ -349,13 +379,16 @@ extension Baseball {
         var toward = stickDive ?? chance.point - at
         if toward.length < 1e-6 { toward = chance.point }
         guard toward.length > 1e-9 else { return nil }
-        let up = chance.time + diveGetUp
-        let rising = up - 0.45
+        let up = diveUpAt(chance, pickup: pickup)
+        let rise = min(getUpSeconds, max(0.05, up - chance.time))
+        let rising = up - rise
         let down: Double
         if time < rising {
             down = Easing.easeOut(Easing.clamp01((time - start) / layoutStretch))
         } else if time < up {
-            down = 1 - Easing.easeInOut((time - rising) / 0.45)
+            // Up from however far down they got (a short lay-out never snaps to full length to rise).
+            let low = Easing.easeOut(Easing.clamp01((rising - start) / layoutStretch))
+            down = low * (1 - Easing.easeInOut((time - rising) / rise))
         } else {
             return nil
         }

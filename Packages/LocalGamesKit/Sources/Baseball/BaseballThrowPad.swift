@@ -202,8 +202,12 @@ extension BaseballClient {
 
     /// Whether a throw to `base` can be picked on the open choice: a base where it would get someone, or, on a
     /// live play, any base (the host takes any base then: `Baseball.validateThrow`).
+    /// A bag nobody covers (`Baseball.LiveCovers.onBag` nil: its cover went for a loose ball and nobody could take it
+    /// over) takes no throw: the pad shows it idle.
     func takesThrow(_ base: Int, choice: Baseball.ThrowChoice) -> Bool {
-        choice.targets.contains(base) || (view?.run != nil && (1...4).contains(base))
+        if choice.targets.contains(base) { return true }
+        guard let run = view?.run, (1...4).contains(base) else { return false }
+        return run.covers.map { $0.onBag(base) != nil } ?? true
     }
 
     /// The base the pad lights as the best throw: where the computer fielder would throw

@@ -1310,7 +1310,7 @@ public enum SpoonBallFraming {
     /// The cloth's top (the outfield).
     public static let placematTop: Float = 0.25
     /// The top of the pitcher's mound (the cookie, `SpoonBallMound`, on the board), where the pitcher stands: 1.08
-    /// up today (the kit's cookie at unit 1.2), 0.45 at the toy scale.
+    /// up today (the kit's cookie at unit 1.2), 0.36 at the toy scale.
     public static var moundTop: Float { boardTop + SpoonBallMound.thickness }
     /// The middle of the mound's top in the world: what the pitcher's hand spots scale about.
     public static var moundCentre: SIMD3<Float> { world(Baseball.fielderHomes[0], height: moundTop) }

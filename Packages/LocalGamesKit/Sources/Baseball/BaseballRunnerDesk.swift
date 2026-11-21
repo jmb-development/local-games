@@ -368,7 +368,13 @@ extension BaseballClient {
             return one.target >= 4 ? "Running home" : "Running to \(Baseball.runBaseName(one.target))"
         }
         if !moving.isEmpty { return "Running" }
-        return run.done == nil ? "Safe" : nil
+        guard run.done == nil else { return nil }
+        // Everyone standing: "Safe" only once the batter has made it. A batter out (a fly caught, or thrown out)
+        // was once told "Safe" here while the play wound down, with nobody on first: the playtest's phantom safe.
+        if spots.first(where: { $0.start == 0 })?.out != false {
+            return run.caught ? "Caught! Batter out" : "Batter out"
+        }
+        return "Safe"
     }
 
     /// Seconds an Out or a Safe stays the runner hint.

@@ -43,10 +43,10 @@ final class BaseballMoundAndPreviewTests: XCTestCase {
         }
     }
 
-    /// At the toy scale the cookie is smaller and flatter (the playtest found it oversized), with small chips
-    /// spread over its top: a little over two people across, a fifth of a person thick, chips about a shoe
-    /// across, every chip wholly on the cookie and standing proud of it. Drawing only: the pitcher's spot and
-    /// every rules distance are the same at both sizes.
+    /// At the toy scale the cookie is smaller and flatter (the playtest found it oversized, twice), with small
+    /// chips spread over its top: between one and a half and two people across, under a sixth of a person thick,
+    /// chips under a shoe across, every chip wholly on the cookie and standing proud of it, and the pitcher's
+    /// stride room on its top. Drawing only: the pitcher's spot and every rules distance are the same at both sizes.
     func testTheToyMoundIsSmallerAndFlatter() {
         SpoonBallToday.setUp()
         let today = (radius: SpoonBallMound.radius, thickness: SpoonBallMound.thickness)
@@ -54,13 +54,16 @@ final class BaseballMoundAndPreviewTests: XCTestCase {
         SpoonBallToyScale.setUp()
         XCTAssertEqual(B.fielderHomes, homes, "the rules never see the cookie")
         let r = SpoonBallMound.radius, t = SpoonBallMound.thickness
-        XCTAssertLessThan(r, 0.7 * today.radius)
-        XCTAssertLessThan(t, 0.5 * today.thickness)
+        XCTAssertLessThan(r, 0.5 * today.radius)
+        XCTAssertLessThan(t, 0.4 * today.thickness)
         let person = F.figureHeight, across = 2 * F.figureRadius
-        XCTAssertGreaterThan(2 * r, 2 * person, "a little over two people's height across")
-        XCTAssertLessThan(2 * r, 3 * person, "under a real mound's three: not a giant's cookie")
-        XCTAssertLessThan(t, person / 4, "the pitcher stands on it, not up on a step")
+        XCTAssertGreaterThan(2 * r, 1.5 * person, "about one and two thirds people's height across")
+        XCTAssertLessThan(2 * r, 2 * person, "under two: the playtest found two and a bit still a tad oversized")
+        XCTAssertLessThan(t, person / 6, "the pitcher stands on it, not up on a step")
         XCTAssertGreaterThan(t, person / 10)
+        // The pitcher stands on it: a stride's room (half a person) round their spot on its top
+        // (`SpoonBallFeel.groundHeight` counts 85 % of the radius as the top).
+        XCTAssertGreaterThan(0.85 * r, person / 2, "room on the top for the pitcher's stride")
         XCTAssertEqual(F.moundTop, F.boardTop + t, accuracy: 1e-6)
         let chips = SpoonBallMound.chips
         XCTAssertGreaterThanOrEqual(chips.count, 8, "still reads as a chocolate-chip cookie")

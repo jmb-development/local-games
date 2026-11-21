@@ -205,17 +205,22 @@ extension Baseball {
     /// settled play arrived (`BaseballClient.heldUntil`); the covering fielders never go back from there.
     /// `route`: how the chance's fielder was steered (`steeredPosition`; nil: the settled `hit`'s own, or none),
     /// so a steered fielder runs where the player sent them and chases a drop from where they ended up.
+    ///
+    /// On a live play (base running, `covers` from `RunPlay.covers`) the bases are covered from contact instead:
+    /// each covering fielder runs from their spot to their bag at fielder speed and stands on it
+    /// (`LiveCovers.position`), the same on every phone and on the host's clock for the outs (`LiveCovers.onBag`).
     public static func fielderPosition(_ index: Int, hit: HitRecord?, chance pending: FieldChance? = nil,
                                        choice pendingChoice: ThrowChoice? = nil, held: Double = 0,
-                                       route: [ChaseMark]? = nil, at time: Double) -> Vec2 {
+                                       route: [ChaseMark]? = nil, covers: LiveCovers? = nil,
+                                       at time: Double) -> Vec2 {
         // Never into the outfield wall: a ball taken or stopped at the wall is played from just inside it.
         insideWall(fielderRun(index, hit: hit, chance: pending, choice: pendingChoice, held: held, route: route,
-                              at: time))
+                              covers: covers, at: time))
     }
 
     private static func fielderRun(_ index: Int, hit: HitRecord?, chance pending: FieldChance?,
                                    choice pendingChoice: ThrowChoice?, held: Double, route: [ChaseMark]?,
-                                   at time: Double) -> Vec2 {
+                                   covers: LiveCovers?, at time: Double) -> Vec2 {
         let home = fielderHomes[index]
         if let chance = pending ?? hit?.chance, index == chance.fielder {
             let path = route ?? hit?.route ?? []
@@ -223,18 +228,21 @@ extension Baseball {
             let toGlove = steeredPosition(route: path, fielder: index, chance: chance, at: time)
                 + layoutSlide(route: path, chance: chance, at: time)
             guard let hit, time > chance.time, hit.fielder == index, hit.fielded == false else { return toGlove }
-            // After a missed dive they scramble up before chasing the ball down.
-            let up = chance.layout == nil ? 0 : min(0.5, (hit.fieldTime - chance.time) / 2)
+            // After a missed dive or lay-out they are up (`diveUpAt`) before chasing the ball down: never slid
+            // along the ground lying down.
+            let up = diveUpAt(chance, pickup: hit.fieldTime) - chance.time
             let u = (time - chance.time - up) / max(0.3, hit.fieldTime - chance.time - up)
             let from = steeredPosition(route: path, fielder: index, chance: chance, at: chance.time)
                 + layoutSlide(route: path, chance: chance, at: chance.time)
             return Vec2.lerp(from, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
         }
-        if let choice = pendingChoice ?? hit?.choice, let chance = pending ?? hit?.chance,
+        if covers == nil, let choice = pendingChoice ?? hit?.choice, let chance = pending ?? hit?.chance,
            let base = choice.targets.first(where: { coverer(of: $0, fielder: chance.fielder) == index }) {
             let u = Easing.clamp01((max(time, held) - choice.opens) / coverSeconds)
             return Vec2.lerp(home, coverSpot(base), Easing.easeInOut(u))
         }
+        let pickup = hit.map { index == $0.fielder } ?? false
+        if let covers, !pickup, let spot = covers.position(index, at: time) { return spot }
         guard let hit else { return home }
         // Everyone else stood still while a fielding chance was open (nobody knew how it would end), so on a play
         // that came from one they start moving from the moment the ball reached the glove.
@@ -243,10 +251,12 @@ extension Baseball {
         if index == hit.fielder {
             let target = Vec2(hit.fieldX, hit.fieldY)
             let arrive = max(0.3, (hit.kind == .homeRun ? hit.hang : hit.fieldTime) - start)
-            return Vec2.lerp(home, target, Easing.easeInOut(Easing.clamp01(since / arrive)))
+            // On a live play a fielder sent for a loose ball leaves their bag from where the cover run had them.
+            let from = covers.flatMap { liveCoverPosition(index, ball: $0.ball, at: start) } ?? home
+            return Vec2.lerp(from, target, Easing.easeInOut(Easing.clamp01(since / arrive)))
         }
         // Covering first on a grounder (a play with a throw choice has its own cover, above).
-        if index == 2, hit.choice == nil, hit.kind == .groundOut || hit.kind == .doublePlay {
+        if covers == nil, index == 2, hit.choice == nil, hit.kind == .groundOut || hit.kind == .doublePlay {
             let u = Easing.clamp01(since / 1.2)
             return Vec2.lerp(home, basePosition(1) + Vec2(-1.5, 0), Easing.easeOut(u))
         }
@@ -663,14 +673,102 @@ extension Baseball {
         }
     }
 
-    /// Where the fielder covering `base` stands to take the throw: on the infield side of the bag.
+    /// Where the fielder covering `base` stands to take the throw: on the bag, a foot on its infield side
+    /// (`coverOffset` from its middle, inside the plate's `SpoonBallPieces.baseRadius` of 1.2), clear of a runner
+    /// standing on its middle.
     public static func coverSpot(_ base: Int) -> Vec2 {
         switch base {
-        case 1: return basePosition(1) + Vec2(-1.5, 0)
-        case 2: return basePosition(2) + Vec2(0, -1.5)
-        case 3: return basePosition(3) + Vec2(1.5, 0)
-        default: return Vec2(0, -1.5)
+        case 1: return basePosition(1) + Vec2(-coverOffset, 0)
+        case 2: return basePosition(2) + Vec2(0, -coverOffset)
+        case 3: return basePosition(3) + Vec2(coverOffset, 0)
+        default: return Vec2(0, -coverOffset)
         }
+    }
+
+    /// How far from a bag's middle its cover stands (field units).
+    public static let coverOffset = 1.0
+
+    // MARK: Covering the bases on a live play
+
+    /// Who covers `base` on a live play (base running) while fielder `ball` plays the ball (the fielding chance's
+    /// fielder, or whoever picks a clean hit up): the first baseman at first, the pitcher when the first baseman
+    /// has the ball; the short-stop at second, the second baseman when the short-stop or the third baseman has it
+    /// (the short-stop goes to third then); the third baseman at third; the catcher at home, the pitcher when the
+    /// catcher has it. Never one fielder at two bags, never the fielder with the ball.
+    public static func liveCoverer(of base: Int, ball: Int) -> Int {
+        switch base {
+        case 1: return ball == 2 ? 0 : 2
+        case 2: return ball == 4 || ball == 5 ? 3 : 4
+        case 3: return ball == 5 ? 4 : 5
+        default: return ball == 1 ? 0 : 1
+        }
+    }
+
+    /// Seconds after contact a covering fielder sets off for their bag: none, an infielder breaks for the bag on
+    /// the crack of the spoon (with 0.3 the short-stop reached second 0.45 s after a quick feed from the second
+    /// baseman, and real flight's double plays a chance fell from 0.74 to none at skill 1).
+    public static let coverReaction = 0.0
+    /// Seconds a covering fielder takes to get up to full speed (`fielderSpeed`), and to slow onto the bag.
+    public static let coverRamp = 0.2
+
+    /// The fielder playing the ball on a live play (whose teammates cover the bases): the fielding chance's, or
+    /// the clean hit's.
+    public static func ballFielder(hit: HitRecord?, chance: FieldChance?) -> Int? {
+        (chance ?? hit?.chance)?.fielder ?? hit?.fielder
+    }
+
+    /// The play-clock second the fielder covering `base` (`liveCoverer`) is on the bag: from their spot at
+    /// contact, after `coverReaction`, at `fielderSpeed` (with `coverRamp` to speed up and slow down). A throw there
+    /// is caught, and the out made, no sooner: computers and the host's own throws wait for the cover
+    /// (`resolveLiveThrow`), and the throw pad only lights a base where the out still happens with the wait
+    /// (`liveThrowTargets`).
+    public static func liveCoverAt(_ base: Int, ball: Int) -> Double {
+        let i = liveCoverer(of: base, ball: ball)
+        let d = (coverSpot(base) - fielderHomes[i]).length
+        return coverReaction + coverRunSeconds(d)
+    }
+
+    /// Seconds to run `d` field units the way a cover does: up to `fielderSpeed` over `coverRamp`, and down again
+    /// onto the bag (a short run that never gets to full speed takes the ramps' shape alone).
+    static func coverRunSeconds(_ d: Double) -> Double {
+        let ramp = fielderSpeed * coverRamp
+        return d >= ramp ? d / fielderSpeed + coverRamp : 2 * (d * coverRamp / fielderSpeed).squareRoot()
+    }
+
+    /// How far along a cover's run of `d` field units they are `t` seconds after setting off (`coverRunSeconds`):
+    /// speeding up evenly over `coverRamp`, on at `fielderSpeed`, and slowing evenly onto the bag. Continuous, with
+    /// no jump in speed bigger than the ramp allows, so the figure (and its follower) never snaps.
+    static func coverRunDistance(_ d: Double, after t: Double) -> Double {
+        let total = coverRunSeconds(d)
+        guard t > 0 else { return 0 }
+        guard t < total else { return d }
+        let v = fielderSpeed
+        if d >= v * coverRamp {
+            let a = coverRamp
+            if t <= a { return v * t * t / (2 * a) }
+            if t <= total - a { return v * (t - a / 2) }
+            let left = total - t
+            return d - v * left * left / (2 * a)
+        }
+        // Too short to get to full speed: an even speed-up to half way and an even slow-down.
+        let half = total / 2
+        let accel = d / (half * half)
+        if t <= half { return accel * t * t / 2 }
+        let left = total - t
+        return d - accel * left * left / 2
+    }
+
+    /// Where fielder `index` is at play-clock `time` on a live play when they cover a bag while `ball` plays the
+    /// ball (nil: they cover none): from their spot toward the bag (`coverSpot`), on it from `liveCoverAt` for the
+    /// rest of the play.
+    public static func liveCoverPosition(_ index: Int, ball: Int, at time: Double) -> Vec2? {
+        guard index != ball, let base = (1...4).first(where: { liveCoverer(of: $0, ball: ball) == index }) else {
+            return nil
+        }
+        let from = fielderHomes[index], to = coverSpot(base)
+        let d = (to - from).length
+        guard d > 1e-9 else { return to }
+        return from + (to - from) * (coverRunDistance(d, after: time - coverReaction) / d)
     }
 
     /// When and where a runner's part in a throw play ends: the spot on the base path they run to, when they get

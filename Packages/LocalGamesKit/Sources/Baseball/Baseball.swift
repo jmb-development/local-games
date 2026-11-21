@@ -641,7 +641,8 @@ public enum Baseball: GameDefinition {
         little diamond where they last were (tap All, or the same base again, for everyone). The base they are \
         heading for lights up. On a fly ball, wait on the base until it is caught, then tap Run to tag up: leave \
         too early and a throw to your base gets you out. A runner who gets to the base before the throw is safe; \
-        if the ball beats them there, they are out.
+        if the ball beats them there, they are out. An out needs a fielder on the base with the ball: when the \
+        ball is hit, a fielder runs over to cover each base, and a throw waits for them to get there.
         """ : ""
         let stealingText = running && stealing ? """
          Stealing: while the pitch is on its way, the one running the runners can pick runners and tap Steal \

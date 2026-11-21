@@ -663,7 +663,9 @@ public final class BaseballClient {
     public func layoutPose(_ index: Int, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
                            now: Double) -> (down: Double, toward: Vec2)? {
         guard let steered = drawnChance(chance) ?? hit?.chance, steered.fielder == index else { return nil }
-        return Baseball.layoutPose(route: drawnRoute, chance: steered, at: motionTime(at: now))
+        // After a miss they are up sooner, to chase the ball (`Baseball.diveUpAt`), as `fielderPosition` runs them.
+        let pickup = hit.flatMap { $0.fielded == false && $0.fielder == index ? $0.fieldTime : nil }
+        return Baseball.layoutPose(route: drawnRoute, chance: steered, pickup: pickup, at: motionTime(at: now))
     }
 
     /// Whether my last try was in time but the fielder wasn't there (the hint says to run to the shadow).
@@ -965,13 +967,15 @@ public final class BaseballClient {
         let time = motionTime(at: now)
         let route = drawnRoute
         let chance = drawnChance(chance)
+        // A live play's bases are covered from contact (`Baseball.LiveCovers`), the same on every phone.
+        let covers = view?.phase == .play ? view?.run?.covers : nil
         let raw = Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: route,
-                                           at: time)
+                                           covers: covers, at: time)
         guard let steered = chance ?? hit?.chance, steered.fielder == index else { return raw }
         let smooth = steered.by == me ? Self.ownCorrectionTime : Self.remoteCorrectionTime
         return raw + chaseBlend.offset(route: route, now: now, smoothTime: smooth) { old in
-            Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: old, at: time)
-                - raw
+            Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: old,
+                                     covers: covers, at: time) - raw
         }
     }
 
