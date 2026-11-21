@@ -965,7 +965,9 @@ class BaseballFramingTests: XCTestCase {
         XCTAssertEqual(se.turnStrip, CGRect(x: 141, y: 4, width: 330, height: 30))
         XCTAssertEqual(se.scoreboard, CGRect(x: 479, y: 4, width: 176, height: 42))
         XCTAssertEqual(se.aimPad, CGRect(x: 12, y: 261, width: 104, height: 104))
-        XCTAssertEqual(se.aimLabel, CGRect(x: 12, y: 233, width: 92, height: 22))
+        // The kit's "Aim" hint pill (40 tall), where the pitching stick's sits (`SpoonBallPitchingLayout.aimHint`).
+        XCTAssertEqual(se.aimLabel, CGRect(x: 12, y: 217, width: 92, height: 40))
+        XCTAssertEqual(se.aimLabel, SpoonBallPitchingLayout(size: CGSize(width: 667, height: 375)).aimHint)
         XCTAssertEqual(se.callSlot, CGRect(x: 475, y: 197, width: 180, height: 60))
         XCTAssertEqual(se.swingDisc, CGRect(x: 551, y: 259, width: 108, height: 108))
         XCTAssertEqual(wide.chrome.minX, 59)
