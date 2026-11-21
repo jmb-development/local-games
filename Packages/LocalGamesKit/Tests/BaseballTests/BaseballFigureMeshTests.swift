@@ -95,52 +95,6 @@ final class BaseballFigureMeshTests: XCTestCase {
         }
     }
 
-    /// Every triangle faces out (its winding agrees with its normals), every normal is a unit, every index is in
-    /// range: no part shows its inside or goes dark.
-    func testEveryTriangleFacesOut() {
-        var models = Fig.models(band: true, glove: .left)
-        models += Fig.models(band: false, glove: .right)
-        for model in models {
-            let m = Fig.mesh(model)
-            XCTAssertEqual(m.positions.count, m.normals.count)
-            XCTAssertEqual(m.positions.count, m.uvs.count)
-            XCTAssertEqual(m.indices.count % 3, 0)
-            XCTAssertTrue(m.indices.allSatisfy { Int($0) < m.positions.count })
-            for n in m.normals { XCTAssertEqual(simd_length(n), 1, accuracy: 1e-4) }
-            var faced = 0, wrong = 0
-            for t in 0..<m.triangles {
-                let a = Int(m.indices[3 * t]), b = Int(m.indices[3 * t + 1]), c = Int(m.indices[3 * t + 2])
-                let n = simd_cross(m.positions[b] - m.positions[a], m.positions[c] - m.positions[a])
-                guard simd_length(n) > 1e-7 else { continue }
-                faced += 1
-                if simd_dot(n, m.normals[a] + m.normals[b] + m.normals[c]) <= 0 { wrong += 1 }
-            }
-            XCTAssertGreaterThan(faced, 0, model.name)
-            XCTAssertEqual(wrong, 0, "\(model.name): \(wrong) of \(faced) triangles face in")
-        }
-    }
-
-    /// A part's mesh reaches as far as its shape: a ball to its half-sizes, a rounded box to its corners' arcs.
-    func testThePartsAreTheirSize() {
-        for model in Fig.models(band: true, glove: .left) {
-            for part in model.parts {
-                var one = model
-                one.parts = [part]
-                let m = Fig.mesh(one)
-                var lo = SIMD3<Float>(repeating: 99), hi = SIMD3<Float>(repeating: -99)
-                for p in m.positions {
-                    let local = part.turn.conjugate.act(p - part.centre)
-                    lo = SIMD3(min(lo.x, local.x), min(lo.y, local.y), min(lo.z, local.z))
-                    hi = SIMD3(max(hi.x, local.x), max(hi.y, local.y), max(hi.z, local.z))
-                }
-                for k in 0..<3 {
-                    XCTAssertEqual(hi[k], part.half[k], accuracy: 0.002, "\(part.name) \(k)")
-                    XCTAssertEqual(lo[k], -part.half[k], accuracy: 0.002, "\(part.name) \(k)")
-                }
-            }
-        }
-    }
-
     /// Standing, the figure's body, arms and mitt are inside its foot radius (the mitt's edge at most 0.1 past,
     /// as `BaseballFigureTests` allows), and only the cap's brim reaches further, still well inside the contact
     /// shadow (the kit's 1.3 to 1.5 times the foot radius); the shadow and the team ring are inside the footprint

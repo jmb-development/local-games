@@ -330,7 +330,8 @@ sphere, cone and the existing `ring()`.
   (rounded box, stripe border), napkin.
 - **Metal**: fork, knife, spoon (extruded profiles), toaster, kettle, frying pan (lathe + handle), colander.
 - **Food**: cherry tomato with stem, pea, lemon, cookie with chips, cracker, bread loaf/slice, sugar cube, jam jar.
-- **Play pieces**: `figure(paint:deep:mark:look:)` peg figurine: deep base disc (1.4× body) carrying the enamel mark
+- **Play pieces**: `figure(paint:deep:mark:look:)` peg figurine (legacy: the miniature toy person, section 9, is
+  the default figure for the kitchen games): deep base disc (1.4× body) carrying the enamel mark
   pin, capsule body in `toyPaint`, sphere head in avatar skin at 0.85× body width, ~2.5 heads tall, two `rubber` unlit
   dot eyes, no mouth. `die(face:)`. `playerMarker(index:)`: the mark shape as an unlit ground decal (replaces plain
   rings).
@@ -344,6 +345,14 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 
 ## 9. Per-game notes
 
+- **The miniature toy person (shared default figure).** The kitchen games read as miniature people playing in a
+  giant kitchen, so their players are the small chunky toy person Spoon Ball introduced: `ToyFigure` (proportions,
+  poses, meshes; RealtimeKit, tested on Linux) built in RealityKit by `ToyFigureLook.figure(palette:outfit:scale:)`
+  and posed by `ToyFigureRig` / `ToyFigureState` (AppUI/Kitchen). A game picks its colours
+  (`ToyFigurePalette`, e.g. `init(key:team:)` from a `TeamStyle`), its outfit (`ToyFigure.Outfit`: team cap, cream
+  band, oven mitt on one hand) and its people-to-table `scale`, and adds its own poses on top of the shared stand,
+  run, lean and reach. Spoon Ball is its first user; Splat Pack and Table Kickabout move to it next. The peg
+  figurine (`KitchenProps.figure`, 8e) is legacy until they do.
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
   cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
@@ -353,8 +362,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   bigger plate for home, a cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher.
   Wooden-spoon bat in `wood(.light)`, tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required
   torso band. Backdrop moves to `wall`.
-  - Owner exemption from the peg figurine: Spoon Ball's players are small chunky toy people
-    (`SpoonBallFigure`, built in `SpoonBallLook.figure`), because the game needs to show which way each player
+  - Spoon Ball's players are the shared toy person above (`SpoonBallFigure` is `ToyFigure` plus Spoon Ball's
+    poses; built in `SpoonBallLook.figure` through `ToyFigureLook`), because the game needs to show which way each player
     faces, that the batter holds the spoon in both hands, where the glove is, and a throw; a peg or a salt shaker
     shows none of that to a 6-year-old. Each is still a toy, not a character: rounded boxes and balls, about three
     heads tall, 6 units to the top of the cap. A cap in the team colour with a deep brim that points where the

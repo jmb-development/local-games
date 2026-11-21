@@ -1,7 +1,8 @@
 import Foundation
 
-/// Spoon Ball's players, as numbers (the 3D builder is `SpoonBallFigureLook`; these stay platform-free so the
-/// framing tests can use the real sizes). Every player is the same small toy person (`SpoonBallFigure`): a team
+/// Spoon Ball's players, as numbers (the 3D builder is `SpoonBallLook.figure`; these stay platform-free so the
+/// framing tests can use the real sizes). Every player is the same small toy person (`SpoonBallFigure`, the
+/// kitchen games' shared `ToyFigure`): a team
 /// cap whose brim shows which way it looks, a torso in the team colour, arms and legs. The two teams read apart
 /// by colour and, for colour blindness, by the cream band round the Basils' torso (docs/ART_DIRECTION.md 2d); the
 /// Tomatoes are solid. (They used to be Table Kickabout's salt shakers and pepper mills, which never showed
