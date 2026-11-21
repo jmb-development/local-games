@@ -108,7 +108,8 @@ struct RunnerPad: View {
             if let headline {
                 SpoonBallKit.HintPill(text: headline, systemImage: urgent ? "figure.run" : "eye.fill", tint: tint.color,
                                       lines: 2)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    // Two lines fill the 52 pt slot at .large; bigger text would spill past it.
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .transition(.opacity)
             }
         }

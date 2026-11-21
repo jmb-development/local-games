@@ -148,6 +148,7 @@ final class BaseballControlLayoutTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(gap, 4 - 1e-9, "Dive clear of Catch's ring on \(at)")
             XCTAssertGreaterThanOrEqual(l.secondary.width, 44)
             XCTAssertGreaterThanOrEqual(l.primary.width, 44)
+            XCTAssertLessThan(l.secondary.midY, l.primary.midY, "Dive a little higher, along the thumb's arc, on \(at)")
             Self.assertInReach([l.primary, l.secondary], on: screen)
             if screen.isPhone {
                 let clear = KeptClear(screen)
@@ -269,7 +270,7 @@ final class BaseballControlLayoutTests: XCTestCase {
         XCTAssertEqual(SpoonBallProportions.figure, SpoonBallProportions.figureScale, "the size the game ships")
         let watched = Self.zoneAndPitch()
         XCTAssertGreaterThan(watched.count, 1000)
-        for screen in Self.screens where screen.isPhone {
+        for screen in Self.screens {
             let l = screen.actions
             let pieces = l.runningPieces(.steal)
             for shot in [F.batting, F.plateSide] {

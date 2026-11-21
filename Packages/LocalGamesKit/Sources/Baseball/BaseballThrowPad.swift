@@ -400,7 +400,7 @@ private struct PadPlate: View {
 /// waiting; the best throw, painted the same with a butter halo (gently breathing, still under Reduce Motion) and
 /// a star; waiting (the pick opens in a moment), the cream base with no ring yet; picked, painted with a check;
 /// idle and done, faint. As the pick opens the live buttons give one short pop (`SpoonBallThrowPad.openPulse`;
-/// still under Reduce Motion). The name ("1st", "2nd", "3rd", "Home") is in the kit's big rounded type, so it
+/// none under Reduce Motion). The name ("1st", "2nd", "3rd", "Home") is in the kit's big rounded type, so it
 /// reads at a glance. The pad (`ThrowPad`) takes the touches; the button only draws them (`pressed`) and carries
 /// VoiceOver's activate (`action`).
 private struct ThrowPadButton: View {
