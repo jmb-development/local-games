@@ -82,6 +82,7 @@ final class RaceSceneWorld3D {
         let sections = mids.map { scene.stretch(atDistance: $0)?.section }
         let looks = sections.map { $0?.surface.look ?? .deck }
         let gaps = sections.map { $0?.isGap ?? false }
+        let thickness = sections.map { $0?.thickness }
         func edge(_ i: Int, _ side: Double) -> RaceScene.Edge {
             guard let s = sections[i] else { return .wall }
             return side < 0 ? s.left : s.right
@@ -119,7 +120,15 @@ final class RaceSceneWorld3D {
             let side = RaceSceneKit.sideMaterial(look, theme: theme)
             for s in [-1.0, 1.0] {
                 add(Race3DScene.wallMesh(f.points, f.rights, offset: s * hw, height: top, heights: heights, from: 0,
-                                         only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .open }), side)
+                                         only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .open
+                                             && thickness[$0] == nil }), side)
+                // A held-up ledge (a pan handle, a bowl's rim) only shows its own edge.
+                for depth in Set(thickness.compactMap { $0 }) {
+                    add(Race3DScene.wallMesh(f.points, f.rights, offset: s * hw, height: top, heights: heights,
+                                             depth: Float(depth),
+                                             only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .open
+                                                 && thickness[$0] == depth }), side)
+                }
                 add(Race3DScene.wallMesh(f.points, f.rights, offset: s * wall, height: top, heights: heights, from: 0,
                                          only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .wall && raised($0) }),
                     side)

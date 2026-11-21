@@ -7,7 +7,7 @@ import RealtimeKit
 /// (`RaceScenes.slots`) as it is finished.
 public enum DinnerCup {
     /// The finished scenes, in story order.
-    public static let scenes: [RaceScene] = [settingUp]
+    public static let scenes: [RaceScene] = [settingUp, cooking]
 
     // MARK: Hazard and platform looks (what `DinnerCupArt` draws for each)
 
@@ -18,6 +18,16 @@ public enum DinnerCup {
         static let rollingCan = 2
         /// An orange rolling out of the bag (once the bag has tipped over).
         static let rollingOrange = 3
+        /// A giant hand chopping carrots with a chef's knife, the blade coming down across the road.
+        static let knife = 4
+        /// A hand shaking a jar of chilli flakes over the road.
+        static let shaker = 5
+        /// A spatula sweeping across the frying pan.
+        static let spatula = 6
+        /// A gas flame licking up the pan's side (once the stove is on).
+        static let flame = 7
+        /// Hot oil spitting in the pan (once the stove is on).
+        static let oil = 8
     }
 
     // MARK: 1. Setting Up
@@ -83,4 +93,84 @@ public enum DinnerCup {
         road: RaceRGB(0.72, 0.52, 0.32), kerb: RaceRGB(0.86, 0.32, 0.24), ground: RaceRGB(0.93, 0.89, 0.8),
         groundAlt: RaceRGB(0.86, 0.8, 0.7), barrier: RaceRGB(0.78, 0.6, 0.42), prop: RaceRGB(0.97, 0.95, 0.9),
         propAlt: RaceRGB(0.86, 0.32, 0.24), sky: RaceRGB(1, 0.88, 0.7), pattern: .tiles, props: .cups)
+
+    // MARK: 2. Cooking
+
+    /// Dinner on the go. Off the chopping board where a knife is chopping carrots, through a chicane between the
+    /// spice jars, up over the rim of the big frying pan on the stove and right round inside it (a spatula sweeping
+    /// it), out up the pan's handle where it rests on an upturned mixing bowl, round the bowl's top, and down a
+    /// wooden spoon to the counter. On lap 2 or 3 the stove clicks on: flames lick up round the pan, the oil spits,
+    /// and the pan goes slick.
+    static let cooking = RaceScene(
+        cup: .dinner, order: 1, name: "Cooking", symbol: "frying.pan.fill", theme: cookingTheme,
+        track: RaceScene.filleted([Vec2(-1010, -520), Vec2(400, -520), Vec2(400, -250), Vec2(660, -90),
+                                   Vec2(660, 90), Vec2(400, 250), Vec2(400, 1050), Vec2(-1010, 1050)],
+                                  radii: [260, 170, 150, 150, 150, 150, 290, 240], start: 0.33),
+        art: "dinner.cooking",
+        // A knob of butter melting in the pan, and a meatball that rolled off the board onto the counter.
+        pieces: [RaceScene.Piece(.butter, at: 0.4, lateral: -35), RaceScene.Piece(.meatball, at: 0.86, lateral: -30)],
+        levels: [RaceScene.Level(at: 0.0, height: 25), RaceScene.Level(at: 0.125, height: 25),
+                 RaceScene.Level(at: 0.15, height: 0), RaceScene.Level(at: 0.32, height: 0),
+                 // Up the outside of the pan and over its rim (held above the lip while either edge of the road is
+                 // still crossing it), down onto its floor once the whole road is inside; out again the same way.
+                 RaceScene.Level(at: 0.343, height: 88), RaceScene.Level(at: 0.368, height: 88),
+                 RaceScene.Level(at: 0.386, height: 30), RaceScene.Level(at: 0.516, height: 30),
+                 RaceScene.Level(at: 0.534, height: 88), RaceScene.Level(at: 0.559, height: 88),
+                 // Up the handle onto the upturned bowl, and down the wooden spoon once it is clear of the bowl.
+                 RaceScene.Level(at: 0.6, height: 110), RaceScene.Level(at: 0.755, height: 110),
+                 RaceScene.Level(at: 0.81, height: 0), RaceScene.Level(at: 0.945, height: 0),
+                 RaceScene.Level(at: 0.97, height: 25)],
+        sections: [
+            // The chopping board, across the start.
+            RaceScene.Section(from: 0.97, to: 0.125, surface: .board),
+            // Down onto the counter and through the spice jars.
+            RaceScene.Section(from: 0.125, to: 0.32, surface: .wood),
+            // Up the outside of the frying pan and over its rim: a bridge, open both sides.
+            RaceScene.Section(from: 0.32, to: 0.388, surface: .steel, left: .open, right: .open,
+                              after: (event: 0, surface: hotPan)),
+            // Round inside the pan (its side is the wall), slick with hot oil once the stove is on.
+            RaceScene.Section(from: 0.388, to: 0.516, surface: .steel, after: (event: 0, surface: hotPan)),
+            // Back up over the rim.
+            RaceScene.Section(from: 0.516, to: 0.559, surface: .steel, left: .open, right: .open,
+                              after: (event: 0, surface: hotPan)),
+            // The pan's handle, the upturned bowl's top and the wooden spoon: in the air, open both sides.
+            .ledge(from: 0.559, to: 0.618, surface: .plastic, thickness: 14),
+            .ledge(from: 0.618, to: 0.755, surface: .ceramic, thickness: 45),
+            .ledge(from: 0.755, to: 0.81, surface: .wood, thickness: 14),
+            RaceScene.Section(from: 0.81, to: 0.97, surface: .wood),
+        ],
+        hazards: [
+            // The knife chopping carrots, on the left of the board and then the right.
+            RaceScene.Hazard(at: 0.05, lateral: -24, halfLength: 14, halfWidth: 46, round: false, period: 120,
+                             offset: 0, warn: 33, active: 12, effect: .spin, look: Look.knife),
+            RaceScene.Hazard(at: 0.11, lateral: 24, halfLength: 14, halfWidth: 46, round: false, period: 120,
+                             offset: 60, warn: 33, active: 12, effect: .spin, look: Look.knife),
+            // A hand shaking chilli flakes over the middle of the chicane.
+            RaceScene.Hazard(at: 0.255, halfLength: 34, halfWidth: 34, period: 150, offset: 20, warn: 36, active: 20,
+                             effect: .spin, look: Look.shaker),
+            // A spatula sweeping across the pan, shoving karts in toward the onions in the middle.
+            RaceScene.Hazard(at: 0.417, halfLength: 18, halfWidth: 70, round: false, period: 135, offset: 0, warn: 36,
+                             active: 14, effect: .knock(280), look: Look.spatula),
+            RaceScene.Hazard(at: 0.496, halfLength: 18, halfWidth: 70, round: false, period: 135, offset: 70,
+                             warn: 36, active: 14, effect: .knock(280), look: Look.spatula),
+            // Once the stove is on: flames licking up the pan's side (a hop), and the oil spitting.
+            RaceScene.Hazard(at: 0.343, lateral: -38, halfLength: 30, halfWidth: 30, period: 90, offset: 0, warn: 33,
+                             active: 14, effect: .toss(16), event: 0, look: Look.flame),
+            RaceScene.Hazard(at: 0.343, lateral: 38, halfLength: 30, halfWidth: 30, period: 90, offset: 45, warn: 33,
+                             active: 14, effect: .toss(16), event: 0, look: Look.flame),
+            RaceScene.Hazard(at: 0.389, lateral: 25, halfLength: 28, halfWidth: 28, period: 105, offset: 20, warn: 33,
+                             active: 14, effect: .spin, event: 0, look: Look.oil),
+            RaceScene.Hazard(at: 0.462, lateral: -25, halfLength: 28, halfWidth: 28, period: 105, offset: 70, warn: 33,
+                             active: 14, effect: .spin, event: 0, look: Look.oil),
+        ],
+        events: [RaceScene.Event(laps: 2...3, warn: 90)])
+
+    /// The pan once the stove is on: hot oil, slick underfoot.
+    static let hotPan = RaceScene.Surface(.steel, grip: 0.72)
+
+    /// The stove's warm light: brushed steel, copper.
+    static let cookingTheme = RaceTheme(
+        road: RaceRGB(0.62, 0.45, 0.3), kerb: RaceRGB(0.85, 0.45, 0.2), ground: RaceRGB(0.9, 0.87, 0.8),
+        groundAlt: RaceRGB(0.8, 0.76, 0.68), barrier: RaceRGB(0.55, 0.57, 0.6), prop: RaceRGB(0.94, 0.92, 0.88),
+        propAlt: RaceRGB(0.85, 0.45, 0.2), sky: RaceRGB(1, 0.84, 0.66), pattern: .tiles, props: .cups)
 }
