@@ -77,7 +77,8 @@ struct PitchingControls: View {
     @State private var stickPoint: CGPoint?
     /// A thumb is on the right half (holding, or drawing).
     @State private var throwing = false
-    /// Draw mode: the stroke so far (guide units, with times), its trail on screen, and where its guide was laid.
+    /// Draw mode: the stroke so far (guide units, timed on the match clock; the client scores its pace in real
+    /// seconds, `BaseballClient.throwDrawn`), its trail on screen, and where its guide was laid.
     @State private var stroke: [SpoonBallDrawPitch.Sample] = []
     @State private var trail: [SpoonBallKit.GestureTrail.Point] = []
     @State private var anchor: CGPoint?
@@ -299,10 +300,12 @@ struct PitchingControls: View {
             .accessibilityHidden(true)
     }
 
-    /// Seconds left to throw, from the phase's length and when this view of it arrived (0 once it is up).
+    /// Whole real seconds left to throw (`BaseballClient.aimClock`: a person's own seconds, whatever the game's
+    /// pace), 0 once it is up.
     private func currentSecondsLeft() -> Int {
         guard let phase = client.view, phase.phase == .aim else { return 0 }
-        return max(0, Int((phase.phaseSeconds - client.phaseTime(at: clock.now())).rounded(.up)))
+        let left = client.aimClock(total: phase.phaseSeconds, at: clock.now()).left
+        return max(0, Int(left.rounded(.up)))
     }
 
     /// Moves the countdown on, and tells VoiceOver once when 5 seconds are left (unless the pitch is on its way).
@@ -475,7 +478,8 @@ struct PitchingControls: View {
             trail = []
             throwing = false
             guard !cancelled, !clock.isPaused else { return }
-            if SpoonBallDrawPitch.score(drawn, kind: client.pitchKind, level: view.level) == nil {
+            if SpoonBallDrawPitch.score(drawn, kind: client.pitchKind, level: view.level,
+                                        clockRate: Baseball.clockRate(view)) == nil {
                 tooShort = drawn.count > 0
             } else {
                 onDrawn(drawn)

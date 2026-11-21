@@ -143,6 +143,8 @@ RUNNING
   the same `.pitch(Aim)`; the host and the bots don't know which. One pitch per aim (`BaseballClient.pitchSent`).
   A Perfect or Good pitch pops "Perfect!" / "Good!" with a ring that turns gold in the hint's spot as the
   controls fade (`SpoonBallPitchPopView`). VoiceOver: the Throw button's value is the time left, announced at 5.
+  Everything a person times counts real seconds whatever the game's pace: the time left (`BaseballClient.aimClock`),
+  the hold (`BaseballClient.heldSeconds`) and a stroke's pace (scored over `Baseball.clockRate`).
   - Hold: `HoldMeter(value: needle, zones: .pitch(kind), style: .arc)` round a hold `ActionButton`, the needle
     from the client each frame. Let go in the gold for Perfect, the blue for Good; early hangs, late goes wild.
   - Draw (`SpoonBallDrawPitch`): Sizzler a quick flick up, Swirl a curl, Simmer a rainbow. The stroke is scored

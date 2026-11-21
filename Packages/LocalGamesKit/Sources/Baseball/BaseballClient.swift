@@ -1150,7 +1150,8 @@ public final class BaseballClient {
     public func throwDrawn(_ stroke: [SpoonBallDrawPitch.Sample], mirrored: Bool,
                            at now: Double) -> (action: Baseball.Action, score: SpoonBallDrawPitch.Score)? {
         guard isPitching, let view, view.phase == .aim, windStart == nil, !pitchSent,
-              let score = SpoonBallDrawPitch.score(stroke, kind: pitchKind, level: view.level) else { return nil }
+              let score = SpoonBallDrawPitch.score(stroke, kind: pitchKind, level: view.level,
+                                                   clockRate: Baseball.clockRate(view)) else { return nil }
         let aim = SpoonBallDrawPitch.aim(kind: pitchKind, target: aimTarget ?? .zero, score: score, mirrored: mirrored)
         pitchStick = nil
         pitchAimVelocity = .zero
@@ -1190,24 +1191,33 @@ public final class BaseballClient {
         beginWindUp(at: now)
     }
 
+    /// How long the wind-up has been held at `now`, in a person's own seconds: the match clock's seconds over the
+    /// game's pace (`Baseball.clockRate`), so the gauge fills, and its gold comes round, in the same real time
+    /// whatever the pace (a hold is a person's timing, like the aim clock, not part of the slowed play).
+    public func heldSeconds(at now: Double) -> Double? {
+        windStart.map { (now - $0) / Baseball.clockRate(view) }
+    }
+
     /// The gauge's needle now (nil when not winding up).
     public func needle(at now: Double) -> Double? {
-        windStart.map { Baseball.gaugeNeedle(held: now - $0, kind: pitchKind) }
+        heldSeconds(at: now).map { Baseball.gaugeNeedle(held: $0, kind: pitchKind) }
     }
 
     /// Let go of the wind-up: the pitch to send, or nil when not winding up or it isn't my pitch.
     public func throwPitch(at now: Double) -> Baseball.Action? {
-        guard let start = windStart else { return nil }
+        guard let held = heldSeconds(at: now) else { return nil }
         windStart = nil
         guard isPitching, view?.phase == .aim, !pitchSent, let target = aimTarget else { return nil }
-        let release = Baseball.gaugeNeedle(held: now - start, kind: pitchKind)
+        let release = Baseball.gaugeNeedle(held: held, kind: pitchKind)
         pitchSent = true
         return .pitch(Self.aim(kind: pitchKind, target: target, release: release))
     }
 
     /// Held to the top of the gauge: it boils over and throws by itself (a wild one).
     public func throwIfBoiledOver(at now: Double) -> Baseball.Action? {
-        guard let start = windStart, now - start >= pitchKind.chargeSeconds + 0.12 else { return nil }
+        guard let held = heldSeconds(at: now), held >= SpoonBallHoldPitch.boilsOverAfter(pitchKind) else {
+            return nil
+        }
         return throwPitch(at: now)
     }
 

@@ -80,7 +80,8 @@ extension Baseball {
 
 // MARK: - Hold and let go
 
-/// Hold-and-let-go pitching: the wind-up gauge's timing in seconds, for the meter round the Throw button and the
+/// Hold-and-let-go pitching: the wind-up gauge's timing in a person's own (real) seconds, whatever the game's
+/// pace (`BaseballClient.heldSeconds`), for the meter round the Throw button and the
 /// tests. The needle is `Baseball.gaugeNeedle` (slow at first, faster near the top), the bands are the pitch's
 /// own (`PitchKind.sweetSpot`, `perfectBand`, `goodBand`), and the host grades the needle where it was let go:
 ///
@@ -357,8 +358,11 @@ public enum SpoonBallDrawPitch {
     }
 
     /// Scores a stroke for `kind` at `level`; nil for a tap or a stroke too short to count (nothing is thrown).
+    /// `clockRate`: the game seconds a real second of the clock the samples were timed on (`Baseball.clockRate`;
+    /// the phone's match clock runs at the game's pace). The pace (`tempo`) is a person's own, so the stroke's
+    /// time is taken in real seconds: the same stroke grades the same whatever the game's pace.
     public static func score(_ stroke: [Sample], kind: Baseball.PitchKind,
-                             level: SpoonBallDifficulty) -> Score? {
+                             level: SpoonBallDifficulty, clockRate: Double = 1) -> Score? {
         let points = stroke.map(\.point).filter(\.isFinite)
         guard points.count >= 2, let first = stroke.first, let last = stroke.last,
               length(points) >= shortestStroke else { return nil }
@@ -371,7 +375,8 @@ public enum SpoonBallDrawPitch {
         let shape = clamp01(1 - (gap - 0.05 * tol) / ((0.2 - 0.05) * tol))
 
         // Power: the stroke's time against the tempo, and its length against the guide's.
-        let seconds = max(last.time - first.time, 0.001)
+        let rate = clockRate.isFinite && clockRate > 0 ? clockRate : 1
+        let seconds = max((last.time - first.time) / rate, 0.001)
         let pace = tempo(kind)
         var slow = 0.0, fast = 0.0
         let slack = 0.5 * (tol - 1)

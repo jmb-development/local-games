@@ -121,11 +121,85 @@ final class BaseballPitchModesTests: XCTestCase {
         pitcher.pitchKind = .swirl
         pitcher.beginWindUp(at: 1)
         let held = (H.perfectHold(.swirl).lowerBound + H.perfectHold(.swirl).upperBound) / 2
-        let action = try XCTUnwrap(pitcher.throwPitch(at: 1 + held))
+        let action = try XCTUnwrap(pitcher.throwPitch(at: 1 + held * B.clockRate(sim.publicView())))
         guard case let .pitch(aim) = action else { return XCTFail() }
         XCTAssertEqual(aim.x, B.round(moved.x, 2), accuracy: 1e-9)
         try sim.send(action, as: sim[1])
         XCTAssertEqual(sim.state.pitch?.grade, .perfect)
+    }
+
+    /// The phone's match clock runs at the game's pace (`Baseball.clockRate`), but a hold and a stroke are a
+    /// person's own timing: the same real hold lands the needle in the same place, and the same stroke drawn at the
+    /// same real speed grades the same, at the slowed pace (0.75) and at full speed (1).
+    func testHoldAndStrokeCountRealSecondsAtAnyPace() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 5)
+        let slowed = sim.publicView()
+        var full = slowed
+        full.pace = nil
+        XCTAssertEqual(B.clockRate(slowed), B.pace)
+        XCTAssertEqual(B.clockRate(full), 1)
+        func aiming(_ view: B.PublicView, _ kind: B.PitchKind) -> BaseballClient {
+            let pitcher = BaseballClient(me: sim[1])
+            pitcher.receive(view, at: 0)
+            pitcher.resetAimIfNeeded()
+            pitcher.startAiming()
+            pitcher.pitchKind = kind
+            return pitcher
+        }
+        for kind in B.PitchKind.allCases {
+            // Hold: the same real seconds, however many match-clock seconds that is.
+            let perfect = (H.perfectHold(kind).lowerBound + H.perfectHold(kind).upperBound) / 2
+            for held in [0.2, perfect, H.goodHold(kind).upperBound + 0.05] {
+                var releases: [Double] = []
+                for view in [slowed, full] {
+                    let rate = B.clockRate(view)
+                    let pitcher = aiming(view, kind)
+                    pitcher.beginWindUp(at: 1)
+                    XCTAssertEqual(try XCTUnwrap(pitcher.heldSeconds(at: 1 + held * rate)), held, accuracy: 1e-9)
+                    XCTAssertEqual(try XCTUnwrap(pitcher.needle(at: 1 + held * rate)), H.needle(held: held, kind: kind),
+                                   accuracy: 1e-9)
+                    guard case let .pitch(aim) = try XCTUnwrap(pitcher.throwPitch(at: 1 + held * rate)) else {
+                        return XCTFail()
+                    }
+                    releases.append(try XCTUnwrap(aim.release))
+                }
+                XCTAssertEqual(releases[0], releases[1], accuracy: 1e-9, "\(kind) held \(held) real seconds")
+            }
+            let boil = H.boilsOverAfter(kind)
+            for view in [slowed, full] {
+                let rate = B.clockRate(view)
+                let pitcher = aiming(view, kind)
+                pitcher.beginWindUp(at: 1)
+                XCTAssertNil(pitcher.throwIfBoiledOver(at: 1 + (boil - 0.05) * rate), "\(kind) not yet at \(rate)")
+                XCTAssertNotNil(pitcher.throwIfBoiledOver(at: 1 + (boil + 0.05) * rate), "\(kind) boils at \(rate)")
+            }
+
+            // Draw: the same stroke at the same real speed (slow, on pace, quick) grades the same at either pace,
+            // scored directly and through the client.
+            for real in [D.tempo(kind).lowerBound * 0.6, pace(kind), D.tempo(kind).upperBound * 1.4] {
+                for level in SpoonBallDifficulty.allCases {
+                    let reference = try XCTUnwrap(D.score(stroke(kind, seconds: real), kind: kind, level: level))
+                    for view in [slowed, full] {
+                        let rate = B.clockRate(view)
+                        // On the phone, `real` seconds of drawing take `real * rate` on the match clock.
+                        let timed = stroke(kind, seconds: real * rate)
+                        let score = try XCTUnwrap(D.score(timed, kind: kind, level: level, clockRate: rate))
+                        XCTAssertEqual(score.grade, reference.grade, "\(kind) \(real)s on \(level) at \(rate)")
+                        XCTAssertEqual(score.quality, reference.quality, accuracy: 1e-9)
+                        guard level == view.level else { continue }
+                        let thrown = try XCTUnwrap(aiming(view, kind).throwDrawn(timed, mirrored: false, at: 1))
+                        XCTAssertEqual(thrown.score.grade, reference.grade, "\(kind) \(real)s drawn at \(rate)")
+                        XCTAssertEqual(thrown.score.quality, reference.quality, accuracy: 1e-9)
+                    }
+                }
+            }
+        }
+        // Read on the match clock as if it were real time, the stroke on pace would look a quarter slower: the
+        // rate is what keeps a quick Sizzler quick.
+        let quick = stroke(.sizzler, seconds: D.tempo(.sizzler).lowerBound * B.pace)
+        let asReal = try XCTUnwrap(D.score(quick, kind: .sizzler, level: .pro, clockRate: B.pace))
+        let asGame = try XCTUnwrap(D.score(quick, kind: .sizzler, level: .pro))
+        XCTAssertNotEqual(asReal.quality, asGame.quality, accuracy: 1e-6)
     }
 
     // MARK: The pitching aim stick
@@ -394,7 +468,8 @@ final class BaseballPitchModesTests: XCTestCase {
         pitcher.startAiming()
         pitcher.pitchKind = .sizzler
         pitcher.beginWindUp(at: 1)
-        XCTAssertNotNil(pitcher.throwIfBoiledOver(at: 1 + H.boilsOverAfter(.sizzler) + 0.01))
+        let rate = B.clockRate(sim.publicView())
+        XCTAssertNotNil(pitcher.throwIfBoiledOver(at: 1 + (H.boilsOverAfter(.sizzler) + 0.01) * rate))
         pitcher.beginWindUp(at: 2.2)
         XCTAssertNil(pitcher.windStart)
         XCTAssertNil(pitcher.throwPitch(at: 2.5))
