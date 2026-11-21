@@ -34,6 +34,21 @@ the slow tier, so name a simulation class `…BotTests`, `…FuzzTests` or `…S
 tier under a second or so. `GameCore`'s own bot tests are the exception: they are quick unit tests of the bot engine
 and stay in the PR tier whatever they are called.
 
+## Working on one game
+
+`--filter` runs exactly what you name, from both tiers, one test at a time, so filtering a whole game module pulls in
+its simulations too (Spoon Ball's flight-balance and follow-camera sweeps take minutes each). For Spoon Ball use the
+focused modes instead; both run in parallel:
+
+- `scripts/test.sh spoonball`: Spoon Ball's quick tier plus `WireShapeTests`, about half a minute. Run this
+  while you work.
+- `scripts/test.sh spoonball-slow`: Spoon Ball's simulations and sweeps (`…BotTests`, `…SoakTests`,
+  `…CompetitiveTests`, the flight, flight-balance, follow-camera, foul-pop and chase sweeps), about five minutes.
+  Run it once before you report, not on every change.
+
+For one class or test, `--filter` is still right (`scripts/test.sh --filter BaseballTests.BaseballThrowTests`); add
+`--parallel` when the filter covers more than a few classes.
+
 ## How agents work with CI
 
 1. **Test locally before you push.** Run the tests for what you changed (`scripts/test.sh --filter RacingTests`,
