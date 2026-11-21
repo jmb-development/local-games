@@ -58,7 +58,10 @@ public struct RacingBot: GameBot {
     // Driving memory
     private var segment: Int?
     /// The circuit and its racing line, looked up once per race instead of every tick.
-    private var course: (id: RaceTrackID, track: Track, line: RaceLine, obstacles: [CourseFeature])?
+    private var course: (id: RaceTrackID, track: Track, line: RaceLine, obstacles: [CourseFeature],
+                         scene: RaceSceneCourse?)?
+    /// Which scene events are on (from my private view), for the hazards that wait for one.
+    private var sceneEvents = RaceSceneMoment.none
     private var goTime: TimeInterval?
     private let startDelay: TimeInterval
     /// How long after "GO" a rocket-starting bot lets go of the brake (well inside `RaceKart.launchWindowSteps`,
@@ -153,6 +156,7 @@ public struct RacingBot: GameBot {
         }
         guard let car = view.car(me), car.finishTime == nil else { return .wait }
         let now = ctx.now
+        sceneEvents = RaceSceneMoment(wire: ctx.privateView.events)
         _ = prepareCourse(view.trackID)   // during the countdown, so a new circuit's line is ready at "GO"
         guard view.phase == .racing else {
             // Hands off during the countdown (holding the brake near the end for a rocket start).
@@ -262,6 +266,9 @@ public struct RacingBot: GameBot {
         lateral += dodge
         let edge = track.halfWidth - 14
         lateral = min(max(lateral, -edge), edge)
+        if let scene = course?.scene {
+            lateral = sceneAim(lateral, scene: scene, at: s, ahead: aimAt, raceTime: view.raceTime)
+        }
         let target = line.point(atDistance: aimAt, lateral: lateral)
 
         // Pure pursuit: the arc through the target, as a steer value under the car's turn-rate rule.
@@ -370,8 +377,9 @@ public struct RacingBot: GameBot {
     /// The circuit and its racing line, looked up once per race.
     private mutating func prepareCourse(_ id: RaceTrackID) -> (track: Track, line: RaceLine) {
         if let course, course.id == id { return (course.track, course.line) }
-        let fresh = (id: id, track: RaceTracks.track(id), line: RaceLine.line(id),
-                     obstacles: RaceCourse.course(id).obstacles)
+        let built = RaceCourse.course(id)
+        let fresh = (id: id, track: RaceTracks.track(id), line: RaceLine.line(id), obstacles: built.obstacles,
+                     scene: built.scene)
         course = fresh
         segment = nil
         paceScale = Self.paceScale(skill: skill, known: known, bucket: RaceDifficultyBucket(RaceTracks.info(id).stats))
@@ -475,6 +483,13 @@ public struct RacingBot: GameBot {
             for f in kitchen where f.kind == .burner && RaceBurner.look(f, raceTime: view.raceTime).phase != .off {
                 obstacles.append((f.center, 0, f.heading, RaceBurner.reach, RaceBurner.reach))
             }
+            // A scene's hazards, once they warn: steered round the same way.
+            if let scene = course?.scene {
+                let step = view.raceTime / Racing.dt
+                for t in scene.traps where scene.phase(t, step: step, events: sceneEvents).phase != .idle {
+                    obstacles.append((t.center, 0, t.heading, t.hazard.halfWidth + 8, t.hazard.halfLength))
+                }
+            }
         }
         let edge = RaceTracks.halfWidth - RaceLine.edgeMargin
         for other in obstacles {
@@ -499,6 +514,39 @@ public struct RacingBot: GameBot {
         }
         dodge += (desired - dodge) * (nearest.isFinite ? 0.15 : 0.05)
     }
+
+    /// Where to aim across the road on a scene track: never near an open edge, and across a gap onto the
+    /// platform coming up (where it will be about when the kart gets there).
+    private func sceneAim(_ lateral: Double, scene: RaceSceneCourse, at s: Double, ahead: Double,
+                          raceTime: Double) -> Double {
+        let half = scene.track.halfWidth
+        var low = -(half - 14), high = half - 14
+        // Open edges from here to a little past the aim point.
+        for d in stride(from: s, through: ahead + 60, by: 30) {
+            guard let section = scene.stretch(atDistance: d)?.section else { continue }
+            if section.left == .open { low = max(low, -(half - Self.openEdgeMargin)) }
+            if section.right == .open { high = min(high, half - Self.openEdgeMargin) }
+        }
+        var aim = min(max(lateral, low), high)
+        // A gap with platforms: the next platform along that hasn't been driven past yet.
+        if scene.isGap(atDistance: ahead) || scene.isGap(atDistance: s) {
+            let step = raceTime / Racing.dt
+            let lap = scene.lapLength
+            var best: (gap: Double, lateral: Double)?
+            for raft in scene.rafts {
+                let spot = scene.platformSpot(raft, step: step + 6)
+                var gap = spot.distance - s
+                if gap < -lap / 2 { gap += lap } else if gap > lap / 2 { gap -= lap }
+                guard gap > -raft.platform.halfLength * 0.6, gap < 400 else { continue }
+                if best == nil || gap < best!.gap { best = (gap, spot.lateral) }
+            }
+            if let best { aim = best.lateral }
+        }
+        return aim
+    }
+
+    /// How far inside an open edge a bot keeps its kart's middle.
+    static let openEdgeMargin: Double = 40
 
     /// Speed multiplier that keeps a race with people close: below 1 when far ahead of the best human still
     /// racing, above 1 when far behind, exactly 1 with no human in the race.

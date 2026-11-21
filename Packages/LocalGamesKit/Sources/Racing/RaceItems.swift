@@ -171,7 +171,7 @@ enum RaceItems {
     static func use(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         for i in s.racers.indices where s.racers[i].wantsItem {
             s.racers[i].wantsItem = false
-            guard s.racers[i].collides, let item = s.racers[i].item else { continue }
+            guard s.racers[i].collides, s.racers[i].kart.fall == 0, let item = s.racers[i].item else { continue }
             s.racers[i].item = nil
             var r = s.racers[i]
             switch item {
@@ -339,7 +339,8 @@ enum RaceItems {
     @discardableResult
     static func hit(_ i: Int, in s: inout Racing.State, sticky: Bool = false, by shooter: Int? = nil,
                     kind: RaceHit.Kind? = nil, effects: inout [GameEffect]) -> Bool {
-        guard s.racers.indices.contains(i), s.racers[i].collides, s.racers[i].kart.rocket == 0 else { return false }
+        guard s.racers.indices.contains(i), s.racers[i].collides, s.racers[i].kart.rocket == 0,
+              s.racers[i].kart.fall == 0 else { return false }
         let blocked = s.racers[i].shield > 0
         if let kind {
             s.hits.append(RaceHit(id: s.nextHit, by: shooter, victim: s.racers[i].id, kind: kind, blocked: blocked,

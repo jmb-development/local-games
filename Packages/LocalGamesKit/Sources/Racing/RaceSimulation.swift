@@ -7,10 +7,11 @@ import RealtimeKit
 extension Racing.Racer {
     /// Still on the track and racing (not finished, not gone): only these karts bump, pick up boxes and get hit.
     var collides: Bool { !hasLeft && finishTime == nil }
-    /// Flying off a spoon ramp: sails over other karts, marbles and corks.
-    var isAirborne: Bool { kart.air > 0 }
-    /// High enough in the air to fly over an item box.
-    var isAboveBoxes: Bool { kart.airHeight() > 22 }
+    /// Flying off a spoon ramp (sails over other karts, marbles and corks), or falling off a scene's edge and
+    /// being put back by the tongs (out of everyone's way).
+    var isAirborne: Bool { kart.air > 0 || kart.fall > 0 }
+    /// High enough in the air to fly over an item box (or out of reach, falling).
+    var isAboveBoxes: Bool { kart.fall > 0 || kart.airHeight() > 22 }
 
     /// How heavy the kart is in a bump: its build sets the base (`KartBuild.massFactor`), boosting karts are
     /// heavier, shielded ones heavier still, and a Toaster Rocket shoves everything aside.
@@ -138,11 +139,13 @@ enum RaceSimulation {
                 let now = s.raceSteps
                 s.hits.removeAll { now - $0.step >= Racing.hitEventSteps }
             }
+            for i in s.racers.indices where s.racers[i].hazardCooldown > 0 { s.racers[i].hazardCooldown -= 1 }
             lift(&s, lapLength: course.track.length)
             drive(&s, course: course, effects: &effects)
             collide(&s, effects: &effects)
             RaceItems.step(&s, course: course, effects: &effects)
             burn(&s, course: course, effects: &effects)
+            RaceSceneRules.step(&s, course: course, effects: &effects)
             countLaps(&s, track: course.track, effects: &effects)
             checkEnd(&s, effects: &effects)
         }
@@ -154,9 +157,9 @@ enum RaceSimulation {
         let burners = course.obstacles.filter { $0.kind == .burner }
         guard !burners.isEmpty else { return }
         for i in s.racers.indices {
-            if s.racers[i].hazardCooldown > 0 { s.racers[i].hazardCooldown -= 1 }
             let r = s.racers[i]
-            guard !r.hasLeft, r.finishTime == nil, r.kart.air == 0, r.kart.spin == 0, r.hazardCooldown == 0 else {
+            guard !r.hasLeft, r.finishTime == nil, r.kart.air == 0, r.kart.fall == 0, r.kart.spin == 0,
+                  r.hazardCooldown == 0 else {
                 continue
             }
             if burners.contains(where: { RaceBurner.burns($0, at: r.car.position, step: s.raceSteps) }) {
@@ -206,14 +209,19 @@ enum RaceSimulation {
             }
             r.inputAge += 1
             let racing = r.finishTime == nil
+            let moment = course.scene == nil ? RaceSceneMoment.none
+                : RaceSceneMoment(on: s.sceneOn, step: s.raceSteps, lap: r.lap)
             let out = RacePhysics.step(r.car, kart: r.kart, input: racing ? r.input : .none,
-                                       drift: racing && r.driftHeld, course: course, segment: r.segment, dt: Racing.dt)
+                                       drift: racing && r.driftHeld, course: course, segment: r.segment, dt: Racing.dt,
+                                       moment: moment)
             r.car = out.car
             r.kart = out.kart
             r.segment = out.segment
             r.offTrack = out.offTrack
             if r.bumpCooldown > 0 { r.bumpCooldown -= 1 }
-            if racing && !r.isBot && (out.landed || out.bonked) {
+            if racing && !r.isBot && out.fell {
+                effects.append(.haptic(.warning, players: [r.id]))
+            } else if racing && !r.isBot && (out.landed || out.bonked) {
                 effects.append(.haptic(out.bonked ? .medium : .light, players: [r.id]))
             }
             s.racers[i] = r

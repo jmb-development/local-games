@@ -34,7 +34,7 @@ enum RaceTrackPieces {
             let n = pts.count
             points = pts
             rights = (0..<n).map { i in (pts[(i + 1) % n] - pts[(i - 1 + n) % n]).normalized.perpendicular }
-            heights = course.hills.isEmpty ? nil : (0..<n).map { i in
+            heights = course.isFlat ? nil : (0..<n).map { i in
                 Float(course.roadHeight(atDistance: track.centerline.distanceAlong(atSegmentStart: i)))
             }
             along = (0..<n).map { track.centerline.distanceAlong(atSegmentStart: $0) }
