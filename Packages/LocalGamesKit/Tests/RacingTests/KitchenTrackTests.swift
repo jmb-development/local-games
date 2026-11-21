@@ -249,7 +249,10 @@ final class KitchenTrackTests: XCTestCase {
                 // Every piece leaves a lane of clear road at least two karts wide.
                 let hw = course.track.halfWidth, w = f.halfSize.width, l = abs(f.lateral)
                 XCTAssertLessThanOrEqual(l + w, hw, "\(id): \(f.kind) stays on the road")
-                XCTAssertGreaterThan(max(hw + l - w, hw - l - w), 50, "\(id): \(f.kind) leaves a lane")
+                // (A scene can line ramps right across the road on purpose, so everyone jumps its gap.)
+                if course.scene == nil {
+                    XCTAssertGreaterThan(max(hw + l - w, hw - l - w), 50, "\(id): \(f.kind) leaves a lane")
+                }
                 for pad in course.pads { XCTAssertGreaterThan(abs(pad.distance - f.distance), 100, "\(id): pad") }
                 for box in course.boxes { XCTAssertGreaterThan(abs(box.distance - f.distance), 100, "\(id): box") }
                 if f.kind == .ramp {

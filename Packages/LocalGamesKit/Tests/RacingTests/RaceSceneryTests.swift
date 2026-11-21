@@ -36,7 +36,8 @@ final class RaceSceneryTests: XCTestCase {
     }
 
     func testTheHazeSitsInsideTheNearestWallsWhereTheCircuitLeavesRoom() {
-        let plan = RaceScenery.roomPlan(for: RaceTracks.track(0))
+        // The Breakfast Table oval (its slot has a scene track now, but the oval still shows the room's shape).
+        let plan = RaceScenery.roomPlan(for: RaceTracks.classics[0].track)
         XCTAssertLessThan(plan.hazeRadius, plan.nearestWall, "the oval leaves room: the walls are softened")
     }
 
