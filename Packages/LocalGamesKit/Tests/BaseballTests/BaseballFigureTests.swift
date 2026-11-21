@@ -6,9 +6,10 @@ import simd
 #endif
 @testable import Baseball
 
-/// Spoon Ball's toy people (`SpoonBallFigure`): six tall like the pieces they replace, the cap's brim pointing
-/// where they look, the mitt on the glove hand, both hands on the spoon through every swing, limbs that never
-/// stretch, a run that alternates its legs, and a catcher whose hand is in the big oven mitt wherever it goes.
+/// Spoon Ball's toy people (`SpoonBallFigure`, the shared `ToyFigure`): six tall like the pieces they replace, the
+/// mitt on the glove hand, both hands on the spoon through every swing, limbs that never stretch in any of Spoon
+/// Ball's poses, and a catcher whose hand is in the big oven mitt wherever it goes. The shared figure's own
+/// invariants (the brim along the face, the run, placement and turning) are in `ToyFigureTests`.
 final class BaseballFigureTests: XCTestCase {
     typealias B = Baseball
     typealias F = SpoonBallFraming
@@ -97,33 +98,6 @@ final class BaseballFigureTests: XCTestCase {
     }
 
     // MARK: Facing
-
-    /// Which way a figure faces reads from its cap: the brim points exactly the way the face (and the eyes) look,
-    /// however the chest twists and leans and the head turns; standing, that is the figure's own +X, the way the
-    /// scene turns it to face.
-    func testTheBrimPointsWhereTheFigureFaces() {
-        let standing = Fig.standing
-        XCTAssertEqual(simd_distance(standing.facing, [1, 0, 0]), 0, accuracy: 1e-5)
-        for drive in drives {
-            let p = Fig.pose(drive)
-            let brim = p.brimTip - p.headCentre
-            let flatBrim = simd_normalize(SIMD2(brim.x, brim.z)), flatFace = simd_normalize(SIMD2(p.facing.x, p.facing.z))
-            XCTAssertGreaterThan(simd_dot(flatBrim, flatFace), 0.999, "the brim along the face")
-            XCTAssertGreaterThan(simd_length(SIMD2(brim.x, brim.z)), Fig.headRadius + 0.3, "sticking well out")
-            // The facing turns with the chest's twist plus the head's turn.
-            let yaw = atan2(-flatFace.y, flatFace.x)
-            var expected = drive.twist + drive.look
-            while expected > .pi { expected -= 2 * .pi }
-            while expected < -.pi { expected += 2 * .pi }
-            XCTAssertEqual(yaw, expected, accuracy: 0.02)
-            // The eyes are on the face side, under the brim.
-            for z in [-Fig.eye.z, Fig.eye.z] {
-                let eye = p.head.point([Fig.eye.x, Fig.headUp + Fig.eye.y, z])
-                XCTAssertGreaterThan(simd_dot(eye - p.headCentre, p.facing), 0.7)
-                XCTAssertLessThan(eye.y, p.brimTip.y + 0.25)
-            }
-        }
-    }
 
     /// The smallest a figure is drawn, a deep fielder in the follow camera on an iPhone SE, is about 34 pt tall:
     /// there the brim still sticks out past the face by a clear few points, the eyes are dots of a couple of points,
@@ -343,35 +317,10 @@ final class BaseballFigureTests: XCTestCase {
 
     // MARK: Running
 
-    /// A running figure runs: its legs alternate (one ahead while the other is behind, the forward one lifted),
-    /// each arm swings against its leg, the hips bob, and it leans into the run; standing still, nothing swings.
-    func testARunAlternatesTheLegs() {
+    /// A fielder's sprint is a full run of the shared figure's gait (the run itself: `ToyFigureTests`).
+    func testAFieldersSprintIsAFullRun() {
         XCTAssertEqual(Fig.running(speed: 0), 0)
         XCTAssertEqual(Fig.running(speed: Float(B.fielderSpeed)), 1, "a fielder's sprint is a full run")
-        var ahead = (left: false, right: false)
-        for k in 0..<16 {
-            var d = Fig.Drive()
-            d.run = 1
-            d.stride = Float(k) / 16 * 2 * .pi
-            let p = Fig.pose(d)
-            let left = p.shinLeft.point([0, -Fig.shin, 0]), right = p.shinRight.point([0, -Fig.shin, 0])
-            XCTAssertLessThan(left.x * right.x, 0.01, "one foot ahead, one behind")
-            if left.x > 0.3 { ahead.left = true }
-            if right.x > 0.3 { ahead.right = true }
-            // The arm on a side swings against the leg on that side.
-            if abs(left.x) > 0.3 { XCTAssertLessThan(left.x * p.handLeft.x, 0, "arms against legs") }
-            XCTAssertLessThan(p.chest.position.y, Fig.hipY + 1e-4)
-            XCTAssertGreaterThan(simd_dot(p.chest.rotation.act([0, 1, 0]), [1, 0, 0]), 0.15, "leaning into it")
-        }
-        XCTAssertTrue(ahead.left && ahead.right, "both legs take a turn")
-        // The stride moves with the ground covered and wraps.
-        let s = Fig.advance(stride: 0, speed: Fig.strideLength, delta: 0.25)
-        XCTAssertEqual(s, .pi / 2, accuracy: 1e-4, "a quarter cycle for a quarter stride")
-        XCTAssertLessThan(Fig.advance(stride: 6, speed: 7, delta: 1), 2 * .pi)
-        // Standing, nothing moves however the stride is left.
-        var still = Fig.Drive()
-        still.stride = 1.3
-        XCTAssertEqual(Fig.pose(still), Fig.standing)
     }
 
     // MARK: Throwing
@@ -477,30 +426,6 @@ final class BaseballFigureTests: XCTestCase {
     }
 
     // MARK: In the scene
-
-    /// A point taken into a figure's body frame and back comes out where it went in, for any turn, tip, lift and
-    /// scale; and a figure's forward is the way `yaw(facing:)` turned it.
-    func testAPlacementTurnsPointsBothWays() {
-        for yaw in stride(from: Float(-3), through: 3, by: 0.75) {
-            for tip in [Float(0), 0.6, -0.35] {
-                let place = Fig.Placement(feet: [3, 0.6, -7], yaw: yaw, tip: tip, lift: 0.3, scale: 0.8)
-                for p in [SIMD3<Float>(1, 2, 3), [-2, 0.5, 0.1], [0, 6, 0]] {
-                    XCTAssertLessThan(simd_distance(place.local(place.world(p)), p), 1e-4)
-                }
-                let back = Fig.yaw(facing: place.forward)!
-                XCTAssertEqual(Fig.wrapped(back - yaw), 0, accuracy: 1e-4)
-            }
-        }
-        XCTAssertNil(Fig.yaw(facing: [0.01, 5, 0.02]), "straight up says nothing about which way")
-    }
-
-    /// Turning goes the short way round and never overshoots.
-    func testAFigureTurnsTheShortWayRound() {
-        let next = Fig.turn(3.0, toward: -3.0, delta: 1 / 60)
-        XCTAssertGreaterThan(Fig.wrapped(next - 3.0), 0, "across pi, not back round through 0")
-        XCTAssertEqual(Fig.turn(1, toward: 2, delta: 5), 2, accuracy: 1e-5)
-        XCTAssertEqual(Fig.look(from: 0, toward: 3), Fig.maxLook)
-    }
 
     /// The ball at the glove is drawn at the fielder's own spot (a grounder on the table, a catch at glove height,
     /// a high one): the fielder steps back from it to `fieldAhead`, faces it, and the glove hand is on the ball, so
