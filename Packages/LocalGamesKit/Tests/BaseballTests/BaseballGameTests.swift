@@ -512,7 +512,8 @@ final class BaseballGameTests: XCTestCase {
         var quiet = first.0
         let chance = first.1
         let outs = quiet.state.outs
-        try run(&quiet, chance.time + chance.window + B.fieldGrace + 0.1)
+        // A quick ball waits in the glove for the try until `catchLate`.
+        try run(&quiet, chance.time + B.catchLate(chance, window: chance.window) + B.fieldGrace + 0.1)
         let dropped = try XCTUnwrap(quiet.state.hit)
         XCTAssertEqual(dropped.fielded, false)
         XCTAssertEqual(quiet.state.outs, outs, "a dropped ball is no out")

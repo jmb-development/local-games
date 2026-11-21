@@ -53,6 +53,8 @@ public struct BaseballBot: GameBot {
     private var chanceArrived: TimeInterval = 0
     private var catchAt: TimeInterval = 0
     private var caught = false
+    /// Whether a late try has been moved past a quick ball's wait in the glove (`Baseball.catchLate`).
+    private var catchShifted = false
     /// The play its lay-out choice was made for (`layoutWill`).
     private var layoutFor: Int?
     /// Running the fielder on that chance: whether it steers at all, when its next mark is due (play clock), how
@@ -213,6 +215,7 @@ public struct BaseballBot: GameBot {
                 catchFor = view.pitchNumber
                 chanceArrived = ctx.now
                 caught = false
+                catchShifted = false
                 // Diving catches are harder to time than routine ones.
                 let spread = catchSpread * (chance.dive ? 1.3 : 1)
                 // Never after the host has stopped waiting (that tap would only be turned away).
@@ -233,6 +236,19 @@ public struct BaseballBot: GameBot {
                 }
             }
             guard !caught, ctx.now - chanceArrived >= catchAt else { return .wait }
+            // A computer reacts at once: its timing is spread round the ball's arrival, as it always was. A quick
+            // ball waits in the glove for a person's try (`Baseball.catchLate`); a computer that would have been
+            // late past the window it is judged by is late past that wait too, by as much, so it misses where it
+            // always missed (the same misplay touch), and its catches stay as they were.
+            if !catchShifted {
+                catchShifted = true
+                let window = Baseball.catchWindow(chance, route: view.route ?? [])
+                let wait = Baseball.catchLate(chance, window: window) - window
+                if wait > 0, catchAt > chance.time + window {
+                    catchAt += wait
+                    return .wait
+                }
+            }
             caught = true
             return .play(.field(Baseball.CatchAttempt(pitch: view.pitchNumber, time: ctx.now - chanceArrived)))
         default:

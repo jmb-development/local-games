@@ -48,7 +48,7 @@ the kit's own numbers.
 | Bread board's press, hold, let go + heat gauge | hold mode: `ActionButton` "Throw" (its word turns "Hold", then "Now!" in the gold), the whole right half is the button; the meter is a `HoldMeter(.bar, zones: .pitch(kind))` in the `MeterCard` top-right under the scoreboard (`SpoonBallPitchingLayout.timingMeter`, the same spot as the swing's), with "Hold" / "Good" / "Now!" / "Wild!", up while the Throw half is held. It used to be an arc round the Throw disc, under the thumb | right thumb (meter top-right) |
 | (new) draw the pitch | draw mode: a plate showing the pitch's shape; the dashed guide is laid under the thumb where it lands, with a `GestureTrail` and target ring | right thumb |
 | Catch disc (tap anywhere, no steering) | `ActionButton` "Catch", drawn over the tap-anywhere layer, which still takes the tap | right thumb |
-| Chase Run / Catch / Dive disc | `ThumbStickFace` floating where the thumb lands (the push is `SpoonBallStick`'s maths, unchanged), and at rest a small faint face just right of the bottom-left column, under everything the follow camera follows, with a "Drag to run" `HintPill` beside it for the first two chances in a game (`SpoonBallStickCue`) + `ActionButton` Catch (primary, drawn over the right half, with its timing ring: `SpoonBallCatchRing`, gold exactly while a press is in time) + Dive (secondary, its own round touch, painted butter when the run is coming up short) | left / right |
+| Chase Run / Catch / Dive disc | `ThumbStickFace` floating where the thumb lands (the push is `SpoonBallStick`'s maths, unchanged), and at rest a small faint face just right of the bottom-left column, under everything the follow camera follows, with a "Drag to run" `HintPill` beside it for the first two chances in a game (`SpoonBallStickCue`) + `ActionButton` Catch (primary, drawn over the right half, with its timing ring: `SpoonBallCatchRing`, gold exactly while a press is in time, which on a quick ball runs on while it waits in the glove: "Catch it now!") + Dive (secondary, its own round touch, painted butter when the run is coming up short) | left / right |
 | Throw pad (1st, 2nd, 3rd, Home) | `BaseFace` x 4 on a round plate with chalk base paths: live bases painted in the team colour with a light label and a chalk ring (`paintsLive`), the best throw `.best` (breathing halo, star), `.waiting` (cream, no ring) before the pick opens, and one short pop as it opens (`SpoonBallThrowPad.openPulse`; none under Reduce Motion). The pad's own touch rules and `SpoonBallThrowPad.Layout` are unchanged | right thumb |
 | Throw meter ring | still off (`Baseball.throwMeter`, John's call); its ring is unchanged and only draws if it is turned on | right thumb |
 | Runner diamond + All | `BasePicker` with `centre: "All"`, 52 pt bases, `showsBest: false`. Each runner shows at the last base they touched (the batter at home, "Bat", until first): tap a base to pick the runner who was last there (the one off the bag when two share it), tap it again or All for everyone. All to begin with and again every play. A check on the picked runner (the pick follows them round the bases), a badge on a runner running (a figure) or waiting (an hourglass), the state in VoiceOver's words | left thumb |
@@ -206,6 +206,28 @@ Not controls, but what the controls are read against; drawn in `SpoonBallScene` 
   runs into its open middle, where the ball crosses the plate. The cone that hung over my own piece in my colour
   (big and blue over the pitcher in the long-lens shot) is gone: the controls and the turn strip already say whose
   turn it is.
+
+## Fielding, crack to throw (real seconds at `pace` 0.75)
+
+Measured over 1,500 swept contacts (real flight, Easy). Most chances are quick: a liner caught in the air is in the
+glove 0.40 s after contact (half of them by 0.44 s), a grounder 0.87 to 1.1 s, a fly 1.6 to 2.4 s, a dive 0.9 to
+2.3 s. Before, the catch window closed 0.3 to 0.35 s after the ball: a liner had to be caught by 0.7 s and a
+grounder by 1.2 s, with the camera only just onto the play. Now:
+
+- **Contact.** The camera cuts onto the play (toy scale) with the glove ring already on the spot; the stick
+  layer and the Catch disc come up at once. On Easy the fielder jogs to the ball by themselves (every air ball
+  and grounder in the sweep is reached with the stick let go; about 7 in 10 dives), so the stick is for going
+  faster, and for dives.
+- **The catch.** The ring on Catch closes over 1.6 s as the ball comes; a press in the beat before the window
+  waits for it on Easy. A quick ball then waits in the glove, the ring still lit and the hint saying "Catch it
+  now!", until 1.6 s after contact on Easy (1.3 s on Pro, `Baseball.catchReadSeconds`, `catchLate`). The catch
+  counts from when the ball got there, but the throw can't go before the press, so a slow press costs throw
+  time. Too early is still too early; a fly's window is unchanged. Computers time their tries on the ball as
+  before, so their play is unchanged.
+- **The throw.** The pad comes up 0.33 s after the glove (`steeredThrowDelay`, now for everyone) and never
+  sooner than 0.93 s after contact (`earliestPick`), so the camera has the bases in the picture first. It stays
+  down while nobody is running. A touch counts 0.3 s after it appears; the pick is open 1.87 s, and a person who
+  hasn't picked when an out is about to slip away gets the best throw made for them.
 
 ## Notes for the branches adopting it
 

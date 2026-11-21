@@ -19,8 +19,8 @@ import RealtimeKit
 /// Easy helps: the run bends a little toward the ball (`stickLean`), a stick let go (or not yet touched) jogs on
 /// to the ball by itself at half speed (`stickIdleJog`, so pushing the stick clearly gets there sooner), the
 /// fielder near the ball as it comes down is drawn onto it (`chasePull`), a Catch a beat early waits for the
-/// window, a Catch just out of reach becomes a dive at the ball, and the window is wider. Pro is the stick and the
-/// timing alone: a fielder whose stick isn't pushed stands. The stick layer opens the run with a let-go mark
+/// window, a Catch just out of reach becomes a dive at the ball, and the window is wider. On both levels a quick
+/// ball waits in the glove for the try (`catchLate`). Pro is the stick and the timing alone: a fielder whose stick isn't pushed stands. The stick layer opens the run with a let-go mark
 /// (`BaseballClient.stickOpened`), so the stick has the fielder from the first moment; a play with no marks at all
 /// (VoiceOver's plain Catch, a computer fielder) still runs by itself exactly as before, and so does a fielder
 /// whose player left mid-run (`dropChaser` adds a mark with no stick: from there they run on by themselves).
@@ -212,10 +212,11 @@ extension Baseball {
     }
 
     /// When a dive is in time, as seconds either side of the ball arriving: on Pro the same as Catch (the chance's
-    /// window), on Easy from the catch band opening (a beat before the window) to the window's end.
+    /// window), on Easy from the catch band opening (a beat before the window); until the window's end, or on a
+    /// quick ball as long after contact as a Catch (`catchLate`).
     public static func diveWindow(_ chance: FieldChance) -> (early: Double, late: Double) {
         let early = stickHelps(chance) ? max(chance.window, chance.time - chaseBandOpens(chance)) : chance.window
-        return (early, chance.window)
+        return (early, catchLate(chance, window: chance.window))
     }
 
     /// Whether a dive at play-clock `time` along `toward` takes the ball: in time (`diveWindow`) and covering the
@@ -242,14 +243,18 @@ extension Baseball {
 
     /// How a try at play-clock `time` went (`made`: it took the ball; `reached`: the fielder was there; `window`:
     /// the window it was judged against, and `early` how far before the ball it opened, if not `window`, as a
-    /// dive's on Easy, `diveWindow`). In time but not there is out of reach, whichever button it was.
+    /// dive's on Easy, `diveWindow`; it closes `catchLate` after the ball). In time but not there is out of reach,
+    /// whichever button it was.
     public static func catchFeel(made: Bool, reached: Bool, time: Double, chance: FieldChance,
                                  window: Double, early: Double? = nil) -> CatchFeel {
         let off = time - chance.time
+        let late = catchLate(chance, window: window)
         if made { return abs(off) <= window * cleanShare + 1e-9 ? .clean : .juggled }
         let opens = early ?? window
-        if off >= -opens - 1e-9, off <= window + 1e-9 { return .outOfReach }
-        if reached, abs(off) <= window * bobbleShare + 1e-9 { return .bobbled }
+        if off >= -opens - 1e-9, off <= late + 1e-9 { return .outOfReach }
+        if reached, off < 0 ? -off <= window * bobbleShare + 1e-9 : off - late <= window * (bobbleShare - 1) + 1e-9 {
+            return .bobbled
+        }
         return off < 0 ? .early : .late
     }
 }
@@ -303,7 +308,7 @@ extension Baseball {
     public static func catchCue(at time: Double, chance: FieldChance, route: [ChaseMark]) -> CatchCue {
         let window = catchWindow(chance, route: route)
         return CatchCue(closing: Easing.clamp01((chance.time - time) / catchCueLead),
-                        live: abs(time - chance.time) <= window + 1e-9,
+                        live: time - chance.time >= -window - 1e-9 && time - chance.time <= catchLate(chance, window: window) + 1e-9,
                         window: min(1, window / catchCueLead))
     }
 
@@ -332,9 +337,8 @@ extension Baseball {
         if let toward = attempt.diveToward, !isTargetRoute(route) {
             if diveCatches(at: attempt.time, toward: toward, chance: chance, route: route) { return nil }
             reached = diveReaches(at: attempt.time, toward: toward, chance: chance, route: route)
-            let edges = diveWindow(chance)
-            early = edges.early
-            window = edges.late
+            early = diveWindow(chance).early
+            window = chance.window
         } else {
             if catches(at: attempt.time, chance: chance, route: route) { return nil }
             reached = chaseReaches(route: route, chance: chance) || laysOut(route: route, chance: chance)
@@ -343,7 +347,7 @@ extension Baseball {
         }
         guard reached else { return nil }
         let off = attempt.time - chance.time
-        let outside = off < 0 ? max(0, -off - early) : max(0, off - window)
+        let outside = off < 0 ? max(0, -off - early) : max(0, off - catchLate(chance, window: window))
         let touch = 1 - outside / max(window * (bobbleShare - 1), 1e-6)
         guard touch > 1e-9 else { return nil }
         var plain = chance

@@ -90,7 +90,7 @@ class BaseballFollowCameraTests: XCTestCase {
         case onTime
         /// Late, but inside the window (a catch).
         case lateCatch
-        /// Just after the window has closed (a miss).
+        /// Just after the window has closed (a miss; on a quick ball that is `Baseball.catchLate` after the glove).
         case lateMiss
     }
 
@@ -167,7 +167,7 @@ class BaseballFollowCameraTests: XCTestCase {
             switch tap {
             case .none, .onTime: return c.time
             case .lateCatch: return c.time + 0.7 * c.window
-            case .lateMiss: return c.time + c.window + 0.05
+            case .lateMiss: return c.time + B.catchLate(c, window: c.window) + 0.05
             }
         } ?? 0
         if let chance, tap != .none {
@@ -190,10 +190,15 @@ class BaseballFollowCameraTests: XCTestCase {
         var picked = false, steps = 0
         // Until the play is on the board (a live play goes on after its throw: the call, a throw on).
         while sim.state.hit == nil || B.isLive(sim.state), steps < 900 {
+            // The pick is made `after` the pad comes up. On a live play the pad stays down while nobody is running
+            // (`SpoonBallThrowPad`: no targets, nothing to tap), so a person can only pick once there is a target;
+            // a pick into an empty pad (a throw to first with nobody there) is one no phone can send.
             if let choice = sim.state.throwChoice, !picked, let after = pickAfter,
+               sim.state.run == nil || !choice.targets.isEmpty,
                B.phaseElapsed(sim.state) >= choice.opens + after + lag {
                 try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.targets.last ?? choice.auto,
-                                                     time: choice.opens + after)), as: fielder)
+                                                     time: max(choice.opens + after, B.phaseElapsed(sim.state) - lag - B.dt))),
+                             as: fielder)
                 picked = true
             } else {
                 try sim.tick(B.dt)
@@ -514,7 +519,13 @@ class BaseballFollowCameraTests: XCTestCase {
             let chased = F.chases(chance)
             // A deep fly the camera sees a tag-up throw coming from (a runner on third) is followed at today's reach
             // at every scale (`SpoonBallFraming.tagUpNearest`), so its reference is the chase shot at today's reach.
-            let tagUpComing = chased && play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
+            // Only on the old play, where every runner on third tagged up by rule. On a live play (base running) a
+            // runner on third waits on the bag for a fly until someone sends them (`Baseball.contactRun`), so at the
+            // catch nothing says a throw is coming (`SpoonBallFraming.liveThrowBases` is empty): the camera frames
+            // it as any deep catch, at the toy reach, and eases out to the bases once a runner goes. Its reference
+            // is then the chase shot at `chaseFollowScale`, as every other deep catch's.
+            let tagUpComing = chased && play.views[0].view.run == nil && play.views[0].view.bases & 4 != 0
+                && chance.point.length > F.tagUpReach
             let reference = try tall(chased ? F.chase(at: chance.point, scale: tagUpComing ? 1 : F.chaseFollowScale) : F.field,
                                      chance.point)
             let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
@@ -556,7 +567,7 @@ class BaseballFollowCameraTests: XCTestCase {
             let ballNow = try ball(f.shot), ballThen = try ball(F.field)
             balls = min(balls, ballNow)
             XCTAssertGreaterThanOrEqual(ballNow, ballThen, "\(at): the ball at the glove")
-            let tagUp = play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
+            let tagUp = tagUpComing
             if !chased {
                 other.append(ratio)
             } else if tagUp {
@@ -706,7 +717,8 @@ class BaseballFollowCameraTests: XCTestCase {
     func checkALateCallHoldsTheCameraOnTheCatch() throws {
         let chance = try XCTUnwrap(Self.plays(0).lazy.compactMap(\.chance).first)
         let window = B.catchWindow(chance, route: [])
-        let close = chance.time + window
+        // A quick ball's window closes late (`Baseball.catchLate`).
+        let close = chance.time + B.catchLate(chance, window: window)
         func pull(_ t: Double, _ called: Double?, tapped: Bool) -> Double {
             F.catchPullTime(t, chance: chance, window: window, calledAt: called, tapped: tapped)
         }

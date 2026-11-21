@@ -380,10 +380,41 @@ extension Baseball {
         return chance.window
     }
 
-    /// Whether a try at play-clock `time` takes the ball: in the window, and the fielder there (or near enough to
-    /// lay out for it, `laysOut`).
+    /// **Time to read the ball.** The catch window never closes sooner than this after contact (game seconds, at
+    /// the chance's level: `Tuning.catchWindow` of it, so 1.2 on Easy, 1.6 s seen at `pace` 0.75, and 0.96 on Pro,
+    /// 1.3 s seen). Most chances come quicker than a child can react: a liner is in the glove 0.4 s (seen) after
+    /// contact and a grounder 0.9 s (`airReady`, `fieldReady`), and the window closed 0.3 s after that, before a
+    /// six-year-old had found the Catch button. Now the ball reaches the glove when it always did, and on a quick
+    /// chance it waits there, the Catch ring lit, until this long after contact: a try then still takes it
+    /// (`catchLate`). Only the late edge moves: a try too early is still too early, and a fly ball (in the glove
+    /// later than this anyway) is timed as before. The catch counts from the moment the ball got there
+    /// (`resolveLiveCatch`), but the throw can't go before the try, so a slow try costs the throw time, as it
+    /// should. Computers react at once and time their tries on the ball, as they always did (`BaseballBot`).
+    public static let catchReadSeconds = 1.2
+
+    /// The window's late edge for a try timed against `window` (seconds after the ball reaches the glove): the
+    /// window, or for a quick chance as far as `catchReadSeconds` after contact.
+    public static func catchLate(_ chance: FieldChance, window: Double) -> Double {
+        max(window, catchReadSeconds * chance.tuning.catchWindow - chance.time)
+    }
+
+    /// The late edge of this run's catch window (`catchWindow`, `catchLate`).
+    public static func catchLate(_ chance: FieldChance, route: [ChaseMark]) -> Double {
+        catchLate(chance, window: catchWindow(chance, route: route))
+    }
+
+    /// Whether a try at play-clock `time` is in this run's window: from `catchWindow` before the ball reaches the
+    /// glove until `catchLate` after.
+    public static func inCatchWindow(_ time: Double, chance: FieldChance, route: [ChaseMark]) -> Bool {
+        let window = catchWindow(chance, route: route)
+        let off = time - chance.time
+        return -off <= window && off <= catchLate(chance, window: window)
+    }
+
+    /// Whether a try at play-clock `time` takes the ball: in the window (`inCatchWindow`), and the fielder there
+    /// (or near enough to lay out for it, `laysOut`).
     public static func catches(at time: Double, chance: FieldChance, route: [ChaseMark]) -> Bool {
-        guard abs(time - chance.time) <= catchWindow(chance, route: route) else { return false }
+        guard inCatchWindow(time, chance: chance, route: route) else { return false }
         return chaseReaches(route: route, chance: chance) || laysOut(route: route, chance: chance)
     }
 

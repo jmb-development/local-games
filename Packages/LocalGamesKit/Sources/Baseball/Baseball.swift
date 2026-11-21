@@ -945,7 +945,8 @@ public enum Baseball: GameDefinition {
               phaseElapsed(state) >= chaseBandOpens(chance) else { return }
         let window = catchWindow(chance, route: state.route)
         guard window > chance.window else { return }
-        state.phaseSteps = max(state.phaseSteps, Int(((chance.time + window + fieldGrace) * stepRate).rounded()))
+        let late = catchLate(chance, window: window)
+        state.phaseSteps = max(state.phaseSteps, Int(((chance.time + late + fieldGrace) * stepRate).rounded()))
     }
 
     /// Seconds the host has simulated since the current phase began.
@@ -1087,7 +1088,7 @@ public enum Baseball: GameDefinition {
                 state.route = []
                 state.ifFielded = foul.fielded
                 state.ifMissed = nil
-                beginPhase(&state, .play, seconds: chance.time + chance.window + fieldGrace)
+                beginPhase(&state, .play, seconds: chance.time + catchLate(chance, window: chance.window) + fieldGrace)
                 openRun(&state, chance: chance)
                 return stealIntoPlay(&state, swing: swing)
             }
@@ -1114,7 +1115,8 @@ public enum Baseball: GameDefinition {
             state.route = []
             state.ifFielded = contest.fielded
             state.ifMissed = contest.missed
-            beginPhase(&state, .play, seconds: contest.chance.time + contest.chance.window + fieldGrace)
+            beginPhase(&state, .play, seconds: contest.chance.time
+                       + catchLate(contest.chance, window: contest.chance.window) + fieldGrace)
             openRun(&state, chance: chance)
             return stealIntoPlay(&state, swing: swing)
         }

@@ -149,6 +149,15 @@ extension BaseballClient {
         return gap > Baseball.fielderReach + 1e-6 && gap <= Baseball.fielderReach + Baseball.diveRange
     }
 
+    /// A quick ball is in the glove and waits for my try (`Baseball.catchLate`): the hint says "Catch it now!".
+    public func ballWaitsForMe(at now: Double) -> Bool {
+        guard canField, myCatch == nil, let chance = view?.chance, chance.by == nil || chance.by == me else {
+            return false
+        }
+        let time = playTime(at: now)
+        return time >= chance.time && time <= chance.time + Baseball.catchLate(chance, route: drawnRoute)
+    }
+
     /// The Catch button's timing cue now (`Baseball.catchCue`), while a chance is mine to run.
     public func catchCue(at now: Double) -> Baseball.CatchCue? {
         guard steersChance, let chance = view?.chance else { return nil }

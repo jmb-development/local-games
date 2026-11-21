@@ -1698,7 +1698,8 @@ final class SpoonBallScene {
         // The glove spot: from the start of the play to just after the ball arrives.
         let glove = chance ?? hit?.chance
         var gloveClosure: Double?
-        if let glove, view.phase == .play, playTime < glove.time + glove.window + 0.25 {
+        if let glove, view.phase == .play,
+           playTime < glove.time + Baseball.catchLate(glove, window: glove.window) + 0.25 {
             gloveClosure = playTime / max(glove.time, 0.01)
         }
         Self.setEnabled(gloveRing, gloveClosure != nil)

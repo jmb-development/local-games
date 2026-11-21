@@ -54,6 +54,31 @@ final class BaseballFieldingFeelTests: XCTestCase {
         XCTAssertGreaterThan(B.grounderWindow, B.hardGrounderWindow)
     }
 
+    /// Time to read the ball: a quick chance waits in the glove for the try until `catchReadSeconds` after contact
+    /// (scaled on Pro), so a liner caught 0.3 s in can still be caught by a press 1.1 s in; a fly's window is
+    /// unchanged; too early is still too early; and once the wait is over the try misses.
+    func testAQuickBallWaitsInTheGloveForTheTry() {
+        for level in SpoonBallDifficulty.allCases {
+            var liner = B.FieldChance(fielder: 6, x: 0, y: 30, time: 0.3, window: B.lineDriveWindow * level.tuning.catchWindow,
+                                      hang: 0.3, dive: false)
+            liner.difficulty = level
+            let late = B.catchLate(liner, window: liner.window)
+            XCTAssertEqual(liner.time + late, B.catchReadSeconds * level.tuning.catchWindow, accuracy: 1e-9, "\(level)")
+            XCTAssertGreaterThan(late, liner.window)
+            XCTAssertTrue(B.catches(at: liner.time + late - 0.01, chance: liner, route: []), "\(level): late in the wait")
+            XCTAssertFalse(B.catches(at: liner.time + late + 0.01, chance: liner, route: []), "\(level): after the wait")
+            XCTAssertFalse(B.catches(at: liner.time - liner.window - 0.01, chance: liner, route: []), "\(level): early")
+            XCTAssertTrue(B.catchCue(at: liner.time + late - 0.01, chance: liner, route: []).live)
+            XCTAssertEqual(B.catchFeel(made: false, reached: true, time: liner.time + late + 0.01, chance: liner,
+                                       window: liner.window), .bobbled, "just after the wait: a bobble")
+            var fly = B.FieldChance(fielder: 7, x: 0, y: 70, time: 2.5, window: B.flyWindow, hang: 2.5, dive: false)
+            fly.difficulty = level
+            XCTAssertEqual(B.catchLate(fly, window: fly.window), fly.window, "\(level): a fly is timed as before")
+        }
+        // Real seconds on Easy: a press up to 1.6 s after contact.
+        XCTAssertEqual(B.catchReadSeconds / B.pace, 1.6, accuracy: 1e-9)
+    }
+
     // MARK: The early tap
 
     // These are for a phone that taps but doesn't steer (steering off in its build, or a teammate who isn't

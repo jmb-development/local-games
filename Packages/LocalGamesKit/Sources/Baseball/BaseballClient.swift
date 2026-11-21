@@ -620,9 +620,9 @@ public final class BaseballClient {
         if let toward = attempt.diveToward {
             myCatchReached = Baseball.diveReaches(at: attempt.time, toward: toward, chance: chance, route: route)
             myCatchMade = Baseball.diveCatches(at: attempt.time, toward: toward, chance: chance, route: route)
-            let edges = Baseball.diveWindow(chance)
-            myCatchWindow = edges.late
-            myCatchEarly = edges.early
+            // Judged against the chance's window, early from the dive's own edge, late to `Baseball.catchLate`.
+            myCatchWindow = chance.window
+            myCatchEarly = Baseball.diveWindow(chance).early
             // The dive is drawn here at once, as the host will record it.
             myLayout = (view.pitchNumber, attempt.time, toward)
             return .field(attempt)
@@ -670,7 +670,7 @@ public final class BaseballClient {
     public var missedTheSpot: Bool {
         guard myCatchMade == false, myCatchReached == false,
               let chance = view?.chance ?? view?.hit?.chance ?? view?.foul, let attempt = myCatch else { return false }
-        return abs(attempt.time - chance.time) <= Baseball.catchWindow(chance, route: drawnRoute)
+        return Baseball.inCatchWindow(attempt.time, chance: chance, route: drawnRoute)
     }
 
     // MARK: Running to the ball

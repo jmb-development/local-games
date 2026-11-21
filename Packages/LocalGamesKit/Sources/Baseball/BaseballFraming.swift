@@ -693,7 +693,9 @@ public enum SpoonBallFraming {
     /// for a fly nobody is running on, nor for a grounder with nobody on, as on the old play (`oldThrowBases`):
     /// first is in the infield's follow framing.
     static func liveThrowBases(_ run: Baseball.RunPlay, _ chance: Baseball.FieldChance) -> Int {
-        if chance.hang == 0, run.bases == 0 { return 0 }
+        // A fielding chance on the ground frames first itself (`chanceFraming`); a loose ball's pick-up (no window,
+        // `pickupChance`) doesn't, and its throw can still race the batter to first.
+        if chance.hang == 0, run.bases == 0, chance.window > 0 { return 0 }
         var after = run
         if chance.hang > 0 { Baseball.catchFly(&after, at: chance.time) }
         var targets = 0
@@ -808,7 +810,8 @@ public enum SpoonBallFraming {
     static func catchPullTime(_ playTime: Double, chance: Baseball.FieldChance, window: Double, calledAt: Double?,
                               tapped: Bool) -> Double {
         guard playTime > chance.time else { return playTime }
-        let close = chance.time + window
+        // A quick ball waits in the glove for the try (`Baseball.catchLate`): the window closes that late.
+        let close = chance.time + Baseball.catchLate(chance, window: window)
         let wait = max(close, calledAt ?? .infinity)
         let held = tapped ? min(wait, close + lateCallWait) : wait
         return chance.time + max(0, playTime - held)

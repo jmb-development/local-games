@@ -949,17 +949,26 @@ extension Baseball {
 
     /// When a throw choice opens for a catch that reached the host `elapsed` seconds into the play: once the ball
     /// is in the glove, and on a catch the camera chases (`SpoonBallFraming.chases`) once the chase shot has
-    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window. With a
-    /// player running the fielder (`FieldChance.by`, steering on), not before `steeredThrowDelay` after the ball
-    /// (their phone takes only a fresh touch on a base), and after a lay-out once they are up (`diveGetUp`). With
-    /// steering off, as before.
+    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window. Never
+    /// before `steeredThrowDelay` after the ball, whoever fields it: the phone that made the catch takes only a
+    /// fresh touch on a base, and the moving camera needs that beat to settle with the bases in the picture (with
+    /// steering off a pick used to open the moment the ball was in the glove, a live pick-up's too, while the
+    /// camera was still arriving, so first or third sat off the edge or under the column for its first frames).
+    /// And after a lay-out once they are up (`diveGetUp`). And never sooner than `earliestPick` after contact.
     public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
-        let fresh = chance.by == nil ? 0 : chance.time + steeredThrowDelay
+        let fresh = chance.time + steeredThrowDelay
         let up = chance.layout == nil ? 0 : chance.time + diveGetUp
-        return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), fresh, up)
+        return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), fresh, up,
+                   earliestPick)
     }
 
-    /// With steering, the throw choice opens no sooner than this after the ball reaches the glove: the beat the
+    /// The soonest a throw pick opens after contact (game seconds; 0.93 s seen): the camera's ease off the shot the
+    /// pitch was watched in (`SpoonBallFraming.leaveSeconds`) and the beat after a catch (`steeredThrowDelay`). A
+    /// liner snagged 0.3 s in, or a comebacker the pitcher knocks down and picks up, used to open the pad while the
+    /// camera was still leaving the plate, with third under the column on the pitcher's own phone.
+    public static var earliestPick: Double { SpoonBallFraming.leaveSeconds + steeredThrowDelay }
+
+    /// The throw choice opens no sooner than this after the ball reaches the glove (steering or not): the beat the
     /// catcher's phone waits for a fresh touch on a base (`BaseballClient.throwAfterCatch`), so the bases light up
     /// when they can be touched, with the camera settled on them.
     public static let steeredThrowDelay = 0.25

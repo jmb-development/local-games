@@ -1040,6 +1040,11 @@ private struct CallSlot: View {
                                 isCall: false, big: true)
                 }
             }
+            // A quick ball sits in the glove until a try is made (`Baseball.catchLate`): say what to do, big.
+            if client.ballWaitsForMe(at: clock.now()) {
+                return Item(title: "Catch it now!", symbol: "hand.raised.fill", fill: DesignTokens.Accent.butter.light,
+                            isCall: false, big: true)
+            }
             if client.showsWaitForIt(at: clock.now()) {
                 return Item(title: "Wait for it", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
                             isCall: false, big: true)
