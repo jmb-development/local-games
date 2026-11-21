@@ -1131,7 +1131,14 @@ public enum Baseball: GameDefinition {
     static func resolveCatch(_ state: inout State, fielded: Bool, by player: PlayerID? = nil,
                              lag: Double = 0) -> [GameEffect] {
         if !fielded, let chance = state.chance, chance.foul == true { return missFoul(&state, chance) }
-        if isLive(state) { return resolveLiveCatch(&state, fielded: fielded, by: player) }
+        if isLive(state) {
+            // Over the wall past the glove: a home run is no live play (everyone trots home), as a clean one isn't.
+            guard fielded || state.ifMissed?.kind != .homeRun else {
+                clearRun(&state)
+                return resolveCatch(&state, fielded: false, by: player, lag: lag)
+            }
+            return resolveLiveCatch(&state, fielded: fielded, by: player)
+        }
         guard let chance = state.chance, var hit = fielded ? state.ifFielded : state.ifMissed else { return [] }
         if fielded, let player, let throwing = throwTargets(for: hit, bases: state.bases) {
             let opens = throwOpens(chance, caughtAt: phaseElapsed(state))

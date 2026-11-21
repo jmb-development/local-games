@@ -348,18 +348,26 @@ final class BaseballRunningTests: XCTestCase {
         let choice = try XCTUnwrap(sim.state.throwChoice)
         XCTAssertTrue(B.liveTargets(try XCTUnwrap(sim.state.run), at: B.phaseElapsed(sim.state)).contains(1),
                       "their bag is a base a throw matters at")
-        let leaves = max(B.phaseElapsed(sim.state), choice.opens + B.pickupSeconds, chance.time + B.throwRelease)
+        _ = choice
+        let leaves = max(B.phaseElapsed(sim.state), B.liveRelease(chance))
         let arrive = leaves + B.throwFlight(from: chance.point, to: 1)
         let r = try runner(sim, 1)
         let reach = r.leaves + r.timeTo(1)
         try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 1, time: B.phaseElapsed(sim.state))),
                      as: choice.thrower)
         try tick(&sim) { $0.state.run?.events != nil || $0.state.run?.done != nil }
-        let event = try XCTUnwrap(sim.state.run?.events?.last)
-        XCTAssertEqual(event.base, 1)
-        XCTAssertEqual(event.start, 1)
-        XCTAssertEqual(event.out, arrive < reach - B.runnerTie, "out exactly when the ball beat them back")
-        if event.out { XCTAssertEqual(event.at, arrive, accuracy: 0.03) }
+        // Doubling off is a tag: out exactly when the ball beat them back by more than the tag takes.
+        let out = arrive + B.tagSeconds < reach
+        if out {
+            let event = try XCTUnwrap(sim.state.run?.events?.last)
+            XCTAssertEqual(event.base, 1)
+            XCTAssertEqual(event.start, 1)
+            XCTAssertTrue(event.out)
+            XCTAssertEqual(event.at, arrive, accuracy: 0.03)
+        } else {
+            XCTAssertNil(sim.state.run?.events?.first { $0.out && $0.start == 1 }, "back in time: not out")
+            XCTAssertNil(try runner(sim, 1).out)
+        }
     }
 
     /// A runner standing on their bag at the catch tags up: Run sends them at once, and the throw races them.
@@ -525,6 +533,24 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertNotEqual(sim.state.run?.by, by)
         try playOut(&sim)
         XCTAssertNotEqual(sim.state.phase, .play)
+    }
+
+    /// A ball a fielder could reach at the wall that goes on over it is a home run, not a live play: everyone
+    /// trots home and it counts (it was once picked up and played as a single).
+    func testAHomeRunPastTheGloveIsAHomeRun() throws {
+        var sim = try ballInPlay(bases: 0b001) { $0.state.chance.map { $0.hang > 0 } == true && $0.state.ifMissed != nil }
+        // Its missed ending made a home run (as a deep fly past a leaping fielder's glove is).
+        var over = try XCTUnwrap(sim.state.ifMissed)
+        over.kind = .homeRun
+        B.settle(&over, runners: [4, 4, -1, -1], bases: 0b001)
+        sim.state.ifMissed = over
+        let runs = sim.state.runs[sim.state.half]
+        let chance = try XCTUnwrap(sim.state.chance)
+        try tick(&sim) { $0.state.chance == nil }
+        XCTAssertGreaterThan(B.phaseElapsed(sim.state), chance.time)
+        XCTAssertEqual(sim.state.hit?.kind, .homeRun)
+        XCTAssertNil(sim.state.run, "no running play: the trot")
+        XCTAssertEqual(sim.state.runs[sim.state.half], runs + 2)
     }
 
     /// The state with a live play on it goes through the wire and back unchanged.

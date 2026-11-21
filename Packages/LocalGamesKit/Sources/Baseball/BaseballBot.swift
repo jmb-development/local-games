@@ -279,7 +279,8 @@ public struct BaseballBot: GameBot {
                                   now: TimeInterval) -> Baseball.RunCall? {
         let t = now - playArrived
         if nextRunLook < 0 { nextRunLook = runReaction + Double.random(in: 0...0.2, using: &runRng) }
-        guard t >= nextRunLook else { return nil }
+        // (A tolerance: the look lands on a host step, and the clock's rounding at another pace mustn't move it.)
+        guard t >= nextRunLook - 1e-6 else { return nil }
         nextRunLook = t + Self.runLook
         guard run.done == nil, (run.calls ?? 0) < Baseball.runCallCap - 1,
               let ball = Baseball.liveBall(chance: view.chance, choice: view.throwChoice, hit: view.hit, run: run,
@@ -312,7 +313,7 @@ public struct BaseballBot: GameBot {
     /// Running the runners: seconds before it first looks, how wrong it may judge a race (seconds), and the time to
     /// spare it wants before it sends a runner.
     var runReaction: Double { skill.scaled(weakest: 0.8, strongest: 0.3) }
-    var runJudgement: Double { skill.scaled(weakest: 0.6, strongest: 0.15) }
+    var runJudgement: Double { skill.scaled(weakest: 0.35, strongest: 0.1) }
     var runDaring: Double { skill.scaled(weakest: 0.35, strongest: 0.2) }
     /// How often it looks at its runners.
     static let runLook = 0.3
@@ -323,7 +324,8 @@ public struct BaseballBot: GameBot {
         if throwFor != view.pitchNumber {
             throwFor = view.pitchNumber
             let think = throwThink + Double.random(in: -0.15...0.15, using: &rng)
-            pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
+            // Live (base running): the runners run while it thinks, so a computer throws as the ball is in hand.
+            pickAt = view.run != nil ? choice.opens : min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
             pickSensible = false
             if Double.random(in: 0..<1, using: &rng) < throwSense {
                 pickBase = Self.sensibleThrow(view, choice: choice, chance: chance)
@@ -336,8 +338,13 @@ public struct BaseballBot: GameBot {
         }
         // A live play's throw may come without a catch of its own (a loose ball picked up): its clock is the play's.
         let t = now - (view.run != nil ? playArrived : chanceArrived)
-        guard var base = pickBase, t >= pickAt else { return .wait }
+        guard var base = pickBase, t >= pickAt - 1e-6 else { return .wait }
         if view.run != nil {
+            // Too late for a pick to count (the host throws for it from here): it lets the ball go.
+            guard t <= choice.lastPick else {
+                pickBase = nil
+                return .wait
+            }
             // Live: nobody to throw at yet, so it holds the ball; the best throw is the one as it lets go.
             guard !choice.targets.isEmpty else { return .wait }
             if pickSensible { base = choice.auto }

@@ -656,7 +656,7 @@ public enum SpoonBallFraming {
 
     /// The fielder having a loose live ball, as the host opens its throw pick on it (`Baseball.stepLive`).
     static func pickupChance(_ hit: Baseball.HitRecord) -> Baseball.FieldChance {
-        Baseball.FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.fieldTime, window: 0,
+        Baseball.FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: Baseball.livePickup(hit), window: 0,
                              hang: 0, dive: false, flight: hit.flightLaunch)
     }
 
@@ -697,7 +697,7 @@ public enum SpoonBallFraming {
         var after = run
         if chance.hang > 0 { Baseball.catchFly(&after, at: chance.time) }
         var targets = 0
-        for base in Baseball.liveThrowTargets(after, from: chance.point, leaves: chance.time + Baseball.throwRelease) {
+        for base in Baseball.liveThrowTargets(after, from: chance.point, leaves: Baseball.liveRelease(chance)) {
             targets |= 1 << (base - 1)
         }
         return targets

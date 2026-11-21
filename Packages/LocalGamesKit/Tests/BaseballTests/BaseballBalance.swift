@@ -113,7 +113,9 @@ enum BalanceRun {
     private static func tally(_ stats: inout BalanceStats, _ state: Baseball.State, lastCall: inout Int,
                               lastChance: inout Int, lastHit: inout Int, lastFoulMiss: inout Int) {
         // The board before the ball in play settles (`applyHit` moves the runners as it puts the play up).
-        if state.hit == nil {
+        // (A live play, base running, is on the board only once it is settled: `runDone`.)
+        let settled = state.run == nil || state.runDone
+        if state.hit == nil || !settled {
             stats.playBases = state.bases
             stats.playOuts = state.outs
         }
@@ -134,7 +136,8 @@ enum BalanceRun {
             default: break
             }
         }
-        if let chance = state.chance, lastChance != n {
+        // A fielding chance (a live play's pick-up of a loose ball is no chance: its window is 0).
+        if let chance = state.chance, chance.window > 0, lastChance != n {
             lastChance = n
             stats.chances += 1
             if chance.foul == true { stats.foulChances += 1 }
@@ -143,7 +146,7 @@ enum BalanceRun {
             lastFoulMiss = n
             stats.fouls += 1
         }
-        if let hit = state.hit, lastHit != n {
+        if let hit = state.hit, lastHit != n, settled {
             lastHit = n
             if hit.fielded == true { stats.fielded += 1 }
             if hit.chance?.foul == true {

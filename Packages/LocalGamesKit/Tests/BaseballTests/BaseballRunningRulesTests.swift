@@ -175,7 +175,9 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertEqual(r.target, 1, "heading back")
         XCTAssertTrue(B.liveTargets(play, at: 3.3).contains(1), "their bag is a base to throw to")
         let back = r.leaves + r.timeTo(1)
-        XCTAssertEqual(B.outsOnArrival(play, base: 1, at: back - 0.2), 1, "beaten back: doubled off")
+        // Doubling off is a tag: out only if still short of the bag once the tag is on (`tagSeconds`).
+        XCTAssertEqual(B.outsOnArrival(play, base: 1, at: back - B.tagSeconds - 0.1), 1, "beaten back: doubled off")
+        XCTAssertEqual(B.outsOnArrival(play, base: 1, at: back - B.tagSeconds + 0.1), 0, "sliding in under the tag")
         XCTAssertEqual(B.outsOnArrival(play, base: 1, at: back + 0.1), 0, "back in time: safe")
         // Sent on before they are back: first, then on.
         var again = play
@@ -208,7 +210,8 @@ final class BaseballRunningRulesTests: XCTestCase {
         var hit = B.HitRecord(kind: .single, speed: 60, launch: 10, spray: 0, hang: 0, distance: 60, fielder: 7,
                               fieldX: 0, fieldY: 70, fieldTime: 4, runners: [1, -1, -1, -1], runs: 0)
         let ball = B.liveBall(chance: nil, choice: nil, hit: hit, run: play, at: 1)
-        XCTAssertEqual(ball?.leaves ?? 0, 4 + B.throwRelease, accuracy: 1e-9)
+        // An outfielder (left field) gathers it before the throw.
+        XCTAssertEqual(ball?.leaves ?? 0, 4 + B.throwRelease + B.rulesTableGather, accuracy: 1e-9)
         XCTAssertEqual(ball?.from, Vec2(0, 70))
         // A margin: plenty to get to second on a ball that deep.
         let margin = B.liveRunMargin(play, ball: ball!, runner: 0, to: 2, at: 1)
