@@ -264,4 +264,32 @@ struct StealArmButton: View {
         .animation(AppTheme.Motion.state, value: button.urgent)
     }
 }
+
+/// Defending a steal: one tap throws down (`BaseballClient.throwOnSteal`), its ring closing on the catch with the
+/// gold where the quickest throw is (`stealThrowRing`). Where the Steal button sits, under the right thumb; it goes
+/// once the throw has gone (tapped, or by itself).
+struct StealThrowButton: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    let tint: HexColor
+    let onAction: (Baseball.Action) -> Void
+
+    typealias L = SpoonBallLayout
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
+            let ring = client.stealThrowRing(at: clock.now())
+            SpoonBallKit.ActionButton("Throw!", systemImage: "arrow.up.forward", tint: tint.color,
+                                      progress: ring?.progress, window: ring?.gold,
+                                      spoken: "Throw them out: tap as the ball reaches the catcher") {
+                guard !clock.isPaused, let action = client.throwOnSteal(at: clock.now()) else { return }
+                onAction(action)
+            }
+            .disabled(ring?.live != true)
+        }
+        .padding(.trailing, L.sideMargin)
+        .padding(.bottom, L.stealBottom)
+        .spoonBallThumbReach(.bottomTrailing)
+    }
+}
 #endif

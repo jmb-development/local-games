@@ -67,11 +67,16 @@ final class BaseballRunnerCallBotTests: XCTestCase {
                 // Every throw meets its cover on the bag, and leaves the hand of a fielder on their feet.
                 if let hit = state.hit, let plan = B.throwTimeline(hit), let chance = hit.chance,
                    let covers = run.covers, hit.wide != true {
-                    if let on = covers.onBag(plan.base), plan.caught < on - 1e-6 {
+                    // (A fielder nearer the bag runs it there themselves: no cover needed, `HitRecord.carried`.)
+                    if !plan.carried, let on = covers.onBag(plan.base), plan.caught < on - 1e-6 {
                         note("throw to \(plan.base) caught at \(plan.caught), before its cover (\(on))")
                     }
-                    if plan.start < B.liveRelease(chance) - 1e-6 {
-                        note("throw away at \(plan.start), before the release \(B.liveRelease(chance))")
+                    // A person's tap throws on the tap (`Baseball.tapRelease`), after the glove-to-hand at least.
+                    let person = hit.choice.map { !state.bots.contains($0.thrower) } ?? false
+                    let release = person && !(chance.dive || chance.layout != nil)
+                        ? min(B.liveRelease(chance), chance.time + B.throwRelease) : B.liveRelease(chance)
+                    if plan.start < release - 1e-6 {
+                        note("throw away at \(plan.start), before the release \(release)")
                     }
                     // Computers never hold the ball: away at the release (a step and the round-up aside).
                     if taps == 0, plan.start > B.liveRelease(chance) + 0.1 {
@@ -97,7 +102,9 @@ final class BaseballRunnerCallBotTests: XCTestCase {
                         if !spot.out { note("out \(e) but drawn not out (s \(spot.s))") }
                         // An out at a bag is made by the fielder covering it, on it with the ball (a fly caught
                         // puts the batter out in the glove, with no event).
-                        if let covers = run.covers {
+                        // (Or by the fielder who ran it onto the bag themselves: `HitRecord.carried`.)
+                        let carried = state.hit.map { $0.carried == true && $0.throwTo == e.base } ?? false
+                        if let covers = run.covers, !carried {
                             if let on = covers.onBag(e.base), let who = covers.cover(e.base)?.fielder {
                                 if e.at < on - 1e-3 { note("out \(e) before the cover was on the bag (\(on))") }
                                 let drawn = B.fielderPosition(who, hit: state.hit, chance: state.chance,

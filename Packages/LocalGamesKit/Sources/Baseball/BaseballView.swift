@@ -98,6 +98,14 @@ struct SpoonBallView: View {
                     .transition(.opacity)
             }
 
+            if client.stealThrowIsMine {
+                // A steal on: my one tap throws down (`StealThrowButton`); "Stealing!" says so up top.
+                StealThrowButton(client: client, clock: clock,
+                                 tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
+                                 onAction: { context.send($0) })
+                    .transition(.opacity)
+            }
+
             if client.runsRunners {
                 // Base running: my side's runners, picked under the left thumb, sent with Run or Back under the
                 // right (each corner moves in on an iPad, `spoonBallThumbReach`).
@@ -203,7 +211,7 @@ struct SpoonBallView: View {
         case .throwPick(let pad):
             // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
             // the thrower picks on the throw pad under the right thumb (`ThrowPad`).
-            if let choice = view.throwChoice {
+            if let choice = Baseball.openPick(view) {
                 ZStack {
                     ThrowMarkers(client: client, clock: clock, choice: choice, tint: tint)
                     if pad {
@@ -440,7 +448,7 @@ final class SpoonBallDemoDriver {
                 }
             }
             if client.canField, let chance = view.chance, client.playTime(at: now) >= chance.time { field() }
-            if client.canThrow(at: now), let choice = view.throwChoice, client.playTime(at: now) >= choice.opens + 0.8 {
+            if client.canThrow(at: now), let choice = Baseball.openPick(view), client.playTime(at: now) >= choice.opens + 0.8 {
                 throwBall(choice.auto)
             }
         }
@@ -1057,6 +1065,11 @@ private struct CallSlot: View {
     /// call that says something (an Out or a Safe, or how the play ended); a live play's bare "In play" waits
     /// behind the note.
     private var currentInRow: Item? {
+        if view.phase == .pitch, client.stealIsOn {
+            // A steal on against my side: one line, the Throw! button under the right thumb.
+            return Item(title: "Stealing!", sub: nil, symbol: "figure.run", fill: DesignTokens.Accent.butter.light,
+                        isCall: false, big: true)
+        }
         guard view.phase == .play else { return nil }
         var called: Item?
         if revealClock >= revealTime, !client.moments.takesOverCall(for: view) { called = call }
@@ -1081,7 +1094,7 @@ private struct CallSlot: View {
 
     private var moment: Item? {
         // My throw to pick: what to do, then where it went.
-        if view.phase == .play, let choice = view.throwChoice, choice.thrower == me {
+        if view.phase == .play, let choice = Baseball.openPick(view), choice.thrower == me {
             if let mine = client.myThrow {
                 return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
@@ -1287,6 +1300,7 @@ private struct CallSlot: View {
             if let run = view.run, run.done == nil {
                 // "Run!" is the batting side's word; a fielder gets the bare call.
                 let call = Baseball.throwCallText(client.throwCall(for: hit, run: run))
+                    ?? (Baseball.bobble(hit) != nil ? "Bobbled!" : nil)
                 return item("In play", call ?? (view.isFielding(me) ? nil : "Run!"), batting)
             }
             var title = hit.kind.title
@@ -1301,6 +1315,11 @@ private struct CallSlot: View {
             }
             // Out or safe where the ball went (on a live play, its last call, `Baseball.throwCall`).
             if let call = Baseball.throwCallText(client.throwCall(for: hit, run: view.run)) { sub = call }
+            // Safe on a bobble, or a base taken on the throw: said as that, not as a longer hit.
+            if let words = Baseball.playWords(hit, run: view.run) {
+                title = words.title
+                sub = words.sub
+            }
             // The runs that counted (none on a play that makes the third out), as the scoreboard and the home run card say.
             let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs
             if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }

@@ -544,12 +544,18 @@ extension Baseball {
         public var throwHeld: Double? = nil
         public var relayFlight: Double? = nil
         public var relayHeld: Double? = nil
+        /// A live play's first "throw" was no throw: the fielder, nearer the bag than its cover, ran it there
+        /// themselves (`Baseball.liveCarry`), leaving at `throwAt` and on the bag `throwFlight` later. Nil otherwise.
+        public var carried: Bool? = nil
+        /// A missed chance on a side a person fields: the fielder picks the loose ball up in a beat
+        /// (`Baseball.fumbleRecover`) rather than a computer's scramble (`computerFumbleRecover`). Nil otherwise.
+        public var quickPickup: Bool? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
             case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd", slow = "sw"
             case realFlight = "rf", relayTo = "rb", relayAt = "ra", throwFlight = "tf", throwHeld = "th"
-            case relayFlight = "qf", relayHeld = "qh"
+            case relayFlight = "qf", relayHeld = "qh", carried = "cy", quickPickup = "qp"
         }
 
         /// Outs made on the play.

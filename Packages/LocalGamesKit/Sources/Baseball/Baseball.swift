@@ -527,6 +527,14 @@ public enum Baseball: GameDefinition {
         public var difficulty: SpoonBallDifficulty = .easy
         /// Test builds' practice: a scripted ball the next pitch is put in play as (`SpoonBallPractice`). Host only.
         public var practiceBall: BallLaunch?
+        /// A home run's runs wait for the ball to clear the wall: the play-clock second they go on the board
+        /// (`homeRunClears`). Nil once they are on it, and on every other play.
+        public var homeRunScoresAt: Double?
+        /// Auto base running is on in this match (`Baseball.autoBaseRunning` on the host that started it).
+        public var autoRunOn = false
+        /// The steal on this pitch as first decided, and the pitch clock its call started at (`applyStealThrow`).
+        public var stealSettled: StealSettled?
+        public var stealCallClock: Double?
     }
 
     /// What every phone sees. Changes only at events (no per-tick fields), so it is re-sent rarely.
@@ -711,8 +719,11 @@ public enum Baseball: GameDefinition {
     // MARK: Setup
 
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
-        initialState(players: players, seed: seed, chase: chaseFielding, roles: defenseRoles,
-                     running: baseRunning, flight: realFlight)
+        var state = initialState(players: players, seed: seed, chase: chaseFielding, roles: defenseRoles,
+                                 running: baseRunning, flight: realFlight)
+        // A person's runners run themselves until steered (`autoRun`). Tests ask for it (`autoRunOn`).
+        state.autoRunOn = state.runOn && autoBaseRunning
+        return state
     }
 
     /// The match with run-to-the-ball fielding, defense roles, base running and real batted-ball flight on or off
@@ -786,11 +797,14 @@ public enum Baseball: GameDefinition {
                 return resolveCatch(&state, fielded: catches(at: attempt.time, chance: chance, route: state.route),
                                     by: player, lag: phaseElapsed(state) - attempt.time)
             case let .throwTo(attempt):
+                // The throw down on a steal (a person fielding taps Throw!).
+                if isStealThrow(state, attempt, from: player) { return applyStealThrow(&state, attempt) }
                 try validateThrow(state, attempt, from: player)
                 // The release is judged only with the meter on: with it off a release (from a phone built with the
                 // meter, say) changes nothing, and the throw is exactly as before.
                 return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)),
-                                    release: throwMeter ? attempt.release : nil, late: attempt.late == true)
+                                    release: throwMeter ? attempt.release : nil, late: attempt.late == true,
+                                    tapped: !state.bots.contains(player))
             case let .chase(mark):
                 let chance = try validateChase(state, mark, from: player)
                 return applyChase(&state, mark, chance: chance)
@@ -936,10 +950,13 @@ public enum Baseball: GameDefinition {
     /// `meter`: whether the throw meter is on (`throwMeter`). With it off the release (`r`) is ignored entirely.
     static func validateThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID,
                               meter: Bool = throwMeter) throws {
-        guard state.phase == .play, let choice = state.throwChoice, let chance = state.chance,
+        // The throw on from a bag (a live play's `openRelayPick`) has no fielding chance: it counts from the pick.
+        let relay = state.chance == nil && isLive(state) ? state.run?.relayPick : nil
+        guard state.phase == .play, let choice = state.chance != nil ? state.throwChoice : relay,
               attempt.pitch == state.pitchNumber else {
             throw GameError("That play is already over")
         }
+        let since = state.chance?.time ?? choice.opens
         guard choice.thrower == player else { throw GameError("It's not your throw") }
         // On a live play any base will do (the runners may have changed their minds since the pad lit up).
         guard choice.targets.contains(attempt.base) || (isLive(state) && (1...4).contains(attempt.base)) else {
@@ -949,7 +966,7 @@ public enum Baseball: GameDefinition {
             guard release.isFinite, (0...1).contains(release) else { throw GameError("That throw didn't make sense") }
         }
         let elapsed = phaseElapsed(state)
-        guard attempt.time.isFinite, attempt.time >= chance.time - timingTolerance,
+        guard attempt.time.isFinite, attempt.time >= since - timingTolerance,
               attempt.time <= elapsed + timingTolerance, attempt.time <= choice.closes + timingTolerance else {
             throw GameError("That throw didn't line up with the play")
         }
@@ -1004,6 +1021,8 @@ public enum Baseball: GameDefinition {
         state.call = nil
         state.hit = nil
         state.steal = nil
+        state.stealSettled = nil
+        state.stealCallClock = nil
         // A steal the batter called before the pitch goes with the wind-up's first instant.
         armedSteal(&state)
         state.swing = nil
@@ -1247,7 +1266,10 @@ public enum Baseball: GameDefinition {
     /// (`isLateHold`) it is slow, never wide, with no roll. On a live play (base running) the ball flies to the base
     /// and the call is made as it gets there instead (`resolveLiveThrow`), with the same verdict.
     static func resolveThrow(_ state: inout State, to base: Int, at time: Double,
-                             release: Double? = nil, late: Bool = false) -> [GameEffect] {
+                             release: Double? = nil, late: Bool = false, tapped: Bool = false) -> [GameEffect] {
+        if state.chance == nil, state.run?.relayPick != nil, isLive(state) {
+            return resolveLiveRelay(&state, to: base, at: time)
+        }
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
         let strength: ThrowStrength
         if let release, late, isLateHold(release: release, time: time, choice: choice) {
@@ -1255,7 +1277,7 @@ public enum Baseball: GameDefinition {
         } else {
             strength = release.map { judgeThrow(release: $0, rng: &state.rng) } ?? .strong
         }
-        if isLive(state) { return resolveLiveThrow(&state, to: base, at: time, strength: strength) }
+        if isLive(state) { return resolveLiveThrow(&state, to: base, at: time, strength: strength, tapped: tapped) }
         var hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
                               outs: state.outs, strength: strength)
         hit.route = state.route.isEmpty ? nil : state.route
@@ -1288,15 +1310,20 @@ public enum Baseball: GameDefinition {
             if hit.kind.isHit { state.stats[batter, default: .init()].hits += 1 }
             if hit.kind == .homeRun { state.stats[batter, default: .init()].homeRuns += 1 }
         }
-        // Runs on a play that makes the third out don't count (keeps the rule simple and familiar).
-        let before = state.runs[state.half]
-        if state.outs < outsPerHalf {
-            effects += score(&state, hit.runs, battedIn: true)
-        }
-        // What counted goes out with the play, so every phone says what the scoreboard adds.
-        state.hit?.counted = state.runs[state.half] - before
-        if hit.kind == .homeRun {
-            effects.append(.haptic(.success, players: state.teams[state.half]))
+        if hit.kind == .homeRun, state.outs < outsPerHalf, hit.runs > 0 {
+            // The runs go on the board as the ball clears the wall (`stepHomeRun`), not at the crack of the spoon:
+            // the scoreboard jumped about two and a half seconds before the ball was gone.
+            // `counted` is sent once they are on (a phone that first hears of the play then knows how far in it is).
+            state.homeRunScoresAt = homeRunClears(hit)
+            state.hit?.counted = nil
+        } else {
+            // Runs on a play that makes the third out don't count (keeps the rule simple and familiar).
+            let before = state.runs[state.half]
+            if state.outs < outsPerHalf {
+                effects += score(&state, hit.runs, battedIn: true)
+            }
+            // What counted goes out with the play, so every phone says what the scoreboard adds.
+            state.hit?.counted = state.runs[state.half] - before
         }
         if continuing {
             let elapsed = state.step - state.phaseStep
@@ -1305,6 +1332,24 @@ public enum Baseball: GameDefinition {
             beginPhase(&state, .play, seconds: length)
         }
         return effects
+    }
+
+    /// Play-clock seconds when a home run's ball clears the wall: real flight's crossing (`BallFlight.wall`), or
+    /// with the rules table most of the way through its hang. Never before the swing is done.
+    static func homeRunClears(_ hit: HitRecord) -> Double {
+        if let launch = hit.flightLaunch, let wall = ballFlight(launch).wall { return round(max(wall.time, 0.3), 3) }
+        return round(max(hit.hang * 0.8, 0.3), 3)
+    }
+
+    /// A home run's runs go on the board as the ball clears the wall (`homeRunScoresAt`), with the batting side's
+    /// tap, so every phone's scoreboard changes then. Also run as the play ends (`force`), so nothing is left
+    /// unscored. Nil when there is nothing to do this step.
+    static func stepHomeRun(_ state: inout State, at elapsed: Double, force: Bool = false) -> [GameEffect]? {
+        guard let at = state.homeRunScoresAt, force || elapsed >= at - 1e-9 else { return nil }
+        state.homeRunScoresAt = nil
+        guard let hit = state.hit, hit.kind == .homeRun else { return nil }
+        state.hit?.counted = hit.runs
+        return score(&state, hit.runs, battedIn: true)
     }
 
     /// Adds runs for the batting team and credits the batter.
@@ -1331,6 +1376,7 @@ public enum Baseball: GameDefinition {
             return resolveTake(&state, pitch: pitch)
         case .play:
             extendForHustledDive(&state)
+            if let effects = stepHomeRun(&state, at: elapsed) { return effects }
             // A live play (base running): the runners run and the throws are called every step.
             let live = stepLive(&state) ?? []
             guard state.step - state.phaseStep >= state.phaseSteps else { return live }
@@ -1352,6 +1398,7 @@ public enum Baseball: GameDefinition {
 
     /// After a call or a play: the game may be over (walk-off), the half may be over, or the next pitch/batter.
     static func afterPlay(_ state: inout State) -> [GameEffect] {
+        _ = stepHomeRun(&state, at: .infinity, force: true)
         clearRun(&state)
         let walkOff = state.half == 1 && state.inning >= innings && state.runs[1] > state.runs[0]
         if walkOff {

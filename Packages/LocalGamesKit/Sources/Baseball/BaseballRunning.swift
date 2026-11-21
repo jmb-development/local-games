@@ -41,7 +41,9 @@ import AppUI
 /// - **Throws**: the fielder who has the ball throws to a base (the throw pad for a person, `bestLiveThrow` for a
 ///   computer). The runners keep running while it is picked. A person who hasn't picked when a sure out is about to
 ///   slip away gets the throw made for them then (`lastChance`), and one who never picks gets the best throw when
-///   the pick's time is up. The ball flies there at `throwSpeed` and the call is made as it arrives. The fielder there may throw on once (`HitRecord.relayTo`) when that gets someone.
+///   the pick's time is up. The ball flies there at `throwSpeed` and the call is made as it arrives. The fielder there may throw on once (`HitRecord.relayTo`): a person's own pick
+///   (`openRelayPick`), or the fielder's when that gets someone. A fielder nearer the bag than its cover runs it
+///   there (`liveCarry`). With nobody to get, nobody throws (`anyoneToGet`).
 ///   After that the ball is in: nobody may be sent on any more, only back.
 /// - **The end**: once nobody is between bases and the fielding side has the ball (in a glove, not loose or in the
 ///   air) for `liveEndBeat` (`tagUpBeat` after a catch, time to decide on a tag-up), or on the third out, the play
@@ -91,6 +93,9 @@ extension Baseball {
     public static let liveEndBeat = 0.8
     /// After a catch in the air: long enough to decide on a tag-up.
     public static let tagUpBeat = 1.3
+    /// With nothing more that can happen (nobody left on the bases, or the ball in and everyone standing): the play
+    /// ends this soon (it used to wait out the full beat, a tag-up's after a fly caught with the bases empty).
+    public static let quietEndBeat = 0.35
     /// Seconds a person has to pick the first throw (runners keep running meanwhile).
     public static let liveThrowWindow = 1.4
     /// After a wide throw, how long until a fielder has the ball at that base.
@@ -135,13 +140,24 @@ extension Baseball {
     /// often drop at the fielder's feet, which were thrown out at once without this (the youngest computers' runs
     /// a game fell to 1.2), and it is what keeps their games' runs with real flight near the rules table's
     /// (`BaseballFlightBalanceTests`).
-    public static let fumbleRecover = 2.5
+    /// It was 2.5 s for everyone, which left the ball lying still at a fielder's feet with the fielder frozen for
+    /// nearly two seconds (John's playtest: a comebacker he bobbled, then a batter who would have been out made
+    /// second). Now a side a person fields (`HitRecord.quickPickup`) picks it up after this, and a person's tap
+    /// throws it on the tap (`tapRelease`, no grip to wait out: about 1 s sooner than before in all). The aim is
+    /// 0.65 s, but the follow camera's pick-up shot (`SpoonBallFraming.looseFraming`) frames the bases in time only
+    /// from about 1.9 s (`BaseballFollowCameraTests`: thousands of frames with a base under the HUD at 0.65, 52 at
+    /// 1.7, none at 1.9), so it waits on the camera; only this constant changes. Computers keep a scramble
+    /// (`computerFumbleRecover`): the balance with real flight rests on it (at 0.65 s for them too the youngest
+    /// computers' runs a game fell from 4.75 to 2.4 against the rules table's 4.6, seeds 1 to 120).
+    public static let fumbleRecover = 1.9
+    /// A computer side's scramble after a missed chance (it was 2.5 s; `BaseballFlightBalanceTests`).
+    public static let computerFumbleRecover = 1.9
 
     /// When a loose live ball is picked up (`stepLive`): when its fielder gets to it, and after a missed chance no
-    /// sooner than `fumbleRecover` after the glove.
+    /// sooner than `fumbleRecover` (a person's side) or `computerFumbleRecover` after the glove.
     public static func livePickup(_ hit: HitRecord) -> Double {
         guard let chance = hit.chance, hit.fielded == false else { return hit.fieldTime }
-        return max(hit.fieldTime, chance.time + fumbleRecover)
+        return max(hit.fieldTime, chance.time + (hit.quickPickup == true ? fumbleRecover : computerFumbleRecover))
     }
 
     /// The soonest the fielder with the ball at `chance` can have it away, and the moment every live throw leaves
@@ -198,6 +214,20 @@ extension Baseball {
     static func relayTurn(realFlight: Bool) -> Double { realFlight ? realFlightTurn : rulesTableTurn }
     static let realFlightTurn = 1.0
     static let rulesTableTurn = 0.8
+    /// The throw on at a runner trying for an extra base (a tag play: nobody forced there), from the catch on the
+    /// bag: no pivot to make, just catch and throw. With only the kid's full turn (`relayTurn`) a runner who broke
+    /// for second after the throw to first was never thrown out (John's playtest).
+    public static let quickTurn = 0.5
+    /// A person's own throw on (`ThrowChoice` reopened for the fielder with the ball on the bag): it leaves on their
+    /// tap, never sooner than this after the catch on the bag (the pivot at second on a double play).
+    public static let personTurn = 0.45
+    /// How long a person has to pick the throw on.
+    public static let relayWindow = 1.2
+    /// A fielder with the ball this close to a bag (field units, to its cover spot) can run it there themselves
+    /// rather than throw to the fielder covering it (`liveCaught`).
+    public static let carryReach = 10.0
+    /// A person's tapped throw leaves this long after the tap (the arm through), `resolveLiveThrow`.
+    public static let tapRelease = 0.1
 
     // MARK: Wire types
 
@@ -413,10 +443,39 @@ extension Baseball {
         /// play-clock second they go (the miss): if they were covering a bag, someone else takes it.
         public var pickupFielder: Int?
         public var pickupFrom: Double?
+        /// When the throw on from the bag was offered to a person (`openRelayPick`; once a play).
+        public var relayOffered: Double?
+        /// The throw on from the bag, being picked by a person (`openRelayPick`): its bases (stars where it gets
+        /// someone), the base it goes to if they don't pick, and its window. Kept here, not as the view's
+        /// `throwChoice` (the first throw's, which the camera frames as the catch's), so the camera frames it
+        /// only when it means to (`Baseball.relayPickBase` says where the ball is). Nil otherwise.
+        public var relayPick: ThrowChoice?
+        /// The base the batter was going for as the first throw left (`resolveLiveThrow`): a base past it was taken
+        /// on the throw, not hit (`liveKind`, `playWords`).
+        public var batterBase: Int?
+        /// The runners (bits by where they started, as `RunCall.runners`) the player running them has steered with
+        /// a Run or a Back this play: the rest run themselves (`autoRun`, the computer's judgement) while
+        /// `autoOn` is set. Nil: nobody steered yet.
+        public var steered: Int?
+        /// The runners run themselves unless steered (`autoRun`): set for a person's runners.
+        public var autoOn: Bool?
         enum CodingKeys: String, CodingKey {
             case by, bases = "b", outs = "o", hold = "h", caughtAt = "ca", dropped = "dr", runners = "rr"
             case events = "ev", seen = "sq", done = "x", steal = "st", throwsMade = "tw", judged = "jd"
             case calmSince = "cs", calls = "cl", ballFielder = "bf", pickupFielder = "pf", pickupFrom = "pt"
+            case relayOffered = "ro", steered = "sr", autoOn = "au", batterBase = "bb", relayPick = "rk"
+        }
+
+        /// Whether runner `start` runs on their own now (auto base running, `autoRun`): the player's runners do
+        /// until a Run or Back for them overrides it for the rest of the play. False for a computer's runners
+        /// (it sends its own calls) and with auto running off.
+        public func onAuto(_ start: Int) -> Bool { autoOn == true && (steered ?? 0) & (1 << start) == 0 }
+
+        /// Someone can still be put out, from the legs as sent (no clock needed): a runner on their way somewhere
+        /// (the batter to first, a runner sent on or back) or off their bag after a catch. Nobody: no throw pad and
+        /// no throw for anyone (a fly caught with the bases empty, everyone standing on a bag).
+        public var anyoneToGet: Bool {
+            runners.contains { $0.inPlay && ($0.target != $0.touched || $0.then != nil || $0.retouch == true) }
         }
 
         /// Who covers each bag on this play, and when they are on it (nil: an old play, with no `ballFielder`).
@@ -515,7 +574,7 @@ extension Baseball {
     public static func liveThrowGetsOut(_ view: PublicView, base: Int, at t: Double) -> Bool {
         guard let run = view.run, let ball = liveBall(chance: view.chance, choice: view.throwChoice, hit: view.hit,
                                                       run: run, at: t) else { return false }
-        let arrive = caughtAt(run, base: base, arrive: ball.leaves + liveThrowFlight(from: ball.from, to: base))
+        let arrive = liveCaught(run, from: ball.from, leaves: ball.leaves, to: base, fielder: view.chance?.fielder).at
         return arrive.isFinite && outsOnArrival(run, base: base, at: arrive) > 0
     }
 
@@ -634,25 +693,46 @@ extension Baseball {
 
     /// How many runners a throw to `base` from `from` leaving at `leaves` would put out, caught there as it arrives
     /// or once the cover is on the bag (`caughtAt`): none at a bag nobody covers.
-    static func throwOuts(_ run: RunPlay, from: Vec2, leaves: Double, to base: Int) -> Int {
-        let caught = caughtAt(run, base: base, arrive: leaves + liveThrowFlight(from: from, to: base))
+    static func throwOuts(_ run: RunPlay, from: Vec2, leaves: Double, to base: Int, fielder: Int? = nil) -> Int {
+        let caught = liveCaught(run, from: from, leaves: leaves, to: base, fielder: fielder).at
         return caught.isFinite ? outsOnArrival(run, base: base, at: caught) : 0
+    }
+
+    /// When the ball is held on `base` (the call): thrown from `from` leaving at `leaves` into the cover's glove
+    /// (`caughtAt`), or, when `fielder` (the one with the ball) is nearer the bag than that, run there by them
+    /// (`liveCarry`, `carried`). Infinity: nobody can hold it there.
+    public static func liveCaught(_ run: RunPlay, from: Vec2, leaves: Double, to base: Int,
+                                  fielder: Int? = nil) -> (at: Double, carried: Bool) {
+        let thrown = caughtAt(run, base: base, arrive: leaves + liveThrowFlight(from: from, to: base))
+        guard let fielder, let carry = liveCarry(run, from: from, leaves: leaves, to: base, fielder: fielder),
+              carry <= thrown + 1e-9 else { return (thrown, false) }
+        return (carry, true)
+    }
+
+    /// When fielder `fielder`, with the ball at `from` from `leaves`, is on `base` with it if they run it there
+    /// themselves (nil: too far, `carryReach`, or it is their own bag to cover anyway): a first baseman fielding a
+    /// grounder a few steps off the bag takes it unassisted rather than lob it to the pitcher still running over.
+    static func liveCarry(_ run: RunPlay, from: Vec2, leaves: Double, to base: Int, fielder: Int) -> Double? {
+        guard (1...4).contains(base), let covers = run.covers, covers.cover(base)?.fielder != fielder else { return nil }
+        let d = (coverSpot(base) - from).length
+        guard d <= carryReach else { return nil }
+        return leaves + max(d / fielderSpeed, 0.15)
     }
 
     /// The bases worth a throw from `from` with the ball leaving at `leaves`: of the bases a throw could matter at
     /// (`liveTargets`), the ones where it would get someone if nobody changes their mind, the cover's run to the
     /// bag counted (a throw to a bag nobody can cover in time is not offered). What the throw pad lights and the
     /// camera frames.
-    public static func liveThrowTargets(_ run: RunPlay, from: Vec2, leaves: Double) -> [Int] {
-        liveTargets(run, at: leaves).filter { throwOuts(run, from: from, leaves: leaves, to: $0) > 0 }
+    public static func liveThrowTargets(_ run: RunPlay, from: Vec2, leaves: Double, fielder: Int? = nil) -> [Int] {
+        liveTargets(run, at: leaves).filter { throwOuts(run, from: from, leaves: leaves, to: $0, fielder: fielder) > 0 }
     }
 
     /// The best base to throw to from `from` with the ball leaving at `leaves`: the most outs, the lead runner's
     /// base on a tie (the cover's run counted). Nil when no throw would get anyone.
-    public static func bestLiveThrow(_ run: RunPlay, from: Vec2, leaves: Double) -> Int? {
+    public static func bestLiveThrow(_ run: RunPlay, from: Vec2, leaves: Double, fielder: Int? = nil) -> Int? {
         var best: (value: Double, base: Int)?
         for base in liveTargets(run, at: leaves) {
-            let outs = throwOuts(run, from: from, leaves: leaves, to: base)
+            let outs = throwOuts(run, from: from, leaves: leaves, to: base, fielder: fielder)
             guard outs > 0 else { continue }
             let value = Double(outs) * 10 + Double(base)
             if best.map({ value > $0.value }) ?? true { best = (value, base) }
@@ -704,7 +784,8 @@ extension Baseball {
                                 at t: Double) -> LiveBall? {
         guard run.done == nil else { return nil }
         if let chance {
-            if choice == nil, chance.hang > 0 { return nil }
+            // A fly still up (the ball is held once caught, with or without a pick open).
+            if run.flyUp || (choice == nil && chance.hang > 0 && run.caughtAt == nil) { return nil }
             let earliest = liveRelease(chance)
             return LiveBall(from: chance.point, leaves: max(t, earliest))
         }
@@ -715,7 +796,8 @@ extension Baseball {
             return LiveBall(from: Vec2(hit.fieldX, hit.fieldY), leaves: max(t, liveRelease(pickup)))
         }
         if plan.relayStart != nil || run.ballIn { return nil }
-        let turn = relayTurn(realFlight: hit.chance?.flight != nil) + (plan.miss == nil ? 0 : wideRecover)
+        // A runner going on is thrown at quickly (`quickTurn`; a person's own throw on, `personTurn`).
+        let turn = quickTurn + (plan.miss == nil ? 0 : wideRecover)
         return LiveBall(from: basePosition(plan.base), leaves: max(t, plan.caught + turn),
                         inFlight: t < plan.caught ? (plan.base, plan.caught) : nil)
     }
@@ -787,8 +869,18 @@ extension Baseball {
             r.then = nil
         }
         if forward != wasForward || !forward { r.pace = nil }
+        // Back to a bag they touched and are only rounding (`roundStep` past it): they are back on it now, so a Back
+        // never turns a sure safe into an out (John's playtest: safe at second, rounding it for third, Back, tagged).
+        if !forward, to == nil, r.retouch != true, r.touched == want, p - Double(want) <= roundStep + 1e-9 {
+            r.s = Double(want)
+            r.at = round(t, 3)
+            r.depart = nil
+        }
         return r
     }
+
+    /// How far past a bag (bases) a runner rounding it is still on it for a Back (`steered`): a step or two.
+    public static let roundStep = 0.3
 
     /// The runners of `run` after `call` at `t` (Run lead runner first, so the ones behind can follow; Back the
     /// trailing one first): which ones it moved (by start, their new goal). Empty: it does nothing now.
@@ -877,7 +969,19 @@ extension Baseball {
         state.run = contactRun(bases: state.bases, outs: state.outs, hold: chance.hang > 0 ? chance.time : nil,
                                by: chooseRunBy(state))
         state.run?.ballFielder = chance.fielder
+        let auto = autoRuns(state)
+        state.run?.autoOn = auto ? true : nil
         state.runDone = false
+    }
+
+    /// Auto base running, on by default: a person's runners decide for themselves with a computer runner's
+    /// judgement (`autoRun`) until a Run or a Back steers one (`RunPlay.steered`). A computer sends its own calls.
+    public static let autoBaseRunning = true
+
+    /// Whether this play's runners run themselves (`autoBaseRunning`, for a person running them).
+    static func autoRuns(_ state: State) -> Bool {
+        guard state.autoRunOn, let by = chooseRunBy(state) else { return false }
+        return !state.bots.contains(by)
     }
 
     /// A ball nobody can catch has been hit (not out of the park): it is live, not on the board, until the
@@ -892,6 +996,8 @@ extension Baseball {
         beginPhase(&state, .play, seconds: liveLongest)
         state.run = contactRun(bases: state.bases, outs: state.outs, hold: nil, by: chooseRunBy(state))
         state.run?.ballFielder = hit.fielder
+        let auto = autoRuns(state)
+        state.run?.autoOn = auto ? true : nil
         state.runDone = false
         return true
     }
@@ -935,6 +1041,15 @@ extension Baseball {
         let now = phaseElapsed(state)
         let decided = run.events?.map(\.at).max() ?? 0
         let at = round(min(now, max(call.time, now - runCallReach, decided, run.caughtAt ?? 0)), 3)
+        // A Run or a Back takes that runner off auto for the rest of the play (even one that changes nothing now:
+        // a Back for a runner on their bag says "stay").
+        if run.autoOn == true {
+            let mine = run.runners.reduce(0) { $0 | ($1.inPlay && call.has($1.start) ? 1 << $1.start : 0) }
+            if mine & ~(run.steered ?? 0) != 0 {
+                run.steered = (run.steered ?? 0) | mine
+                state.run = run
+            }
+        }
         let moved = applyCall(&run, call, at: at)
         guard !moved.isEmpty else { return [] }
         run.calls = (run.calls ?? 0) + 1
@@ -948,13 +1063,55 @@ extension Baseball {
     /// (`liveThrowTargets`; a base only ever joins, so the pad's buttons and the camera's framing never flicker as
     /// a runner stops), and its star (and the throw if nobody picks) is the best of them now.
     static func refreshThrowChoice(_ state: inout State) {
-        guard var choice = state.throwChoice, let run = state.run, let chance = state.chance else { return }
         let now = phaseElapsed(state)
+        if var run = state.run, var choice = run.relayPick, let hit = state.hit, let plan = throwTimeline(hit) {
+            // The throw on from a bag (`openRelayPick`).
+            let from = basePosition(plan.base)
+            let leaves = max(now, plan.caught + personTurn + (plan.miss == nil ? 0 : wideRecover))
+            let targets = liveThrowTargets(run, from: from, leaves: leaves).filter { $0 != plan.base }
+            choice.targets = Array(Set(choice.targets).union(targets)).sorted()
+            choice.auto = bestLiveThrow(run, from: from, leaves: leaves).flatMap { $0 == plan.base ? nil : $0 }
+                ?? choice.targets.first ?? plan.base
+            if choice != run.relayPick {
+                run.relayPick = choice
+                state.run = run
+            }
+            return
+        }
+        guard var choice = state.throwChoice, let run = state.run, let chance = state.chance else { return }
         let leaves = max(now, liveRelease(chance))
-        let targets = liveThrowTargets(run, from: chance.point, leaves: leaves)
+        let targets = liveThrowTargets(run, from: chance.point, leaves: leaves)   // thrown (the camera frames these)
         choice.targets = Array(Set(choice.targets).union(targets)).sorted()
-        choice.auto = bestLiveThrow(run, from: chance.point, leaves: leaves) ?? throwInBase(run, at: leaves)
+        choice.auto = bestLiveThrow(run, from: chance.point, leaves: leaves, fielder: chance.fielder)
+            ?? throwInBase(run, at: leaves)
         if choice != state.throwChoice { state.throwChoice = choice }
+    }
+
+    /// When a live play's pick opens for the fielder with the ball at `chance`: as `throwOpens` has it (the camera
+    /// has the bases in the picture by then). A person's tap then throws on the tap (`tapRelease`).
+    public static func liveOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
+        throwOpens(chance, caughtAt: elapsed)
+    }
+
+    /// Whether anyone on a live play can still be put out at `t`: someone running, forced, or off their bag after a
+    /// catch (`liveTargets`). With nobody, no throw is made for anyone (a fly caught with the bases empty, a batter
+    /// already standing on first) and the throw pad stays down (`RunPlay.anyoneToGet`).
+    static func anyoneToGet(_ run: RunPlay, at t: Double) -> Bool { !liveTargets(run, at: t).isEmpty }
+
+    /// The base the ball is on while a person picks the throw on from it (`openRelayPick`), nil otherwise: for the
+    /// throw pad (that bag takes no throw) and the camera (frame the bag and the targets).
+    public static func relayPickBase(_ view: PublicView) -> Int? {
+        guard view.phase == .play, let run = view.run, run.done == nil, run.relayPick != nil, view.chance == nil,
+              let hit = view.hit, hit.relayTo == 0 || hit.relayTo == nil, let base = hit.throwTo else { return nil }
+        return base
+    }
+
+    /// The pick open on a live play now: the first throw's (`throwChoice`), or the throw on from a bag
+    /// (`RunPlay.relayPick`). What the throw pad and the play line follow.
+    public static func openPick(_ view: PublicView) -> ThrowChoice? {
+        if let choice = view.throwChoice { return choice }
+        guard relayPickBase(view) != nil else { return nil }
+        return view.run?.relayPick
     }
 
     /// A live play's fielding chance is settled. Caught in the air: the batter is out, and every runner off their
@@ -997,6 +1154,9 @@ extension Baseball {
         record.fielded = false
         record.route = state.route.isEmpty ? nil : state.route
         record.counted = nil
+        // A person fields this side: they pick it up in a beat (`fumbleRecover`).
+        let fielding = state.teams.indices.contains(1 - state.half) ? state.teams[1 - state.half] : []
+        record.quickPickup = fielding.contains { !state.bots.contains($0) && !state.left.contains($0) } ? true : nil
         // Someone else goes for the loose ball, from the miss: if they were covering a bag, it is taken over
         // (`LiveCovers.cover`).
         if record.fielder != chance.fielder, var run = state.run {
@@ -1037,7 +1197,7 @@ extension Baseball {
     static func openLiveThrow(_ state: inout State, chance: FieldChance, thrower: PlayerID?, lag: Double) {
         state.chance = chance
         guard let thrower else { return }
-        let opens = throwOpens(chance, caughtAt: phaseElapsed(state))
+        let opens = liveOpens(chance, caughtAt: phaseElapsed(state))
         state.throwChoice = ThrowChoice(targets: [], auto: 1, opens: opens, window: liveThrowWindow,
                                         thrower: thrower, lag: lag)
         refreshThrowChoice(&state)
@@ -1048,13 +1208,17 @@ extension Baseball {
     /// `strength`: the throw meter's verdict (strong without the meter): a slow throw leaves `slowThrowSeconds`
     /// later, a wide one gets nobody.
     static func resolveLiveThrow(_ state: inout State, to base: Int, at time: Double,
-                                 strength: ThrowStrength = .strong) -> [GameEffect] {
+                                 strength: ThrowStrength = .strong, tapped: Bool = false) -> [GameEffect] {
         guard let chance = state.chance, var choice = state.throwChoice, let record = state.ifFielded,
               var run = state.run, (1...4).contains(base) else { return [] }
         let now = phaseElapsed(state)
         // From the fielder's own release (the old race's clock: a quick pick costs nothing), never further back
-        // than `runCallReach`.
-        let picked = round(max(time, now - runCallReach, liveRelease(chance)), 2)
+        // than `runCallReach`. A person's tap throws on the tap (`tapRelease`): the throw is made from the tap,
+        // after the glove-to-hand (`throwRelease`), not queued behind an outfielder's crow hop or the grip on a
+        // loose ball (it left up to half a second after the tap, John's playtest); up from a dive first, as ever.
+        let floor = tapped && !(chance.dive || chance.layout != nil)
+            ? max(time + tapRelease, chance.time + throwRelease) : max(time, liveRelease(chance))
+        let picked = round(max(floor, now - runCallReach), 2)
         let late = strength == .strong ? 0 : slowThrowSeconds
         // The ball leaves now, never held for the cover (`LiveCovers`): to a cover not on the bag yet it is lobbed
         // a little softer to get there as they do, and a cover later still takes it on the way and carries it on
@@ -1073,13 +1237,24 @@ extension Baseball {
         let leaves = ((picked + late) * 100).rounded(.up) / 100
         hit.throwAt = leaves
         let arc = liveThrowArc(from: chance.point, to: base, leaves: leaves, coverOn: cover.flatMap { $0 })
-        hit.throwFlight = (arc.flight * 1000).rounded() / 1000
-        let lands = leaves + hit.throwFlight!
-        hit.throwHeld = arc.held > lands + 1e-6 ? (arc.held * 1000).rounded(.up) / 1000 : nil
-        // A bag nobody covers: the throw gets nobody, and drops beside it (as a wide one).
-        let open = cover.map { $0 == nil } ?? false
-        hit.wide = strength == .wide || open ? true : nil
-        hit.slow = strength == .slow ? true : nil
+        if let carry = liveCarry(run, from: chance.point, leaves: leaves, to: base, fielder: chance.fielder),
+           carry <= (cover.flatMap { $0 }.map { _ in arc.held } ?? .infinity) + 1e-9 {
+            // Nearer the bag than its cover: the fielder runs it there themselves (no throw, so never wide).
+            hit.carried = true
+            hit.throwFlight = ((carry - leaves) * 1000).rounded(.up) / 1000
+            hit.throwHeld = nil
+            hit.wide = nil
+            hit.slow = nil
+        } else {
+            hit.carried = nil
+            hit.throwFlight = (arc.flight * 1000).rounded() / 1000
+            let lands = leaves + hit.throwFlight!
+            hit.throwHeld = arc.held > lands + 1e-6 ? (arc.held * 1000).rounded(.up) / 1000 : nil
+            // A bag nobody covers: the throw gets nobody, and drops beside it (as a wide one).
+            let open = cover.map { $0 == nil } ?? false
+            hit.wide = strength == .wide || open ? true : nil
+            hit.slow = strength == .slow ? true : nil
+        }
         hit.relayTo = 0
         hit.relayAt = nil
         hit.counted = nil
@@ -1093,6 +1268,8 @@ extension Baseball {
         run.throwsMade = 1
         run.judged = 0
         run.calmSince = nil
+        // Where the batter was going as the throw was made (a base past it they took on the throw).
+        if let i = run.index(0), run.runners[i].inPlay { run.batterBase = run.runners[i].advanced(to: now).goal }
         state.run = run
         return stepLive(&state) ?? []
     }
@@ -1138,51 +1315,61 @@ extension Baseball {
         } else {
             refreshThrowChoice(&state)
         }
+        // The player's runners on auto decide for themselves (`autoRun`).
+        autoRun(&state)
+        if let after = state.run { run = after }
         if let choice = state.throwChoice, let chance = state.chance {
             let leaves = max(now, liveRelease(chance))
-            // The pick's time is up, or there is no out to be had anywhere and the beat to pick has gone by
-            // (`throwInWait`): the fielder throws for them, to whoever it gets, or in (`throwInBase`). The ball never
-            // stays in a hand for want of a throw.
+            let best = bestLiveThrow(run, from: chance.point, leaves: leaves, fielder: chance.fielder)
+            // Nobody to get yet, and the beat to pick has gone by (`throwInWait`) with a runner still on the way: in,
+            // to where the lead runner is going (`throwInBase`). With nobody on the way at all no throw is made for
+            // anyone (a fly caught with the bases empty, a batter standing on first): the ball stays in the hand
+            // and the play ends on the beat; if a runner breaks after the pick's time, the fielder throws then.
             let nothingOn = choice.targets.isEmpty && now >= max(choice.opens, liveRelease(chance)) + throwInWait
-            if now >= choice.closes + choice.wait || nothingOn {
-                let base = bestLiveThrow(run, from: chance.point, leaves: leaves) ?? throwInBase(run, at: leaves)
+            if now >= choice.closes + choice.wait || nothingOn,
+               let base = best ?? (anyoneToGet(run, at: now) ? throwInBase(run, at: leaves) : nil) {
                 return effects + resolveLiveThrow(&state, to: base, at: now)
             }
             // Never a sure out let go: with the ball in hand and no pick yet, the fielder throws on their own at the
             // last moment a throw still gets someone.
-            if now >= choice.opens + pickupSeconds,
-               let base = bestLiveThrow(run, from: chance.point, leaves: leaves),
-               bestLiveThrow(run, from: chance.point, leaves: leaves + lastChance) == nil {
+            if state.throwChoice != nil, now >= choice.opens + pickupSeconds, let base = best,
+               bestLiveThrow(run, from: chance.point, leaves: leaves + lastChance, fielder: chance.fielder) == nil {
                 return effects + resolveLiveThrow(&state, to: base, at: now)
             }
         }
-        // The throw on from the base it went to, when that gets someone.
+        // The throw on from the base it went to: a person's own pick (`openRelayPick`), or the fielder's own when
+        // it gets someone.
         if let hit = state.hit, let plan = throwTimeline(hit), plan.relayStart == nil, !run.ballIn,
-           (run.judged ?? 0) >= 1 {
-            let turn = relayTurn(realFlight: hit.chance?.flight != nil) + (plan.miss == nil ? 0 : wideRecover)
-            if now >= plan.caught + turn,
-               let base = bestLiveThrow(run, from: basePosition(plan.base), leaves: now), base != plan.base {
-                var relayed = hit
-                relayed.relayTo = base
-                // Away at once, to meet the fielder covering that bag as the first throw does (`liveThrowArc`).
-                let leaves = (now * 100).rounded(.up) / 100
-                relayed.relayAt = leaves
-                let arc = liveThrowArc(from: basePosition(plan.base), to: base, leaves: leaves,
-                                       coverOn: run.covers?.onBag(base))
-                relayed.relayFlight = (arc.flight * 1000).rounded() / 1000
-                let lands = leaves + relayed.relayFlight!
-                relayed.relayHeld = arc.held > lands + 1e-6 ? (arc.held * 1000).rounded(.up) / 1000 : nil
-                if var choice = relayed.choice, !choice.targets.contains(base) {
-                    choice.targets = (choice.targets + [base]).sorted()
-                    relayed.choice = choice
+           (run.judged ?? 0) >= 1, state.chance == nil {
+            let extra = plan.miss == nil ? 0 : wideRecover
+            let from = basePosition(plan.base)
+            if let choice = run.relayPick {
+                // A person's pick: their time is up, or a sure out is about to slip away.
+                let leaves = max(now, plan.caught + personTurn + extra)
+                func bestOn(_ t: Double) -> Int? {
+                    bestLiveThrow(run, from: from, leaves: t).flatMap { $0 == plan.base ? nil : $0 }
                 }
-                state.hit = relayed
-                run.throwsMade = 2
-                run.calmSince = nil
-                state.run = run
+                let best = bestOn(leaves)
+                if now >= choice.closes + choice.wait {
+                    state.run?.relayPick = nil
+                    if let best { makeRelay(&state, to: best, leaves: leaves) }
+                } else if let best, now >= choice.opens + pickupSeconds, bestOn(leaves + lastChance) == nil {
+                    state.run?.relayPick = nil
+                    makeRelay(&state, to: best, leaves: leaves)
+                }
+            } else if !openRelayPick(&state, plan: plan) {
+                // The fielder on the bag: a quick throw at a runner going on (`quickTurn`), the full pivot for a
+                // double play's force (`relayTurn`).
+                let full = relayTurn(realFlight: hit.chance?.flight != nil) + extra
+                if now >= plan.caught + quickTurn + extra,
+                   let base = bestLiveThrow(run, from: from, leaves: now), base != plan.base,
+                   now >= plan.caught + full || !forcedAt(run, base: base) {
+                    makeRelay(&state, to: base, leaves: now)
+                }
             }
+            if let after = state.run { run = after }
         }
-        // The end: nobody between bases and the ball held, for the beat.
+        // The end: nobody between bases and the ball held, for the beat (shorter with nobody left: `quietEndBeat`).
         let moving = run.runners.contains { $0.inPlay && ($0.running(at: now) || $0.retouch == true) }
         let loose = (state.chance != nil && state.throwChoice == nil)
             || (state.chance == nil && state.hit.map { $0.throwTo == nil } == true)
@@ -1199,9 +1386,123 @@ extension Baseball {
             run.calmSince = round(now, 3)
             state.run = run
         }
-        let beat = run.caughtAt.map { now - $0 < tagUpBeat + 0.5 } == true ? tagUpBeat : liveEndBeat
+        var beat = run.caughtAt.map { now - $0 < tagUpBeat + 0.5 } == true ? tagUpBeat : liveEndBeat
+        // Nothing more can happen (nobody left on the bases, or the ball is in): only the beat for the catch to read.
+        // (Everyone standing still: not even stepping back onto a bag.)
+        if !run.runners.contains(where: \.inPlay)
+            || run.ballIn && !run.runners.contains(where: { $0.inPlay && $0.moving(at: now) }) {
+            beat = min(beat, quietEndBeat)
+        }
         if now - since >= beat - 1e-9 { return effects + settleLive(&state) }
         return effects
+    }
+
+    /// Whether a ball at `base` would be a force there (someone forced to it now): the double play's turn.
+    static func forcedAt(_ run: RunPlay, base: Int) -> Bool {
+        run.runners.indices.contains { forcedTo(run, $0) == base }
+    }
+
+    /// The throw on from the bag the first throw went to (`state.hit`), leaving at `leaves` for `base`, to meet the
+    /// fielder covering it as the first throw does (`liveThrowArc`). The ball is in after it (`liveThrows`).
+    static func makeRelay(_ state: inout State, to base: Int, leaves at: Double) {
+        guard var relayed = state.hit, let plan = throwTimeline(relayed), var run = state.run, base != plan.base,
+              (1...4).contains(base) else { return }
+        relayed.relayTo = base
+        let leaves = (at * 100).rounded(.up) / 100
+        relayed.relayAt = leaves
+        let arc = liveThrowArc(from: basePosition(plan.base), to: base, leaves: leaves, coverOn: run.covers?.onBag(base))
+        relayed.relayFlight = (arc.flight * 1000).rounded() / 1000
+        let lands = leaves + relayed.relayFlight!
+        relayed.relayHeld = arc.held > lands + 1e-6 ? (arc.held * 1000).rounded(.up) / 1000 : nil
+        if var choice = relayed.choice, !choice.targets.contains(base) {
+            choice.targets = (choice.targets + [base]).sorted()
+            relayed.choice = choice
+        }
+        state.hit = relayed
+        run.throwsMade = 2
+        run.calmSince = nil
+        run.relayPick = nil
+        state.run = run
+    }
+
+    /// A person's throw caught on a bag: the pick opens again for the fielder there, on the same person's phone
+    /// (the throw pad comes back, `ThrowChoice` with the bag the ball is on idle, `relayPickBase`), while someone can
+    /// still be put out. The throw leaves on their tap, no sooner than `personTurn` after the catch on the bag; if
+    /// they don't pick, the fielder throws for them when a sure out is about to slip away, or at the pick's end.
+    /// Once a play. False when it isn't theirs (a computer's throw, or nobody to get): the fielder's own throw on.
+    @discardableResult
+    static func openRelayPick(_ state: inout State, plan: ThrowTimeline) -> Bool {
+        guard var run = state.run, let hit = state.hit, let thrower = hit.choice?.thrower,
+              !state.bots.contains(thrower), state.players.contains(thrower), !state.left.contains(thrower) else {
+            return false
+        }
+        if run.relayOffered != nil { return false }
+        let now = phaseElapsed(state)
+        guard anyoneToGet(run, at: now) else { return false }
+        run.relayOffered = round(now, 3)
+        run.relayPick = ThrowChoice(targets: [], auto: plan.base, opens: max(now, plan.caught), window: relayWindow,
+                                    thrower: thrower, lag: hit.choice?.lag ?? 0.3)
+        state.run = run
+        refreshThrowChoice(&state)
+        return true
+    }
+
+    /// A person's pick of the throw on (`openRelayPick`): to `base`, leaving on the tap (`time`, no further back
+    /// than `runCallReach`), never before `personTurn` after the catch on the bag. A tap on the bag the ball is on
+    /// keeps it there.
+    static func resolveLiveRelay(_ state: inout State, to base: Int, at time: Double) -> [GameEffect] {
+        guard let hit = state.hit, let plan = throwTimeline(hit), state.run?.relayPick != nil else { return [] }
+        state.run?.relayPick = nil
+        guard base != plan.base else { return [] }
+        let now = phaseElapsed(state)
+        let extra = plan.miss == nil ? 0 : wideRecover
+        makeRelay(&state, to: base, leaves: max(time, now - runCallReach, plan.caught + personTurn + extra))
+        return stepLive(&state) ?? []
+    }
+
+    // MARK: Auto base running
+
+    /// How often the host looks at runners on auto (seconds), and when it first does after contact.
+    static let autoLook = 0.2
+    /// The time to spare a runner on auto wants before going on, and how far short they must be judged before
+    /// coming back (a computer runner's middle judgement, `BaseballBot.runDaring`, with no misjudging).
+    public static let autoDaring = 0.25
+    public static let autoBackMargin = 0.4
+
+    /// Auto base running (`RunPlay.autoOn`): every `autoLook`, each of the player's runners not steered this play
+    /// (`RunPlay.onAuto`) goes on when they would make the next base with `autoDaring` to spare against the ball
+    /// (`liveBall`, `liveRunMargin`), and comes back when a runner on the way is sure to be beaten there, the
+    /// same judgement a computer runner makes (`BaseballBot.runCall`), without its misjudging. Lead runner first.
+    /// On a fly they wait for the catch and then tag up the same way. Host only; made as calls are (`applyCall`).
+    static func autoRun(_ state: inout State) {
+        guard var run = state.run, run.autoOn == true, run.done == nil, (run.calls ?? 0) < runCallCap - 1 else { return }
+        let now = phaseElapsed(state)
+        let step = Int((now / autoLook).rounded(.down))
+        guard now >= autoLook * 2, abs(now - Double(step) * autoLook) < dt / 2 + 1e-9 else { return }
+        guard let ball = liveBall(chance: state.chance, choice: state.throwChoice, hit: state.hit, run: run, at: now)
+        else { return }
+        var changed = false
+        for leg in run.runners(at: now).reversed() where leg.inPlay && run.onAuto(leg.start) {
+            let start = leg.start
+            let ahead = leg.running(at: now) ? leg.goal + 1 : Int(floor(leg.spot(at: now) + 1e-6)) + 1
+            if ahead <= 4, let margin = liveRunMargin(run, ball: ball, runner: start, to: ahead, at: now),
+               margin > autoDaring {
+                let call = RunCall(pitch: state.pitchNumber, seq: Int.max, runner: start, go: true, time: now)
+                if !applyCall(&run, call, at: now).isEmpty { changed = true }
+                continue
+            }
+            if leg.running(at: now), Double(leg.goal) > leg.spot(at: now),
+               let margin = liveRunMargin(run, ball: ball, runner: start, to: leg.goal, at: now),
+               margin < -autoDaring - autoBackMargin {
+                let call = RunCall(pitch: state.pitchNumber, seq: Int.max, runner: start, go: false, time: now)
+                if !applyCall(&run, call, at: now).isEmpty { changed = true }
+            }
+        }
+        guard changed else { return }
+        run.calls = (run.calls ?? 0) + 1
+        run.calmSince = nil
+        state.run = run
+        refreshThrowChoice(&state)
     }
 
     /// The next throw leg still to be judged: its base and when it gets there.
@@ -1224,7 +1525,9 @@ extension Baseball {
         if heldBase(hit, at: t) == base, !ledOff {
             r.out = r.at
             run.events = (run.events ?? []) + [RunEvent(start: r.start, base: base, out: true, at: t)]
-        } else if throwInFlight(hit, at: t) == base {
+        } else if throwInFlight(hit, at: t) == base, r.target == base, r.then == nil {
+            // Safe only for a runner who stops there: one rounding it for a further base isn't called yet (they
+            // may still be put out going on, or come back: `judgeArrival` calls them safe once the ball is there).
             run.events = (run.events ?? []) + [RunEvent(start: r.start, base: base, out: false, at: t)]
         }
         run.runners[i] = r
@@ -1236,7 +1539,8 @@ extension Baseball {
         guard let plan = hit.flatMap(throwTimeline), plan.miss == nil || (run.judged ?? 0) > 1 else { return }
         // They stop where they are as the call is made (a tie's worth after the ball got there), never pulled back.
         let called = t + runnerTie
-        for i in outsAt(run, base: base, at: t) {
+        let outs = outsAt(run, base: base, at: t)
+        for i in outs {
             var r = run.runners[i]
             if r.at <= called {
                 r.s = round(r.spot(at: called), 4)
@@ -1245,6 +1549,16 @@ extension Baseball {
             r.out = r.at
             run.runners[i] = r
             run.events = (run.events ?? []) + [RunEvent(start: r.start, base: base, out: true, at: t)]
+        }
+        // Nobody out there: a runner standing on that bag who got there on this throw (and wasn't called as they
+        // did, rounding it, or back on it from rounding it) is called safe now.
+        guard outs.isEmpty, plan.miss == nil else { return }
+        let start = (run.judged ?? 0) > 1 ? (plan.relayStart ?? plan.start) : plan.start
+        for r in run.runners where r.inPlay && r.touched == base && r.target == base && r.at >= start - 1e-6 {
+            let called = run.events?.contains { $0.start == r.start && $0.base == base } ?? false
+            if !called {
+                run.events = (run.events ?? []) + [RunEvent(start: r.start, base: base, out: false, at: t)]
+            }
         }
     }
 
@@ -1264,7 +1578,10 @@ extension Baseball {
             ends[r.start] = r.out != nil ? 0 : min(4, r.touched >= 4 ? 4 : r.target)
         }
         settle(&record, runners: ends, bases: run.bases)
-        record.kind = liveKind(record.kind, ends: ends, caught: run.caught)
+        // A base the batter took on the throw isn't part of the hit (a single, and on to second on the throw).
+        var hitEnds = ends
+        if let reached = run.batterBase, hitEnds[0] > reached { hitEnds[0] = max(reached, 1) }
+        record.kind = liveKind(record.kind, ends: hitEnds, caught: run.caught)
         record.relayTo = record.relayTo ?? 0
         record.counted = nil
         state.chance = nil
@@ -1273,6 +1590,7 @@ extension Baseball {
         state.ifMissed = nil
         state.route = []
         run.done = round(now, 3)
+        run.relayPick = nil
         state.run = run
         state.runDone = true
         let outsBefore = state.outs
@@ -1324,6 +1642,30 @@ extension Baseball {
         let fate = hit.runners[base - 1]
         guard fate == 0 || fate == base else { return nil }
         return (base, base - 1, fate == 0)
+    }
+
+    /// The fielding chance a fielder had a real try at and didn't hold (a bobble, a drop, a ball off the glove),
+    /// nil for any other play: what makes "Bobbled!" while the ball is loose and on the call after.
+    public static func bobble(_ hit: HitRecord?) -> FieldChance? {
+        guard let hit, hit.fielded == false, let chance = hit.chance, chance.window > 0, chance.foul != true,
+              hit.kind != .homeRun else { return nil }
+        return chance
+    }
+
+    /// What a settled play is called on the field (the title and the line under it) when the hit alone doesn't
+    /// say it: a batter safe on a bobble ("Bobbled!" over "Safe at 2nd"; it used to read "Double · Through the
+    /// infield"), or one who took a base on a throw ("Single" over "To 2nd on the throw"). Nil: say the play as
+    /// ever.
+    public static func playWords(_ hit: HitRecord, run: RunPlay?) -> (title: String, sub: String?)? {
+        guard let run, run.done != nil, hit.runners.count == 4 else { return nil }
+        let batter = hit.runners[0]
+        guard batter > 0 else { return nil }
+        let reached = batter >= 4 ? "Scores" : "Safe at \(baseName(batter))"
+        if bobble(hit) != nil, !run.caught { return ("Bobbled!", reached) }
+        if let base = run.batterBase, batter > max(base, 1) {
+            return (hit.kind.title, batter >= 4 ? "Home on the throw" : "To \(baseName(batter)) on the throw")
+        }
+        return nil
     }
 
     /// The words for `throwCall`: "Out at second", "Safe at home".

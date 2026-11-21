@@ -911,6 +911,8 @@ final class BaseballStealingTests: XCTestCase {
             XCTAssertNil(sim.state.steal, "the steal is over")
             let inPlay = sim.publicView()
             XCTAssertNil(inPlay.steal, "no phone draws a throw for it")
+            // The runs go on as the ball clears the wall.
+            while sim.state.homeRunScoresAt != nil, sim.state.phase == .play { try sim.tick(B.dt) }
             XCTAssertEqual(sim.state.runs[sim.state.half] - runsBefore, 2, "the runner and the batter score")
             XCTAssertEqual(sim.state.bases, 0)
             XCTAssertEqual(sim.state.outs, 0)

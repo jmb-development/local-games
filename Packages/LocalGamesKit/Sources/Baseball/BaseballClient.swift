@@ -73,6 +73,8 @@ public final class BaseballClient {
     public internal(set) var earlyTapAt: Double?
     /// My pick on the current throw choice (one per play).
     public private(set) var myThrow: Baseball.ThrowAttempt?
+    /// My throw down on a steal (`throwOnSteal`): the pitch it was on, and when I tapped (pitch clock).
+    public internal(set) var myStealThrow: (pitch: Int, at: Double)?
     /// When the current play's throw choice first reached this phone (the throw pad came up), if it has.
     public private(set) var throwChoiceAt: Double?
     /// When each touch came down on the throw pad this play (this phone's clock, oldest first; the last few only),
@@ -171,6 +173,11 @@ public final class BaseballClient {
                     // starting it earlier would eat into a fielding chance. The drawn ball eases from where this
                     // phone had the pitch onto the hit instead (`BaseballWorld3D`).
                     playArrival = now
+                    // A home run first heard of once its runs are on the board (the view at contact was lost): the
+                    // ball has cleared the wall by now (`Baseball.homeRunClears`), so the trot is that far along.
+                    if let hit = view.hit, hit.kind == .homeRun, hit.counted != nil, view.call == .inPlay {
+                        playArrival = now - Baseball.homeRunClears(hit)
+                    }
                 }
                 myCatch = nil
                 myCatchAt = nil
@@ -204,13 +211,20 @@ public final class BaseballClient {
             }
             acknowledgeMarks(view)
             // The pad comes up as the choice arrives: its guard (`throwAfterChoice`) is timed from here.
-            if view.throwChoice == nil {
+            if Baseball.openPick(view) == nil {
                 throwChoiceAt = nil
             } else if throwChoiceAt == nil {
                 throwChoiceAt = now
+                // A pick opened again on the play (the throw on from the bag, `Baseball.openRelayPick`, or the ball
+                // in hand again once a runner breaks): a fresh throw.
+                myThrow = nil
+                padTouches = []
             }
             // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
-            if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
+            if let mine = myThrow, Baseball.openPick(view) == nil, let hit = view.hit, hit.throwTo != mine.base,
+               hit.relayTo != mine.base {
+                myThrow = nil
+            }
         }
         refreshDrawnRoute()
         defenseJobs.see(view, me: me)
@@ -1079,7 +1093,7 @@ public final class BaseballClient {
     /// `checkMash`: false for what the pad and the hint show (they stay steady while a thumb mashes); a touch's
     /// own throw always checks.
     public func canThrow(at now: Double, touchBegan: Double? = nil, checkMash: Bool = true) -> Bool {
-        guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
+        guard isFielding, let view, view.phase == .play, let choice = Baseball.openPick(view), choice.thrower == me else {
             return false
         }
         let began = touchBegan ?? now
@@ -1138,7 +1152,7 @@ public final class BaseballClient {
     /// green (`SpoonBallThrowMeter.reachesGreen`), judged slow but never wide.
     public func throwTo(base: Int, at now: Double, touchBegan: Double? = nil,
                         release: Double? = nil, late: Bool = false) -> Baseball.Action? {
-        guard canThrow(at: now, touchBegan: touchBegan), let view, let choice = view.throwChoice,
+        guard canThrow(at: now, touchBegan: touchBegan), let view, let choice = Baseball.openPick(view),
               takesThrow(base, choice: choice) else { return nil }
         let attempt = Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: playTime(at: now),
                                             release: release, late: release != nil && late ? true : nil)
@@ -1149,7 +1163,7 @@ public final class BaseballClient {
     /// The bases lit as throw targets on this phone now: every live base while the pick is open (on every phone,
     /// so everyone sees the choice), only the one I picked once I have, none otherwise.
     public func throwTargets(at now: Double) -> [Int] {
-        guard let view, view.phase == .play, let choice = view.throwChoice else { return [] }
+        guard let view, view.phase == .play, let choice = Baseball.openPick(view) else { return [] }
         if let mine = myThrow { return [mine.base] }
         let time = playTime(at: now)
         guard time >= choice.opens, time <= choice.closes + choice.wait else { return [] }

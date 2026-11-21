@@ -381,7 +381,10 @@ public struct BaseballBot: GameBot {
             // Live: it throws the moment it has the ball (the ball leaves at the fielder's own release,
             // `Baseball.liveRelease`): to the best base as of now, or with nobody to get, in (`ThrowChoice.auto`,
             // `Baseball.throwInBase`). A weaker one sometimes throws to another lit base instead.
-            guard let guess = pickBase, t >= chance.time, t <= choice.lastPick else { return .wait }
+            // Nobody on the way (a fly caught with the bases empty, everyone standing on a bag): no throw at all.
+            guard let guess = pickBase, t >= chance.time, t <= choice.lastPick, view.run?.anyoneToGet != false else {
+                return .wait
+            }
             let base = !pickSensible && choice.targets.contains(guess) ? guess : choice.auto
             pickBase = nil
             return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))

@@ -89,6 +89,7 @@ public.h.ch.w:num
 public.h.ch.x:num
 public.h.ch.y:num
 public.h.cr:num
+public.h.cy:num
 public.h.d:num
 public.h.fd:num
 public.h.fi:num
@@ -98,8 +99,7 @@ public.h.fy:num
 public.h.ht:num
 public.h.k:str
 public.h.la:num
-public.h.qf:num
-public.h.ra:num
+public.h.qp:num
 public.h.rb:num
 public.h.rf:num
 public.h.rn[]:num
@@ -143,6 +143,7 @@ public.q:num
 public.r[]:num
 public.rf:num
 public.rp.b:num
+public.rp.bb:num
 public.rp.bf:num
 public.rp.by:str
 public.rp.ca:num

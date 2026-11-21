@@ -272,7 +272,7 @@ public enum SpoonBallControlSet: Sendable, Hashable {
     public static func current(_ client: BaseballClient, view: Baseball.PublicView) -> SpoonBallControlSet {
         if client.isBatting && SpoonBallFraming.showsBattingHUD(view, me: client.me) { return .batting }
         if client.isPitching && view.phase == .aim { return .pitching }
-        if view.phase == .play, view.throwChoice != nil { return .throwPick(pad: client.showsThrowPad) }
+        if view.phase == .play, Baseball.openPick(view) != nil { return .throwPick(pad: client.showsThrowPad) }
         if client.steersChance { return .stickFielding }
         // A ball coming to my side's glove that is mine to take (nobody runs it, or I do). A teammate's ball is
         // theirs: nothing to press here, and the play line says whose it is (`SpoonBallFieldingWait`).

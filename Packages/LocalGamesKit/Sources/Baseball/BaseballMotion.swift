@@ -275,6 +275,10 @@ extension Baseball {
                 }
                 return at
             }
+            if let hit, hit.carried == true, let plan = throwTimeline(hit), time > plan.start {
+                // Running the ball onto the bag themselves (`HitRecord.carried`).
+                return carriedSpot(plan, from: chance.point, at: time)
+            }
             guard let hit, time > chance.time, hit.fielder == index, hit.fielded == false else { return toGlove }
             // After a missed dive or lay-out they are up (`diveUpAt`) before chasing the ball down: never slid
             // along the ground lying down.
@@ -504,8 +508,9 @@ extension Baseball {
     /// rules' one all the way home.
     public static var trotJog: Double { 1.3 * runnerSpeed }
     /// How long a home run's play lasts (play-clock seconds): the batter's trot at `trotJog` (from `trotStart`, up
-    /// to pace over `trotRamp`) and the beat on the plate (`trotSettle`): 7.45 (9.9 s seen).
-    public static var homeRunLength: Double { trotStart + 4 / trotJog + trotRamp / 2 + trotSettle }
+    /// to pace over `trotRamp` and easing to a stop on the plate over another), and the beat on the plate
+    /// (`trotSettle`): 7.65 (10.2 s seen).
+    public static var homeRunLength: Double { trotStart + 4 / trotJog + trotRamp + trotSettle }
 
     /// Seconds from the batter setting off to touching home: the rest of the play.
     public static func trotSeconds(_ hit: HitRecord) -> Double {
@@ -515,7 +520,7 @@ extension Baseball {
     /// The trot's pace in bases per second, the same for every runner: just quick enough for the batter's four
     /// bases to fit the play (about 1.0 to 1.2 for the home runs the rules make, whose plays last 4.3 to 5 s).
     public static func trotPace(_ hit: HitRecord) -> Double {
-        4 / (trotSeconds(hit) - trotRamp / 2)
+        4 / max(trotSeconds(hit) - trotRamp, 0.5)
     }
 
     /// When runner `start` (0 = the batter) sets off: runners on base at once, the batter at `trotStart`.
@@ -523,27 +528,40 @@ extension Baseball {
         start == 0 ? trotStart : 0
     }
 
-    /// Bases covered `t` seconds after setting off at `pace`: an even speed-up over `trotRamp`, then a steady jog.
-    static func trotDistance(_ t: Double, pace: Double) -> Double {
-        guard t > 0 else { return 0 }
-        if t < trotRamp { return pace * t * t / (2 * trotRamp) }
+    /// Bases covered `t` seconds after setting off at `pace` on a trot of `length` bases: an even speed-up over
+    /// `trotRamp`, a steady jog, and an even slow-down onto the plate over another `trotRamp` (a short trot that
+    /// never gets up to pace speeds up and slows down at the same rate). It used to stop dead on the plate at the
+    /// jog, which the scene's runners (`Follower.runner`, which can't stop that quickly) ran past and walked back
+    /// from: the home run's batter stood just past the plate as the play ended.
+    static func trotDistance(_ t: Double, pace: Double, length: Double) -> Double {
+        guard t > 0, length > 0, pace > 0 else { return 0 }
+        let a = pace / trotRamp
+        let total = trotTime(length, pace: pace)
+        guard t < total else { return length }
+        let cruise = length >= pace * trotRamp
+        let up = cruise ? trotRamp : total / 2
+        if t < up { return a * t * t / 2 }
+        if t > total - up { return length - a * (total - t) * (total - t) / 2 }
         return pace * (t - trotRamp / 2)
+    }
+
+    /// Seconds a trot of `length` bases takes at `pace` (`trotDistance`).
+    static func trotTime(_ length: Double, pace: Double) -> Double {
+        guard length > 0, pace > 0 else { return 0 }
+        if length >= pace * trotRamp { return length / pace + trotRamp }
+        return 2 * (length * trotRamp / pace).squareRoot()
     }
 
     /// A runner on a home run, `time` seconds into the play: where on the base path (`basePath`) they are, from
     /// their lead-off (home for the batter) to home again (4), where they stop.
     public static func homeRunTrot(start: Int, hit: HitRecord, at time: Double) -> Double {
         let from = Double(start) + leadOff(base: start)
-        return min(4, from + trotDistance(time - trotDelay(start: start), pace: trotPace(hit)))
+        return min(4, from + trotDistance(time - trotDelay(start: start), pace: trotPace(hit), length: 4 - from))
     }
 
     /// Play-clock seconds when runner `start` touches home on a home run (the batter: `duration - trotSettle`).
     public static func trotHome(start: Int, hit: HitRecord) -> Double {
-        let pace = trotPace(hit)
-        let left = 4 - (Double(start) + leadOff(base: start))
-        let ramp = pace * trotRamp / 2
-        let t = left <= ramp ? (2 * trotRamp * left / pace).squareRoot() : left / pace + trotRamp / 2
-        return trotDelay(start: start) + t
+        trotDelay(start: start) + trotTime(4 - (Double(start) + leadOff(base: start)), pace: trotPace(hit))
     }
 
     /// How high a jogging runner bobs (field units) on a home run: a small hop with every stride while they are
@@ -583,6 +601,8 @@ extension Baseball {
         /// When the cover is on the bag with the throw (the call), and with the throw on.
         public var caught: Double
         public var relayCaught: Double?
+        /// The fielder ran the ball onto the bag themselves (`HitRecord.carried`): no throw.
+        public var carried = false
 
         public init(from: Vec2, base: Int, start: Double, arrive: Double, caught: Double? = nil) {
             self.from = from
@@ -604,6 +624,13 @@ extension Baseball {
             guard let relayCaught, let relayArrive else { return false }
             return relayCaught > relayArrive + 1e-9
         }
+    }
+
+    /// Where a fielder running the ball onto the bag themselves (`ThrowTimeline.carried`) is at `time`: from where
+    /// they had it (`from`) to the bag's cover spot, easing in and out, from the plan's start to its arrival.
+    static func carriedSpot(_ plan: ThrowTimeline, from: Vec2, at time: Double) -> Vec2 {
+        let u = Easing.clamp01((time - plan.start) / max(plan.arrive - plan.start, 0.01))
+        return Vec2.lerp(from, coverSpot(plan.base), u * u * (3 - 2 * u))
     }
 
     /// The pivot at second before the relay to first on a double play.
@@ -628,7 +655,8 @@ extension Baseball {
         // taken by the cover on their way to the bag when it still gets there first (`throwHeld`).
         let arrive = start + (hit.throwFlight ?? throwFlight(from: chance.point, to: base))
         var plan = ThrowTimeline(from: chance.point, base: base, start: start, arrive: arrive, caught: hit.throwHeld)
-        if hit.wide == true { plan.miss = wideThrowMiss(from: chance.point, to: base) }
+        plan.carried = hit.carried == true
+        if hit.wide == true, !plan.carried { plan.miss = wideThrowMiss(from: chance.point, to: base) }
         if let relayBase = hit.relayBase, hit.relayTo != nil {
             // A live play's throw on, from the bag the ball went to, when the host made it.
             let start = hit.relayAt ?? plan.caught + relayPivot
@@ -724,6 +752,10 @@ extension Baseball {
         if time <= plan.start { return (stepped(time), inHand(time)) }
         // A live play's throw ends in the cover's glove, a step off the bag's middle; the old play's on the bag.
         let target = plan.miss ?? (covers != nil ? coverSpot(plan.base) : basePosition(plan.base))
+        if plan.carried, time <= plan.arrive {
+            // No throw: the fielder runs it onto the bag in the glove (`HitRecord.carried`).
+            return (carriedSpot(plan, from: chance.point, at: time), inHand(plan.start))
+        }
         if time <= plan.arrive {
             let lift = inHand(plan.start)
             let glove = plan.miss == nil && plan.metOnTheWay
@@ -767,10 +799,14 @@ extension Baseball {
     static func throwPose(_ index: Int, hit: HitRecord?, plan: ThrowTimeline, chance: FieldChance,
                           covers: LiveCovers?, at time: Double) -> (progress: Double, toward: Vec2, step: Double)? {
         var legs: [(fielder: Int, glove: Double, start: Double, from: Vec2, to: Vec2, windup: Double)] = []
-        legs.append((chance.fielder, chance.time, plan.start, chance.point, coverSpot(plan.base),
-                     releaseSeconds(fielder: chance.fielder, realFlight: chance.flight != nil)))
+        if !plan.carried {
+            legs.append((chance.fielder, chance.time, plan.start, chance.point, coverSpot(plan.base),
+                         releaseSeconds(fielder: chance.fielder, realFlight: chance.flight != nil)))
+        }
         if let relayStart = plan.relayStart {
-            let thrower = covers?.cover(plan.base)?.fielder ?? coverer(of: plan.base, fielder: chance.fielder)
+            // Carried onto the bag, the fielder who ran it there throws it on.
+            let thrower = plan.carried ? chance.fielder
+                : covers?.cover(plan.base)?.fielder ?? coverer(of: plan.base, fielder: chance.fielder)
             legs.append((thrower, plan.caught, relayStart, coverSpot(plan.base), coverSpot(plan.relayBase),
                          relayTurn(realFlight: chance.flight != nil)))
         }

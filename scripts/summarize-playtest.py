@@ -99,7 +99,12 @@ def describe(e):
     if ev == "layout":
         return f"{g('f')} lays out at {num(g('at'))}s"
     if ev == "throw_pick":
-        return f"throw pick for {g('by')}: {g('targets') or 'none'} (auto {g('auto')}), open {num(g('opens'))}-{num(g('closes'))}s"
+        return (f"throw pick for {g('by')}: {g('targets') or 'none'} (auto {g('auto')}), open {num(g('opens'))}-{num(g('closes'))}s"
+                + (f", the throw on from {g('relayFrom')}" if g("relayFrom") else ""))
+    if ev == "steal_throw":
+        return f"{g('by')} throws down on the steal: tap {num(g('tap'))}s ({num(g('offCatch'))}s off the catch), release {num(g('release'))}s after the catch"
+    if ev == "home_run_scores":
+        return f"home run clears the wall at {num(g('pt'))}s: {g('runs')} run(s) on the board"
     if ev == "throw":
         s = f"throw {g('from')} -> {g('to')}: release {num(g('release'))}s, arrives {num(g('arrive'))}s"
         if g("held") is not None:
@@ -110,6 +115,8 @@ def describe(e):
             s += ", WIDE"
         if g("slow"):
             s += ", slow"
+        if g("carried"):
+            s += ", run onto the bag (no throw)"
         return s
     if ev == "covers":
         return f"covers ({g('ball')} plays the ball): {g('bags')}"

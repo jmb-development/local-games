@@ -50,10 +50,11 @@ final class BaseballThrowPaceTests: XCTestCase {
         var state = B.initialState(players: [PlayerInfo].sample(2), seed: 3, chase: true, running: true, flight: true)
         state.phase = .play
         state.bases = 0
-        let chance = B.FieldChance(fielder: 2, x: 17, y: 20, time: 0.6, window: 0.5, hang: 0, dive: false)
+        // Deep behind first, too far to run it there (`carryReach`): thrown to the pitcher.
+        let chance = B.FieldChance(fielder: 2, x: 27, y: 33, time: 0.6, window: 0.5, hang: 0, dive: false)
         state.chance = chance
         state.ifFielded = B.HitRecord(kind: .groundOut, speed: 40, launch: -5, spray: 30, hang: 0, distance: 25,
-                                      fielder: 2, fieldX: 17, fieldY: 20, fieldTime: 0.6, runners: [0, -1, -1, -1],
+                                      fielder: 2, fieldX: 27, fieldY: 33, fieldTime: 0.6, runners: [0, -1, -1, -1],
                                       runs: 0)
         var run = B.contactRun(bases: 0, hold: nil)
         run.ballFielder = 2

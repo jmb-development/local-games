@@ -451,7 +451,10 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             line.add("len", Baseball.phaseElapsed(b) + Baseball.dt)
             line.add("call", b.call?.title)
             if let hit = b.hit ?? a.hit, b.call == .inPlay { line.add("kind", hit.kind.rawValue) }
-            line.add("runs", (a.runs[0] + a.runs[1]) - (b.runs[0] + b.runs[1]))
+            // The runs the play put on the board (they go on as it happens: a live play as it settles, a home run
+            // as the ball clears the wall), not only the ones added on its last step.
+            let counted = b.call == .inPlay ? (b.hit ?? a.hit)?.counted : nil
+            line.add("runs", counted ?? (a.runs[0] + a.runs[1]) - (b.runs[0] + b.runs[1]))
             line.add("outs", a.outs)
             lines.append(line)
         }
@@ -552,6 +555,33 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             line.add("closes", choice.closes)
             lines.append(line)
         }
+        // The throw on from a bag, picked by a person (`Baseball.openRelayPick`).
+        if let choice = a.run?.relayPick, b.run?.relayPick == nil {
+            var line = Line("throw_pick")
+            line.add("by", name(choice.thrower, a))
+            line.add("targets", choice.targets.map(Self.baseName).joined(separator: ","))
+            line.add("auto", Self.baseName(choice.auto))
+            line.add("opens", choice.opens)
+            line.add("closes", choice.closes)
+            line.add("relayFrom", a.hit?.throwTo.map(Self.baseName))
+            lines.append(line)
+        }
+        // The throw down on a steal, tapped by the person fielding.
+        if let steal = a.steal, let tap = steal.tap, b.steal?.tap == nil {
+            var line = Line("steal_throw")
+            line.add("by", name(steal.catcher, a))
+            line.add("tap", tap)
+            line.add("release", steal.release)
+            if let plate = a.pitch?.plateTime { line.add("offCatch", tap - plate) }
+            lines.append(line)
+        }
+        // A home run's runs go on the board as it clears the wall.
+        if b.homeRunScoresAt != nil, a.homeRunScoresAt == nil, a.runs != b.runs {
+            var line = Line("home_run_scores")
+            line.add("runs", (a.runs[0] + a.runs[1]) - (b.runs[0] + b.runs[1]))
+            line.add("pt", playClock)
+            lines.append(line)
+        }
         if let hit = a.hit, let to = hit.throwTo,
            to != b.hit?.throwTo || hit.throwAt != b.hit?.throwAt || hit.relayTo != b.hit?.relayTo {
             var line = Line("throw")
@@ -572,6 +602,8 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             if let glove = hit.chance?.time, let release = hit.throwAt { line.add("held", release - glove) }
             if hit.wide == true { line.add("wide", true) }
             if hit.slow == true { line.add("slow", true) }
+            // Run onto the bag by the fielder, no throw (`HitRecord.carried`).
+            if hit.carried == true { line.add("carried", true) }
             lines.append(line)
         }
 

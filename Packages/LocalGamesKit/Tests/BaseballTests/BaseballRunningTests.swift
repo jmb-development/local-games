@@ -554,6 +554,8 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertGreaterThan(B.phaseElapsed(sim.state), chance.time)
         XCTAssertEqual(sim.state.hit?.kind, .homeRun)
         XCTAssertNil(sim.state.run, "no running play: the trot")
+        // On the board as it clears the wall.
+        try tick(&sim) { $0.state.homeRunScoresAt == nil }
         XCTAssertEqual(sim.state.runs[sim.state.half], runs + 2)
     }
 

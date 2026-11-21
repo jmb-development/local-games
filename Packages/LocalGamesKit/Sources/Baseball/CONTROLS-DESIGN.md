@@ -289,6 +289,39 @@ grounder by 1.2 s, with the camera only just onto the play. Now:
   | Relay turn on the bag | 1.0 (0.8 rules table) | 1.0 (0.8), drawn as a turn |
   | Never thrown, held to the end of the play | 451 of 1,370 plays, 2.0 s | none |
 
+- **After the Nov 21 playtest** (`BaseballRunning.swift`, `BaseballPlaytestFixTests`):
+  - *Bobbles*: the ball lay still at the fielder's feet for 2.5 s; now 1.9 s (`fumbleRecover` for a side a person
+    fields, `computerFumbleRecover`, which the balance rests on), and a person's tap throws at once with no grip to
+    wait out. The aim for a person's side is 0.65 s, waiting on the camera's pick-up shot (see `fumbleRecover`).
+    While the ball is loose the call reads "Bobbled!" (`Baseball.bobble`), and a batter safe on one is called
+    "Bobbled! · Safe at second", never a double (`Baseball.playWords`).
+  - *A tap throws on the tap*: a person's pick leaves 0.1 s after the tap (`tapRelease`), after the glove-to-hand
+    at least; it waited for the fielder's own release (an outfielder's crow hop, the grip on a loose ball), up to
+    half a second after the tap. Computers' throws are as before.
+  - *Nobody to get, no throw*: the pad is up only while someone is on their way or off their bag after a catch
+    (`RunPlay.anyoneToGet`); with nobody, nobody throws (computers included) and the play ends 0.35 s later
+    (`quietEndBeat`; it was a throw to second and the tag-up's 1.3 s beat after every fly caught with the bases
+    empty). A runner still on the way with no out to be had still gets the throw in (`throwInWait`).
+  - *Running it there*: a fielder nearer a bag (within 10 units of it, `carryReach`) than its cover is on it runs
+    it there (`HitRecord.carried`, drawn in the glove, no throw pose): the first baseman takes a grounder a few
+    steps off the bag unassisted rather than lob it to the pitcher on the run.
+  - *The throw on*: after my throw is caught on a bag, the pad comes back for the fielder there
+    (`Baseball.openRelayPick`; the bag the ball is on idle, `relayPickBase` for the camera), stars where it gets
+    someone; it leaves on the tap, no sooner than 0.45 s after the catch on the bag (`personTurn`), with the
+    fielder's own throw as the fallback. Computers still take the kid's full pivot (1.0 s) on a double play's force
+    but throw at a runner going on for an extra base after 0.5 s (`quickTurn`).
+  - *Safe calls*: a runner rounding a bag for a further base is not called safe there; one who stops on it is
+    (`touch`, `judgeArrival`). A Back to a bag rounded by no more than 0.3 bases (`roundStep`) is back on it at once.
+  - *Auto base running* (`autoRun`, on by default: `State.autoRunOn`): a person's runners go on when they would
+    make it with 0.25 s to spare and come back when a throw is sure to beat them, the computer's judgement without
+    its misjudging; a Run or Back for a runner takes them off auto for the rest of the play (`RunPlay.steered`,
+    `onAuto(_:)` for the HUD).
+  - *Defending a steal*: a person fielding gets "Stealing!" up top and a Throw! button (`StealThrowButton`) where
+    the Steal button sits; one tap throws down, 0.45 s after the catch on a tap within 0.06 s of the best moment
+    (0.05 s after the catch), up to 0.85 s off it (`stealTapRelease`); no tap, the computer's rolled throw.
+  - *Home runs*: the runs go on the board as the ball clears the wall (`homeRunClears`), and the trot eases onto
+    the plate (it stopped dead, and the drawn batter overran it).
+
 ## What my thumbs have, every moment of a ball in play (`SpoonBallFieldingWait`, `BaseballFieldingHelp.swift`)
 
 John: "the Catch/Dive buttons aren't always there", with two screenshots of a fielder in a ring and nothing on

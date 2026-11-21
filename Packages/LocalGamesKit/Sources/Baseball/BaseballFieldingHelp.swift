@@ -93,6 +93,10 @@ extension BaseballClient {
 public enum SpoonBallPlayLine {
     /// Whether the play line is up (and the column stepped aside) for `me`: my side fields a ball in play.
     public static func isUp(_ view: Baseball.PublicView, me: PlayerID) -> Bool {
+        // A steal against my side while the pitch is on its way: "Stealing!" (`BaseballClient.stealIsOn`).
+        if !view.finished, view.phase == .pitch, view.isFielding(me), let steal = view.steal, steal.ends == nil {
+            return true
+        }
         guard !view.finished, view.phase == .play, view.isFielding(me) else { return false }
         return view.chance != nil || view.hit != nil || view.throwChoice != nil
     }

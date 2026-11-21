@@ -800,7 +800,15 @@ final class BaseballMomentsTests: XCTestCase {
         let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.4, distance: 110, fielder: 7,
                               fieldX: 0, fieldY: 96, fieldTime: 2.4, runners: [4, 4, 4, 4], runs: 4)
         _ = B.applyHit(&state, hit)
+        // The runs go on as the ball clears the wall, not at contact.
+        XCTAssertEqual(state.runs, [3, 0], "not on the board at the crack of the spoon")
+        let clears = try XCTUnwrap(state.homeRunScoresAt)
+        XCTAssertEqual(clears, B.homeRunClears(hit), accuracy: 1e-9)
+        XCTAssertNil(B.stepHomeRun(&state, at: clears - 0.05))
+        XCTAssertEqual(state.runs, [3, 0])
+        _ = B.stepHomeRun(&state, at: clears)
         XCTAssertEqual(state.runs, [7, 0], "the scoreboard adds four")
+        XCTAssertNil(state.homeRunScoresAt)
         XCTAssertEqual(state.hit?.counted, 4)
         let play = B.publicView(state)
         XCTAssertEqual(play.phase, .play)

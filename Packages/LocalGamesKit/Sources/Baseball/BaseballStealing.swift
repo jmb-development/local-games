@@ -96,8 +96,13 @@ extension Baseball {
         /// by the host as the runners go so every phone draws the same throw. nil (left out of the message): the
         /// average throw.
         public var release: Double?
+        /// The person who throws on this steal for the fielding side (`stealThrowBy`; nil: a computer, whose throw
+        /// is rolled), and when they tapped Throw! (pitch clock; nil: not yet, or never: the throw goes by itself).
+        public var catcher: PlayerID?
+        public var tap: Double?
         enum CodingKeys: String, CodingKey {
-            case pitch = "n", runners = "r", time = "t", ends = "e", outAt = "oa", release = "rl"
+            case pitch = "n", runners = "r", time = "t", ends = "e", outAt = "oa", release = "rl", catcher = "cb"
+            case tap = "tp"
         }
 
         public func has(_ base: Int) -> Bool { (1...3).contains(base) && runners & (1 << base) != 0 }
@@ -152,7 +157,117 @@ extension Baseball {
         var steal = Steal(pitch: pitch, runners: runners, time: time)
         let roll = Double.random(in: 0..<1, using: &state.rng) + Double.random(in: 0..<1, using: &state.rng) - 1
         steal.release = round(stealThrowRelease + stealThrowSpread * roll, 3)
+        steal.catcher = stealThrowBy(state)
         state.steal = steal
+    }
+
+    // MARK: Defending a steal (the fielding side's one tap)
+    //
+    // A steal used to be thrown on by the host with no say from the fielding side. Now, when a person fields, it is
+    // one clear beat: the view says a steal is on (`Steal.catcher` is me: "Stealing!" up top), one tap on Throw!
+    // throws down, its release timed like a short ring from the catch (`stealTapRelease`: a tap right as the ball
+    // reaches the mitt is the quickest throw there is, one well off it slower than the computer's average), and with
+    // no tap the throw goes by itself as before (the rolled `Steal.release`).
+
+    /// The best moment to tap, after the pitch reaches the mitt (pitch clock), and how far either side of it is
+    /// still the best throw.
+    public static let stealTapIdeal = 0.05
+    public static let stealTapPerfect = 0.06
+    /// How early before the catch a tap counts (pitch clock seconds before `plateTime`).
+    public static let stealTapEarliest = 0.35
+    /// The quickest release (seconds after the catch), how much each second off the best moment adds, and the
+    /// slowest (a tap well off: still a throw).
+    public static let stealTapBest = 0.45
+    public static let stealTapSlope = 0.9
+    public static let stealTapWorst = 0.85
+
+    /// A steal's race as it was first decided (host only): the bases and outs before it, the pitch's ending, and
+    /// the pitch clock it was decided at (the call's clock starts there).
+    public struct StealSettled: Codable, Sendable, Hashable {
+        public var bases: Int
+        public var outs: Int
+        public var strikeout: Bool
+        public var walk: Bool
+        public var clock: Double
+    }
+
+    /// The catcher's release for a tap `off` seconds from the best moment (`stealTapIdeal` after the catch).
+    public static func stealTapRelease(off: Double) -> Double {
+        min(stealTapWorst, stealTapBest + max(0, abs(off) - stealTapPerfect) * stealTapSlope)
+    }
+
+    /// The person who throws on a steal for the fielding side: whoever runs its fielders (`fieldBy`), else its
+    /// pitcher, if a person. Nil: a computer throws (rolled).
+    static func stealThrowBy(_ state: State) -> PlayerID? {
+        guard state.teams.indices.contains(1 - state.half) else { return nil }
+        let side = state.teams[1 - state.half]
+        return [state.fieldBy, state.pitcher].compactMap { $0 }.first {
+            side.contains($0) && !state.bots.contains($0) && !state.left.contains($0)
+        }
+    }
+
+    /// The pitch clock on the host now: the pitch's own phase, or after its call (`stealCallClock`).
+    static func stealPitchClock(_ state: State) -> Double? {
+        if state.phase == .pitch { return phaseElapsed(state) }
+        guard state.phase == .play, let at = state.stealCallClock else { return nil }
+        return at + phaseElapsed(state)
+    }
+
+    /// Whether `attempt` (a `.throwTo` from `player`) is the throw down on a steal rather than a fielder's throw.
+    static func isStealThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID) -> Bool {
+        guard let steal = state.steal, steal.catcher == player, attempt.pitch == steal.pitch,
+              state.chance == nil, state.throwChoice == nil, state.hit == nil else { return false }
+        return state.phase == .pitch || state.phase == .play
+    }
+
+    /// The throw down on a steal (`isStealThrow`): its release from the tap's moment (`stealTapRelease`), never
+    /// before the tap reached the host, and only while the rolled throw hasn't gone yet (then it is too late, and the
+    /// throw is as it went). Made before the race is decided, it is the race's release; made just after (the call on
+    /// a swing and a miss can come first), the race is run again and the board put right (never on ball four, whose
+    /// forces were made from where the stealers ended).
+    static func applyStealThrow(_ state: inout State, _ attempt: ThrowAttempt) -> [GameEffect] {
+        guard var steal = state.steal, steal.tap == nil, let pitch = state.pitch,
+              let now = stealPitchClock(state), attempt.time.isFinite else { return [] }
+        let auto = pitch.plateTime + stealRelease(steal)
+        let t = min(attempt.time, now)
+        guard t >= pitch.plateTime - stealTapEarliest, now < auto else { return [] }
+        let release = max(stealTapRelease(off: t - pitch.plateTime - stealTapIdeal), now - pitch.plateTime)
+        steal.tap = round(t, 3)
+        steal.release = round(release, 3)
+        guard let ends = steal.ends, let settled = state.stealSettled else {
+            state.steal = steal
+            return []
+        }
+        // Decided already (a whiff's call came first): the race again with this release.
+        guard !settled.walk, let lead = (1...3).last(where: { steal.has($0) }) else { return [] }
+        var plan = steal
+        plan.ends = nil
+        let race = stealRace(plan, pitch: pitch, bases: settled.bases, outs: settled.outs, strikeout: settled.strikeout)
+        steal.ends = race.ends
+        steal.outAt = race.outAt
+        state.steal = steal
+        let was = ends[lead], now2 = race.ends[lead]
+        guard was != now2 else {
+            holdForStealThrow(&state, pitchClock: settled.clock)
+            return []
+        }
+        let bag = lead + 1
+        var effects: [GameEffect] = []
+        if was == 0 {
+            state.outs -= 1
+            if bag == 4 { effects += score(&state, 1, battedIn: false) } else { state.bases |= 1 << (bag - 1) }
+        } else {
+            state.outs += 1
+            if bag == 4 {
+                state.runs[state.half] -= 1
+                state.halfRuns -= 1
+            } else {
+                state.bases &= ~(1 << (bag - 1))
+            }
+            effects.append(.haptic(.success, players: state.teams[1 - state.half]))
+        }
+        holdForStealThrow(&state, pitchClock: settled.clock)
+        return effects
     }
 
     // MARK: Stealing when I bat too
@@ -313,6 +428,11 @@ extension Baseball {
         }
         let race = stealRace(steal, pitch: pitch, bases: state.bases, outs: state.outs, strikeout: strikeout,
                              walk: walk)
+        // Kept for a throw-down tap that lands just after (`applyStealThrow`); the call's clock starts here.
+        let clock = phaseElapsed(state)
+        state.stealSettled = StealSettled(bases: state.bases, outs: state.outs, strikeout: strikeout, walk: walk,
+                                          clock: clock)
+        state.stealCallClock = clock
         steal.ends = race.ends
         steal.outAt = race.outAt
         state.steal = steal
@@ -521,4 +641,47 @@ extension Baseball {
     /// The last stretch of base path a stealer slides (bases), and how far back they lean in it (radians).
     public static let stealSlideLength = 0.25
     public static let stealSlideTilt = 1.0
+}
+
+// MARK: - Defending a steal on my phone
+
+extension BaseballClient {
+    /// A steal is on and its throw down is mine to make (`Baseball.Steal.catcher`): the Throw! button is up, from
+    /// the steal until the throw has gone (tapped, or by itself). No ball in play.
+    public var stealThrowIsMine: Bool {
+        guard let view, let steal = view.steal, steal.catcher == me, steal.pitch == view.pitchNumber,
+              view.hit == nil, view.chance == nil, view.phase == .pitch || view.phase == .play else { return false }
+        return steal.tap == nil && myStealThrow?.pitch != steal.pitch
+    }
+
+    /// Whether a steal is on against my side right now (the runners going, the throw not decided yet): what the
+    /// play line's "Stealing!" says, on every phone of the fielding side.
+    public var stealIsOn: Bool {
+        guard let view, view.phase == .pitch, let steal = view.steal, steal.ends == nil,
+              let team = view.team(of: me), team != view.battingTeam else { return false }
+        return true
+    }
+
+    /// The Throw! ring at `now`: how far through the tap's window it is (0 ... 1), the gold window's span (the best
+    /// throws), and whether a tap now counts. Nil when the throw isn't mine (`stealThrowIsMine`).
+    public func stealThrowRing(at now: Double) -> (progress: Double, gold: ClosedRange<Double>, live: Bool)? {
+        guard stealThrowIsMine, let view, let pitch = view.pitch, let steal = view.steal else { return nil }
+        let start = pitch.plateTime - Baseball.stealTapEarliest
+        let end = pitch.plateTime + Baseball.stealRelease(steal)
+        let span = max(end - start, 0.1)
+        let t = pitchTime(at: now)
+        let best = pitch.plateTime + Baseball.stealTapIdeal
+        let lo = min(max((best - Baseball.stealTapPerfect - start) / span, 0), 1)
+        let hi = max(lo, min((best + Baseball.stealTapPerfect - start) / span, 1))
+        return (min(max((t - start) / span, 0), 1), lo...hi, t >= start && t < end)
+    }
+
+    /// A tap on Throw!: the throw down to send (once a steal), or nil when it isn't mine or doesn't count now.
+    public func throwOnSteal(at now: Double) -> Baseball.Action? {
+        guard let ring = stealThrowRing(at: now), ring.live, let view, let steal = view.steal,
+              let lead = (1...3).last(where: { steal.has($0) }) else { return nil }
+        let t = pitchTime(at: now)
+        myStealThrow = (steal.pitch, t)
+        return .throwTo(Baseball.ThrowAttempt(pitch: steal.pitch, base: lead + 1, time: t))
+    }
 }
