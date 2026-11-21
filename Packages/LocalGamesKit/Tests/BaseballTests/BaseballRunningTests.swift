@@ -24,13 +24,15 @@ final class BaseballRunningTests: XCTestCase {
     }
 
     /// A table (base running on, whatever the build) with `bases` and `outs`, and a ball in play that `accept`
-    /// likes, from random swings.
+    /// likes, from random swings. `computerRuns`: the batting side are computers (that choose nothing unless the
+    /// test calls for them), so the play is the old play until a call reopens it (`Baseball.ownsRun`).
     private func ballInPlay(players: Int = 4, bases: Int, outs: Int = 0, running: Bool = true, seeds: Int = 4000,
-                            _ accept: (Table) -> Bool) throws -> Table {
+                            computerRuns: Bool = false, _ accept: (Table) -> Bool) throws -> Table {
         var rng = GameRNG(seed: 9)
         for seed in 1...UInt64(seeds) {
             var sim = Table(playerCount: players, seed: seed)
             sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: running))
+            if computerRuns { sim.state.bots = Set(sim.state.teams[sim.state.half]) }
             sim.state.bases = bases
             sim.state.outs = outs
             let y = Double.random(in: -0.8...0.8, using: &rng)
@@ -310,7 +312,7 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertThrowsError(try sim.send(call(sim, seq: 1, runner: 7, go: true, at: 0.05), as: mate))
         let solo = try ballInPlay(players: 2, bases: 1) { $0.state.chance != nil }
         XCTAssertEqual(solo.state.run?.by, solo.state.batter, "one-a-side: the batter runs")
-        XCTAssertNil(sim.state.run?.calls)
+        XCTAssertEqual(sim.state.run?.calls, [], "a person's play is raced from the start, and nothing took")
     }
 
     /// A tag-up: the runner on third waits for the catch, goes, and the throw home is a race the board shows.
@@ -362,7 +364,7 @@ final class BaseballRunningTests: XCTestCase {
     /// A tag-up called after the catch reopens the caught fly into a throw to pick (`reopenRun`): the catch has
     /// tapped the fielding side already (all but the catcher), so the reopened pick taps nobody again.
     func testAReopenedCatchDoesNotTapTheFieldersAgain() throws {
-        var sim = try ballInPlay(bases: 4) { sim in
+        var sim = try ballInPlay(bases: 4, computerRuns: true) { sim in
             guard let chance = sim.state.chance, chance.hang > 1 else { return false }
             return sim.state.ifFielded?.kind == .flyOut
         }
@@ -415,7 +417,7 @@ final class BaseballRunningTests: XCTestCase {
     /// A clean hit is on the board at once; a Go takes it back off and the race puts it on again when a fielder
     /// has the ball.
     func testGoOnACleanHitReopensItAndTheRaceSettlesIt() throws {
-        var sim = try ballInPlay(bases: 1) { sim in
+        var sim = try ballInPlay(bases: 1, computerRuns: true) { sim in
             sim.state.chance == nil && sim.state.hit?.kind == .single && sim.state.hit!.fieldTime > 1.0
         }
         let run = try XCTUnwrap(sim.state.run)
@@ -613,6 +615,189 @@ final class BaseballRunningTests: XCTestCase {
         try sim.send(all, as: by)
         spots = B.runTrace(try XCTUnwrap(sim.state.run), at: 0.7)
         XCTAssertEqual(spots.map(\.target), [2, 3, 4])
+    }
+
+    // MARK: A person decides every base
+
+    /// Plays a raced play out on the host: every throw pick left to go where nobody picking sends it.
+    private func settleRaced(_ sim: inout Table) throws {
+        var steps = 0
+        while !sim.state.runDone, sim.state.phase == .play, steps < 900 {
+            try sim.tick(B.dt)
+            steps += 1
+        }
+    }
+
+    /// A person running the runners: nothing is taken for granted about the hit (Nov 20: "bake in 0 assumptions
+    /// about how good of a hit it is and make them make all the decisions"). The batter runs to first and a forced
+    /// runner a base; nobody goes further until a Go, and each Go is one base on from where they are heading.
+    func testAPersonsRunnersGoOneBaseATap() {
+        XCTAssertEqual(B.ownPlan(bases: 0b101, caught: false), [1, 2, -1, 3], "the forced runner on; third stays")
+        XCTAssertEqual(B.ownPlan(bases: 0b111, caught: false), [1, 2, 3, 4])
+        XCTAssertEqual(B.ownPlan(bases: 0b010, caught: true), [0, -1, 2, -1], "a catch: everyone on their bag")
+        // The old rules called it a double off the wall; the person's batter still stops at first unless sent.
+        let double = B.HitRecord(kind: .double, speed: 40, launch: 10, spray: 0, hang: 1, distance: 70, fielder: 8,
+                                 fieldX: 0, fieldY: 70, fieldTime: 3, runners: [2, -1, -1, -1], runs: 0)
+        var run = B.RunPlay(by: nil, bases: 0, outs: 0, hold: nil, plan: [], planAt: 0)
+        run.setPlan(double, caught: false, own: true)
+        XCTAssertEqual(run.plan, [1, -1, -1, -1])
+        XCTAssertEqual(B.runTrace(run, at: 9)[0].s, 1, accuracy: 1e-9, "nobody tapped: on first")
+        XCTAssertEqual(B.runChoice(run, runner: 0, go: true, pitch: 1, at: 0.5), 2, "Go 2nd, on the way to first")
+        XCTAssertNil(B.runChoice(run, runner: 0, go: false, pitch: 1, at: 0.5), "no Back from first")
+        let go = B.RunCall(pitch: 1, seq: 1, runner: 0, go: true, time: 0.5)
+        XCTAssertEqual(B.runChoice(run, extra: [go], runner: 0, go: true, pitch: 1, at: 0.6), 3, "then Go 3rd")
+        XCTAssertEqual(B.runChoice(run, extra: [go], runner: 0, go: false, pitch: 1, at: 0.6), 1, "or Back 1st")
+        // First is theirs (the old play had them past it); second is a race.
+        let spots = B.runTrace(run, extra: [go], at: 0.6)
+        XCTAssertTrue(run.isSafe(spots[0].stopped(at: 1)))
+        XCTAssertFalse(run.isSafe(spots[0]))
+        // The old play (a computer running them) still had the batter on second without a tap.
+        var old = run
+        old.setPlan(double, caught: false)
+        XCTAssertEqual(old.plan, [2, -1, -1, -1])
+    }
+
+    /// The owner's tag-up (Nov 20: "I can tag up and hit Go and they run from second to home"): a runner on second,
+    /// a fly caught. Go sends them to third, not home; the throw to third is a real race there; going on home is
+    /// a second Go, and a ball already waiting at third tags them out as they run through.
+    func testATagUpIsARaceToTheNextBase() {
+        let hold = 2.0
+        let run = B.RunPlay(by: nil, bases: 0b010, outs: 0, hold: hold, plan: B.ownPlan(bases: 0b010, caught: true),
+                            planAt: hold)
+        XCTAssertTrue(run.caught)
+        XCTAssertEqual(B.runTrace(run, at: 9)[1].s, 2, accuracy: 1e-9, "nobody tapped: they stay")
+        let tag = B.RunCall(pitch: 1, seq: 1, runner: 2, go: true, time: hold + 0.2)
+        XCTAssertEqual(B.runChoice(run, runner: 2, go: true, pitch: 1, at: hold + 0.2), 3, "Go 3rd")
+        XCTAssertEqual(B.runTrace(run, extra: [tag], at: 20)[1].s, 3, accuracy: 1e-9, "a tag-up stops at third")
+        XCTAssertEqual(B.runChoice(run, extra: [tag], runner: 2, go: true, pitch: 1, at: hold + 0.25), 4,
+                       "home is another tap")
+        let release = hold + B.throwRelease
+        let clock = B.RunClock(release: release)
+        var tagged = run
+        tagged.calls = [tag]
+        XCTAssertEqual(B.racedTargets(tagged, clock: clock), [3])
+        // A throw to third that gets there `spare` seconds before the runner would.
+        func third(spare: Double) -> Vec2 {
+            B.basePosition(3) + Vec2(0, (hold + B.runnerLegSeconds - spare - release) * B.throwSpeed)
+        }
+        XCTAssertEqual(B.race(tagged, clock: clock, from: third(spare: 0.3), to: 3, outs: 0).ends[2], 0, "out at third")
+        XCTAssertEqual(B.race(tagged, clock: clock, from: third(spare: -0.3), to: 3, outs: 0).ends[2], 3, "safe")
+        // A slow throw off the meter (`throwMeter`) leaves later while the runner runs on: the same ball is beaten.
+        XCTAssertEqual(B.race(tagged, clock: clock, from: third(spare: 0.3), to: 3, outs: 0,
+                              late: B.slowThrowSeconds).ends[2], 3, "a slow throw: safe")
+        // Every phone walks the runners from the pick, not from when the slow ball left (`racedThrowClock`).
+        var slow = sampleRecord(.flyOut)
+        slow.chance = B.FieldChance(fielder: 7, x: 0, y: 60, time: hold, window: 0.2, hang: 1, dive: false)
+        slow.throwAt = hold + 1 + B.slowThrowSeconds
+        slow.slow = true
+        XCTAssertEqual(B.racedThrowClock(slow), B.RunClock(release: release, thrown: hold + 1))
+        slow.slow = nil
+        XCTAssertEqual(B.racedThrowClock(slow), B.RunClock(release: release, thrown: hold + 1 + B.slowThrowSeconds))
+        // Sent on home as well: the throw to third can still get them there, running through.
+        var greedy = tagged
+        greedy.calls = [tag, B.RunCall(pitch: 1, seq: 2, runner: 2, go: true, time: hold + 0.25)]
+        XCTAssertEqual(B.racedTargets(greedy, clock: clock), [3, 4], "third is in it as well as home")
+        XCTAssertEqual(B.race(greedy, clock: clock, from: third(spare: 0.3), to: 3, outs: 0).ends[2], 0,
+                       "tagged at third on the way home")
+        XCTAssertEqual(B.race(greedy, clock: clock, from: third(spare: -0.3), to: 3, outs: 0).ends[2], 4,
+                       "past third before the ball: they score")
+        let margin = B.runMargin(tagged, extra: [greedy.calls![1]], clock: clock, from: third(spare: 0.3), runner: 2)
+        XCTAssertLessThanOrEqual(margin ?? 0, -0.3 + 1e-6, "a computer sees the danger at third as well as at home")
+        let far = B.basePosition(3) + Vec2(0, 200)
+        XCTAssertEqual(B.runMargin(tagged, extra: [greedy.calls![1]], clock: clock, from: far, runner: 2) ?? 0,
+                       min(release + B.throwFlight(from: far, to: 3) - (hold + B.runnerLegSeconds),
+                           release + B.throwFlight(from: far, to: 4) - (hold + 2 * B.runnerLegSeconds)),
+                       accuracy: 1e-6, "the closer call of third and home")
+    }
+
+    /// On the host, a person's tag-up: with nobody running the catch has no throw to pick yet (the camera stays on
+    /// it, as on the old play's catch); it waits `tagWindow` for a tag-up. A Go then opens the pick, and is a race
+    /// to third decided by the throw, never a run; nobody going, the runner stays.
+    func testAPersonsTagUpOnTheHost() throws {
+        for taps in [0, 1] {
+            var sim = try ballInPlay(bases: 0b010) { sim in
+                guard let chance = sim.state.chance, chance.hang > 1 else { return false }
+                return sim.state.ifFielded?.kind == .flyOut
+            }
+            let chance = try XCTUnwrap(sim.state.chance)
+            let by = try XCTUnwrap(sim.state.run?.by)
+            XCTAssertEqual(sim.state.run?.calls, [], "a person's play: raced from the start")
+            try tick(&sim, to: chance.time)
+            try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder(sim))
+            XCTAssertEqual(sim.state.run?.plan, [0, -1, 2, -1], "caught: the runner stays unless sent")
+            XCTAssertNil(sim.state.throwChoice, "nobody running: no throw to pick yet")
+            XCTAssertTrue(B.heldForTagUp(sim.state))
+            XCTAssertEqual(sim.state.run?.closes ?? 0, B.round(chance.time + B.tagWindow, 3), accuracy: 1e-9)
+            XCTAssertEqual(sim.state.hit?.counted, nil, "not on the board")
+            if taps == 0 {
+                try settleRaced(&sim)
+                XCTAssertTrue(sim.state.runDone, "settled when the window closed")
+                let hit = try XCTUnwrap(sim.state.hit)
+                XCTAssertEqual(hit.runners[0], 0, "the batter is out on the catch")
+                XCTAssertEqual(hit.runners[2], 2, "nobody tapped: no free advance")
+                XCTAssertNil(hit.throwTo)
+                continue
+            }
+            try tick(&sim, to: chance.time + 0.3)
+            try sim.send(call(sim, seq: 1, runner: 2, go: true, at: chance.time + 0.25), as: by)
+            let choice = try XCTUnwrap(sim.state.throwChoice, "the tag-up opens the throw pick")
+            XCTAssertEqual(choice.targets, [3])
+            try tick(&sim, to: choice.opens + 0.25)
+            try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 3, time: choice.opens + 0.2)),
+                         as: choice.thrower)
+            let hit = try XCTUnwrap(sim.state.hit)
+            XCTAssertEqual(hit.runners[0], 0, "the batter is out on the catch")
+            XCTAssertTrue([0, 3].contains(hit.runners[2]), "a race at third: \(hit.runners)")
+            XCTAssertEqual(hit.runs, 0)
+            let expected = B.race(try XCTUnwrap(sim.state.run),
+                                  clock: B.RunClock(release: chance.time + B.throwRelease,
+                                                    thrown: try XCTUnwrap(hit.throwAt)),
+                                  from: chance.point, to: 3, outs: 0)
+            XCTAssertEqual(hit.runners, expected.ends)
+            try playOut(&sim)
+        }
+    }
+
+    /// The owner's double (Nov 20: "the advance is Go to 3rd even if you haven't even got to 1st yet"): one on one,
+    /// the batter runs their own runners. Running to first, Go says "Go 2nd" and Back does nothing; after a Go,
+    /// "Go 3rd" and "Back 1st". Nobody tapping, the batter stops at first; the hit isn't on the board until the
+    /// race settles it.
+    func testOnAHitTheButtonsSayTheNextBase() throws {
+        func deepHit() throws -> Table {
+            try ballInPlay(players: 2, bases: 0) { sim in
+                sim.state.chance == nil && sim.state.hit.map { [.double, .triple].contains($0.kind) } == true
+                    && sim.state.hit!.fieldTime > 1.5
+            }
+        }
+        var sim = try deepHit()
+        let run = try XCTUnwrap(sim.state.run)
+        let by = try XCTUnwrap(run.by)
+        XCTAssertEqual(by, sim.state.batter, "one on one: the batter runs")
+        XCTAssertEqual(run.calls, [], "raced from the start")
+        XCTAssertEqual(run.plan, [1, -1, -1, -1], "to first, whatever the old rules called it")
+        XCTAssertNil(sim.state.hit?.counted, "nothing on the board yet")
+        let phone = BaseballClient(me: by)
+        phone.receive(sim.publicView(), at: 0)
+        XCTAssertEqual(phone.runButton(go: true, at: 0.4).word, "Go 2nd")
+        XCTAssertEqual(phone.runButton(go: true, at: 0.4).title, "Go to 2nd")
+        XCTAssertFalse(phone.runButton(go: false, at: 0.4).enabled)
+        XCTAssertEqual(phone.runnerHeadline(at: 0.4), "Running to 1st")
+        try tick(&sim, to: 0.45)
+        let sent = try XCTUnwrap(phone.sendRun(go: true, at: 0.4))
+        try sim.send(sent, as: by)
+        phone.receive(sim.publicView(), at: 0.45)
+        XCTAssertEqual(phone.runButton(go: true, at: 0.7).word, "Go 3rd")
+        XCTAssertEqual(phone.runButton(go: false, at: 0.7).word, "Back 1st")
+        XCTAssertEqual(phone.runnerHeadline(at: 0.7), "Running to 2nd")
+        try settleRaced(&sim)
+        XCTAssertTrue([0, 2].contains(try XCTUnwrap(sim.state.hit).runners[0]), "out at second or safe there")
+        // Nobody tapping: a single, whatever the old rules called it.
+        var still = try deepHit()
+        try settleRaced(&still)
+        let hit = try XCTUnwrap(still.state.hit)
+        XCTAssertEqual(hit.runners[0], 1)
+        XCTAssertEqual(hit.kind, .single)
+        XCTAssertEqual(still.state.bases, 0b001)
     }
 
     // MARK: Who runs the runners

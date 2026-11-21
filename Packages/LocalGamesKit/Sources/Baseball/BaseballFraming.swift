@@ -578,9 +578,13 @@ public enum SpoonBallFraming {
         var pullTime: Double
         var myCatch: Bool?
         var route: [Baseball.ChaseMark] = []
+        /// The running play (base running), so the camera knows the bases a raced play's throw can go to before
+        /// the pick comes (`throwBases`).
+        var run: Baseball.RunPlay?
 
         init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
             hit = view.hit
+            run = view.run
             // A foul pop-up nobody caught (`PublicView.foul`) stays framed where it was played.
             chance = client.drawnChance(view.chance) ?? view.hit?.chance ?? view.foul
             route = client.drawnRoute
@@ -616,6 +620,17 @@ public enum SpoonBallFraming {
                 SpoonBallFraming.catchPullTime(time, chance: $0, window: $0.window, calledAt: nil, tapped: false)
             } ?? time
             self.myCatch = nil
+            // My side's runners are a person's (a person always comes first, and I bat), so with base running on
+            // the play will be raced: guessed as the host opens it (`Baseball.openRun`), so the throw's bases
+            // (`throwBases`) are the ones the play brings.
+            if Baseball.baseRunning, guess.chance != nil || guess.hit.map({ $0.kind != .homeRun }) == true {
+                let hold = guess.chance.flatMap { $0.hang > 0 ? $0.time : nil }
+                var run = Baseball.RunPlay(by: nil, bases: bases, outs: 0, hold: hold,
+                                           plan: Baseball.contactPlan(bases: bases, hold: hold != nil),
+                                           planAt: guess.chance == nil ? 0 : nil)
+                run.calls = []
+                self.run = run
+            }
         }
     }
 
@@ -623,7 +638,31 @@ public enum SpoonBallFraming {
     static func playShot(_ play: Play) -> Shot? {
         if let chance = play.chance, let shot = chanceShot(play, chance) { return shot }
         guard let hit = play.hit else { return nil }
-        return hitFraming(hit, at: play.time)
+        return looseFraming(play, hit)
+    }
+
+    /// A ball in play that got away, followed on (`hitFraming`). On a raced play still loose (`RunPlay.raced`, not
+    /// settled, a throw to come), the fielder's pick-up opens the throw pick (`Baseball.advanceRun`): the view then
+    /// carries the pick-up as its chance (`pickupChance`) and the camera frames that, so here it eases into that
+    /// same framing over the `pullSeconds` before the pick-up and is there as it comes, on every phone however
+    /// late the view, and on my own guess at my hit too. None when the pick-up will open no pick (nobody to throw at).
+    static func looseFraming(_ play: Play, _ hit: Baseball.HitRecord) -> Shot {
+        let followed = hitFraming(hit, at: play.time)
+        guard play.choice == nil, hit.relay == nil, hit.throwTo == nil, hit.kind != .homeRun, hit.fielded != true,
+              let run = play.run, run.raced else { return followed }
+        let spot = pickupChance(hit)
+        guard racedThrowBases(run, spot) != 0 else { return followed }
+        var pickup = play
+        pickup.hit = nil
+        pickup.chance = spot
+        guard let at = chanceShot(pickup, spot) else { return followed }
+        return mix(followed, at, ease((play.time - (spot.time - pullSeconds)) / pullSeconds))
+    }
+
+    /// The fielder having a loose raced ball, as the host opens its throw pick on it (`Baseball.advanceRun`).
+    static func pickupChance(_ hit: Baseball.HitRecord) -> Baseball.FieldChance {
+        Baseball.FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.fieldTime, window: 0,
+                             hang: 0, dive: false, flight: hit.flightLaunch)
     }
 
     /// The bases occupied when the ball was hit: a settled play's view already shows where the runners ended
@@ -638,14 +677,43 @@ public enum SpoonBallFraming {
     /// The bases (bit `base - 1`, 1 first ... 4 home) a throw could be picked to from a catch at `chance` with
     /// `bases` occupied: the choice's own targets once it has come; before that, on every phone, what the host
     /// would offer if the ball is caught (`Baseball.throwTargets`): the forced bases on a ground ball, second and
-    /// home on a fly deep enough to tag up on with a runner on third. It never misses one the host offers (it
-    /// may see one the host then doesn't, a line drive or a third out, and only shows the bases a little early).
+    /// home on a fly deep enough to tag up on with a runner on third. On a raced play (a person runs the runners,
+    /// or a call reopened it: `RunPlay.raced`) the race's bases instead (`racedThrowBases`): the ones runners are
+    /// running for, so the camera is already framing what the pick will offer. It never misses one the host
+    /// offers (it may see one the host then doesn't, a line drive or a third out, and only shows the bases a
+    /// little early).
     static func throwBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
         if let choice = play.choice {
             var targets = 0
             for base in choice.targets { targets |= 1 << (base - 1) }
             return targets
         }
+        // A raced play's own bases, and only those (the old play's are not what it offers), while the chance is
+        // open: a missed ball's throw comes at the pick-up, with its own choice.
+        if let run = play.run, run.raced { return play.hit == nil ? racedThrowBases(run, chance) : 0 }
+        return oldThrowBases(play, chance)
+    }
+
+    /// The bases a raced play's throw can be picked to if `chance` is caught (or fielded): the race's targets
+    /// (`Baseball.racedTargets`: the bases runners are running for, as the pick offers them) with the runners
+    /// walked to the release on the plan a person's play takes (`Baseball.ownPlan`) and nobody counted safe, so it
+    /// is never short of what the host offers. None for a fly nobody is running on (its catch waits for a tag-up
+    /// with no throw to pick, `Baseball.holdForTagUp`), nor for a grounder with nobody on, as on the old play
+    /// (`oldThrowBases`): first is in the infield's follow framing.
+    static func racedThrowBases(_ run: Baseball.RunPlay, _ chance: Baseball.FieldChance) -> Int {
+        if chance.hang == 0, run.bases == 0 { return 0 }
+        var after = run
+        after.plan = Baseball.ownPlan(bases: run.bases, caught: chance.hang > 0)
+        after.planAt = Baseball.round(chance.time, 2)
+        after.safe = nil
+        let clock = Baseball.RunClock(release: chance.time + Baseball.throwRelease)
+        var targets = 0
+        for base in Baseball.racedTargets(after, clock: clock, tagUps: false) { targets |= 1 << (base - 1) }
+        return targets
+    }
+
+    /// The old play's bases (`throwBases` before a raced play's are added).
+    static func oldThrowBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
         if chance.hang == 0 {
             let forced = forcedMask(play.bases)
             return forced == 1 ? 0 : forced
@@ -689,14 +757,14 @@ public enum SpoonBallFraming {
                 shot = mix(atGlove, shot, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
             }
             guard missed, let hit = play.hit else { return shot }
-            return mix(shot, hitFraming(hit, at: play.time), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+            return mix(shot, looseFraming(play, hit), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
         }
         if missed {
             // Off the glove: the catch's framing a moment longer, then eased on to follow the ball (`hitFraming`).
             guard let hit = play.hit else { return chanceFraming(chance, hit: nil, route: play.route, at: play.time) }
             let held = chanceFraming(chance, hit: hit, route: play.route,
                                      at: min(play.time, chance.time + chanceHoldOnMiss))
-            return mix(held, hitFraming(hit, at: play.time), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+            return mix(held, looseFraming(play, hit), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
         }
         // In to the glove, then held there (the ball sits in it while the call comes): a catch with no throw to
         // pick stays on the catch, or, with runners on, eases out just far enough to take in the bases they
@@ -1920,10 +1988,23 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.discMargin - Self.discSize, y: floor - Self.discMargin - Self.discSize,
                width: Self.discSize, height: Self.discSize)
     }
-    /// Every HUD rectangle of the batting shot, named.
+    /// The Steal button for a batter who runs their own runners (`BaseballClient.armsSteal`, before the pitch):
+    /// the kit's secondary size, on the right edge just above the call slot (its right edge on the slot's), so the
+    /// right thumb reaches it from the Swing disc while the pitcher gets ready. Not on the left: the batter and
+    /// their cocked spoon fill the upper left, and the aim stick the lower left. No hint pill goes with it.
+    public static let stealSide: CGFloat = 72
+    public static let stealGap: CGFloat = 6
+    /// From the safe area's bottom to the Steal button's.
+    public static var stealBottom: CGFloat { callSlotBottom + callSlotSize.height + stealGap }
+    public var stealButton: CGRect {
+        CGRect(x: right - Self.sideMargin - Self.stealSide, y: floor - Self.stealBottom - Self.stealSide,
+               width: Self.stealSide, height: Self.stealSide)
+    }
+    /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base,
+    /// but the shot keeps clear of it always).
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
-         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc")]
+         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (stealButton, "Steal button")]
     }
 
     /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone

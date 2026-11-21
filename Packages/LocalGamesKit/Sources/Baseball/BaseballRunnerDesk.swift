@@ -74,8 +74,8 @@ public struct RunnerPick: Sendable, Hashable, Identifiable {
 }
 
 /// The Go or the Back button: whether it does anything now, what it does in full (`title`: "Go to 3rd", "Runner on
-/// 2nd: go to 3rd", "Go at the catch"; what VoiceOver says), the short word on the round button (`word`: "Go 3rd",
-/// "Back 2nd", "All go", "Steal!"), and whether it is wanted right now (a tag-up: it pulses).
+/// 2nd: go to 3rd", "Go to 3rd at the catch"; what VoiceOver says), the short word on the round button
+/// (`word`: "Go 3rd", "Back 2nd", "All go", "Steal!"), and whether it is wanted right now (a tag-up: it pulses).
 public struct RunnerButton: Sendable, Hashable {
     public var enabled: Bool
     public var title: String
@@ -130,6 +130,38 @@ extension BaseballClient {
         if view.phase == .pitch { return view.stealBy == me }
         guard view.phase == .play, let run = view.run else { return false }
         return run.by == me
+    }
+
+    // MARK: Stealing when I bat too
+
+    /// I bat and run my own runners (a side of one), the pitcher is getting ready and someone is on base: the
+    /// Steal button is up beside my batting controls (`Baseball.stealArmBy`), since my thumbs are on the swing once
+    /// the pitch is coming.
+    public var armsSteal: Bool {
+        guard let view, !view.finished, view.phase == .aim else { return false }
+        return view.stealBy == me && view.batter == me && view.bases != 0
+    }
+
+    /// Whether a steal is called for the coming pitch.
+    public var stealArmed: Bool { armsSteal && view?.stealArm != nil }
+
+    /// The Steal button before the pitch: Steal (every runner who can go, on the pitch), or, once called, Stay
+    /// (call it off). `urgent`: called (the button is painted).
+    public func stealArmButton() -> RunnerButton {
+        guard armsSteal else { return RunnerButton(enabled: false, title: "Steal", urgent: false) }
+        if stealArmed {
+            return RunnerButton(enabled: true, title: "Stealing on the pitch. Tap to stay", urgent: true, word: "Stay")
+        }
+        return RunnerButton(enabled: true, title: "Steal on the pitch", urgent: false, word: "Steal")
+    }
+
+    /// A tap on the Steal button before the pitch: Steal, or Stay once called. Nil when it isn't mine to tap.
+    public func sendStealArm() -> Baseball.Action? {
+        guard armsSteal, let view else { return nil }
+        let go = !stealArmed
+        let runners = go ? Baseball.stealable(Baseball.RunCall.all & ~1, bases: view.bases) : Baseball.RunCall.all & ~1
+        guard runners != 0 else { return nil }
+        return .run(Baseball.RunCall(pitch: view.pitchNumber + 1, seq: 1, runners: runners, go: go, time: 0))
     }
 
     /// Whether a call made now still counts on the host (nil `closes`: open).
@@ -242,9 +274,9 @@ extension BaseballClient {
             word = title
         }
         if go, waiting {
-            // The button sends them at the catch; the runner hint says to wait for it.
-            title = "Go at the catch"
-            word = "Go"
+            // The button sends them at the catch (an hourglass on it); the word still says where to, and the runner
+            // hint says to wait for it.
+            title += " at the catch"
         }
         return RunnerButton(enabled: true, title: title, urgent: go && tagging, word: word, waits: go && waiting)
     }

@@ -146,4 +146,36 @@ struct RunnerPad: View {
         if let action = client.sendRun(go: go, at: clock.now()) { onAction(action) }
     }
 }
+
+/// The Steal button before the pitch, for a batter who runs their own runners (a side of one, the solo player
+/// against the computer: `BaseballClient.armsSteal`). Once the pitch is coming both thumbs are on the swing, so the
+/// steal is called while the pitcher gets ready: the kit's round secondary button on the right edge, just above
+/// the call slot (`SpoonBallLayout.stealButton`), where the right thumb reaches up from the Swing disc, clear of the
+/// batter and the spoon on the left. "Steal" sends every runner who can go on the coming pitch; then it is painted
+/// and says "Stay" (a tap calls it off). VoiceOver hears the whole of it ("Stealing on the pitch. Tap to stay").
+/// The button takes its own touch, so a press on it doesn't start loading a swing; nothing counts while the match
+/// is paused.
+struct StealArmButton: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    let tint: HexColor
+    let onAction: (Baseball.Action) -> Void
+
+    typealias L = SpoonBallLayout
+
+    var body: some View {
+        let button = client.stealArmButton()
+        SpoonBallKit.ActionButton(button.word, systemImage: button.urgent ? "hand.raised.fill" : "figure.run",
+                                  emphasis: button.urgent ? .primary : .secondary, tint: tint.color,
+                                  size: L.stealSide, spoken: button.title) {
+            guard !clock.isPaused, let action = client.sendStealArm() else { return }
+            onAction(action)
+        }
+        .disabled(!button.enabled)
+        .padding(.trailing, L.sideMargin)
+        .padding(.bottom, L.stealBottom)
+        .spoonBallThumbReach(.bottomTrailing)
+        .animation(AppTheme.Motion.state, value: button.urgent)
+    }
+}
 #endif

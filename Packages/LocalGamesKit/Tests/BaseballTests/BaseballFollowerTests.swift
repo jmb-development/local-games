@@ -141,8 +141,8 @@ final class BaseballFollowerTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(held.min() ?? 0, 2 - 1e-6)
             XCTAssertFalse(waitingGo.isEmpty, "Go can be pressed while they wait")
             for go in waitingGo {
-                XCTAssertEqual(go.title, "Go at the catch")
-                XCTAssertEqual(go.word, "Go", "the round button's word; the hint says to wait")
+                XCTAssertEqual(go.title, "All go at the catch", "All picked: the batter and the runner both go at it")
+                XCTAssertEqual(go.word, "All go", "the hourglass says it waits")
                 XCTAssertTrue(go.waits)
             }
             if tap {

@@ -51,7 +51,8 @@ the kit's own numbers.
 | Throw pad (1st, 2nd, 3rd, Home) | `BaseFace` x 4 on a round plate with chalk base paths: live bases painted in the team colour with a light label and a chalk ring (`paintsLive`), the best throw `.best` (breathing halo, star), `.waiting` (cream, no ring) before the pick opens, and one short pop as it opens (`SpoonBallThrowPad.openPulse`; none under Reduce Motion). The pad's own touch rules and `SpoonBallThrowPad.Layout` are unchanged | right thumb |
 | Throw meter ring | still off (`Baseball.throwMeter`, John's call); its ring is unchanged and only draws if it is turned on | right thumb |
 | Runner diamond + All | `BasePicker` with `centre: "All"`, 52 pt bases, `showsBest: false`, a check on the picked runner, a badge on a runner running (a figure) or waiting (an hourglass), the state in VoiceOver's words | left thumb |
-| Go / Back | `ActionButton` Go (primary, 108, where the Swing disc sits) + Back (secondary, 72), one short word each ("Go 3rd", "All go", "Back 2nd", "Steal!": `RunnerButton.word`), the whole call for VoiceOver; an hourglass on Go while it waits for the catch. During a steal only Go (Back never works then) | right thumb |
+| Go / Back | `ActionButton` Go (primary, 108, where the Swing disc sits) + Back (secondary, 72), one short word each ("Go 3rd", "All go", "Back 2nd", "Steal!": `RunnerButton.word`), the whole call for VoiceOver; an hourglass on Go while it waits for the catch (the word still says where to: "Go 3rd"). Go is always one base on from where the runner is heading: a person's runners take nothing for granted (the batter runs to first, a forced runner a base, the rest is a Go a base). During a steal only Go (Back never works then) | right thumb |
+| Steal (before the pitch) | `ActionButton` secondary, 72, on the right edge just above the call slot (`SpoonBallLayout.stealButton`; the batter and the cocked spoon fill the upper left), only for a batter who runs their own runners (one on one: `BaseballClient.armsSteal`) with someone on base, while the pitcher gets ready. "Steal", then painted "Stay" (a tap calls it off); the runners go with the wind-up. It takes its own touch on the Swing half | right thumb |
 | Runner headline ("Wait at 2nd for the catch") | two-line `HintPill`: over Go and Back with the ball in play; over the picker during a steal, so the zone, the pitch and the call slot stay clear | over the thumb |
 | Scoreboard, turn pill, call slot, pitch note, moment cards, throw markers | not controls: unchanged | top / field |
 
@@ -140,6 +141,17 @@ RUNNING (a steal, during the pitch: the batting shot's HUD round it)
 |        ( Bat )                                       ( STEAL! )  |
 +------------------------------------------------------------------+
   left thumb: pick runners                    right thumb: steal
+
+BATTING with my own runner on (one on one: steal before the pitch)
++------------------------------------------------------------------+
+| (x)(...)            [ turn strip ]                   [  score  ] |
+|                                                                  |
+|                          the zone                     ( STEAL )  |
+| ( Aim )                                              [ call    ] |
+| .----.                                                .-----.    |
+| ( () )                                               ( SWING )   |
++------------------------------------------------------------------+
+  left thumb: aim                    right thumb: swing, or Steal / Stay
 ```
 
 ## On screen now (where each set sits, and who decides)
@@ -186,7 +198,8 @@ RUNNING (a steal, during the pitch: the batting shot's HUD round it)
   A Perfect or Good pitch pops "Perfect!" / "Good!" with a ring that turns gold in the hint's spot as the
   controls fade (`SpoonBallPitchPopView`). VoiceOver: the Throw button's value is the time left, announced at 5.
   Everything a person times counts real seconds whatever the game's pace: the time left (`BaseballClient.aimClock`),
-  the hold (`BaseballClient.heldSeconds`) and a stroke's pace (scored over `Baseball.clockRate`).
+  the hold (`BaseballClient.heldSeconds`), a stroke's pace (scored over `Baseball.clockRate`) and both aim sticks
+  (`SpoonBallAimStick.realSeconds`: the batter's ring and the pitcher's target move as fast in real time at any pace).
   - Hold: `HoldMeter(value: needle, zones: .pitch(kind), style: .arc)` round a hold `ActionButton`, the needle
     from the client each frame. Let go in the gold for Perfect, the blue for Good; early hangs, late goes wild.
   - Draw (`SpoonBallDrawPitch`): Sizzler a quick flick up, Swirl a curl, Simmer a rainbow. The stroke is scored

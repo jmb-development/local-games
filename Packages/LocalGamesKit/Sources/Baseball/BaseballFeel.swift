@@ -620,7 +620,7 @@ extension SpoonBallFeel {
     static func celebrationBursts(client: BaseballClient, view: Baseball.PublicView, now: Double, seed: UInt64,
                                   skipped: Double?, into out: inout [Burst]) {
         guard let moment = celebration(view, client: client) else { return }
-        // A home run lands on the play clock (as the ring and the wall's hop), anything else on the drawn one.
+        // A home run lands on the play clock (as the landing ring), anything else on the drawn one.
         let clock = view.hit?.kind == .homeRun ? client.playTime(at: now) : client.motionTime(at: now)
         let age = clock - moment.time
         guard age >= 0, age < Kind.sprinkles.seconds else { return }

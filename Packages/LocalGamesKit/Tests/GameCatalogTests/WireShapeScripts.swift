@@ -121,6 +121,10 @@ enum WireShapeScripts {
         for seed in 1...4000 as ClosedRange<UInt64> where !(made && missed) {
             var rng = GameRNG(seed: seed &* 31 &+ 7)
             var state = B.initialState(players: players, seed: seed, chase: true)
+            // The batting side's runners are computers' (they choose nothing): a made dive opens the old play's
+            // throw pick at once. A person's runners would wait on their bags for a tag-up first
+            // (`Baseball.holdForTagUp`); base running has its own script (`spoonBallRunning`).
+            state.bots = Set(state.teams[state.half])
             // First a made dive with runners on (a throw to pick), then a missed one.
             let late = made
             state.bases = late ? 0 : Int.random(in: 1...7, using: &rng)

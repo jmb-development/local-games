@@ -35,10 +35,11 @@ extension Baseball {
     /// | Home to first                    | 3.4         | 4.5 s        | 4.2–4.5 s                              |
     /// | A base after that                | 2.1         | 2.8 s        | 3–3.5 s                                |
     /// | Runner's sprint                  | 12.9 u/s    | 7.0 m/s      | 7–8.5 m/s                              |
-    /// | Infield pop-up (30 u/s at 60°)   | 2.0         | 2.6 s        | 3–5 s (higher: a real diamond is bigger) |
-    /// | Fly to the warning track         | 3.4         | 4.5 s        | 4–5.5 s                                |
+    /// | Infield pop-up (30 u/s at 60°)   | 2.3         | 3.0 s        | 3–5 s (higher: a real diamond is bigger) |
+    /// | Fly to the warning track         | 3.9         | 5.2 s        | 4–5.5 s                                |
     /// | Throw from 70 units out          | 2.0         | 2.6 s        | 2–3 s                                  |
     ///
+    /// The batted ball's times are at its own tempo, `ballTempo` 0.88 (the same paths, slower, so a fielder can react).
     /// The pitch stays slower than a real one, as it should for six-year-olds (the swing's windows widen with it,
     /// 33% in real time); runs, throws and hang times are a real game's. Slower than about 0.7 the throws and the
     /// wind-up start to look like slow motion and the gravity floaty; faster than about 0.85 a fly is back to 1.4 ×

@@ -11,8 +11,10 @@ import AppUI
 ///   speed exactly the one the contact readout shows (`ballPreview`'s; it flies at `flightSpeed` of it).
 ///   The sweet spot hits hard (line drives, deep flies), the spoon over the ball tops it into the ground, under it
 ///   pops it up, and weak contact barely gets it moving (dribblers).
-/// - **In the air** (`BallFlight`): gravity (`gravity`, 24), a mild drag that grows with the square of the speed
-///   (`airDrag`) so a long fly comes down a little short and steep.
+/// - **In the air** (`BallFlight`): gravity (`flightGravity`: the rules' `gravity`, 24, at the ball's tempo), a
+///   mild drag that grows with the square of the speed (`airDrag`) so a long fly comes down a little short and steep.
+/// - **The ball's tempo** (`ballTempo`): the ball flies the very same path as before, only slower, so a fielder has
+///   time to see it and get going.
 /// - **On the ground**: it bounces (`bounceRestitution`, keeping `bounceGrip` of its speed along the ground) until
 ///   the bounce is too small, then rolls with friction (`rollFriction`) until it stops. Grounders skip.
 /// - **The wall** (the chocolate bar, `SpoonBallFraming`'s panels): a ball still over the wall's top (`wallTop`:
@@ -53,6 +55,28 @@ extension Baseball {
 
     // MARK: Tuning
 
+    /// **The ball's tempo**: the batted ball's whole flight (in the air, bouncing and rolling) plays at this speed of
+    /// the flight it was tuned as, on top of the game's `pace`. The first phone playtest of the redesign found hits
+    /// "come out fast", too fast for a fielder to react to, while the runners' and the trot's pace were right; so
+    /// only the ball slows. Its speeds are times `ballTempo` and its pulls (gravity, rolling friction) times
+    /// `ballTempo` squared, which leaves every path exactly where it was in space (drag goes with the speed squared,
+    /// so it scales the same way; the bounces and caroms keep shares of the speed): the same fair and foul balls,
+    /// the same landing spots, the same balls over the wall. Only time stretches, by 1 / `ballTempo` (1.14): a fly
+    /// that hung 3.4 game seconds (4.5 s seen at `pace` 0.75) now hangs 3.9 (5.2 s seen), an infield pop-up 2.3
+    /// (3.0 s seen, was 2.6), and a grounder reaches the infield about an eighth later.
+    ///
+    /// Fielders run at their own speed, so on its own a slower ball is caught more and runs dry up (over 100 games
+    /// at skill 0.15, 0.88 alone gave 4.3 runs a game against the rules table's 6.0, and 0.36 hits a ball in play
+    /// against 0.45).
+    /// `fieldReaction` gives that back: the fielders stand a beat longer at the crack (they have the time), so they
+    /// reach about as far as they did. `BaseballFlightBalanceTests` holds the balance against the rules table.
+    public static let ballTempo = 0.88
+    /// The pull down on a batted ball in flight: the rules' `gravity` at the ball's tempo (`ballTempo` squared).
+    public static var flightGravity: Double { gravity * ballTempo * ballTempo }
+    /// Rolling friction and the speed it starts rolling below, at the ball's tempo (see `rollFriction`).
+    static var flightRollFriction: Double { rollFriction * ballTempo * ballTempo }
+    static var flightRollStartSpeed: Double { rollStartSpeed * ballTempo }
+
     /// The fixed step the flight is integrated at (host and phones alike).
     public static let flightStep = 1.0 / 60
     /// The longest flight integrated (seconds); a ball still rolling then is taken as stopped where it is.
@@ -65,9 +89,9 @@ extension Baseball {
     /// A bounce keeps this much of the ball's speed into the ground (upward) and `bounceGrip` along it.
     public static let bounceRestitution = 0.42
     public static let bounceGrip = 0.82
-    /// Below this upward speed after a bounce it stops hopping and rolls.
+    /// Below this upward speed after a bounce it stops hopping and rolls (before `ballTempo`).
     public static let rollStartSpeed = 2.0
-    /// A rolling ball slows by this much every second (field units per second squared).
+    /// A rolling ball slows by this much every second (field units per second squared, before `ballTempo`).
     public static let rollFriction = 7.0
     /// Off the wall: this much of its speed into the panel comes back, and `wallGrip` of its speed along it.
     public static let wallRestitution = 0.4
@@ -94,8 +118,11 @@ extension Baseball {
     }
     /// The highest a fielder can glove the ball (flight height): above this it flies over them.
     public static let catchHeight = 1.6
-    /// Seconds before a fielder starts to run at the crack of the spoon (the old rules' reach used the same).
-    public static let fieldReaction = 0.35
+    /// Seconds before a fielder starts to run at the crack of the spoon: 0.35 (the old rules' reach) plus 0.2 to
+    /// give back what the slower ball (`ballTempo`) lends the fielders, so who reaches what stays about where it
+    /// was (over 300 games at skills 0, 0.15 and 1: runs a game 0.85, 0.87 and 0.90 of the rules table's, hits a
+    /// ball in play within 0.05 of it; at 0.35 with the tempo, runs fell to 0.71 at skill 0.15).
+    public static let fieldReaction = 0.55
     /// The soonest a fielding chance can come, for a ball in the air (`airReady`) or on the ground or a dive
     /// (`fieldReady`): no one could tap in time for anything quicker (the rules table's chances were never quicker
     /// either, and the moving camera needs that long to frame a force play's bases). A fielder who can get to the
@@ -130,13 +157,13 @@ extension Baseball {
     /// The speed a ball flies at for its exit speed (the speed on the wire and in the contact readout, the rules
     /// table's `ballPreview` speed): `flightSpeedGain` of it less `flightSpeedLoss`, never under half of it. A
     /// hard-hit ball carries more than the rules table's parabola (drag and the wall take some back), a weak one
-    /// less: it dies off the spoon.
+    /// less: it dies off the spoon. Then at the ball's tempo (`ballTempo`).
     public static let flightSpeedGain = 1.4
     public static let flightSpeedLoss = 15.4
 
     /// The speed a ball with exit speed `speed` flies at (see `flightSpeedGain`).
     public static func flightSpeed(_ speed: Double) -> Double {
-        max(speed * flightSpeedGain - flightSpeedLoss, speed / 2)
+        max(speed * flightSpeedGain - flightSpeedLoss, speed / 2) * ballTempo
     }
     /// Contact this weak just ticks the ball (a foul, as with the rules table).
     public static let foulTipQuality = 0.12
@@ -280,7 +307,7 @@ extension Baseball {
             let top = B.wallTop
             var t = time
             var rolling = false, stopped = false, reachedWall = B.wallReach(p) >= face
-            if p.z <= 0, v.z < B.rollStartSpeed {
+            if p.z <= 0, v.z < B.flightRollStartSpeed {
                 p.z = 0
                 v.z = 0
                 rolling = true
@@ -298,9 +325,9 @@ extension Baseball {
                     var acc: SIMD3<Double>
                     if rolling {
                         let speed = (v.x * v.x + v.y * v.y).squareRoot()
-                        if speed <= B.rollFriction * h {
+                        if speed <= B.flightRollFriction * h {
                             // Comes to rest inside this step (straight on, slowing evenly).
-                            let tau = speed / B.rollFriction
+                            let tau = speed / B.flightRollFriction
                             p = SIMD3(p.x + v.x * tau * 0.5, p.y + v.y * tau * 0.5, 0)
                             v = .zero
                             t += tau
@@ -308,10 +335,10 @@ extension Baseball {
                             stopped = true
                             break
                         }
-                        acc = SIMD3(-v.x / speed * B.rollFriction, -v.y / speed * B.rollFriction, 0)
+                        acc = SIMD3(-v.x / speed * B.flightRollFriction, -v.y / speed * B.flightRollFriction, 0)
                     } else {
                         let speed = (v * v).sum().squareRoot()
-                        acc = SIMD3<Double>(0, 0, -B.gravity) - v * (B.airDrag * speed)
+                        acc = SIMD3<Double>(0, 0, -B.flightGravity) - v * (B.airDrag * speed)
                     }
                     let pn = p + v * h + acc * (0.5 * h * h)
                     let vn = v + acc * h
@@ -360,7 +387,7 @@ extension Baseball {
                         vOut.z = -vIn.z * B.bounceRestitution
                         vOut.x *= B.bounceGrip
                         vOut.y *= B.bounceGrip
-                        if vOut.z < B.rollStartSpeed {
+                        if vOut.z < B.flightRollStartSpeed {
                             vOut.z = 0
                             rolling = true
                         }

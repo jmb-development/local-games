@@ -16,8 +16,12 @@ final class BaseballMotionTests: XCTestCase {
             XCTAssertEqual(atPlate.x, -0.6, accuracy: 1e-9)
             XCTAssertEqual(atPlate.y, 0.4, accuracy: 1e-9)
             XCTAssertEqual(atPlate.depth, 1, accuracy: 1e-9)
+            // Easing into the plate (`PitchFlight.progress`): 0.55 of the way there halfway in time, while the
+            // timing ring is halfway closed.
             let mid = B.pitchPoint(p, at: B.windup + kind.flight / 2)
-            XCTAssertEqual(mid.depth, 0.5, accuracy: 1e-9)
+            XCTAssertEqual(mid.depth, 0.5 + (1 - B.PitchFlight.plateSpeedShare) / 8, accuracy: 1e-9)
+            XCTAssertEqual(B.ringClosure(p, at: B.windup + kind.flight / 2), 0.5, accuracy: 1e-9)
+            XCTAssertEqual(B.pitchPoint(p, at: B.windup).depth, 0, accuracy: 1e-9)
         }
         // A Swirl leaves the hand heading out wide on the first-base side, past both its release and its spot,
         // then sweeps back across onto the spot (its sidespin breaks toward third base).

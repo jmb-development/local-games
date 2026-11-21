@@ -90,6 +90,14 @@ struct SpoonBallView: View {
 
             pitchPopLayer
 
+            if client.armsSteal {
+                // I bat and run my own runners: Steal (or Stay) before the pitch, over the call slot on the right.
+                StealArmButton(client: client, clock: clock,
+                               tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
+                               onAction: { context.send($0) })
+                    .transition(.opacity)
+            }
+
             if client.runsRunners {
                 // Base running: my side's runners, picked under the left thumb, sent with Go or Back under the
                 // right (each corner moves in on an iPad, `spoonBallThumbReach`).

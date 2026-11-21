@@ -12,9 +12,12 @@ import RealtimeKit
 ///   whenever the thumb landed or let go.
 /// - A floating stick has no fixed middle, so a position stick would have to start each touch from the old aim,
 ///   wasting half its throw when the ring is near an edge. A speed stick always has the whole range either way.
-/// - Small pushes nudge finely (`curve`) and a full push crosses the whole range in about 1.1 s: slow enough
-///   that a 6-year-old's full push doesn't fly past the spot they wanted, quick enough to set the ring while the
-///   pitcher winds up and still follow a pitch that drifts a little.
+/// - Small pushes nudge finely (`curve`) and a full push crosses the whole range in under a second (0.94 s):
+///   quick enough to set the ring while the pitcher winds up and still follow a pitch that drifts a little, and
+///   still slow enough that a full push stops where the thumb lets go (it stops in `stop`).
+/// - **Real seconds.** The stick is the thumb's, not the game's: it runs on real time whatever the game's pace
+///   (`Baseball.pace`, `realSeconds`), as the swing's hold and the time left do. On the match clock it ran at
+///   0.75 speed, and a full push took 1.5 s to cross (the playtest: "moving the bat around feels slow").
 /// - It is how a broadcast-style batting cursor plays, and how the fielding stick runs a fielder (as fast as it is
 ///   pushed), so both thumbs learn one feel. The stick itself (its dead zone, the push from the thumb, the knob)
 ///   is the fielding stick's maths (`SpoonBallStick`), at the size of the aim spot it rests in.
@@ -30,8 +33,9 @@ public enum SpoonBallAimStick {
     /// The middle share of the stick that does nothing (a resting thumb never creeps the ring): the fielding
     /// stick's (`SpoonBallStick.deadZone`).
     public static var deadZone: Double { SpoonBallStick.deadZone }
-    /// Zone units a second at full push: the whole range (2 x `Baseball.batLimit`, 3.2) in about 1.1 s.
-    public static let topSpeed = 2.9
+    /// Zone units a (real) second at full push: the whole range (2 x `Baseball.batLimit`, 3.2) in 0.94 s. It was
+    /// 2.9 (1.1 s, and 1.5 s seen through the game's pace).
+    public static let topSpeed = 3.4
     /// How a push becomes speed: speed = push ^ curve, so a half push is about a third of the speed.
     public static let curve = 1.6
     /// Seconds for the ring to catch up with a new push (to about two thirds of the way).
@@ -52,6 +56,12 @@ public enum SpoonBallAimStick {
     /// `SpoonBallStick.knob` at this stick's `radius`.
     public static func knob(from origin: Vec2, to point: Vec2) -> Vec2 {
         SpoonBallStick.knob(from: origin, to: point, radius: radius)
+    }
+
+    /// Real seconds for `seconds` of the match clock under the host's `view` (`Baseball.clockRate`): the clock
+    /// runs at the game's pace, the thumb doesn't.
+    public static func realSeconds(_ seconds: Double, view: Baseball.PublicView?) -> Double {
+        seconds / Baseball.clockRate(view)
     }
 
     /// The ring's speed (zone units a second, +y up) for `stick`.

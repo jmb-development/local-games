@@ -1,4 +1,5 @@
 import XCTest
+import simd
 import Foundation
 import GameCore
 import RealtimeKit

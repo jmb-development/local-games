@@ -7,15 +7,28 @@ import RealtimeKit
 /// A released pitch flies like a real one: it leaves the pitcher's hand (`Baseball.releaseWorld`, beside and a
 /// little in front of the pitcher, at shoulder height) and from then on only a steady acceleration acts on it:
 /// gravity, plus the push of its own spin (`PitchKind.spinAcceleration`, the Magnus force, scaled by how well the
-/// wind-up went). With no drag the speed toward the plate is constant, so the path is a single parabola in 3D,
-/// written in closed form: smooth at every instant, no kinks, no snaps, no straightening out.
+/// wind-up went). With no drag the path is a single parabola in 3D, written in closed form: smooth at every
+/// instant, no kinks, no snaps, no straightening out. The ball runs along it on a smooth time curve (below).
+///
+/// **It eases into the plate.** The batter watches the pitch come straight at the camera, where the ball's size is
+/// what shows its speed, and a ball at a steady speed grows slowly far off and then rushes the last stretch (its
+/// size grows with one over its distance from the eye): the first phone playtest's "the second half of the pitch
+/// comes in too fast to react to". So the ball runs along that same parabola on a gentle time curve
+/// (`PitchFlight.progress`): it leaves the hand at its old speed, is a touch quicker through the middle (at most
+/// 1.13 times) and eases into the plate, crossing at `plateSpeedShare` (0.6) of its average speed. How fast it
+/// grows on screen as it crosses falls from 2.7 times its average growth to 1.6 (the toy batting camera, 3.6
+/// behind the plate). Only the speed along the way changes: the path in space (its bends, its float, the preview's
+/// arc) is the one it always was, and it leaves the hand and crosses the zone where and when it did, so the
+/// swing's timing (judged on the pitch clock, `plateTime`), its windows and the timing ring (`ringClosure`, linear
+/// in time) are as they were. Halfway in time it is 55% of the way there.
 ///
 /// **The zone crossing is the single source of truth.** The path is solved backward from where the
 /// `PitchRecord` says the ball crosses the zone plane (`x`, `y` in zone units, at z = 0) and when (`flight`
 /// seconds after the release): `Baseball.PitchFlight.offset(after:)` is exactly zero there, so the ball every phone
 /// draws, the closing ring, `spoonOffset` and `contact` all agree on where the ball is at the plate.
 ///
-/// The three pitches read out of the hand (world units, a pitch's gravity `PitchFlight.gravity`, 16, down), Good:
+/// The three pitches read out of the hand (world units, a pitch's gravity `PitchFlight.gravity`, 16, down; the
+/// speeds toward the plate are averages and out of the hand, and the bends halfway along the path), Good:
 /// - **Sizzler** (0.8 s, 21 units/s toward the plate): heavy backspin holds it up (12 of lift, net 4 down) with a
 ///   touch of arm-side run; it leaves the hand nearly on the line to its spot and bends least (under half a unit of
 ///   arc at halfway).
@@ -55,12 +68,32 @@ extension Baseball {
         /// out and bends further, as a real pitch does (only where it crosses, in zone units, is the zone's).
         public static let gravity: Double = 16
 
-        /// Where it crosses the zone plane (world), its velocity there, and the steady acceleration on it.
+        /// How fast the ball crosses the plate as a share of its average speed (see the comment above
+        /// `releaseWorld`'s extension): it eases in from its old speed out of the hand to this. 1 is a steady speed
+        /// along the path (as it was before the playtest).
+        public static let plateSpeedShare = 0.6
+
+        /// How far along its path (0 at the hand, 1 at the plate, in the path's own steady time) the ball is a share
+        /// `tau` of the way through its flight time, and how fast that share runs (1: the path's own speed):
+        /// u = tau + k tau^2 - k tau^3 with k = 1 - `plateSpeedShare`, so it leaves the hand at speed 1, runs at
+        /// most 1 + k / 3 through the middle and reaches the plate at `plateSpeedShare`, exactly on time. Before
+        /// the release and past the plate it runs on at its end speeds, so the velocity never jumps.
+        public static func progress(_ tau: Double) -> (u: Double, rate: Double) {
+            let k = 1 - plateSpeedShare
+            if tau <= 0 { return (tau, 1) }
+            if tau >= 1 { return (1 + plateSpeedShare * (tau - 1), plateSpeedShare) }
+            return (tau + k * tau * tau * (1 - tau), 1 + 2 * k * tau - 3 * k * tau * tau)
+        }
+
+        /// Where it crosses the zone plane (world), its velocity there (eased in: `plateSpeedShare` of the path's
+        /// own), and the steady acceleration that bends its path.
         public var plate: SIMD3<Double>
         public var plateVelocity: SIMD3<Double>
         public var acceleration: SIMD3<Double>
         /// Seconds from the hand to the plate.
         public var duration: Double
+        /// The path's own velocity at the plate (the parabola run at a steady time, before `progress`).
+        public var pathPlateVelocity: SIMD3<Double>
 
         public init(_ pitch: PitchRecord) {
             let t = pitch.flight
@@ -69,7 +102,8 @@ extension Baseball {
                 * Double(SpoonBallProportions.figure)
             duration = t
             // From release + v0 t + a t^2 / 2 = plate, written from the plate end.
-            plateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t
+            pathPlateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t
+            plateVelocity = pathPlateVelocity * Self.plateSpeedShare
         }
 
         /// Displacement from the plate crossing `t` seconds after the release: exactly zero at `duration`.
@@ -77,20 +111,34 @@ extension Baseball {
 
         /// Displacement from the plate crossing `d` seconds from it (negative before): exactly zero at `d == 0`.
         public func offset(fromPlate d: Double) -> SIMD3<Double> {
-            plateVelocity * d + acceleration * (0.5 * d * d)
+            pathOffset(pathTime(fromPlate: d).seconds)
         }
 
         public func position(after t: Double) -> SIMD3<Double> { plate + offset(after: t) }
-        public func velocity(after t: Double) -> SIMD3<Double> { plateVelocity + acceleration * (t - duration) }
+        public func velocity(after t: Double) -> SIMD3<Double> {
+            let (p, rate) = pathTime(fromPlate: t - duration)
+            return (pathPlateVelocity + acceleration * p) * rate
+        }
+
+        /// The path's own displacement from the plate `p` path-seconds from it.
+        func pathOffset(_ p: Double) -> SIMD3<Double> { pathPlateVelocity * p + acceleration * (0.5 * p * p) }
+
+        /// The path-seconds from the plate (negative before) the ball is at `d` seconds from it (`progress`), and
+        /// how fast path time runs then.
+        func pathTime(fromPlate d: Double) -> (seconds: Double, rate: Double) {
+            guard duration > 0 else { return (d, 1) }
+            let (u, rate) = Self.progress(1 + d / duration)
+            return ((u - 1) * duration, rate)
+        }
 
         public var releaseVelocity: SIMD3<Double> { velocity(after: 0) }
         /// The speed it leaves the hand at (world units per second).
         public var releaseSpeed: Double { (releaseVelocity * releaseVelocity).sum().squareRoot() }
 
-        /// How far the pitch is off the straight line from the hand to its spot halfway in (world units, x across
-        /// and y up): the bend a batter sees. Gravity's part is in `y`.
+        /// How far the pitch is off the straight line from the hand to its spot halfway along its path (world units,
+        /// x across and y up): the bend a batter sees. Gravity's part is in `y`.
         public var midwayBend: SIMD2<Double> {
-            let mid = position(after: duration / 2)
+            let mid = plate + pathOffset(-duration / 2)
             let chord = (Baseball.releaseWorld + plate) * 0.5
             return SIMD2(mid.x - chord.x, mid.y - chord.y)
         }
@@ -277,7 +325,8 @@ public enum SpoonBallPitchPath {
 
 /// While the pitcher aims (a pitch picked and a target placed, through the wind-up hold), their own phone draws
 /// where that pitch will go: a dotted tomato-red arc from the hand to the target, along the pitch's own flight
-/// (`Baseball.PitchFlight`), so each pitch reads by its shape before it is thrown. The Sizzler's dots run nearly
+/// (`Baseball.PitchFlight`), so each pitch reads by its shape before it is thrown. The dots are evenly spaced in the
+/// pitch's time, so they close up a little toward the target, where it eases in. The Sizzler's dots run nearly
 /// straight and far apart (it is quick); the Swirl's leave the hand heading out toward first base and curl back
 /// across; the Simmer's float up, close together, and drop late. It is the pitch thrown well (a Good release's
 /// break, no scatter): where the pitcher asked for, not where the gauge will send it.

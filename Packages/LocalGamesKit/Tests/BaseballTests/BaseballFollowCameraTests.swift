@@ -163,6 +163,17 @@ class BaseballFollowCameraTests: XCTestCase {
             if view != views.last?.1 { views.append((B.phaseElapsed(sim.state), view)) }
         }
         let chance = first.chance
+        // A deep fly with a runner on third: the one running the runners sends them to tag up while it is up (a
+        // person's runners only run when told, `Baseball.ownsRun`), as the old rules tagged them up on their own,
+        // so the sweep keeps its tag-up throws.
+        if let c = chance, c.hang > 0, sim.state.bases & 4 != 0, c.point.length > F.tagUpReach,
+           let by = sim.state.run?.by {
+            let goAt = c.time / 2
+            while B.phaseElapsed(sim.state) < goAt { try sim.tick(B.dt); record() }
+            let go = B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 3, go: true, time: goAt)
+            try? sim.send(.run(go), as: by)
+            record()
+        }
         let tapAt: Double = chance.map { c in
             switch tap {
             case .none, .onTime: return c.time

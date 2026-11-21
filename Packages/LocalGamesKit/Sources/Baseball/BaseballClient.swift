@@ -360,12 +360,13 @@ public final class BaseballClient {
 
     /// Moves the spoon ring on under the aim stick to `now` (`SpoonBallAimStick.step`). Call often (the view's
     /// 20 ms loop, and each time the thumb moves); with no thumb on the stick and the ring at rest it changes
-    /// nothing.
+    /// nothing. `now` is the match clock (game seconds); the stick runs in real seconds
+    /// (`SpoonBallAimStick.realSeconds`), so the game's pace never slows a thumb.
     public func stepAimStick(at now: Double) {
         defer { aimStepAt = now }
         guard let last = aimStepAt, aimStick != nil || aimVelocity != .zero else { return }
         let next = SpoonBallAimStick.step(aim: batAim, velocity: aimVelocity, stick: aimStick ?? .zero,
-                                          dt: now - last)
+                                          dt: SpoonBallAimStick.realSeconds(now - last, view: view))
         aimVelocity = next.velocity
         if next.aim != batAim { batAim = next.aim }
     }
@@ -1147,7 +1148,8 @@ public final class BaseballClient {
             return
         }
         let next = SpoonBallAimStick.step(aim: target, velocity: pitchAimVelocity, stick: pitchStick ?? .zero,
-                                          dt: now - last, limit: Baseball.aimLimit)
+                                          dt: SpoonBallAimStick.realSeconds(now - last, view: view),
+                                          limit: Baseball.aimLimit)
         pitchAimVelocity = next.velocity
         if next.aim != target { aimTarget = next.aim }
     }

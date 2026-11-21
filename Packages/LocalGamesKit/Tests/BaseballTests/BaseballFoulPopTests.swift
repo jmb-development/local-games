@@ -389,9 +389,9 @@ final class BaseballFoulPopTests: XCTestCase {
         }
     }
 
-    /// A foul catch that lets the runner on third tag up goes through the tag-up's throw choice like a fair one:
-    /// the fielder who caught it picks (or is given) the throw, the race decides it, and the play stays a caught
-    /// foul. (No foul ball on this field is caught deep enough as a fly to tag,
+    /// A foul catch the runner on third tags up on (sent with a Go once it is caught) goes through the tag-up's throw
+    /// choice like a fair one: the fielder who caught it picks (or is given) the throw, the race decides it, and the
+    /// play stays a caught foul. (No foul ball on this field is caught deep enough as a fly to tag,
     /// `testACaughtFoulIsTheOutAFairCatchThereWouldBe`, so the caught record here is the deep fly's, made the way
     /// `flightFoulPlay` makes one.)
     func testATagUpThrowAfterAFoulCatch() throws {
@@ -407,8 +407,15 @@ final class BaseballFoulPopTests: XCTestCase {
         while B.phaseElapsed(state) < chance.time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
         _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)),
                                          from: fielder))
+        // A person's runner tags up only when told: the catch waits for it (`Baseball.holdForTagUp`), then the Go
+        // brings the throw pick.
+        XCTAssertNil(state.throwChoice, "nobody running yet")
+        XCTAssertTrue(B.heldForTagUp(state))
+        let by = try XCTUnwrap(state.run?.by)
+        let go = B.RunCall(pitch: state.pitchNumber, seq: 1, runner: 3, go: true, time: B.phaseElapsed(state))
+        _ = try B.reduce(&state, .action(.run(go), from: by))
         let choice = try XCTUnwrap(state.throwChoice, "the tag-up's throw choice")
-        XCTAssertEqual(choice.targets, [2, 4])
+        XCTAssertEqual(choice.targets, [4])
         XCTAssertEqual(state.chance?.foul, true, "still the foul pop-up's chance while the throw is picked")
         XCTAssertNil(state.foulMiss)
         try Self.untilSettled(&state)

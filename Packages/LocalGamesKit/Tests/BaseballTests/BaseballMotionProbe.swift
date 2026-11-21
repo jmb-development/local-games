@@ -83,15 +83,17 @@ enum MotionProbe {
     static let fullSpeed = 6.0
     static let standing = 0.4
 
-    /// Plays one seed's play (nil: the swing made nothing in play).
+    /// Plays one seed's play (nil: the swing made nothing in play). `computerRuns`: the batting side are computers
+    /// that choose nothing, so the play is the old one until a call reopens it (`Baseball.ownsRun`).
     static func play(seed: UInt64, bases: Int, outs: Int = 0, lag: Double = 0, steal: Bool = false, tap: Bool = true,
-                     tapError: Double = 0,
+                     tapError: Double = 0, computerRuns: Bool = false,
                      calls: [(at: Double, runner: Int, go: Bool)] = [], accept: (B.State) -> Bool = { _ in true },
                      watch: ((BaseballClient, Double) -> Void)? = nil) throws -> Play? {
         var rng = GameRNG(seed: seed &* 7919 &+ 3)
         var sim = Table(playerCount: 4, seed: seed)
         sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: true, roles: false, running: true,
                                          flight: B.realFlight))
+        if computerRuns { sim.state.bots = Set(sim.state.teams[sim.state.half]) }
         sim.state.bases = bases
         sim.state.outs = outs
         let y = Double.random(in: -0.8...0.8, using: &rng)
@@ -226,7 +228,7 @@ enum MotionProbe {
         var due: [Due] = []
         var dueFor: Int?
         var waiting: [(due: Due, from: Double)] = []
-        _ = try play(seed: seed, bases: bases, lag: lag, watch: { phone, now in
+        _ = try play(seed: seed, bases: bases, lag: lag, computerRuns: true, watch: { phone, now in
             guard let view = phone.view, view.phase == .play, let hit = view.hit, phone.runnerSpots(at: now) == nil,
                   hit.kind != .homeRun, B.throwTimeline(hit) == nil else { return }
             if dueFor != view.pitchNumber {

@@ -521,8 +521,8 @@ private struct KitPitchingScreen: View {
                                               tint: KitTint.basils, size: SpoonBallActionLayout.backSide) {}
                         .disabled(true)
                         .padding(.bottom, SpoonBallActionLayout.backLift)
-                    SpoonBallKit.ActionButton("Go", systemImage: "hourglass", tint: KitTint.basils,
-                                              spoken: "Go at the catch") {}
+                    SpoonBallKit.ActionButton("Go 3rd", systemImage: "hourglass", tint: KitTint.basils,
+                                              spoken: "Go to 3rd at the catch") {}
                 }
             }
             .padding(.trailing, SpoonBallActionLayout.runMargin - 12)

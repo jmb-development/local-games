@@ -390,6 +390,7 @@ final class BaseballFeelTests: XCTestCase {
         var last = arena.publicView()
         client.receive(last, at: 0)
         var steals: [Int: B.PublicView] = [:]
+        var lastPlay: B.PublicView?
         while arena.result == nil, arena.step(until: 3600) {
             let view = arena.publicView()
             if view != last {
@@ -401,6 +402,7 @@ final class BaseballFeelTests: XCTestCase {
             watch.update(client: client, runners: runners, at: now)
             guard let shown = client.view else { continue }
             let pitch = shown.pitchNumber
+            if shown.phase == .play || shown.phase == .pitch { lastPlay = shown }
             if shown.phase == .play, let hit = shown.hit {
                 seen.outs[pitch] = hit.runners.filter { $0 == 0 }.count
                 seen.safe[pitch] = hit.runners.filter { $0 > 0 }.count
@@ -421,7 +423,10 @@ final class BaseballFeelTests: XCTestCase {
                 if call.out { seen.outCalls[pitch, default: []].insert(call.id) } else {
                     seen.safeCalls[pitch, default: []].insert(call.id)
                 }
-                if let problem = wrongCall(call, view: shown) { seen.problems.append(problem) }
+                // A call made late in a play (an out `outBeat` before its end) runs its whole `callSeconds`, a
+                // moment into the next pitch's aim: it is judged by the play it was made on.
+                let judged = shown.phase == .play || shown.phase == .pitch ? shown : lastPlay ?? shown
+                if let problem = wrongCall(call, view: judged) { seen.problems.append(problem) }
             }
             for burst in watch.bursts {
                 seen.kinds[burst.kind, default: 0] += 1

@@ -13,21 +13,27 @@ import AppUI
 /// sends them back to the last base they touched (the trailing runner first). A runner forced by the runner
 /// behind always goes, whatever anyone taps.
 ///
-/// - Nobody choosing changes nothing: until the first call that takes, every play settles exactly as before (the
-///   automatic plan, `RunPlay.plan`, is the old play's own runner ends). The first call **reopens** the play: the
-///   board goes back to how it was before the ball was hit, and the play is decided by races instead.
+/// - **A person running the runners decides everything** (`ownsRun`): nothing is taken for granted about how good
+///   the hit is. The batter runs to first and a forced runner to the next base (`ownPlan`); nobody else moves, and
+///   nobody goes further, until the player taps Go, one base a tap. Such a play is decided by races from the crack
+///   of the spoon (`RunPlay.calls` starts empty), so the old play's ends never go on the board.
+/// - **A computer running them** plays on top of the old play: until its first call that takes, every play settles
+///   exactly as before (the automatic plan, `RunPlay.plan`, is the old play's own runner ends). That first call
+///   **reopens** the play: the board goes back to how it was before the ball was hit, and races decide it.
 /// - **Tag-ups**: on a ball a fielder can catch in the air (`RunPlay.hold`), runners wait on their bag until the
-///   catch. A Go before the catch keeps them on the bag and sends them the moment the ball is caught (or, if it
-///   drops, the moment it lands); a Go after it sends them at once. Nobody is ever stranded halfway: only a
-///   stealer, already off the bag when the ball was hit, can be doubled off (`RunnerSpot.left`).
+///   catch. A Go before the catch keeps them on the bag and sends them to the next base the moment the ball is
+///   caught (or, if it drops, the moment it lands); a Go after it sends them at once. A tag-up is a race to that
+///   one base; going on from there is another Go. Nobody is ever stranded halfway: only a stealer, already off the
+///   bag when the ball was hit, can be doubled off (`RunnerSpot.left`).
 /// - **Races** (`race`): runners run along the base path (`runTrace`, the same on the host and every phone), at
 ///   `runnerLegSeconds` a base (the first leg from the swing timed to reach the next base at `runnerToFirst`,
 ///   as the old force plays had it). When the fielder has the ball, the fielding side picks a base (the usual
-///   `ThrowChoice`, its targets the bases runners are heading to); the ball leaves `throwRelease` after the
-///   fielder had it and flies at `throwSpeed`; the runner heading there is out if the ball gets there first (a
-///   runner arriving within `runnerTie` of the ball is safe). While the throw is picked the race clock stands
-///   still (`RunClock`), as the old throw pick did, so a slow pick is never punished and runners may still change
-///   their minds; once the ball is thrown their choices are fixed.
+///   `ThrowChoice`, its targets the bases runners are heading to or will run through); the ball leaves
+///   `throwRelease` after the fielder had it and flies at `throwSpeed`; the runner heading there, or running on
+///   through it, is out if the ball gets there first (a runner arriving within `runnerTie` of the ball is safe):
+///   sent on past a base the ball is already waiting at, they are tagged there. While the throw is picked the race
+///   clock stands still (`RunClock`), as the old throw pick did, so a slow pick is never punished and runners may
+///   still change their minds; once the ball is thrown their choices are fixed.
 /// - Pure and deterministic: every phone walks the same calls through `runTrace` and draws the same runners.
 extension Baseball {
     // MARK: Release gate
@@ -168,9 +174,19 @@ extension Baseball {
 
         /// Sets the plan from a settled old play: where everyone goes, and who it had safe. The old play's ends
         /// assumed the throw nobody has made yet, so a runner whose base a throw can still go to isn't safe there.
-        mutating func setPlan(_ record: HitRecord, caught: Bool) {
-            plan = Baseball.runPlan(record, caught: caught, bases: bases)
+        /// `own`: a person runs the runners (`ownsRun`), so the plan takes nothing from the old play but the batter
+        /// out on a catch (`ownPlan`), and a runner is safe only as far as that plan, and only where the old play
+        /// got them at least that far: every base further is the player's to choose, and raced.
+        mutating func setPlan(_ record: HitRecord, caught: Bool, own: Bool = false) {
+            plan = own ? Baseball.ownPlan(bases: bases, caught: caught)
+                : Baseball.runPlan(record, caught: caught, bases: bases)
             var mask = Baseball.runSafe(record, caught: caught, bases: bases)
+            if own {
+                for start in 0...3 where mask & (1 << start) != 0 {
+                    let end = record.runners.indices.contains(start) ? record.runners[start] : -1
+                    if end < plan[start] { mask &= ~(1 << start) }
+                }
+            }
             if let open = Baseball.throwTargets(for: record, bases: bases)?.targets {
                 for start in 0...3 where mask & (1 << start) != 0 && open.contains(plan[start]) {
                     mask &= ~(1 << start)
@@ -231,6 +247,14 @@ extension Baseball {
 
         /// On the way somewhere (not standing on their base).
         public var moving: Bool { !out && abs(s - Double(target)) > 1e-6 }
+        /// Whether they will run on through `base` on the way to a base past it (not there yet).
+        public func passes(_ base: Int) -> Bool { !out && target > base && s < Double(base) - 1e-6 }
+        /// The same runner heading only as far as `base` (for whether a throw there could get them, `RunPlay.isSafe`).
+        func stopped(at base: Int) -> RunnerSpot {
+            var spot = self
+            if passes(base) { spot.target = base }
+            return spot
+        }
         /// The last base touched (a runner between bases has passed it).
         public var lastBase: Int { Int(floor(s + 1e-6)) }
     }
@@ -247,6 +271,16 @@ extension Baseball {
             }
             plan[base] = !hold && forced ? base + 1 : base
         }
+        return plan
+    }
+
+    /// The plan when a person runs the runners (`ownsRun`), whatever the old play made of the ball: the batter out
+    /// (0) on a catch, otherwise to first; after a catch every runner stays on their bag (a tag-up is a Go), and
+    /// otherwise a runner forced by the runner behind goes one base and everyone else stays. Anything more is the
+    /// player's call, a base a Go.
+    static func ownPlan(bases: Int, caught: Bool) -> [Int] {
+        var plan = contactPlan(bases: bases, hold: caught)
+        if caught { plan[0] = 0 }
         return plan
     }
 
@@ -434,6 +468,17 @@ extension Baseball {
                 guardSteps += 1
             }
             return t
+        }
+
+        /// Race second runner `r` (walked to `from`) reaches `base`, when a throw there could meet them: heading
+        /// for it (on the way, not standing on it) or running on through it. Nil otherwise. The way to a base they
+        /// run through is the start of their way on, so it is timed as if they stopped there.
+        static func reaches(_ r: RunMotion, base: Int, from: Double) -> Double? {
+            let spot = r.spot
+            guard !spot.out, (spot.target == base && spot.moving) || spot.passes(base) else { return nil }
+            var m = r
+            m.spot.target = base
+            return arrival(m, from: from)
         }
 
         /// The catch or the drop (or, on a clean hit, the crack of the spoon): the batter is out on a catch and
@@ -655,9 +700,10 @@ extension Baseball {
     /// each runner runs on to their target. The runner heading for `base` who gets there after the ball (more than
     /// `runnerTie` after) is out; if that was at second, the batter is still on the way to first and the inning
     /// isn't over, the ball goes on to first for the batter (`relayPivot`, the same race). Everyone else reaches
-    /// their base. A batter caught out is out.
+    /// their base. A batter caught out is out. `late`: a slow throw off the throw meter (`slowThrowSeconds`) leaves
+    /// the hand that long after the release in race time, while the runners run on.
     public static func race(_ run: RunPlay, clock: RunClock, from: Vec2?, to base: Int?, outs: Int,
-                            at time: Double = 0, realFlight: Bool = false) -> RaceOutcome {
+                            at time: Double = 0, realFlight: Bool = false, late: Double = 0) -> RaceOutcome {
         var sim = RunSim(run)
         let lock = clock.release ?? time
         sim.walk(calls: run.calls ?? [], clock: clock, to: lock)
@@ -674,13 +720,17 @@ extension Baseball {
         }
         var relay = false
         if let base, let from {
-            let ballAt = lock + throwFlight(from: from, to: base)
+            let ballAt = lock + late + throwFlight(from: from, to: base)
             var made = ends.filter { $0 == 0 }.count
-            let racers = sim.runners.filter { !$0.spot.out && $0.spot.target == base && $0.spot.moving
-                && !run.isSafe($0.spot) }
-                .sorted { arrive[$0.spot.start] < arrive[$1.spot.start] }
+            // Everyone the ball can meet there: heading for that bag, or running on through it.
+            var at: [Int: Double] = [:]
+            for r in sim.runners where !r.spot.out && !run.isSafe(r.spot.stopped(at: base)) {
+                if let t = RunSim.reaches(r, base: base, from: lock) { at[r.spot.start] = t }
+            }
+            let racers = sim.runners.filter { at[$0.spot.start] != nil }
+                .sorted { at[$0.spot.start]! < at[$1.spot.start]! }
             if outs + made < outsPerHalf,
-               let beaten = racers.first(where: { arrive[$0.spot.start] > ballAt + runnerTie }) {
+               let beaten = racers.first(where: { at[$0.spot.start]! > ballAt + runnerTie }) {
                 ends[beaten.spot.start] = 0
                 outAt[beaten.spot.start] = ballAt
                 made += 1
@@ -688,7 +738,7 @@ extension Baseball {
                    !batter.spot.out, batter.spot.target == 1, batter.spot.moving, !run.isSafe(batter.spot) {
                     // With real flight the double-play rule's own turn (`turnMargin`): no tie to the runner, so
                     // the race and `turnsTwo` agree on every ball.
-                    let relayAt = relayArrival(from: from, thrown: lock, realFlight: realFlight)
+                    let relayAt = relayArrival(from: from, thrown: lock + late, realFlight: realFlight)
                     if arrive[0] > relayAt + (realFlight ? 0 : runnerTie) {
                         ends[0] = 0
                         outAt[0] = relayAt
@@ -700,29 +750,39 @@ extension Baseball {
         return RaceOutcome(ends: ends, outAt: outAt, relay: relay, finish: finish)
     }
 
-    /// How much time runner `start` would have to spare at the base they head for if the ball were thrown there
-    /// (seconds; below `-runnerTie` they are out), with `extra` calls made too: the race of `race`, for one runner.
-    /// Nil for a runner who is out, standing still, or not in the play. `clock.release` is when the ball leaves the
-    /// fielder's hand (for a ball still loose, the moment the fielder will have it plus `throwRelease`).
+    /// How much time runner `start` would have to spare if the ball were thrown to the base they head for, or to
+    /// the closest call of the bases they run through on the way (seconds; below `-runnerTie` they are out), with
+    /// `extra` calls made too: the race of `race`, for one runner. Nil for a runner who is out, standing still, or
+    /// not in the play. `clock.release` is when the ball leaves the fielder's hand (for a ball still loose, the
+    /// moment the fielder will have it plus `throwRelease`).
     public static func runMargin(_ run: RunPlay, extra: [RunCall] = [], clock: RunClock, from: Vec2,
                                  runner start: Int) -> Double? {
         var sim = RunSim(run)
         let lock = clock.release ?? 0
         sim.walk(calls: (run.calls ?? []) + extra, clock: clock, to: lock)
         guard let i = sim.index(start), !sim.runners[i].spot.out, sim.runners[i].spot.moving else { return nil }
-        if run.isSafe(sim.runners[i].spot) { return .infinity }
-        let arrive = RunSim.arrival(sim.runners[i], from: lock)
-        return lock + throwFlight(from: from, to: sim.runners[i].spot.target) - arrive
+        let r = sim.runners[i]
+        if run.isSafe(r.spot) { return .infinity }
+        var margin = Double.infinity
+        for base in 1...4 where !run.isSafe(r.spot.stopped(at: base)) {
+            guard let arrive = RunSim.reaches(r, base: base, from: lock) else { continue }
+            margin = min(margin, lock + throwFlight(from: from, to: base) - arrive)
+        }
+        return margin
     }
 
     /// The bases a throw could matter at when the ball leaves the hand: where every runner still running is
-    /// heading, and after a catch, the next base for each runner who could still tag up.
-    public static func racedTargets(_ run: RunPlay, clock: RunClock) -> [Int] {
+    /// heading and every base they will run through on the way, and after a catch, the next base for each runner
+    /// who could still tag up (`tagUps` false: only the bases runners already run for).
+    public static func racedTargets(_ run: RunPlay, clock: RunClock, tagUps: Bool = true) -> [Int] {
         let lock = clock.release ?? 0
         var bases = Set<Int>()
         for spot in runTrace(run, clock: clock, at: lock) where !spot.out {
+            for base in 1...3 where spot.passes(base) && !run.isSafe(spot.stopped(at: base)) { bases.insert(base) }
             if spot.moving, !run.isSafe(spot) { bases.insert(spot.target) }
-            else if run.caught, spot.start > 0, spot.target == spot.start, spot.target < 4 { bases.insert(spot.target + 1) }
+            else if tagUps, run.caught, spot.start > 0, spot.target == spot.start, spot.target < 4 {
+                bases.insert(spot.target + 1)
+            }
         }
         return bases.filter { (1...4).contains($0) }.sorted()
     }
@@ -745,7 +805,7 @@ extension Baseball {
     /// the computers, so all three always agree.
     public static func racedAutoThrow(_ run: RunPlay, chance: FieldChance, choice: ThrowChoice, outs: Int) -> Int {
         let clock = RunClock(release: chance.time + throwRelease)
-        let heading = racedTargets(run, clock: clock).filter { choice.targets.contains($0) }
+        let heading = racedTargets(run, clock: clock, tagUps: false).filter { choice.targets.contains($0) }
         guard !heading.isEmpty else { return choice.auto }
         return bestRaceThrow(run, clock: clock, from: chance.point, targets: heading, outs: outs,
                              realFlight: chance.flight != nil)
@@ -824,25 +884,43 @@ extension Baseball {
         return RunClock(release: chance.time + throwRelease)
     }
 
-    /// A ball a fielder can get to has been hit: the runners break (or, on a fly, wait on their bags).
+    /// Whether a person runs the runners on this play (`RunPlay.by`, not a computer): then the play takes nothing
+    /// for granted (`ownPlan`) and is raced from the start. A computer's play keeps the old play's plan.
+    static func ownsRun(_ state: State, by: PlayerID?) -> Bool {
+        guard let by else { return false }
+        return !state.bots.contains(by)
+    }
+
+    /// A ball a fielder can get to has been hit: the runners break (or, on a fly, wait on their bags). A person's
+    /// play (`ownsRun`) is raced from now: the catch or the drop settles it by races.
     static func openRun(_ state: inout State, chance: FieldChance) {
         guard state.runOn else { return }
         let hold = chance.hang > 0 ? chance.time : nil
-        state.run = RunPlay(by: chooseRunBy(state), bases: state.bases, outs: state.outs, hold: hold,
+        let by = chooseRunBy(state)
+        state.run = RunPlay(by: by, bases: state.bases, outs: state.outs, hold: hold,
                             plan: contactPlan(bases: state.bases, hold: hold != nil), planAt: nil)
+        if ownsRun(state, by: by) { state.run?.calls = [] }
         state.runBoard = nil
     }
 
     /// A clean hit has been put on the board (`board`: how it stood before): the runners may still change it
-    /// until a fielder has the ball.
-    static func openRun(_ state: inout State, hit: HitRecord, board: RunBoard) {
-        guard state.runOn, hit.kind != .homeRun else { return }
-        var run = RunPlay(by: chooseRunBy(state), bases: board.bases, outs: board.outs, hold: nil,
-                          plan: [], planAt: 0)
-        run.setPlan(hit, caught: false)
-        run.closes = boardOver(state) ? 0 : hit.fieldTime
+    /// until a fielder has the ball. A person's play (`ownsRun`) comes straight back off the board: the batter
+    /// runs to first, forced runners a base, and the rest is theirs to choose until a fielder has the ball, when
+    /// the race settles it. Returns whether it came off (the board's effects, a run scored, never happened).
+    @discardableResult
+    static func openRun(_ state: inout State, hit: HitRecord, board: RunBoard) -> Bool {
+        guard state.runOn, hit.kind != .homeRun else { return false }
+        let by = chooseRunBy(state)
+        let own = ownsRun(state, by: by)
+        var run = RunPlay(by: by, bases: board.bases, outs: board.outs, hold: nil, plan: [], planAt: 0)
+        run.setPlan(hit, caught: false, own: own)
+        run.closes = boardOver(state) && !own ? 0 : hit.fieldTime
         state.run = run
         state.runBoard = board
+        guard own else { return false }
+        state.run?.calls = []
+        _ = reopenRun(&state)
+        return true
     }
 
     /// An untouched play's fielding chance has been settled (`board`: how the board stood before it was put on
@@ -920,6 +998,8 @@ extension Baseball {
         let first = run.calls == nil
         run.calls = (run.calls ?? []) + [kept]
         state.run = run
+        // A tag-up on a held catch (`holdForTagUp`): now there is a throw to pick.
+        if heldForTagUp(state) { return openHeldTagUp(&state) }
         return first ? reopenRun(&state) : widenThrow(&state)
     }
 
@@ -928,7 +1008,7 @@ extension Baseball {
     static func widenThrow(_ state: inout State) -> [GameEffect] {
         guard var choice = state.throwChoice, let run = state.run else { return [] }
         let clock = runClock(state)
-        let heading = racedTargets(run, clock: clock)
+        let heading = racedTargets(run, clock: clock, tagUps: false)
         let more = heading.filter { !choice.targets.contains($0) }
         if !more.isEmpty { choice.targets = (choice.targets + more).sorted() }
         if run.raced, let chance = state.chance {
@@ -984,7 +1064,7 @@ extension Baseball {
                                caughtBy: PlayerID? = nil, tap: Bool = true) -> [GameEffect] {
         guard let run = state.run, let thrower else { return settleRaced(&state) }
         let clock = RunClock(release: chance.time + throwRelease)
-        let targets = racedTargets(run, clock: clock)
+        let targets = racedTargets(run, clock: clock, tagUps: false)
         guard !targets.isEmpty else { return settleRaced(&state) }
         var choice = ThrowChoice(targets: targets, auto: targets.last ?? 1,
                                  opens: throwOpens(chance, caughtAt: phaseElapsed(state)), window: throwWindow,
@@ -997,21 +1077,31 @@ extension Baseball {
     }
 
     /// A raced play's fielding chance is settled: a catch (or a grounder fielded) goes to the throw pick, unless
-    /// a catch is the third out (then the half is over and it is settled there); a drop leaves the ball loose until
-    /// a fielder picks it up (`advanceRun`).
+    /// a catch is the third out (then the half is over and it is settled there), or nobody is running when it is
+    /// caught in the air (then it waits for a tag-up, `holdForTagUp`); a drop leaves the ball loose until a fielder
+    /// picks it up (`advanceRun`). A catch taps the fielding side (all but the catcher, `catchHaptic`) however it
+    /// goes on, as the old play's catch does.
     static func resolveRacedCatch(_ state: inout State, fielded: Bool, by player: PlayerID?) -> [GameEffect] {
         guard let chance = state.chance, var record = fielded ? state.ifFielded : state.ifMissed,
               var run = state.run else { return [] }
-        run.setPlan(record, caught: fielded && chance.hang > 0)
+        run.setPlan(record, caught: fielded && chance.hang > 0, own: ownsRun(state, by: run.by))
         run.planAt = round(chance.time, 2)
         state.run = run
         if fielded {
             state.runCatcher = player
             state.ifMissed = nil
+            let tap = catchHaptic(state, by: player)
             // Caught for the third out: the half is over, so there is no throw to pick.
-            if chance.hang > 0, state.outs + 1 >= outsPerHalf { return settleRaced(&state) }
-            return openRacedThrow(&state, chance: chance, thrower: player ?? chance.by ?? state.pitcher,
-                                  lag: racedThrowLag, caughtBy: player)
+            if chance.hang > 0, state.outs + 1 >= outsPerHalf { return tap + settleRaced(&state) }
+            let release = RunClock(release: chance.time + throwRelease)
+            // Nobody running yet, but someone could tag up: wait for them (nobody who could: settled at once).
+            if chance.hang > 0, racedTargets(run, clock: release, tagUps: false).isEmpty,
+               !racedTargets(run, clock: release).isEmpty {
+                holdForTagUp(&state, record, chance: chance)
+                return tap
+            }
+            return tap + openRacedThrow(&state, chance: chance, thrower: player ?? chance.by ?? state.pitcher,
+                                        lag: racedThrowLag, tap: false)
         }
         record.chance = chance
         record.fielded = false
@@ -1029,12 +1119,60 @@ extension Baseball {
         return []
     }
 
-    /// Every step of a raced play: once the fielder has a loose ball, the throw is picked (or the play settled).
-    /// Nil when there is nothing to do.
+    /// A raced fly caught with nobody running: no throw to pick yet (the camera stays on the catch, as on the old
+    /// play's catch). The catch is held as the play (`hit`, the caught record with its chance, not on the board)
+    /// for `tagWindow` from the glove, as long as the old play's catch takes a tag-up call: a Go then is a tag-up
+    /// from the catch and opens the throw pick (`openHeldTagUp`); nobody going, the race settles it there
+    /// (`advanceRun`).
+    static func holdForTagUp(_ state: inout State, _ record: HitRecord, chance: FieldChance) {
+        var held = record
+        held.chance = chance
+        held.fielded = true
+        held.route = state.route.isEmpty ? nil : state.route
+        held.counted = nil
+        state.chance = nil
+        state.ifFielded = nil
+        state.ifMissed = nil
+        state.route = []
+        state.hit = held
+        state.call = .inPlay
+        state.atBatOver = true
+        let closes = round(chance.time + tagWindow, 3)
+        state.run?.closes = closes
+        state.phaseSteps = max(state.phaseSteps, Int(((closes + 0.2) * stepRate).rounded(.up)))
+    }
+
+    /// A raced catch held for a tag-up (`holdForTagUp`): nobody has been thrown at and the window is open.
+    static func heldForTagUp(_ state: State) -> Bool {
+        guard let run = state.run, run.raced, run.caught, !state.runDone, state.runBoard == nil, state.chance == nil,
+              state.throwChoice == nil, let hit = state.hit else { return false }
+        return hit.chance != nil && hit.fielded == true
+    }
+
+    /// A call on a held catch (`holdForTagUp`) sent a runner: the catch comes back as the chance, with the throw
+    /// to pick (the catch tapped the fielding side already).
+    static func openHeldTagUp(_ state: inout State) -> [GameEffect] {
+        guard heldForTagUp(state), let hit = state.hit, let chance = hit.chance else { return [] }
+        var fielded = hit
+        fielded.chance = nil
+        fielded.fielded = nil
+        fielded.route = nil
+        state.route = hit.route ?? []
+        state.chance = chance
+        state.ifFielded = fielded
+        state.ifMissed = nil
+        state.hit = nil
+        return openRacedThrow(&state, chance: chance, thrower: state.runCatcher ?? chance.by ?? state.pitcher,
+                              lag: racedThrowLag, tap: false)
+    }
+
+    /// Every step of a raced play: once the fielder has a loose ball, the throw is picked (or the play settled);
+    /// a held catch nobody tagged up on is settled when its window closes. Nil when there is nothing to do.
     static func advanceRun(_ state: inout State) -> [GameEffect]? {
         guard state.runOn, let run = state.run, run.raced, !state.runDone, state.runBoard == nil,
               state.chance == nil, state.throwChoice == nil, let hit = state.hit, let closes = run.closes,
               phaseElapsed(state) >= closes - 1e-9 else { return nil }
+        if heldForTagUp(state) { return settleRaced(&state) }
         // A real flight's ball is drawn along its flight (off the wall, into the corner) all the way to the glove.
         var spot = FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.fieldTime, window: 0,
                                hang: 0, dive: false, by: state.fieldBy, flight: hit.flightLaunch)
@@ -1046,14 +1184,21 @@ extension Baseball {
     }
 
     /// A raced play's throw: the race decides it (`race`), the ball leaving the hand no sooner than the release.
-    static func resolveRacedThrow(_ state: inout State, to base: Int, at time: Double) -> [GameEffect] {
+    /// `strength`: the throw meter's verdict (`judgeThrow`; strong without the meter, exactly as before). A slow
+    /// throw leaves `slowThrowSeconds` after the pick while the runners run on; a wide one gets nobody, and everyone
+    /// reaches the base they were heading for. Either way the ball leaves that much later on screen (`throwAt`).
+    static func resolveRacedThrow(_ state: inout State, to base: Int, at time: Double,
+                                  strength: ThrowStrength = .strong) -> [GameEffect] {
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded,
               let run = state.run else { return [] }
         let release = chance.time + throwRelease
-        let thrown = round(max(time, choice.opens + pickupSeconds, release), 2)
-        let clock = RunClock(release: release, thrown: thrown)
-        let outcome = race(run, clock: clock, from: chance.point, to: base, outs: state.outs,
-                           realFlight: chance.flight != nil)
+        let picked = round(max(time, choice.opens + pickupSeconds, release), 2)
+        let late = strength == .strong ? 0 : slowThrowSeconds
+        let thrown = round(picked + late, 2)
+        let clock = RunClock(release: release, thrown: picked)
+        let wide = strength == .wide
+        let outcome = race(run, clock: clock, from: wide ? nil : chance.point, to: wide ? nil : base, outs: state.outs,
+                           realFlight: chance.flight != nil, late: late)
         var hit = record
         let batterTarget = runTrace(run, clock: clock, at: release).first { $0.start == 0 }?.target ?? 1
         hit.kind = racedKind(record, ends: outcome.ends, batterTarget: batterTarget)
@@ -1063,10 +1208,12 @@ extension Baseball {
         hit.choice = choice
         hit.throwTo = base
         hit.throwAt = thrown
+        hit.wide = wide ? true : nil
+        hit.slow = strength == .slow ? true : nil
         hit.relay = outcome.relay
         hit.counted = nil
         if !state.route.isEmpty { hit.route = state.route }
-        let finish = thrown + (outcome.finish - release)
+        let finish = max(picked + (outcome.finish - release), thrown)
         return settleRacedRecord(&state, hit, finish: finish)
     }
 
@@ -1118,13 +1265,22 @@ extension Baseball {
     /// A throw's call (`throwCall`): the bag, the runner it raced there and whether the ball beat them.
     public typealias ThrowCall = (base: Int, start: Int, out: Bool)
 
+    /// The race clock of a settled raced play's throw, as the host raced it (`resolveRacedThrow`): standing still
+    /// from the release until the pick, which is `throwAt` less `slowThrowSeconds` when the throw meter made it slow
+    /// or wide (`HitRecord.slow`, `wide`). Nil without a throw.
+    static func racedThrowClock(_ hit: HitRecord) -> RunClock? {
+        guard let chance = hit.chance, let thrown = hit.throwAt else { return nil }
+        let late = hit.slow == true || hit.wide == true ? slowThrowSeconds : 0
+        return RunClock(release: chance.time + throwRelease, thrown: round(thrown - late, 2))
+    }
+
     /// The call where a settled play's throw went (`HitRecord.throwTo`): the bag, the runner it raced there
     /// (`RunnerSpot.start`: 0 the batter, 1...3 the base they began on) and whether the ball beat them. On the old
     /// play that is the runner forced there, one base back (the batter for first, the runner on third tagging
-    /// home). On a raced play (`RunPlay.raced`) it is whoever was heading for that bag as the ball left the hand,
-    /// walked as the host's race walked them (`race`): after a caught fly a runner off first going back, say,
-    /// not the batter caught out. Nil when the play has no throw or nobody was going there (no Out or Safe to
-    /// call). The same on every phone: it reads only the settled play.
+    /// home). On a raced play (`RunPlay.raced`) it is whoever was heading for that bag (or running on through it)
+    /// as the ball left the hand, walked as the host's race walked them (`race`): after a caught fly a runner off
+    /// first going back, say, not the batter caught out. Nil when the play has no throw or nobody was going there
+    /// (no Out or Safe to call). The same on every phone: it reads only the settled play.
     public static func throwCall(_ hit: HitRecord, run: RunPlay?) -> ThrowCall? {
         guard let base = hit.throwTo, (1...4).contains(base), hit.runners.count == 4 else { return nil }
         guard let run, run.raced else {
@@ -1132,10 +1288,9 @@ extension Baseball {
             guard fate == 0 || fate == base else { return nil }
             return (base, base - 1, fate == 0)
         }
-        guard let chance = hit.chance, let thrown = hit.throwAt else { return nil }
-        let release = chance.time + throwRelease
-        let going = runTrace(run, clock: RunClock(release: release, thrown: thrown), at: release)
-            .filter { !$0.out && $0.target == base && hit.runners.indices.contains($0.start) }
+        guard let clock = racedThrowClock(hit), let release = clock.release else { return nil }
+        let going = runTrace(run, clock: clock, at: release)
+            .filter { !$0.out && ($0.target == base || $0.passes(base)) && hit.runners.indices.contains($0.start) }
         if let beaten = going.first(where: { $0.moving && hit.runners[$0.start] == 0 }) {
             return (base, beaten.start, true)
         }
@@ -1187,7 +1342,7 @@ extension Baseball {
         var clock = RunClock()
         var outAt: [Double?] = [nil, nil, nil, nil]
         if let base = hit.throwTo, let thrown = hit.throwAt, let chance = hit.chance {
-            clock = RunClock(release: chance.time + throwRelease, thrown: thrown)
+            clock = racedThrowClock(hit) ?? RunClock(release: chance.time + throwRelease, thrown: thrown)
             let arrive = thrown + throwFlight(from: chance.point, to: base)
             for start in 0...3 where hit.runners.indices.contains(start) && hit.runners[start] == 0 {
                 // The batter on a double play: out as the drawn relay reaches first (`throwTimeline`).

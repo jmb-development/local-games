@@ -431,6 +431,11 @@ extension Baseball {
         /// drawn landing off the bag, so everyone sees why the runner went on. nil (left out of the message) for
         /// every other throw, and always without the meter.
         public var wide: Bool? = nil
+        /// A raced play's slow throw (the throw meter: `Baseball.resolveRacedThrow`): it left `slowThrowSeconds`
+        /// after the pick (`throwAt` is when it left) and the runners ran on meanwhile, so every phone walks them
+        /// from the pick (`Baseball.racedThrowClock`). nil for every other throw (the old play's slow throw needs no
+        /// mark: its runners are drawn from the record), and always without the meter.
+        public var slow: Bool? = nil
         /// Decided and drawn by real flight (`BallFlight` of `speed`, `launch` and `spray`); nil: the rules table.
         public var realFlight: Bool? = nil
         /// A play decided by base running's races (`Baseball.race`): whether the ball went on from second to first
@@ -439,7 +444,7 @@ extension Baseball {
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
-            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd"
+            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd", slow = "sw"
             case realFlight = "rf", relay = "rl"
         }
 
@@ -471,7 +476,9 @@ extension Baseball {
             // the fielder has it.
             let real = realFlight == true
             switch kind {
-            case .homeRun: return min(hang + 2.2, 5)
+            // The ball's part (it flies out and lands beyond the wall), but never before the batter's trot is
+            // home (`homeRunLength`): the next pitch waits for the trot.
+            case .homeRun: return max(min(hang + 2.2, 5), Baseball.homeRunLength)
             case .flyOut, .lineOut, .popOut:
                 return min(max(hang, fieldTime) + 1.1, real ? max(4.5, fieldTime + 1.1) : 4.5)
             case .groundOut, .doublePlay, .forceOut, .fieldersChoice: return min(fieldTime + 1.4, 4.5)

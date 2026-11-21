@@ -122,19 +122,20 @@ final class BaseballDoublePlayTests: XCTestCase {
         XCTAssertGreaterThan(checked, 300)
     }
 
-    /// Grounders right at the double-play cut-off: a sweep of 20,000 grounders found these seven, where the host
+    /// Grounders right at the double-play cut-off: a sweep of 20,000 grounders found seven, where the host
     /// turned two from the fielder's exact reach and the race from the rounded chance didn't (56 of 142,656
     /// chances). Now the host races the chance's own spot and time, so it, the throw pad and the computer fielder
-    /// agree on them all, with any runner on first and fewer than two outs.
+    /// agree on them all, with any runner on first and fewer than two outs. These seven are the same kind of edge
+    /// found again (within 0.004 s of the cut-off) once the batted ball slowed (`ballTempo`).
     func testAtTheCutOffTheHostAndTheThrowersAgree() {
         let edges: [(speed: Double, launch: Double, spray: Double)] = [
-            (27.68135748451956, -0.1492455908546546, -16.136589372440888),
-            (41.186291812250076, 1.8940409262216207, -27.53840646327425),
-            (44.8961392642206, -19.21596669068797, -28.29228227460308),
-            (44.921651708657016, 5.93530320200837, 43.34627680647469),
-            (45.684138773562374, -15.636213596011975, 25.557291079432545),
-            (61.0722135358123, 1.6731994810641844, 40.436041380309334),
-            (63.02206521872467, -19.116580264312862, -38.369821745958035),
+            (51.98507573378119, -16.77768770718584, 38.42959512301471),
+            (45.3383247562665, 3.700128127950858, -37.655129525704496),
+            (42.93623146284425, -2.664875322658304, -17.068945095680398),
+            (42.40308844930256, 4.796391199636108, 31.232117090446565),
+            (41.522079495563275, 4.878838785321754, 21.554625492038724),
+            (29.84253130455016, -16.514025199619944, -3.275245501815057),
+            (48.45534829623408, -15.823746902429722, -22.90041787375493),
         ]
         var checked = 0
         for edge in edges {

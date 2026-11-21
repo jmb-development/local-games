@@ -46,8 +46,8 @@ final class BaseballAimStickTests: XCTestCase {
         XCTAssertEqual(S.knob(from: origin, to: origin + Vec2(3 * S.radius, 0)).x, origin.x + S.radius, accuracy: 1e-9)
     }
 
-    /// Velocity, not position: a full push crosses the ring's whole range in about 1.1 s (slow enough not to
-    /// overshoot for a young child),
+    /// Velocity, not position: a full push crosses the ring's whole range in under a second (0.94 s, still slow
+    /// enough to stop where the thumb lets go),
     /// gliding up to speed rather than jumping; a small push nudges finely; let go, the ring stops almost at once
     /// and stays there; pushed past the edge it stops at the edge.
     func testTheRingMovesAsFastAsTheStickIsPushed() {
@@ -56,11 +56,11 @@ final class BaseballAimStickTests: XCTestCase {
         let firstStep = S.step(aim: start, velocity: .zero, stick: Vec2(1, 0), dt: 1.0 / 60)
         XCTAssertGreaterThan(firstStep.velocity.x, 0)
         XCTAssertLessThan(firstStep.velocity.x, S.topSpeed / 2, "it glides up to speed, never jumps")
-        XCTAssertEqual(2 * B.batLimit / S.topSpeed, 1.1, accuracy: 0.02, "about 1.1 s edge to edge")
-        let crossed = run(1.2, stick: Vec2(1, 0), from: start)
-        XCTAssertEqual(crossed.aim.x, B.batLimit, accuracy: 1e-9, "across the whole range in 1.2 s")
-        let short = run(1.0, stick: Vec2(1, 0), from: start)
-        XCTAssertLessThan(short.aim.x, B.batLimit, "not quicker: about 1.1 s edge to edge")
+        XCTAssertEqual(2 * B.batLimit / S.topSpeed, 0.94, accuracy: 0.02, "0.94 s edge to edge")
+        let crossed = run(1.05, stick: Vec2(1, 0), from: start)
+        XCTAssertEqual(crossed.aim.x, B.batLimit, accuracy: 1e-9, "across the whole range in about a second")
+        let short = run(0.85, stick: Vec2(1, 0), from: start)
+        XCTAssertLessThan(short.aim.x, B.batLimit, "not quicker: 0.94 s edge to edge")
         XCTAssertEqual(crossed.velocity.x, 0, "stopped at the edge, not pressing on")
         // A small push is slow: well under a quarter of full speed.
         let nudge = run(0.5, stick: Vec2(0, 0.3))
@@ -193,5 +193,46 @@ final class BaseballAimStickTests: XCTestCase {
         guard case let .swing(swing) = action else { return XCTFail("a swing: \(action)") }
         XCTAssertEqual(try XCTUnwrap(swing.x), paused.x, accuracy: 1e-3)
         XCTAssertEqual(swing.height, paused.y, accuracy: 1e-3)
+    }
+
+    /// The stick is the thumb's: it runs in real seconds whatever the game's pace. The client steps on the match
+    /// clock, which runs at the host's pace (`Baseball.clockRate`, 0.75), so 0.3 s of it is 0.4 real seconds of
+    /// push, and the ring moves exactly as `SpoonBallAimStick.step` moves it over those real seconds. The pitcher's
+    /// aim stick does the same.
+    func testTheStickRunsInRealSecondsWhateverThePace() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let view = sim.publicView()
+        let rate = B.clockRate(view)
+        XCTAssertEqual(rate, B.pace, accuracy: 1e-9, "the host plays at the game's pace")
+        XCTAssertLessThan(rate, 1)
+        let batter = BaseballClient(me: sim[0])
+        batter.receive(view, at: 0)
+        batter.aimStickMoved(Vec2(1, 0), at: 1)
+        var expected = (aim: Vec2.zero, velocity: Vec2.zero)
+        var t = 1.0
+        for _ in 0..<15 {
+            t += 0.02
+            batter.stepAimStick(at: t)
+            expected = S.step(aim: expected.aim, velocity: expected.velocity, stick: Vec2(1, 0), dt: 0.02 / rate)
+        }
+        XCTAssertEqual(batter.batAim.x, expected.aim.x, accuracy: 1e-12)
+        XCTAssertEqual(S.realSeconds(0.3, view: view), 0.4, accuracy: 1e-9)
+        // Further than the paced clock alone would take it.
+        var paced = (aim: Vec2.zero, velocity: Vec2.zero)
+        for _ in 0..<15 { paced = S.step(aim: paced.aim, velocity: paced.velocity, stick: Vec2(1, 0), dt: 0.02) }
+        XCTAssertGreaterThan(batter.batAim.x, paced.aim.x * 1.2)
+
+        // The pitcher's stick too.
+        let pitcher = BaseballClient(me: try XCTUnwrap(view.pitcher))
+        pitcher.receive(view, at: 0)
+        pitcher.startAiming()
+        pitcher.pitchStickMoved(Vec2(1, 0), mirrored: false, at: 0)
+        var target = (aim: Vec2.zero, velocity: Vec2.zero)
+        for k in 1...10 {
+            pitcher.stepPitchAim(at: Double(k) * 0.02)
+            target = S.step(aim: target.aim, velocity: target.velocity, stick: Vec2(1, 0), dt: 0.02 / rate,
+                            limit: B.aimLimit)
+        }
+        XCTAssertEqual(try XCTUnwrap(pitcher.aimTarget).x, target.aim.x, accuracy: 1e-12)
     }
 }

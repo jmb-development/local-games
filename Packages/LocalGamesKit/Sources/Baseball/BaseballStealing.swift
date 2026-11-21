@@ -7,8 +7,10 @@ import AppUI
 
 /// **Stealing**: while the pitch is on its way, the player running the runners (`chooseRunBy`) may pick runners on
 /// the diamond and tap Go: they run for the next base (`Steal`), never before the pitcher lets go (a Go during the
-/// wind-up leans them out and they go on the release, `stealStart`). Only when that player isn't the batter (a
-/// side of two: the one waiting their turn), so nobody has to bat and run at once.
+/// wind-up leans them out and they go on the release, `stealStart`). During the pitch only when that player isn't
+/// the batter (a side of two: the one waiting their turn), so nobody has to bat and run at once. A batter who runs
+/// their own runners (a side of one: the solo player against the computer) calls it before the pitch instead
+/// (`stealArmBy`): Steal while the pitcher gets ready, Stay to call it off, and the runners go with the wind-up.
 ///
 /// - The ball is hit: the stealers are already on their way (`RunPlay.steal`, `RunPlay.jump`), and the play is
 ///   decided by races (on a fly that is caught they are off the bag and head back).
@@ -139,11 +141,62 @@ extension Baseball {
         guard state.steal == nil, call.time < pitch.plateTime else { return [] }
         let going = stealable(call.runners, bases: state.bases)
         guard going != 0 else { return [] }
-        var steal = Steal(pitch: pitch.number, runners: going, time: round(min(call.time, phaseElapsed(state)), 3))
+        startSteal(&state, runners: going, pitch: pitch.number, at: round(min(call.time, phaseElapsed(state)), 3))
+        return []
+    }
+
+    /// The runners of `runners` go on pitch `pitch` at pitch-clock second `time`: the catcher's release rolled now
+    /// (`Steal.release`), so every phone draws the same throw.
+    static func startSteal(_ state: inout State, runners: Int, pitch: Int, at time: Double) {
+        var steal = Steal(pitch: pitch, runners: runners, time: time)
         let roll = Double.random(in: 0..<1, using: &state.rng) + Double.random(in: 0..<1, using: &state.rng) - 1
         steal.release = round(stealThrowRelease + stealThrowSpread * roll, 3)
         state.steal = steal
+    }
+
+    // MARK: Stealing when I bat too
+
+    /// Who may call a steal before the pitch (`.aim`, while the pitcher gets ready): a batter who runs their own
+    /// runners (a side of one, the solo player against the computer), who can't tap Steal during the pitch with
+    /// both thumbs on the swing. A person only (a computer batter's runners steal as ever, never), and only with
+    /// someone on base. Nil: nobody.
+    static func stealArmBy(_ state: State) -> PlayerID? {
+        guard state.phase == .aim, state.runOn, state.stealOn, state.bases != 0, !state.finished,
+              let batter = state.batter, chooseRunBy(state) == batter, !state.bots.contains(batter) else { return nil }
+        return batter
+    }
+
+    /// A Steal (`go`) or a Stay before the pitch, for the coming pitch (`call.pitch`, one more than the last).
+    static func validateStealArm(_ state: State, _ call: RunCall, from player: PlayerID) throws {
+        guard state.runOn, state.stealOn else { throw GameError("There's no stealing in this game") }
+        guard stealArmBy(state) == player else { throw GameError("You're not running the runners") }
+        guard call.pitch == state.pitchNumber + 1, (1...RunCall.all).contains(call.runners),
+              (1...maxChaseSeq).contains(call.seq) else {
+            throw GameError("That steal didn't make sense")
+        }
+    }
+
+    /// Steal sends every runner it picks who can go (`stealable`) on the coming pitch; Stay calls it off.
+    static func applyStealArm(_ state: inout State, _ call: RunCall) -> [GameEffect] {
+        guard call.go else {
+            state.stealArm = nil
+            return []
+        }
+        let going = stealable(call.runners & ~1, bases: state.bases)
+        guard going != 0 else { return [] }
+        state.stealArm = Steal(pitch: call.pitch, runners: going, time: 0)
         return []
+    }
+
+    /// The pitch is on its way (`throwPitch`, the pitch numbered): a steal called before it goes at the wind-up's
+    /// first instant (they lean, and go as the pitcher lets go: the best jump there is, as a Go that early during
+    /// the pitch would be). One called for another pitch (the pitch was started over) is dropped.
+    static func armedSteal(_ state: inout State) {
+        defer { state.stealArm = nil }
+        guard let arm = state.stealArm, arm.pitch == state.pitchNumber, stealArmBy(state) != nil else { return }
+        let going = stealable(arm.runners, bases: state.bases)
+        guard going != 0 else { return }
+        startSteal(&state, runners: going, pitch: arm.pitch, at: 0)
     }
 
     /// When the stealers go (pitch clock): on the release if the Go came during the wind-up, else at the Go.

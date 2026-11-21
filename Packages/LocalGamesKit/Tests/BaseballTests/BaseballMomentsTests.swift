@@ -468,10 +468,12 @@ final class BaseballMomentsTests: XCTestCase {
         XCTAssertEqual(homer.moment.start, 8.8 + hit.hang + M.homeRunDelay, accuracy: 1e-9)
         XCTAssertEqual(homer.moment.duration, M.homeRunSeconds, accuracy: 1e-9)
 
-        // A very high one still gets its card before the play is over.
+        // A very high one still gets its card before the play is over. (The play waits for the trot now,
+        // `homeRunLength`, so only a ball higher than any real one gets the shortest card.)
         var high = M()
         var tall = hit
-        tall.hang = 4.2
+        tall.hang = 6.5
+        XCTAssertGreaterThan(tall.hang + M.homeRunDelay + M.homeRunSeconds, tall.duration - M.endMargin)
         tall.counted = 4
         play.hit = tall
         play.pitchNumber += 1
@@ -833,11 +835,12 @@ final class BaseballMomentsTests: XCTestCase {
     func testRunsCountedMatchTheHostInWholeGames() async throws {
         var capped = 0, plays = 0
         // A cut-short play is rare (about one game in five), so the last two games are ones known to have one:
-        // seed 8 since computer fielders learned to run to the ball, seed 2 as a spare.
+        // seeds 2 and 18 since the batted ball slowed (`ballTempo`; it was seed 8 of this game and seed 2 of the
+        // four-player one).
         for (skills, seed) in [([BotSkill.expert, .easy], UInt64(1)), ([.easy, .expert], 11),
                                ([.expert, .expert, .easy, .easy], 15), ([.expert, .medium], 5),
-                               ([.expert, .expert, .expert, .expert], 12), ([.expert, .easy], 8),
-                               ([.expert, .expert, .easy, .easy], 2)] {
+                               ([.expert, .expert, .expert, .expert], 12), ([.expert, .easy], 2),
+                               ([.expert, .easy], 18)] {
             let (_, phones, truth) = try playCounting(skills: skills, seed: seed) { arena in
                 [Phone(name: "on time", me: arena.ids[0], lag: { _ in 0 }),
                  Phone(name: "laggy", me: arena.ids[1], lag: { 0.15 + 0.25 * Self.spread($0, 7) }),
@@ -1110,8 +1113,12 @@ final class BaseballMomentsTests: XCTestCase {
             XCTAssertTrue(B.staysOnPlate(start: 0, hit: hit))
             XCTAssertFalse(B.staysOnPlate(start: 1, hit: hit))
             XCTAssertEqual(B.trotBob(start: 0, hit: hit, at: 0.2), 0, "no bob in the box")
-            // The play's length is the rules' own, unchanged.
-            XCTAssertEqual(hit.duration, min(hang + 2.2, 5), accuracy: 1e-9)
+            // The play lasts the batter's whole trot at the jog (the next pitch waits for it), and the jog is one the
+            // scene's runners can draw (`Follower.runner`), so the drawn batter is home with the rules' one.
+            XCTAssertEqual(hit.duration, max(min(hang + 2.2, 5), B.homeRunLength), accuracy: 1e-9)
+            XCTAssertEqual(hit.duration, B.homeRunLength, accuracy: 1e-9)
+            XCTAssertEqual(pace, B.trotJog, accuracy: 1e-9)
+            XCTAssertLessThan(pace, Follower.runner.top)
         }
     }
 }

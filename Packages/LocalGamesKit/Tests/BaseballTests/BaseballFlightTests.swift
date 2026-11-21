@@ -651,7 +651,7 @@ final class BaseballFlightTests: XCTestCase {
         XCTAssertGreaterThan(settled, 6000)
     }
 
-    /// The landing ring and the wall the home run hops are where the flight came down and went over.
+    /// The landing ring and the bearing a home run crosses the wall at are where the flight came down and went over.
     func testTheSceneMarksWhereTheFlightWent() {
         for p in Self.plays where p.auto.kind == .homeRun || (p.auto.kind.isHit && p.flight.landing != nil) {
             let flight = p.flight

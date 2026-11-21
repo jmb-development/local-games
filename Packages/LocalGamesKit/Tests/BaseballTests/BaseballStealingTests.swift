@@ -54,6 +54,70 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertFalse(sim.state.stealOn)
     }
 
+    // MARK: Stealing when I bat too
+
+    /// One on one (the solo player against the computer) the batter runs their own runners, and with both thumbs on
+    /// the swing during the pitch they could never steal (Nov 20: "I haven't figured out stealing at all"). They
+    /// call it before the pitch instead: Steal while the pitcher gets ready (Stay calls it off), and the runner
+    /// goes with the wind-up, the best jump there is. Only theirs to call, only with someone on base.
+    func testABatterWhoRunsTheirOwnRunnersStealsBeforeThePitch() throws {
+        var sim = Table(playerCount: 2, seed: 4)
+        sim.overrideState(B.initialState(players: sim.players, seed: 4, chase: true, running: true, stealing: true))
+        let batter = try XCTUnwrap(sim.state.batter), pitcher = try XCTUnwrap(sim.state.pitcher)
+        XCTAssertEqual(sim.state.phase, .aim)
+        let phone = BaseballClient(me: batter)
+        phone.receive(sim.publicView(), at: 0)
+        XCTAssertFalse(phone.armsSteal, "nobody on base: no Steal")
+        sim.state.bases = 0b001
+        XCTAssertEqual(B.stealArmBy(sim.state), batter)
+        XCTAssertNil(B.stealBy(sim.state), "not during the pitch: the batter's thumbs are on the swing")
+        phone.receive(sim.publicView(), at: 0.1)
+        XCTAssertTrue(phone.armsSteal)
+        XCTAssertFalse(phone.runsRunners, "the runner pad stays down: the batting controls are up")
+        XCTAssertEqual(phone.stealArmButton().word, "Steal")
+        let pitcherPhone = BaseballClient(me: pitcher)
+        pitcherPhone.receive(sim.publicView(), at: 0.1)
+        XCTAssertFalse(pitcherPhone.armsSteal)
+        // Steal, Stay, Steal.
+        let steal = try XCTUnwrap(phone.sendStealArm())
+        XCTAssertThrowsError(try sim.send(steal, as: pitcher), "only the batter's to call")
+        try sim.send(steal, as: batter)
+        XCTAssertEqual(sim.publicView().stealArm, 1 << 1)
+        phone.receive(sim.publicView(), at: 0.2)
+        XCTAssertEqual(phone.stealArmButton().word, "Stay")
+        XCTAssertTrue(phone.stealArmButton().urgent, "painted while it's on")
+        try sim.send(try XCTUnwrap(phone.sendStealArm()), as: batter)
+        XCTAssertNil(sim.publicView().stealArm)
+        phone.receive(sim.publicView(), at: 0.3)
+        XCTAssertEqual(phone.stealArmButton().word, "Steal")
+        try sim.send(try XCTUnwrap(phone.sendStealArm()), as: batter)
+        // The pitch: the runner leans and goes on the release, as a Go at the very start of the wind-up would.
+        try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: pitcher)
+        let made = try XCTUnwrap(sim.state.steal)
+        XCTAssertEqual(made.runners, 1 << 1)
+        XCTAssertEqual(made.time, 0)
+        XCTAssertEqual(made.pitch, sim.state.pitchNumber)
+        XCTAssertNotNil(made.release, "the catcher's release rolled, as for any steal")
+        XCTAssertNil(sim.state.stealArm)
+        XCTAssertNil(sim.publicView().stealArm)
+        phone.receive(sim.publicView(), at: 0.4)
+        XCTAssertFalse(phone.armsSteal)
+        // Taken: the catcher throws, and it settles like any steal.
+        try take(&sim)
+        let ends = try XCTUnwrap(sim.state.steal?.ends)
+        XCTAssertTrue([0, 2].contains(ends[1]), "\(ends)")
+        // A computer batter never gets one (its runners steal as computers do); nor does a side of two's batter.
+        var bot = Table(playerCount: 2, seed: 4)
+        bot.overrideState(B.initialState(players: bot.players, seed: 4, chase: true, running: true, stealing: true))
+        bot.state.bases = 0b001
+        bot.state.bots = [try XCTUnwrap(bot.state.batter)]
+        XCTAssertNil(B.stealArmBy(bot.state))
+        var four = Table(playerCount: 4, seed: 4)
+        four.overrideState(B.initialState(players: four.players, seed: 4, chase: true, running: true, stealing: true))
+        four.state.bases = 0b001
+        XCTAssertNil(B.stealArmBy(four.state), "their teammate steals during the pitch")
+    }
+
     // MARK: The camera
 
     /// At the toy scale the low strike-zone camera stands in the catcher's place (the catcher put away, the ball

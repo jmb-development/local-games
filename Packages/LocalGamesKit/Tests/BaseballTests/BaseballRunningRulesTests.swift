@@ -271,11 +271,15 @@ final class BaseballRunningRulesTests: XCTestCase {
     }
 
     /// A table (base running on) with `bases`, and a ball in play that `accept` likes, from random swings.
-    private func ballInPlay(bases: Int, outs: Int = 0, seeds: Int = 4000, _ accept: (Table) -> Bool) throws -> Table {
+    /// `computerRuns`: the batting side are computers that choose nothing, so the play is the old one until a call
+    /// reopens it; otherwise a person runs the runners and the play is raced from the start (`Baseball.ownsRun`).
+    private func ballInPlay(bases: Int, outs: Int = 0, seeds: Int = 4000, computerRuns: Bool = false,
+                            _ accept: (Table) -> Bool) throws -> Table {
         var rng = GameRNG(seed: 9)
         for seed in 1...UInt64(seeds) {
             var sim = Table(playerCount: 4, seed: seed)
             sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true))
+            if computerRuns { sim.state.bots = Set(sim.state.teams[sim.state.half]) }
             sim.state.bases = bases
             sim.state.outs = outs
             let y = Double.random(in: -0.8...0.8, using: &rng)
@@ -303,50 +307,64 @@ final class BaseballRunningRulesTests: XCTestCase {
 
     // MARK: 4. A closed play stays closed
 
-    /// Once the throw is made on a play nobody changed, calls are closed (`closes` 0): a call stamped at the very
-    /// start of the play is dropped, the play is never reopened and nothing is counted twice.
+    /// Once the throw is made, calls are closed: a call stamped at the very start of the play is dropped, the play
+    /// is never reopened and nothing is counted twice. A computer's untouched old play closes at `closes` 0; a
+    /// person's play (raced from the start, `Baseball.ownsRun`) is settled by its race (`runDone`), its calls as
+    /// they were.
     func testAClosedPlayTakesNoCallEvenOneStampedAtTheStart() throws {
-        var sim = try ballInPlay(bases: 0b001) { sim in
-            // A grounder with a throw to pick (real flight makes a double-play ball of every one with a runner on).
-            sim.state.chance.map { $0.hang == 0 } == true
-                && [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind)
-        }
-        let by = try XCTUnwrap(sim.state.run?.by)
-        let choice = try XCTUnwrap(try fieldIt(&sim))
-        try tick(&sim, to: choice.opens + 0.05)
-        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.auto, time: choice.opens + 0.05)),
-                     as: choice.thrower)
-        XCTAssertEqual(sim.state.run?.closes, 0)
-        XCTAssertNil(sim.state.runBoard)
-        let (outs, runs, bases) = (sim.state.outs, sim.state.runs, sim.state.bases)
-        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true, time: 0)), as: by)
-        XCTAssertNil(sim.state.run?.calls, "a closed play isn't reopened")
-        for _ in 0..<90 where sim.state.phase == .play { try sim.tick(B.dt) }
-        if sim.state.phase == .play {
-            XCTAssertEqual(sim.state.outs, outs)
-            XCTAssertEqual(sim.state.runs, runs)
-            XCTAssertEqual(sim.state.bases, bases)
+        for computerRuns in [true, false] {
+            var sim = try ballInPlay(bases: 0b001, computerRuns: computerRuns) { sim in
+                // A grounder with a throw to pick (real flight makes a double-play ball of every one with a runner on).
+                sim.state.chance.map { $0.hang == 0 } == true
+                    && [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind)
+            }
+            let by = try XCTUnwrap(sim.state.run?.by)
+            let choice = try XCTUnwrap(try fieldIt(&sim))
+            try tick(&sim, to: choice.opens + 0.05)
+            try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.auto,
+                                                 time: choice.opens + 0.05)), as: choice.thrower)
+            if computerRuns {
+                XCTAssertEqual(sim.state.run?.closes, 0)
+                XCTAssertNil(sim.state.run?.calls)
+            } else {
+                XCTAssertTrue(sim.state.runDone, "the race put it on the board")
+                XCTAssertEqual(sim.state.run?.calls, [])
+            }
+            XCTAssertNil(sim.state.runBoard)
+            let calls = sim.state.run?.calls
+            let (outs, runs, bases) = (sim.state.outs, sim.state.runs, sim.state.bases)
+            try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true, time: 0)), as: by)
+            XCTAssertEqual(sim.state.run?.calls, calls, "a closed play isn't reopened (computer \(computerRuns))")
+            for _ in 0..<90 where sim.state.phase == .play { try sim.tick(B.dt) }
+            if sim.state.phase == .play {
+                XCTAssertEqual(sim.state.outs, outs)
+                XCTAssertEqual(sim.state.runs, runs)
+                XCTAssertEqual(sim.state.bases, bases)
+            }
         }
     }
 
     /// The same for a call on a play with nothing left open to change: no chance, no throw, nothing on the board
-    /// to take back.
+    /// to take back (a person's raced play: already settled by its race).
     func testAFirstCallNeedsSomethingOpen() throws {
-        var sim = try ballInPlay(bases: 0b001) { sim in
-            // A grounder with a throw to pick (real flight makes a double-play ball of every one with a runner on).
-            sim.state.chance.map { $0.hang == 0 } == true
-                && [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind)
+        for computerRuns in [true, false] {
+            var sim = try ballInPlay(bases: 0b001, computerRuns: computerRuns) { sim in
+                // A grounder with a throw to pick (real flight makes a double-play ball of every one with a runner on).
+                sim.state.chance.map { $0.hang == 0 } == true
+                    && [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind)
+            }
+            let by = try XCTUnwrap(sim.state.run?.by)
+            let choice = try XCTUnwrap(try fieldIt(&sim))
+            try tick(&sim, to: choice.opens + 0.05)
+            try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.auto,
+                                                 time: choice.opens + 0.05)), as: choice.thrower)
+            // Even with the window forced open again, nothing is left to reopen.
+            let calls = sim.state.run?.calls
+            sim.state.run?.closes = nil
+            try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true,
+                                        time: B.phaseElapsed(sim.state))), as: by)
+            XCTAssertEqual(sim.state.run?.calls, calls, "computer \(computerRuns)")
         }
-        let by = try XCTUnwrap(sim.state.run?.by)
-        let choice = try XCTUnwrap(try fieldIt(&sim))
-        try tick(&sim, to: choice.opens + 0.05)
-        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.auto, time: choice.opens + 0.05)),
-                     as: choice.thrower)
-        // Even with the window forced open again, nothing is left to reopen.
-        sim.state.run?.closes = nil
-        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true,
-                                    time: B.phaseElapsed(sim.state))), as: by)
-        XCTAssertNil(sim.state.run?.calls)
     }
 
     // MARK: 6. The timeout throw goes where someone is running

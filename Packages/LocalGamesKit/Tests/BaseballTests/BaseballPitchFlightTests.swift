@@ -1,4 +1,5 @@
 import XCTest
+import simd
 import GameCore
 import RealtimeKit
 @testable import Baseball
@@ -28,6 +29,7 @@ final class BaseballPitchFlightTests: XCTestCase {
     }
 
     private func length(_ v: SIMD3<Float>) -> Float { (v * v).sum().squareRoot() }
+    private func length(_ v: SIMD3<Double>) -> Double { (v * v).sum().squareRoot() }
 
     // MARK: Continuity
 
@@ -54,8 +56,12 @@ final class BaseballPitchFlightTests: XCTestCase {
                     worstFlight = max(worstFlight, second)
                 }
             }
-            // In flight the second difference is the steady acceleration times h^2 (the floor eases a dirt ball).
-            let a = Float((flight.acceleration * flight.acceleration).sum().squareRoot())
+            // In flight the second difference is the path's steady acceleration (times at most 1.14 squared, the
+            // time curve's fastest) plus the time curve's own easing (the path's speed, fastest at an end, times at
+            // most 4 (1 - share) / duration), times h^2; the floor eases a dirt ball.
+            let pathSpeed = Float(max(length(flight.releaseVelocity), length(flight.pathPlateVelocity)))
+            let ease = pathSpeed * Float(4 * (1 - B.PitchFlight.plateSpeedShare) / flight.duration)
+            let a = Float((flight.acceleration * flight.acceleration).sum().squareRoot()) * 1.3 + ease
             let vy = max(abs(flight.plateVelocity.y), abs(flight.releaseVelocity.y))
             let floorBend = Float(vy * vy) / (2 * Float(Path.floorBlend))
             XCTAssertLessThanOrEqual(worstFlight, (a + floorBend) * Float(h * h) * 1.05 + 1e-5,
@@ -79,15 +85,69 @@ final class BaseballPitchFlightTests: XCTestCase {
             let expected = (SIMD3<Double>(0, -B.PitchFlight.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale)
                 * Double(SpoonBallProportions.figure)
             XCTAssertEqual(flight.acceleration, expected)
-            XCTAssertEqual(flight.acceleration.z, 0, "nothing slows it toward the plate")
+            XCTAssertEqual(flight.acceleration.z, 0, "nothing bends its path toward the plate")
             for k in 0...10 {
                 let t = flight.duration * Double(k) / 10
                 let e = 1e-5
                 let numeric = (flight.position(after: t + e) - flight.position(after: t - e)) / (2 * e)
                 let diff = numeric - flight.velocity(after: t)
-                XCTAssertLessThan((diff * diff).sum().squareRoot(), 1e-5)
+                // At the hand and the plate the time curve (`progress`) meets its straight runs on, so the
+                // velocity is continuous there but its rate of change is not: a central difference straddling the
+                // joint is off by about e times that step.
+                XCTAssertLessThan((diff * diff).sum().squareRoot(), k == 0 || k == 10 ? 2e-4 : 1e-5)
             }
         }
+    }
+
+    /// It eases into the plate along the very same path (the playtest's "the second half comes in too fast"):
+    /// it leaves the hand at the path's own speed, is never more than 1.14 times it, and crosses the plate at
+    /// `plateSpeedShare` of it, exactly when and where the record says; between, it only ever moves on toward the
+    /// plate, and every point it passes is on the path. Seen from the batting camera, it grows on screen as it
+    /// crosses at well under twice its average growth (it was 2.7 times at a steady speed).
+    func testItEasesIntoThePlateAlongTheSamePath() {
+        let share = B.PitchFlight.plateSpeedShare
+        XCTAssertLessThan(share, 0.75)
+        XCTAssertGreaterThan(share, 0.45)
+        XCTAssertEqual(B.PitchFlight.progress(0).u, 0)
+        XCTAssertEqual(B.PitchFlight.progress(0).rate, 1)
+        XCTAssertEqual(B.PitchFlight.progress(1).u, 1, accuracy: 1e-12)
+        XCTAssertEqual(B.PitchFlight.progress(1).rate, share, accuracy: 1e-12)
+        var last = -1.0
+        for k in 0...200 {
+            let tau = Double(k) / 200
+            let (u, rate) = B.PitchFlight.progress(tau)
+            XCTAssertGreaterThan(u, last, "always on toward the plate")
+            XCTAssertLessThanOrEqual(rate, 1 + (1 - share) / 3 + 1e-9)
+            XCTAssertGreaterThanOrEqual(rate, share - 1e-9)
+            let e = 1e-6
+            let numeric = (B.PitchFlight.progress(tau + e).u - B.PitchFlight.progress(tau - e).u) / (2 * e)
+            XCTAssertEqual(numeric, rate, accuracy: 1e-5)
+            last = u
+        }
+        for pitch in pitches {
+            let flight = B.PitchFlight(pitch)
+            XCTAssertEqual(flight.plateVelocity, flight.pathPlateVelocity * share)
+            XCTAssertEqual(flight.velocity(after: flight.duration), flight.plateVelocity)
+            let t = flight.duration
+            let pathRelease = flight.pathPlateVelocity - flight.acceleration * t
+            XCTAssertLessThan(length(flight.releaseVelocity - pathRelease), 1e-9, "out of the hand as before")
+            // Every point is the path's, a little further along in time.
+            for k in 1...9 {
+                let p = flight.position(after: t * Double(k) / 10)
+                let u = B.PitchFlight.progress(Double(k) / 10).u
+                let onPath = flight.plate + flight.pathPlateVelocity * ((u - 1) * t)
+                    + flight.acceleration * (0.5 * (u - 1) * (u - 1) * t * t)
+                XCTAssertLessThan(length(p - onPath), 1e-6)
+                XCTAssertGreaterThanOrEqual(u, Double(k) / 10)
+            }
+        }
+        // How fast it grows on screen as it crosses, against its average growth, from the toy batting camera's
+        // depth behind the plate (one over the distance from the eye).
+        let eye = Double(F.toyBatting.eye.z)
+        let depth = -B.releaseWorld.z
+        let average = log((eye + depth) / eye)
+        XCTAssertLessThan(share * depth / eye / average, 1.7, "it doesn't rush the last stretch")
+        XCTAssertGreaterThan(depth / eye / average, 2.5, "as a steady speed did")
     }
 
     // MARK: Release and crossing

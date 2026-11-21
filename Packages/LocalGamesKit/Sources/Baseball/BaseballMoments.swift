@@ -108,7 +108,7 @@ public struct SpoonBallMoments: Sendable, Equatable {
     public static let homeRunSeconds = 1.7
     public static let inningSeconds = 2.0
     /// The home run card waits this long after the ball comes down beyond the wall, so the ring where it lands
-    /// and the wall's hop read first.
+    /// reads first.
     public static let homeRunDelay = 0.3
     /// The home run card never shows for less than this.
     public static let homeRunShortest = 1.2

@@ -487,6 +487,9 @@ public enum Baseball: GameDefinition {
         /// Stealing is on in this match (`Baseball.baseStealing`), and the steal on the pitch in flight (`Steal`).
         public var stealOn = false
         public var steal: Steal?
+        /// A steal called before the pitch by a batter who runs their own runners (`stealArmBy`): the runners and
+        /// the pitch it is for (`Steal.pitch`, the next one). It becomes that pitch's steal as the wind-up starts.
+        public var stealArm: Steal?
         /// The last at-bat ended (walk, strikeout or ball in play): the next batter steps up after the play.
         public var atBatOver = false
         public var stats: [PlayerID: BatterStats] = [:]
@@ -555,13 +558,16 @@ public enum Baseball: GameDefinition {
         /// phone runs its match clock at this rate (`Baseball.clockRate`), so the pitch, the play and the windows
         /// to swing, catch and throw in reach every phone at the host's pace, whatever its own build has.
         public var pace: Double? = nil
+        /// While the pitcher gets ready (`.aim`): the runners a batter who runs their own runners has sent to steal
+        /// on the coming pitch (`State.stealArm`, bits 1...3 by base; nil: none). `stealBy` names that batter then.
+        public var stealArm: Int? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
             case fielder = "fb", realFlight = "rf", foul = "fl"
-            case run = "rp", steal = "sl", stealBy = "sb", pace = "pc"
+            case run = "rp", steal = "sl", stealBy = "sb", pace = "pc", stealArm = "sa"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -612,16 +618,18 @@ public enum Baseball: GameDefinition {
 
 
         Running: when your side hits the ball, one of you runs the runners (whoever isn't batting, or the batter \
-        on a side of one). Pick a runner on the little diamond, or All, then tap the Go button to run on to the \
-        next base or Back to stop a base sooner. The base they are heading for lights up. On a fly ball, tap Go \
-        and they wait on the base until it is caught, then run. A runner who gets to the base before the throw is \
-        safe, and holding a runner up never costs them a base. If you don't touch anything, the runners run the \
-        usual way.
+        on a side of one). The batter runs to first by themselves, and a runner the batter pushes along runs to \
+        the next base. Everything else is up to you: pick a runner on the little diamond, or All, then tap the Go \
+        button to run on one more base, or Back to stop a base sooner. The base they are heading for lights up. \
+        On a fly ball, tap Go and they wait on the base until it is caught, then run for the next base. A runner \
+        who gets to the base before the throw is safe; if the ball is waiting at a base they run past, they are \
+        out there.
         """ : ""
         let stealingText = running && stealing ? """
-         Stealing: while the pitch is on its way, the one running the runners (not the batter) can pick runners \
-        and tap Steal: they lean and go the moment the pitcher lets go. The catcher throws to the base: get there \
-        first and it's yours. A foul sends them back, and if the batter hits it they have a head start.
+         Stealing: while the pitch is on its way, the one running the runners can pick runners and tap Steal: \
+        they lean and go the moment the pitcher lets go. If you bat and run the runners too, tap Steal before the \
+        pitch instead (tap it again to stay). The catcher throws to the base: get there first and it's yours. A \
+        foul sends them back, and if the batter hits it they have a head start.
         """ : ""
         let fielding = chase ? """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. \(who) \
@@ -749,6 +757,10 @@ public enum Baseball: GameDefinition {
                 let chance = try validateChase(state, mark, from: player)
                 return applyChase(&state, mark, chance: chance)
             case let .run(call):
+                if state.phase == .aim {
+                    try validateStealArm(state, call, from: player)
+                    return applyStealArm(&state, call)
+                }
                 if state.phase == .pitch {
                     let pitch = try validateSteal(state, call, from: player)
                     return applySteal(&state, call, pitch: pitch)
@@ -950,6 +962,8 @@ public enum Baseball: GameDefinition {
         state.call = nil
         state.hit = nil
         state.steal = nil
+        // A steal the batter called before the pitch goes with the wind-up's first instant.
+        armedSteal(&state)
         state.swing = nil
         state.contactQuality = nil
         state.route = []
@@ -1083,8 +1097,10 @@ public enum Baseball: GameDefinition {
         }
         let board = runBoard(state)
         let effects = applyHit(&state, auto)
-        openRun(&state, hit: auto, board: board)
-        return effects + stealIntoPlay(&state, swing: swing)
+        // A person running the runners takes the hit off the board at once (it is theirs to run): what it scored
+        // hasn't happened.
+        let reopened = openRun(&state, hit: auto, board: board)
+        return (reopened ? [] : effects) + stealIntoPlay(&state, swing: swing)
     }
 
     /// Settles a waiting fielding chance: the fielded or the missed ending, on the same clock as the ball already
@@ -1183,11 +1199,10 @@ public enum Baseball: GameDefinition {
     /// judged here (`judgeThrow`, a roll of the host's RNG only for a release outside the green); nil without the
     /// meter, and the throw is exactly as before.
     /// `late`: the phone marked the release as a hold that began too late to reach the green; if it was
-    /// (`isLateHold`) it is slow, never wide, with no roll. A play the runners reopened (base running) is
-    /// decided by its races instead (`resolveRacedThrow`), the meter left out.
+    /// (`isLateHold`) it is slow, never wide, with no roll. A raced play (base running: a person's runners, or a
+    /// play the runners reopened) is decided by its races instead (`resolveRacedThrow`), with the same verdict.
     static func resolveThrow(_ state: inout State, to base: Int, at time: Double,
                              release: Double? = nil, late: Bool = false) -> [GameEffect] {
-        if state.run?.raced == true { return resolveRacedThrow(&state, to: base, at: time) }
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
         let strength: ThrowStrength
         if let release, late, isLateHold(release: release, time: time, choice: choice) {
@@ -1195,6 +1210,7 @@ public enum Baseball: GameDefinition {
         } else {
             strength = release.map { judgeThrow(release: $0, rng: &state.rng) } ?? .strong
         }
+        if state.run?.raced == true { return resolveRacedThrow(&state, to: base, at: time, strength: strength) }
         var hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
                               outs: state.outs, strength: strength)
         hit.route = state.route.isEmpty ? nil : state.route
@@ -1425,8 +1441,11 @@ public enum Baseball: GameDefinition {
                    foul: state.phase == .play ? state.foulMiss : nil,
                    run: state.phase == .play ? state.run : nil,
                    steal: state.phase == .pitch || state.phase == .play ? state.steal : nil,
-                   stealBy: state.phase == .pitch ? stealBy(state) : nil,
-                   pace: pace == 1 ? nil : pace)
+                   stealBy: state.phase == .pitch ? stealBy(state) : stealArmBy(state),
+                   pace: pace == 1 ? nil : pace,
+                   stealArm: stealArmBy(state) == nil ? nil : state.stealArm.flatMap {
+                       $0.pitch == state.pitchNumber + 1 ? $0.runners : nil
+                   })
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

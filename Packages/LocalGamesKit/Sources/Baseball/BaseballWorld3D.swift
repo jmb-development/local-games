@@ -33,7 +33,8 @@ import RealtimeKit
 /// the zone, and the batter's rigid wooden spoon lines up through it (`SpoonBallSwing`: the hands ride to the
 /// ring's height and the batter steps in for a far ring; the spoon never changes length). After a miss, a foul
 /// or a take, the ring freezes, a tomato mark shows where the pitch crossed and a chalk line joins the two. A
-/// take or a miss lands in the oven mitt with a pop; a home run makes the wall's nearest panels hop.
+/// take or a miss lands in the oven mitt with a pop; a home run spreads a ring on the cloth where it lands. The
+/// chocolate wall never moves: it is the rules' fence, so nothing ever knocks it.
 ///
 /// World mapping: field coordinates (home at the origin, +y out to centre field) sit at `(x, height, -y)`.
 /// Everything static is built once in `setUp`; nothing is created per frame.
@@ -150,11 +151,6 @@ final class SpoonBallScene {
     private var poseLoad: Float?
     /// The catcher's oven mitt.
     private lazy var mitt = Entity()
-    /// The chocolate wall's panels (they hop on a home run), and the hop in progress: which play, when it began
-    /// (play time) and the panel the ball went over.
-    private var wallPanels: [Entity] = []
-    private var wallHop: (pitch: Int, at: Double, panel: Int)?
-    private var wallHopping = false
     /// The ring I left on a pitch I took, frozen for the call.
     private var takenAim: (pitch: Int, aim: Vec2)?
     private lazy var ball = Entity()
@@ -400,7 +396,8 @@ final class SpoonBallScene {
     /// The outfield wall: a bar of milk chocolate on edge. Sixteen identical panels from foul line to foul line,
     /// their inner faces on the rules' fence circle, each turned to face home: one mesh, one material. Low and
     /// dark, so the tomato, both teams and the tile above it all separate from it, and a home run visibly clears
-    /// it onto more cloth.
+    /// it onto more cloth. Built once and never moved: it is the rules' fence (`Baseball.fenceDistance`), so a
+    /// ball over it or off it leaves it standing exactly where the ruling put it. No physics anywhere in the scene.
     private func makeWall() -> Entity {
         let wall = Entity()
         wall.name = "wall"
@@ -410,7 +407,6 @@ final class SpoonBallScene {
             panel.position = F.world(Baseball.polar(Double(F.wallRadius), degrees), height: Self.wallPanelY)
             panel.orientation = simd_quatf(angle: -Float(degrees * .pi / 180), axis: [0, 1, 0])
             wall.addChild(panel)
-            wallPanels.append(panel)
         }
         return wall
     }
@@ -1703,14 +1699,9 @@ final class SpoonBallScene {
             let w = F.world(F.drawnSpot(glove.point), height: 0)
             caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), motionTime - glove.time)
         }
-        // A home run: as the ball crosses the wall the three panels nearest its line hop, and a ring spreads on
-        // the cloth where it lands.
+        // A home run: a ring spreads on the cloth where it lands (the wall it cleared stays put).
         var landingScale: Float = 1
         if let hit, hit.kind == .homeRun {
-            if wallHop?.pitch != view.pitchNumber,
-               Baseball.ballInPlay(hit, at: playTime).position.length >= Baseball.fenceDistance {
-                wallHop = (view.pitchNumber, playTime, F.wallPanel(forBearing: Baseball.wallCrossingBearing(hit)))
-            }
             let age = playTime - hit.hang
             if age >= 0, age < 0.45 {
                 let w = F.world(Baseball.landingSpot(hit), height: 0)
@@ -1718,21 +1709,6 @@ final class SpoonBallScene {
                 landingScale = 1.8
             }
         }
-        var hop: Float = 0
-        if let wallHop, wallHop.pitch == view.pitchNumber, view.phase == .play {
-            let u = Float((playTime - wallHop.at) / Self.wallHopSeconds)
-            if u >= 0, u < 1 { hop = u < 0.2 ? u / 0.2 : (1 - (u - 0.2) / 0.8) * (1 - (u - 0.2) / 0.8) }
-        }
-        if hop > 0 || wallHopping {
-            wallHopping = hop > 0
-            let middle = wallHop?.panel ?? 0
-            for (index, panel) in wallPanels.enumerated() {
-                let lift: Float = abs(index - middle) <= 1 ? 1.2 * hop * (index == middle ? 1 : 0.7) : 0
-                let y = Self.wallPanelY + lift
-                if abs(panel.position.y - y) > 0.0005 { panel.position.y = y }
-            }
-        }
-
         Self.setEnabled(shock, caught != nil)
         if let caught {
             let u = Float(caught.age / 0.45)
@@ -1743,8 +1719,6 @@ final class SpoonBallScene {
         }
     }
 
-    /// Seconds the wall's panels take to hop up and settle on a home run.
-    static let wallHopSeconds = 0.43
     /// The landing shadow's size and how many chalk dots mark a grounder's lane.
     static let landingShadowRadius: Float = 1.8
     static let laneDotCount = 10

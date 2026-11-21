@@ -23,8 +23,9 @@ extension Baseball {
     }
 
     /// The pitch's flight (`PitchFlight`) in zone units: from the hand to the plate (depth 1, exactly the record's
-    /// `x`, `y`) and on a little past it (up to depth 1.3). Depth runs evenly in time (nothing slows the ball toward
-    /// the plate), so it is also `ringClosure`.
+    /// `x`, `y`) and on a little past it (0.3 of the flight's time). Depth is the flight's own, so it eases into the
+    /// plate (`PitchFlight.progress`): 0.55 halfway in time. The timing ring (`ringClosure`) still closes evenly in
+    /// time.
     public static func pitchPoint(_ pitch: PitchRecord, at time: Double) -> PitchPoint {
         let u = (time - windup) / pitch.flight
         guard u > 0 else {
@@ -34,7 +35,8 @@ extension Baseball {
         let toPlate = u >= 1.3 ? 0.3 * pitch.flight : time - pitch.plateTime
         let d = PitchFlight(pitch).offset(fromPlate: toPlate)
         let s = Double(SpoonBallFraming.zoneScale)
-        return PitchPoint(x: pitch.x + d.x / s, y: pitch.y + d.y / s, depth: 1 + toPlate / pitch.flight,
+        // The plate is at z = 0 and the hand at `releaseWorld.z`, so depth is 1 less the share of that still to go.
+        return PitchPoint(x: pitch.x + d.x / s, y: pitch.y + d.y / s, depth: 1 + d.z / -releaseWorld.z,
                           released: true)
     }
 
@@ -422,9 +424,12 @@ extension Baseball {
 
 /// On a home run nobody is in a hurry: every runner jogs the bases (first, second, third, home) at one steady
 /// pace, so the gaps between them never close and they cross the plate in order, the runner from third first and
-/// the batter last. The trot fits the play the host already times (`HitRecord.duration`, unchanged): the batter
-/// sets off when the swing is over (`trotStart`), touches home `trotSettle` before the play ends and stands on the
-/// plate for that beat. Runners already on base set off at once from their lead-off. Pure and deterministic, on
+/// the batter last. The trot fits the play the host times (`HitRecord.duration`): the batter sets off when the
+/// swing is over (`trotStart`), touches home `trotSettle` before the play ends and stands on the plate for that
+/// beat. A home run's play lasts as long as the batter's trot takes at `trotJog` (`homeRunLength`), so the next
+/// pitch waits for it: the play used to last only as long as the ball (at most 5 s), which asked for a trot of
+/// over a base a second, faster than the scene's runners are ever drawn (`Follower.runner`'s top, 1.35 x
+/// `runnerSpeed`); the drawn batter fell behind and was still rounding third when the next pitch came. Runners already on base set off at once from their lead-off. Pure and deterministic, on
 /// the same play clock as the rest of the play, so every phone draws the same trot.
 extension Baseball {
     /// Play-clock seconds when the batter sets off: the swing has finished (the scene stops drawing the batter in
@@ -435,6 +440,14 @@ extension Baseball {
     public static let trotSettle = 0.45
     /// Seconds a runner takes to get up to pace from standing.
     public static let trotRamp = 0.4
+    /// A home run's jog (bases a second): 1.3 times a runner's full stride (`runnerSpeed`), 0.62, so a base in
+    /// 1.6 s (2.1 s seen at `pace`): the pace the playtest liked, which is what the scene drew (its runners' top,
+    /// `Follower.runner`, is 1.35 times the stride), now just under that top, so the drawn trot keeps up with the
+    /// rules' one all the way home.
+    public static var trotJog: Double { 1.3 * runnerSpeed }
+    /// How long a home run's play lasts (play-clock seconds): the batter's trot at `trotJog` (from `trotStart`, up
+    /// to pace over `trotRamp`) and the beat on the plate (`trotSettle`): 7.45 (9.9 s seen).
+    public static var homeRunLength: Double { trotStart + 4 / trotJog + trotRamp / 2 + trotSettle }
 
     /// Seconds from the batter setting off to touching home: the rest of the play.
     public static func trotSeconds(_ hit: HitRecord) -> Double {

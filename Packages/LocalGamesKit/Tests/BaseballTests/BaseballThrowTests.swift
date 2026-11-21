@@ -213,11 +213,13 @@ final class BaseballThrowTests: XCTestCase {
 
     // MARK: The host
 
-    /// A two-team table with runners on first and second, and a grounder that a fielder can get to.
+    /// A two-team table with runners on first and second, and a grounder that a fielder can get to. The batting side
+    /// are computers that choose nothing, so the catch opens the old play's throw pick (`Baseball.ownsRun`).
     func grounderWithRunners() throws -> (Table, B.FieldChance) {
         for seed in 1...400 as ClosedRange<UInt64> {
             for (y, over, late) in [(-0.4, 0.3, 0.0), (0.0, 0.35, 0.03), (0.3, -0.3, -0.03), (-0.2, -0.25, 0.05)] {
                 var sim = Table(playerCount: 4, seed: seed)
+                sim.state.bots = Set(sim.state.teams[sim.state.half])
                 sim.state.bases = 3
                 let pitcher = try XCTUnwrap(sim.state.pitcher)
                 try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: pitcher)
@@ -380,11 +382,13 @@ final class BaseballThrowTests: XCTestCase {
     }
 
     /// A table with `bases` and `outs`, and a swing that makes a fielding chance whose catch opens a throw choice:
-    /// a tag-up from third, or a ground ball with runners forced.
+    /// a tag-up from third, or a ground ball with runners forced. The batting side are computers that choose
+    /// nothing, so it is the old play's throw pick (`Baseball.ownsRun`).
     func throwSituation(players: Int = 4, bases: Int, outs: Int, tagUp: Bool) throws -> (Table, B.FieldChance) {
         var rng = GameRNG(seed: 5)
         for seed in 1...4000 as ClosedRange<UInt64> {
             var sim = Table(playerCount: players, seed: seed)
+            sim.state.bots = Set(sim.state.teams[sim.state.half])
             sim.state.bases = bases
             sim.state.outs = outs
             let y = Double.random(in: -0.8...0.8, using: &rng)

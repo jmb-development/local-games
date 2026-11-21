@@ -9,7 +9,10 @@ import GameCore
 /// which must stay empty (the fielder auto-runs exactly as before). `chase`: steering on in the match (off is
 /// what an App Store build plays while the gate is off). `roles`: defense roles on in the match
 /// (`Baseball.defenseRoles`). `flight`: real batted-ball flight, off (the rules table these plays were recorded
-/// on, and what an App Store build plays while that gate is off).
+/// on, and what an App Store build plays while that gate is off). With base running on, the batting side are
+/// computers that choose nothing: a computer running the runners plays on top of the old play
+/// (`Baseball.ownsRun`), where a person decides every base past first themselves, so their untouched play is not
+/// the old one.
 enum OldPlays {
     static func run(seed: UInt64, chase: Bool = Baseball.chaseFielding, roles: Bool = false, flight: Bool = false,
                     running: Bool = Baseball.baseRunning,
@@ -19,6 +22,7 @@ enum OldPlays {
         var sim = Table(playerCount: 4, seed: seed)
         sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase, roles: roles,
                                                 running: running, flight: flight))
+        if running { sim.state.bots = Set(sim.state.teams[sim.state.half]) }
         let bases = Int.random(in: 1...7, using: &rng)
         let outs = Int.random(in: 0...2, using: &rng)
         sim.state.bases = bases
