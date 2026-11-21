@@ -413,10 +413,16 @@ final class PredictedBumpTests: XCTestCase {
             let oldKnock = try XCTUnwrap(before.predictedKnock)
             XCTAssertGreaterThan(oldKnock - oldContact, 2 * sc.latency - dt, "\(name): before, a round trip late")
             // (b) The host's result lands as a much smaller correction than before. With uneven arrivals my own
-            // kart is already corrected by a few units before any contact, so there the bump may add only a little
-            // on top of that.
-            XCTAssertLessThan(now.maxCorrectionAfter,
-                              max(before.maxCorrectionAfter * 0.4, now.maxCorrectionBefore + 1), name)
+            // kart is already corrected by a few units before any contact (the 0.4 ratio was within 0.1 there even
+            // at the old kart size), so there the bump may add only a little on top of that, and never more than
+            // half the host-only correction.
+            if sc.jitter > 0 {
+                XCTAssertLessThan(now.maxCorrectionAfter,
+                                  max(before.maxCorrectionAfter * 0.4, now.maxCorrectionBefore + 1), name)
+                XCTAssertLessThan(now.maxCorrectionAfter, before.maxCorrectionAfter * 0.5, name)
+            } else {
+                XCTAssertLessThan(now.maxCorrectionAfter, before.maxCorrectionAfter * 0.4, name)
+            }
             // And on my screen the rival is right there when my kart is knocked (it was drawn some 70 units behind,
             // where the snapshots showed it a round trip ago), and the two are never drawn inside each other.
             let gap = try XCTUnwrap(now.drawnGapAtKnock)
