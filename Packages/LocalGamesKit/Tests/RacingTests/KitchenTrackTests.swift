@@ -283,8 +283,14 @@ final class KitchenTrackTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(withRamps, ids.count * 2 / 3, "most tracks have a spoon ramp")
         XCTAssertGreaterThanOrEqual(withHills, 3, "a few tracks climb over a loaf")
-        let classicHills = (0..<RaceTracks.count).filter { !RaceCourse.course(.classic($0)).hills.isEmpty }
-        XCTAssertGreaterThanOrEqual(classicHills.count, 2, "classic tracks with real elevation: \(classicHills)")
+        // Real elevation: a classic circuit's loaf of a hill, or a scene track (which takes over a classic slot)
+        // whose road climbs and drops between levels.
+        let elevated = (0..<RaceTracks.count).filter { slot in
+            let course = RaceCourse.course(.classic(slot))
+            if let scene = course.scene { return Set(scene.levels.map(\.height)).count > 1 }
+            return !course.hills.isEmpty
+        }
+        XCTAssertGreaterThanOrEqual(elevated.count, 2, "tracks with real elevation: \(elevated)")
     }
 
     func testSetPiecesTravelWithTheCircuitAndOlderCircuitsKeepTheirChecksum() throws {
