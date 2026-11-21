@@ -158,8 +158,9 @@ final class RacingGameTests: XCTestCase {
         RaceSimulation.collide(&s, effects: &effects)
         let a = s.racers[0], b = s.racers[1]
         XCTAssertGreaterThanOrEqual(a.car.position.distance(to: b.car.position), RacePhysics.carRadius * 2 - 1e-9)
-        XCTAssertEqual(a.car.position.x, -5, accuracy: 1e-9, "equal mass: both move half the overlap")
-        XCTAssertEqual(b.car.position.x, 17, accuracy: 1e-9)
+        let overlap = 2 * RacePhysics.carRadius - 12
+        XCTAssertEqual(a.car.position.x, -overlap / 2, accuracy: 1e-9, "equal mass: both move half the overlap")
+        XCTAssertEqual(b.car.position.x, 12 + overlap / 2, accuracy: 1e-9)
         XCTAssertLessThan(a.car.speed, 170, "the kart behind loses speed")
         XCTAssertGreaterThan(b.car.speed, 130, "the kart in front is shunted forward")
         // Momentum (speed plus knockback along x) is shared, not created: elastic-ish, never more than before.
@@ -201,7 +202,7 @@ final class RacingGameTests: XCTestCase {
         let shielded = changes { $0.racers[1].shield = 100 }
         XCTAssertLessThan(shielded.b, shielded.a * 0.6, "the shielded kart is knocked less")
 
-        var s = bumpState(speedA: 200, speedB: 200, gap: 0, sideways: 18)
+        var s = bumpState(speedA: 200, speedB: 200, gap: 0, sideways: 2 * RacePhysics.carRadius - 4)
         var effects: [GameEffect] = []
         RaceSimulation.collide(&s, effects: &effects)
         XCTAssertLessThan(s.racers[0].kart.push.y, -10, "shoved to the left")

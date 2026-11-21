@@ -385,7 +385,8 @@ public struct ItemBoxSpot: Hashable, Sendable {
     public let center: Vec2
 
     /// Pickup reach: a kart whose centre comes this close takes the box.
-    public static let reach: Double = RacePhysics.carRadius + 10
+    /// Kept at its old size when karts got smaller, so boxes are as easy to grab as before.
+    public static let reach: Double = 21
 }
 
 /// A circuit plus its boost pads and item boxes. The host places them once per circuit (`init(id:track:)`,
