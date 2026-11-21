@@ -64,55 +64,66 @@ final class CookoutCupTests: XCTestCase {
         }
     }
 
-    // MARK: Patio Picnic
+    // MARK: Driving a scene
 
     private let picnic = RaceCourse(scene: CookoutCup.patioPicnic)
+    private let grill = RaceCourse(scene: CookoutCup.grillsOn)
 
-    private func state() -> Racing.State {
+    private func state(on scene: RaceScene) -> Racing.State {
         let players = [PlayerInfo(id: PlayerID("p0"), name: "P0", colorIndex: 0)]
         var s = Racing.initialState(players: players, seed: 5)
-        Racing.startRace(&s, on: .classic(CookoutCup.patioPicnic.slot))
+        Racing.startRace(&s, on: .classic(scene.slot))
         s.phase = .racing
         s.laps = 4
-        s.sceneOn = [nil]
-        s.sceneLaps = [2]
+        s.sceneOn = scene.events.map { _ -> Int? in nil }
+        s.sceneLaps = scene.events.map { _ in 2 }
         return s
     }
 
-    private func put(_ s: inout Racing.State, at f: Double, lateral: Double = 0, speed: Double) {
-        let pose = picnic.track.pose(atDistance: f * picnic.track.length, lateralOffset: lateral)
+    private func put(_ s: inout Racing.State, on course: RaceCourse, at f: Double, lateral: Double = 0,
+                     speed: Double) {
+        let pose = course.track.pose(atDistance: f * course.track.length, lateralOffset: lateral)
         s.racers[0].car = CarState(position: pose.position, heading: pose.heading, speed: speed)
-        s.racers[0].segment = picnic.track.closestPoint(to: pose.position).segmentIndex
+        s.racers[0].segment = course.track.closestPoint(to: pose.position).segmentIndex
         s.racers[0].kart = KartState()
     }
 
-    private func step(_ s: inout Racing.State) {
+    private func step(_ s: inout Racing.State, on course: RaceCourse) {
         var effects: [GameEffect] = []
         s.raceSteps += 1
         if s.racers[0].hazardCooldown > 0 { s.racers[0].hazardCooldown -= 1 }
         s.racers[0].input = CarInput(steer: 0, throttle: 1)
         s.racers[0].inputAge = 0
-        RaceSimulation.drive(&s, course: picnic, effects: &effects)
-        RaceSceneRules.step(&s, course: picnic, effects: &effects)
+        RaceSimulation.drive(&s, course: course, effects: &effects)
+        RaceSceneRules.step(&s, course: course, effects: &effects)
     }
 
-    /// Up the cooler lid at full tilt, across any of the road's width, you land on the bench.
-    func testTheCoolerLidJumpLandsOnTheBench() {
-        let lap = picnic.track.length
+    /// Off the ramps at `ramp` at full tilt, across any of the road's width, you clear the gap and land beyond it.
+    private func assertJumpClears(_ scene: RaceScene, course: RaceCourse, ramp: Double, gapTo: Double,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let lap = course.track.length
         for lateral in [-50.0, 0, 50] {
-            var s = state()
-            put(&s, at: CookoutCup.PatioPicnic.ramp - 0.012, lateral: lateral, speed: RacePhysics.params.maxSpeed)
+            var s = state(on: scene)
+            put(&s, on: course, at: ramp - 0.012 * 5348 / lap, lateral: lateral, speed: RacePhysics.params.maxSpeed)
             var flew = false, fell = false
             for _ in 0..<70 {
-                step(&s)
+                step(&s, on: course)
                 flew = flew || s.racers[0].kart.air > 0
                 fell = fell || s.racers[0].kart.fall > 0
             }
-            XCTAssertTrue(flew, "lateral \(lateral)")
-            XCTAssertFalse(fell, "lateral \(lateral): the jump clears the gap")
-            XCTAssertGreaterThan(picnic.track.closestPoint(to: s.racers[0].car.position).distanceAlong,
-                                 CookoutCup.PatioPicnic.gap.to * lap, "lateral \(lateral)")
+            XCTAssertTrue(flew, "\(scene.name), lateral \(lateral)", file: file, line: line)
+            XCTAssertFalse(fell, "\(scene.name), lateral \(lateral): the jump clears the gap", file: file, line: line)
+            XCTAssertGreaterThan(course.track.closestPoint(to: s.racers[0].car.position).distanceAlong, gapTo * lap,
+                                 "\(scene.name), lateral \(lateral)", file: file, line: line)
         }
+    }
+
+    // MARK: Patio Picnic
+
+    /// Up the cooler lid at full tilt, across any of the road's width, you land on the bench.
+    func testTheCoolerLidJumpLandsOnTheBench() {
+        assertJumpClears(CookoutCup.patioPicnic, course: picnic, ramp: CookoutCup.PatioPicnic.ramp,
+                         gapTo: CookoutCup.PatioPicnic.gap.to)
     }
 
     /// Off the bench's side you fall, and the tongs put you back.
@@ -147,5 +158,58 @@ final class CookoutCupTests: XCTestCase {
         XCTAssertEqual(height(CookoutCup.PatioPicnic.gap.from - 0.002), 60, accuracy: 1, "the cooler's top")
         XCTAssertEqual(height(0.65), 45, accuracy: 0.5, "the bench")
         XCTAssertEqual(height(0.018), 109, accuracy: 0.5, "a ruck in the cloth")
+    }
+}
+
+extension CookoutCupTests {
+    // MARK: Grill's On
+
+    /// Up the hot dog pack at full tilt, across any of the road's width, you land on the side shelf.
+    func testTheHotDogPackJumpLandsOnTheShelf() {
+        assertJumpClears(CookoutCup.grillsOn, course: grill, ramp: CookoutCup.GrillsOn.ramp,
+                         gapTo: CookoutCup.GrillsOn.gap.to)
+    }
+
+    /// The spatula shoves you toward the open front of the grate; the warming rack has no sides at all.
+    func testTheFrontAndTheRackAreOpen() throws {
+        let rules = try XCTUnwrap(grill.scene)
+        let lap = grill.track.length
+        let front = (CookoutCup.GrillsOn.front.from + CookoutCup.GrillsOn.front.to) / 2 * lap
+        XCTAssertEqual(rules.edge(atDistance: front, lateral: -1), .open)
+        XCTAssertEqual(rules.edge(atDistance: front, lateral: 1), .wall)
+        let rack = (CookoutCup.GrillsOn.rack.from + CookoutCup.GrillsOn.rack.to) / 2 * lap
+        XCTAssertEqual(rules.edge(atDistance: rack, lateral: -1), .open)
+        XCTAssertEqual(rules.edge(atDistance: rack, lateral: 1), .open)
+        // The back of the grate is walled both sides.
+        XCTAssertEqual(rules.edge(atDistance: 0.1 * lap, lateral: -1), .wall)
+        XCTAssertEqual(rules.edge(atDistance: 0.1 * lap, lateral: 1), .wall)
+    }
+
+    /// Every spatula shoves toward the open edge.
+    func testTheSpatulaShovesTowardTheOpenEdge() {
+        let spatulas = CookoutCup.grillsOn.hazards.filter { $0.look == CookoutCup.Look.spatula }
+        XCTAssertFalse(spatulas.isEmpty)
+        for h in spatulas {
+            XCTAssertTrue(h.at > CookoutCup.GrillsOn.front.from && h.at < CookoutCup.GrillsOn.front.to)
+            guard case .knock(let side) = h.effect else { return XCTFail("a spatula knocks") }
+            XCTAssertLessThan(side, 0, "toward the left, where the edge is open")
+        }
+    }
+
+    /// The heat only adds flare-ups once it's turned up: some hazards wait on the event, and none on lap 1.
+    func testTheHeatAddsFlareUps() {
+        let heated = CookoutCup.grillsOn.hazards.filter { $0.event == CookoutCup.GrillsOn.heat }
+        XCTAssertEqual(heated.count, 3)
+        XCTAssertTrue(heated.allSatisfy { $0.look == CookoutCup.Look.flare })
+    }
+
+    func testGrillHeightsClimbAndDropWhereTheStorySays() {
+        let lap = grill.track.length
+        func height(_ f: Double) -> Double { grill.roadHeight(atDistance: f * lap) }
+        XCTAssertEqual(height(0.1), 90, accuracy: 0.5, "on the grate")
+        XCTAssertEqual(height(CookoutCup.GrillsOn.gap.from - 0.002), 112, accuracy: 1, "on the hot dog pack")
+        XCTAssertEqual(height(0.48), 80, accuracy: 0.5, "the side shelf")
+        XCTAssertEqual(height(0.8), 150, accuracy: 0.5, "the warming rack")
+        XCTAssertEqual(height(0.9), 90, accuracy: 0.5, "back on the grate")
     }
 }

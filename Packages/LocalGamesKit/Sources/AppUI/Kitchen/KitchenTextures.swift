@@ -254,6 +254,153 @@ public enum KitchenTextures {
         return tex
     }
 
+    // MARK: Surfaces with depth (KitchenSurfaces)
+
+    /// A colour texture of a `KitchenSurfaces` pattern: `base` blended toward `second` by the pattern's `mix`,
+    /// times its baked light and shade. 256 x 256, mipmapped, tiles exactly. Cached; worked out ahead by
+    /// `prewarmSurfaces` when that ran first.
+    public static func surface(_ pattern: KitchenSurfaces.Pattern, base: HexColor, second: HexColor) -> TextureResource? {
+        let key = surfaceKey(pattern, base: base, second: second)
+        if let hit = cache[key] { return hit }
+        let bytes = surfaceBytes(pattern, base: base, second: second, size: size)
+        guard let picture = image(rgba: bytes, size: size, linear: false),
+              let tex = texture(picture, name: "kitchen-\(key)") else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
+    /// A tangent-space normal map (semantic `.normal`) from a `KitchenSurfaces` pattern's height, its steepest
+    /// slope `slope`, at the tier's `detailTextureSize`. Cached; worked out ahead by `prewarmSurfaces` when that
+    /// ran first.
+    public static func surfaceNormal(_ pattern: KitchenSurfaces.Pattern, slope: Float) -> TextureResource? {
+        let n = GraphicsSettings.profile.detailTextureSize
+        let key = surfaceNormalKey(pattern, slope: slope, size: n)
+        if let hit = cache[key] { return hit }
+        return normalTexture(surfaceNormalBytes(pattern, slope: slope, size: n), size: n, key: key)
+    }
+
+    /// One surface `prewarmSurfaces` works out ahead: what `KitchenMaterial.surface` is given.
+    public struct SurfaceWork: Sendable, Hashable {
+        public var pattern: KitchenSurfaces.Pattern
+        public var base: HexColor
+        public var second: HexColor
+        /// The normal map's steepest slope (0: no normal map).
+        public var slope: Float
+
+        public init(_ pattern: KitchenSurfaces.Pattern, base: HexColor, second: HexColor, slope: Float) {
+            self.pattern = pattern
+            self.base = base
+            self.second = second
+            self.slope = slope
+        }
+    }
+
+    /// Works out the textures `KitchenMaterial.surface` will ask for (`work`), the pixels off the main thread and
+    /// in parallel (a task each), so a scene built after it finds them cached and doesn't hitch on its first frame (the per-pixel pattern
+    /// is the slow part, slowest in a Debug build). Only what the graphics tier draws: nothing on the simple
+    /// tier, the colour and the normal maps above it. Await it before building the scene (a `RealityView`'s
+    /// make closure); calling it again costs nothing.
+    public static func prewarmSurfaces(_ work: [SurfaceWork]) async {
+        guard KitchenMaterial.quality != .simple else { return }
+        let n = size, detail = GraphicsSettings.profile.detailTextureSize
+        let colours = work.filter { cache[surfaceKey($0.pattern, base: $0.base, second: $0.second)] == nil }
+        let normals = work.filter {
+            $0.slope > 0 && cache[surfaceNormalKey($0.pattern, slope: $0.slope, size: detail)] == nil
+        }
+        guard !colours.isEmpty || !normals.isEmpty else { return }
+        // Every map at once, one child task each (off the main actor: the byte helpers are nonisolated), then the
+        // textures made here in the order asked for.
+        let pixels = await withTaskGroup(of: (normal: Bool, index: Int, bytes: [UInt8]).self,
+                                         returning: (colour: [[UInt8]?], normal: [[UInt8]?]).self) { group in
+            for (i, w) in colours.enumerated() {
+                group.addTask(priority: .userInitiated) {
+                    (false, i, KitchenTextures.surfaceBytes(w.pattern, base: w.base, second: w.second, size: n))
+                }
+            }
+            for (i, w) in normals.enumerated() {
+                group.addTask(priority: .userInitiated) {
+                    (true, i, KitchenTextures.surfaceNormalBytes(w.pattern, slope: w.slope, size: detail))
+                }
+            }
+            var colour = [[UInt8]?](repeating: nil, count: colours.count)
+            var normal = [[UInt8]?](repeating: nil, count: normals.count)
+            for await done in group {
+                if done.normal { normal[done.index] = done.bytes } else { colour[done.index] = done.bytes }
+            }
+            return (colour, normal)
+        }
+        for (w, bytes) in zip(colours, pixels.colour) {
+            let key = surfaceKey(w.pattern, base: w.base, second: w.second)
+            guard cache[key] == nil, let bytes, let picture = image(rgba: bytes, size: n, linear: false),
+                  let tex = texture(picture, name: "kitchen-\(key)") else { continue }
+            cache[key] = tex
+        }
+        for (w, bytes) in zip(normals, pixels.normal) {
+            let key = surfaceNormalKey(w.pattern, slope: w.slope, size: detail)
+            guard cache[key] == nil, let bytes else { continue }
+            _ = normalTexture(bytes, size: detail, key: key)
+        }
+    }
+
+    private nonisolated static func surfaceKey(_ pattern: KitchenSurfaces.Pattern, base: HexColor,
+                                               second: HexColor) -> String {
+        "surface-\(pattern.rawValue)-\(base.rgb)-\(second.rgb)"
+    }
+
+    private nonisolated static func surfaceNormalKey(_ pattern: KitchenSurfaces.Pattern, slope: Float,
+                                                     size n: Int) -> String {
+        "surfaceNormal-\(pattern.rawValue)-\(n)-\(slope)"
+    }
+
+    /// A surface's colour pixels (RGBA, 8 bits each), `n` x `n`: any thread.
+    private nonisolated static func surfaceBytes(_ pattern: KitchenSurfaces.Pattern, base: HexColor, second: HexColor,
+                                                 size n: Int) -> [UInt8] {
+        let a = SIMD3<Float>(Float(base.red), Float(base.green), Float(base.blue))
+        let b = SIMD3<Float>(Float(second.red), Float(second.green), Float(second.blue))
+        return rgba(size: n) { x, y in
+            let s = KitchenSurfaces.sample(pattern, u: (Float(x) + 0.5) / Float(n), v: (Float(y) + 0.5) / Float(n))
+            let c = (a + (b - a) * s.mix) * s.shade
+            return SIMD4<Float>(c.x, c.y, c.z, 1)
+        }
+    }
+
+    /// A surface's normal-map pixels (RGBA, 8 bits each), `n` x `n`: any thread.
+    private nonisolated static func surfaceNormalBytes(_ pattern: KitchenSurfaces.Pattern, slope: Float,
+                                                       size n: Int) -> [UInt8] {
+        var heights = [Float](repeating: 0, count: n * n)
+        for y in 0..<n {
+            for x in 0..<n {
+                heights[y * n + x] = KitchenSurfaces.sample(pattern, u: (Float(x) + 0.5) / Float(n),
+                                                            v: (Float(y) + 0.5) / Float(n)).height
+            }
+        }
+        var steepest: Float = 1e-6
+        var gradients = [SIMD2<Float>](repeating: .zero, count: n * n)
+        for y in 0..<n {
+            for x in 0..<n {
+                let dx = heights[y * n + (x + 1) % n] - heights[y * n + (x + n - 1) % n]
+                let dy = heights[((y + 1) % n) * n + x] - heights[((y + n - 1) % n) * n + x]
+                gradients[y * n + x] = SIMD2<Float>(dx, dy)
+                steepest = max(steepest, max(abs(dx), abs(dy)))
+            }
+        }
+        let scale = slope / steepest
+        return rgba(size: n) { x, y in
+            let g = gradients[y * n + x] * scale
+            let normal = simd_normalize(SIMD3<Float>(-g.x, -g.y, 1))
+            return SIMD4<Float>(normal.x * 0.5 + 0.5, normal.y * 0.5 + 0.5, normal.z * 0.5 + 0.5, 1)
+        }
+    }
+
+    private static func normalTexture(_ bytes: [UInt8], size n: Int, key: String) -> TextureResource? {
+        guard let picture = image(rgba: bytes, size: n, linear: true),
+              let tex = try? TextureResource(image: picture, withName: "kitchen-\(key)",
+                                             options: .init(semantic: .normal))
+        else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
     // MARK: Atmosphere textures
 
     /// A haze veil for a vertical sheet: `colour` with alpha 1 across the middle, easing to clear at all four
@@ -396,6 +543,11 @@ public enum KitchenTextures {
     /// An RGBA image whose pixels come from `pixel(x, y)` (components 0...1, premultiplied; row 0 is the top).
     /// `linear` stores the values as they are (for normal and roughness data) instead of as sRGB colour.
     private static func pixelImage(size n: Int, linear: Bool, pixel: (Int, Int) -> SIMD4<Float>) -> CGImage? {
+        image(rgba: rgba(size: n, pixel: pixel), size: n, linear: linear)
+    }
+
+    /// `n` x `n` pixels (RGBA, 8 bits each) from `pixel` (0 ... 1 each): any thread.
+    private nonisolated static func rgba(size n: Int, pixel: (Int, Int) -> SIMD4<Float>) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: n * n * 4)
         for y in 0..<n {
             for x in 0..<n {
@@ -407,6 +559,12 @@ public enum KitchenTextures {
                 bytes[i + 3] = UInt8(min(max(p.w, 0), 1) * 255 + 0.5)
             }
         }
+        return bytes
+    }
+
+    /// An image of `rgba` pixels (`rgba(size:pixel:)`), sRGB or, `linear`, linear.
+    private static func image(rgba: [UInt8], size n: Int, linear: Bool) -> CGImage? {
+        var bytes = rgba
         let space = (linear ? CGColorSpace(name: CGColorSpace.linearSRGB) : CGColorSpace(name: CGColorSpace.sRGB))
             ?? CGColorSpaceCreateDeviceRGB()
         return bytes.withUnsafeMutableBytes { raw -> CGImage? in

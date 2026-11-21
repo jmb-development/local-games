@@ -10,7 +10,7 @@ import RealtimeKit
 /// cooler a hill and a ketchup bottle a tower. Giant people only ever show as a hand or a utensil reaching in.
 public enum CookoutCup {
     /// The finished scenes, in story order.
-    public static let scenes: [RaceScene] = [patioPicnic]
+    public static let scenes: [RaceScene] = [patioPicnic, grillsOn]
 
     /// What the 3D view draws for each of the cup's hazards and platforms (`RaceScene.Hazard.look`,
     /// `RaceScene.Platform.look`), read by `CookoutCupArt`.
@@ -21,6 +21,13 @@ public enum CookoutCup {
         public static let mustard = 2
         /// A column of ants marching across the road with crumbs: run into it and you spin.
         public static let ants = 3
+        /// A flare-up: flames lick up through the grate (it glows first). Run into it and you spin.
+        public static let flare = 10
+        /// A giant spatula flipping a burger: it slides under first (a scrape and its shadow), then flips the
+        /// burger and sweeps across, shoving you toward the grill's open front.
+        public static let spatula = 11
+        /// A barbecue-sauce bottle squeezed from above: a sticky brown puddle.
+        public static let sauce = 12
     }
 
     /// The backyard's colours: wooden decking, red-and-white picnic check, lawn and a summer sky.
@@ -144,5 +151,122 @@ public enum CookoutCup {
         static let cooler = (from: 0.495, to: 0.561)
         static let benchPlank = (from: 0.571, to: 0.735)
         static let basket = (from: 0.735, to: 0.822)
+    }
+
+    // MARK: 2. Grill's On
+
+    /// The gas grill, lit: the race runs on its grate, the coals glowing underneath.
+    ///
+    /// The start is on the back of the grate, then round its far end with flare-ups licking up through the bars.
+    /// Along the front a giant spatula flips burgers and can shove you off the open front edge. At the end of
+    /// the grate you drive up a pack of hot dogs and jump down onto the side shelf, where the barbecue sauce gets
+    /// squeezed, then back across the middle of the grate past the hot dogs, round a hairpin, up a burger box
+    /// onto the warming rack (no sides) and down its bracket to the start. On lap 2 or 3 someone turns the heat
+    /// up and the middle of the grate flares too.
+    static let grillsOn: RaceScene = {
+        let track = RaceScene.filleted(
+            [Vec2(-420, -560), Vec2(700, -560), Vec2(700, 560), Vec2(-850, 560), Vec2(-850, 170), Vec2(322, 170),
+             Vec2(322, -160), Vec2(-420, -160)],
+            radii: [170, 285, 285, 190, 180, 150, 150, 150], start: 0.5)
+        // Lap fractions (about 6,150 long: 0.01 is about 62).
+        let grate = 90.0, shelf = 80.0, packet = 112.0, rack = 150.0
+        typealias G = GrillsOn
+        var theme = CookoutCup.theme
+        theme.kerb = RaceRGB(0.95, 0.55, 0.15)
+        theme.barrier = RaceRGB(0.2, 0.2, 0.2)
+        return RaceScene(
+            cup: .cookout, order: 1, name: "Grill's On", symbol: "flame.fill", theme: theme, track: track,
+            art: G.art,
+            pieces: [
+                // The hot dog pack's end: three ramps across the road, lips at the gap.
+                RaceScene.Piece(.ramp, at: G.ramp, lateral: -46),
+                RaceScene.Piece(.ramp, at: G.ramp, lateral: 0),
+                RaceScene.Piece(.ramp, at: G.ramp, lateral: 46),
+            ],
+            levels: [
+                RaceScene.Level(at: 0.000, height: grate),
+                // Up the hot dog pack at the end of the grate, flat on top, the side shelf below across the gap.
+                RaceScene.Level(at: G.front.to, height: grate),
+                RaceScene.Level(at: 0.3934, height: packet),
+                RaceScene.Level(at: G.gap.from, height: packet),
+                RaceScene.Level(at: G.gap.to, height: shelf),
+                // Along the shelf, then back up onto the grate.
+                RaceScene.Level(at: 0.5577, height: shelf),
+                RaceScene.Level(at: 0.5807, height: grate),
+                // Up the burger box onto the warming rack, along it and down its bracket.
+                RaceScene.Level(at: G.rack.from - 0.025, height: grate),
+                RaceScene.Level(at: G.rack.from, height: rack),
+                RaceScene.Level(at: G.rack.to, height: rack),
+                RaceScene.Level(at: 0.8716, height: grate),
+            ],
+            sections: [
+                // The back of the grate and round its far end.
+                RaceScene.Section(from: 0.927, to: G.front.from, surface: .grate),
+                // The front of the grate: nothing on the left but a drop to the patio.
+                RaceScene.Section(from: G.front.from, to: G.front.to, surface: .grate, left: .open, right: .wall),
+                // Up the hot dog pack (no sides) and the jump down onto the side shelf.
+                .ledge(from: G.front.to, to: G.gap.from, surface: .plastic),
+                .gap(from: G.gap.from, to: G.gap.to, surface: .wood),
+                // The side shelf.
+                RaceScene.Section(from: G.gap.to, to: 0.6045, surface: .steel),
+                // Back across the middle of the grate and round the hairpin.
+                RaceScene.Section(from: 0.6045, to: G.rack.from - 0.025, surface: .grate),
+                // Up the burger box and along the warming rack: no sides.
+                .ledge(from: G.rack.from - 0.025, to: G.rack.from, surface: .paper),
+                .ledge(from: G.rack.from, to: G.rack.to, surface: .grate),
+                // Down the rack's bracket to the back of the grate.
+                RaceScene.Section(from: G.rack.to, to: 0.927, surface: .steel),
+            ],
+            hazards: [
+                // Flare-ups round the far end of the grate, in turn.
+                RaceScene.Hazard(at: 0.0266, lateral: 30, halfLength: 32, halfWidth: 32, period: 150, offset: 0,
+                                 warn: 40, active: 24, effect: .spin, look: Look.flare),
+                RaceScene.Hazard(at: 0.0504, lateral: -30, halfLength: 32, halfWidth: 32, period: 150, offset: 50,
+                                 warn: 40, active: 24, effect: .spin, look: Look.flare),
+                RaceScene.Hazard(at: 0.136, lateral: 30, halfLength: 32, halfWidth: 32, period: 150, offset: 100,
+                                 warn: 40, active: 24, effect: .spin, look: Look.flare),
+                RaceScene.Hazard(at: 0.1798, lateral: -30, halfLength: 32, halfWidth: 32, period: 150, offset: 25,
+                                 warn: 40, active: 24, effect: .spin, look: Look.flare),
+                // The spatula flipping burgers along the front, shoving toward the open edge (on the left).
+                RaceScene.Hazard(at: 0.338, lateral: -30, halfLength: 36, halfWidth: 40, period: 165, offset: 0,
+                                 warn: 42, active: 22, effect: .knock(-300), look: Look.spatula),
+                RaceScene.Hazard(at: 0.368, lateral: 25, halfLength: 36, halfWidth: 40, period: 165, offset: 80,
+                                 warn: 42, active: 22, effect: .knock(-300), look: Look.spatula),
+                // The barbecue sauce on the shelf.
+                RaceScene.Hazard(at: G.sauce, lateral: 25, halfLength: 44, halfWidth: 40, period: 150, offset: 0,
+                                 warn: 36, active: 45, effect: .slow, look: Look.sauce),
+                // Heat turned up: the middle of the grate flares too.
+                RaceScene.Hazard(at: 0.6147, lateral: -35, halfLength: 32, halfWidth: 32, period: 120, offset: 0,
+                                 warn: 40, active: 24, effect: .spin, event: G.heat, look: Look.flare),
+                RaceScene.Hazard(at: 0.652, lateral: 35, halfLength: 32, halfWidth: 32, period: 120, offset: 40,
+                                 warn: 40, active: 24, effect: .spin, event: G.heat, look: Look.flare),
+                RaceScene.Hazard(at: 0.678, lateral: -35, halfLength: 32, halfWidth: 32, period: 120, offset: 80,
+                                 warn: 40, active: 24, effect: .spin, event: G.heat, look: Look.flare),
+            ],
+            events: [
+                // The heat goes up on lap 2 or 3.
+                RaceScene.Event(laps: 2...3, warn: 90),
+            ])
+    }()
+
+    /// Where Grill's On's parts are, for its art.
+    enum GrillsOn {
+        static let art = "cookout.grill"
+        /// The middle of the ramps at the hot dog pack's end (their lips, 26 further on, are where the gap starts).
+        static let ramp = 0.3997
+        /// The jump from the hot dog pack down onto the side shelf.
+        static let gap = (from: 0.4039, to: 0.4127)
+        /// The front of the grate (open on the left), the warming rack, and where the sauce is squeezed.
+        static let front = (from: 0.2654, to: 0.3776)
+        static let rack = (from: 0.7945, to: 0.8364)
+        static let sauce = 0.4744
+        /// The sauce bottle stands on the shelf inside the turn.
+        static let sauceBottle = (at: 0.4744, lateral: 195.0)
+        /// The event that turns the heat up.
+        static let heat = 0
+        /// The grill's grate (world x, z extents: the far end, back and front edges and the end by the shelf) and
+        /// the side shelf's.
+        static let grillTop = (minX: -347.0, maxX: 845.0, minZ: -705.0, maxZ: 630.0)
+        static let shelfTop = (minX: -1000.0, maxX: -404.0, minZ: 25.0, maxZ: 705.0)
     }
 }

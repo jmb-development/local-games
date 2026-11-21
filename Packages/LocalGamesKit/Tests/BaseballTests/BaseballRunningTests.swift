@@ -351,6 +351,67 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertEqual(sim.state.phase == .aim || sim.state.phase == .switchSides || sim.state.finished, true)
     }
 
+    /// The fielding side's catch taps (`.haptic(.medium, …)`) among `effects`.
+    private func catchTaps(_ effects: ArraySlice<GameEffect>) -> [[PlayerID]] {
+        effects.compactMap { effect -> [PlayerID]? in
+            if case let .haptic(.medium, players) = effect { return players }
+            return nil
+        }
+    }
+
+    /// A tag-up called after the catch reopens the caught fly into a throw to pick (`reopenRun`): the catch has
+    /// tapped the fielding side already (all but the catcher), so the reopened pick taps nobody again.
+    func testAReopenedCatchDoesNotTapTheFieldersAgain() throws {
+        var sim = try ballInPlay(bases: 4) { sim in
+            guard let chance = sim.state.chance, chance.hang > 1 else { return false }
+            return sim.state.ifFielded?.kind == .flyOut
+        }
+        let chance = try XCTUnwrap(sim.state.chance)
+        let by = try XCTUnwrap(sim.state.run?.by)
+        let catcher = fielder(sim)
+        let side = sim.state.teams[1 - sim.state.half]
+        try tick(&sim, to: chance.time)
+        let atCatch = sim.effects.count
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: catcher)
+        XCTAssertFalse(try XCTUnwrap(sim.state.run).raced, "the old play's catch, on the board")
+        let caught = catchTaps(sim.effects[atCatch...])
+        XCTAssertEqual(caught.count, 1, "one tap for the catch")
+        XCTAssertEqual(Set(caught.first ?? []), Set(side.filter { $0 != catcher }), "the rest of the fielding side")
+        let go = chance.time + 0.25
+        try tick(&sim, to: go + 0.05)
+        let atCall = sim.effects.count
+        try sim.send(call(sim, seq: 1, runner: 3, go: true, at: go), as: by)
+        XCTAssertNotNil(sim.state.throwChoice, "the catch is now a throw to pick")
+        XCTAssertEqual(catchTaps(sim.effects[atCall...]), [], "no second tap, for the catcher or the rest")
+    }
+
+    /// The raced catch (a Go sent while the fly is up makes the play a race before the catch, so the catch goes
+    /// through `resolveRacedCatch`): the fielding side gets one tap, not the catcher, whose own phone tapped.
+    func testARacedCatchTapsTheRestOfTheSideOnce() throws {
+        var sim = try ballInPlay(bases: 4) { sim in
+            guard let chance = sim.state.chance, chance.hang > 1 else { return false }
+            return sim.state.ifFielded?.kind == .flyOut
+        }
+        let chance = try XCTUnwrap(sim.state.chance)
+        let by = try XCTUnwrap(sim.state.run?.by)
+        let catcher = fielder(sim)
+        let side = sim.state.teams[1 - sim.state.half]
+        let go = chance.time / 2
+        try tick(&sim, to: go + 0.05)
+        try sim.send(call(sim, seq: 1, runner: 3, go: true, at: go), as: by)
+        XCTAssertTrue(try XCTUnwrap(sim.state.run).raced, "raced before the catch")
+        try tick(&sim, to: chance.time)
+        let atCatch = sim.effects.count
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: catcher)
+        XCTAssertNotNil(sim.state.throwChoice, "the raced catch opens a throw to pick")
+        let taps = catchTaps(sim.effects[atCatch...])
+        XCTAssertEqual(taps.count, 1, "one tap for the catch")
+        let tapped = try XCTUnwrap(taps.first)
+        XCTAssertFalse(tapped.contains(catcher), "not the catcher's phone: it tapped already")
+        XCTAssertFalse(tapped.isEmpty, "an empty list would go to everyone")
+        XCTAssertEqual(Set(tapped), Set(side.filter { $0 != catcher }), "the rest of the fielding side")
+    }
+
     /// A clean hit is on the board at once; a Go takes it back off and the race puts it on again when a fielder
     /// has the ball.
     func testGoOnACleanHitReopensItAndTheRaceSettlesIt() throws {

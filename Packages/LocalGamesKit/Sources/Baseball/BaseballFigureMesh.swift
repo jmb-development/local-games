@@ -7,19 +7,22 @@ import simd
 
 /// Spoon Ball's toy person as meshes: the shared toy figure's meshes (`ToyFigure.models`, RealtimeKit) in Spoon
 /// Ball's outfit, a team cap on every player, the Basils' cream band, and the fielder's oven mitt on the glove hand
-/// (`models(band:glove:)`), counted and checked on Linux (`BaseballFigureMeshTests`); and the team ring under a
-/// fielder or runner, one two-colour mesh.
-extension ToyFigure {
+/// (`SpoonBallOutfit.models(band:glove:)`), counted and checked on Linux (`BaseballFigureMeshTests`); and the team
+/// ring under a fielder or runner, one two-colour mesh.
+///
+/// Spoon Ball's own dress for the shared figure, kept on Spoon Ball's side (as Table Kickabout keeps its own on
+/// `KickaboutFigure`), so the shared `ToyFigure` carries nothing game-specific.
+public enum SpoonBallOutfit {
     /// Spoon Ball's figure's models: a Basil's with `band`, the oven mitt on `glove`'s forearm (a second model of that
     /// forearm, shown instead of the bare one while the figure fields), and the team cap always.
-    public static func models(band: Bool, glove: Side) -> [Model] {
-        models(Outfit(cap: true, band: band, mitt: glove))
+    public static func models(band: Bool, glove: ToyFigure.Side) -> [ToyFigure.Model] {
+        ToyFigure.models(ToyFigure.Outfit(cap: true, band: band, mitt: glove))
     }
 
     /// `team`'s outfit: the team cap, the band from the team's kit (`SpoonBallPieces.Kind.hasBand`, which the 2D
     /// team style agrees with), and the oven mitt on `glove`'s hand.
-    public static func outfit(team: Int, glove: Side) -> Outfit {
-        Outfit(cap: true, band: SpoonBallPieces.kind(team: min(max(team, 0), 1)).hasBand, mitt: glove)
+    public static func outfit(team: Int, glove: ToyFigure.Side) -> ToyFigure.Outfit {
+        ToyFigure.Outfit(cap: true, band: SpoonBallPieces.kind(team: min(max(team, 0), 1)).hasBand, mitt: glove)
     }
 
     /// `team`'s palette: the Tomatoes' or the Basils' bright and deep (`TeamColor.spoonBall`), the rest the kit's.
