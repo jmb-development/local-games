@@ -44,6 +44,10 @@ public final class AppModel {
     public var path: [AppRoute] = []
     /// The session being shown full screen, if any.
     public var activeSession: ActiveSession?
+    /// A game being started from a sheet on Home (vs Computer, solo): its curtain ("Starting …", see `GameCurtain`)
+    /// covers Home while the sheet slides away, until the session's own identical curtain is on screen. Cleared by
+    /// the session screen, by `closeSession`, or by Home when the game could not start.
+    public var launchingGame: AnyGame?
     /// The home screen's category / player-count filter.
     public var filter = CatalogFilter()
     /// Whether experimental games (Home's Labs section) are listed and hostable. Off by default; saved in
@@ -512,6 +516,7 @@ public final class AppModel {
     public func closeSession() {
         activeSession?.session.leave()
         activeSession = nil
+        launchingGame = nil
         knownPlayers = [:]
         lastComputerOutcome = nil
         computerMatch = nil

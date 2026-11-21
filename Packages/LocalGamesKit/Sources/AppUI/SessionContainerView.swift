@@ -9,6 +9,20 @@ struct SessionContainerView: View {
     let model: AppModel
     let active: ActiveSession
     @Environment(\.scenePhase) private var scenePhase
+    /// The running game has its orientation and has settled (set by `GameContainerView`); until then the curtain
+    /// covers it.
+    @State private var gameRevealed = false
+    /// A leave or end of match is waiting for the window to turn back to portrait under the curtain.
+    @State private var returningToPortrait = false
+    /// The session opened straight into a match (vs Computer, solo): Home's curtain was already showing the card,
+    /// so this one appears without its entrance and without avatars, exactly like it.
+    @State private var openedInMatch: Bool
+
+    init(model: AppModel, active: ActiveSession) {
+        self.model = model
+        self.active = active
+        _openedInMatch = State(initialValue: active.session.phase.kind == .playing)
+    }
 
     private var session: any PlaySession { active.session }
 
@@ -42,12 +56,34 @@ struct SessionContainerView: View {
                                             message: ReconnectingCopy.message(hostName: hostName,
                                                                               isOnSharePlay: model.isOnSharePlay,
                                                                               match: reconnectingMatch)) {
-                            model.leaveSession()
+                            leaveGame()
                         }
                         .transition(.opacity)
                     }
                 }
         }
+        // Over the navigation bar too, so not even the game's toolbar is seen before the window has turned.
+        .overlay {
+            if let reason = curtainReason {
+                GameCurtainCard(game: session.phase.game ?? session.selectedGame, reason: reason,
+                                players: openedInMatch ? [] : session.lobby.players,
+                                animatesEntrance: !openedInMatch)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: session.phase.kind) { old, new in
+            if new == .playing { gameRevealed = false }
+            // A match ended (results, or the host ended the round): turn back to portrait under the curtain.
+            if old == .playing && new != .playing { returnToPortrait(then: nil) }
+        }
+        // Home's curtain (`AppModel.launchingGame`) is hidden under this screen now; drop it once the cover is
+        // surely on screen, so Home is plain again when the session closes.
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            model.launchingGame = nil
+        }
+        // Normally already portrait (the curtain turned it); a safety net for a session closed from elsewhere.
+        .onDisappear { OrientationController.shared.apply(.portrait) }
         .sessionHaptics(session)
         // Every phone feels the game begin, not just the host's.
         .sensoryFeedback(trigger: session.phase.kind == .playing) { old, new in
@@ -79,6 +115,56 @@ struct SessionContainerView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Whether the curtain is up, and why (`GameCurtain`).
+    private var curtainReason: GameCurtain.Reason? {
+        GameCurtain.reason(phase: session.phase.kind, gameRevealed: gameRevealed,
+                           returningToPortrait: returningToPortrait,
+                           landscapeApplied: DeviceKind.current == .phone
+                               && OrientationController.shared.current.isLandscape)
+    }
+
+    /// Leave, End for everyone, or Leave on the reconnecting card. From a landscape match the curtain comes up and
+    /// the window turns to portrait first, so the session then slides away in portrait over a portrait Home.
+    private func leaveGame() {
+        returnToPortrait { [model] in model.leaveSession() }
+    }
+
+    /// Brings the curtain up over a landscape match, turns the window to portrait under it, then either runs
+    /// `finish` (leaving: the session slides away with the curtain) or lifts the curtain off the portrait screen
+    /// now showing (results, lobby). Straight to `finish` when the window is not landscape.
+    private func returnToPortrait(then finish: (() -> Void)?) {
+        let controller = OrientationController.shared
+        guard DeviceKind.current == .phone, controller.current.isLandscape else {
+            controller.apply(.portrait)
+            finish?()
+            return
+        }
+        guard !returningToPortrait else { return }   // already on its way (a second tap on Leave)
+        let fade = AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion)
+        OrientationLog.note("curtain up, leaving landscape")
+        withAnimation(fade) { returningToPortrait = true }
+        let session = self.session
+        Task { @MainActor in
+            try? await Task.sleep(for: GameCurtain.coverDelay)
+            // A new match started meanwhile and asked for its own orientation: leave that be.
+            if finish != nil || session.phase.kind != .playing {
+                controller.apply(.portrait)
+            }
+            let deadline = ContinuousClock.now + GameCurtain.portraitTimeout
+            while !DeviceKind.interfaceIsPortrait && ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            OrientationLog.note("window portrait: \(DeviceKind.interfaceIsPortrait)")
+            try? await Task.sleep(for: GameCurtain.rotationSettle)
+            if let finish {
+                finish()
+            } else {
+                OrientationLog.note("curtain down")
+                withAnimation(fade) { returningToPortrait = false }
+            }
+        }
+    }
+
     /// A client whose radio connected but whom the host hasn't welcomed yet.
     private var isJoining: Bool {
         guard case .lobby = session.phase, let client = active.client else { return false }
@@ -104,10 +190,12 @@ struct SessionContainerView: View {
                     .transition(screenTransition)
             }
         case .starting:
-            StartingView(game: session.selectedGame, players: session.lobby.players)
+            // The curtain (`curtainReason`) shows "Starting …" over this and stays up into the match.
+            AppBackground()
                 .transition(.opacity)
         case let .playing(game, runtime):
-            GameContainerView(model: model, session: session, game: game, runtime: runtime)
+            GameContainerView(model: model, session: session, game: game, runtime: runtime,
+                              revealed: $gameRevealed, leave: leaveGame)
                 .transition(.opacity)
         case let .gameOver(game, result):
             GameOverView(model: model, session: session, game: game, result: result)
@@ -227,11 +315,18 @@ private struct ReconnectingOverlay: View {
     }
 }
 
-/// Between the host's "start" and the first views: the game's saucer on its board, the serif "Starting …" line and
-/// everyone's avatar set down in a row one after another, so the moment reads as "we're all sitting down to play".
-private struct StartingView: View {
+/// The game curtain (`GameCurtain`): the game's saucer on its board and the serif "Starting …" line, with everyone's
+/// avatar set down in a row in a lobby match ("we're all sitting down to play"). It covers the screen between the
+/// host's "start" and the game, and while the window turns to or from a landscape game, so the only thing seen
+/// turning is this card. Centred and orientation-neutral; fits a 375 pt landscape height.
+struct GameCurtainCard: View {
     let game: AnyGame?
-    let players: [PlayerInfo]
+    var reason: GameCurtain.Reason = .starting
+    /// Everyone sitting down; with one or none, a spinner while starting.
+    var players: [PlayerInfo] = []
+    /// The set-down entrance. Off when this card replaces an identical one (Home's curtain under the setup sheet),
+    /// so the swap is invisible. Must not change while the card is on screen.
+    var animatesEntrance = true
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.l) {
@@ -241,28 +336,30 @@ private struct StartingView: View {
                 .frame(width: 220, height: 148)
                 .background { WoodBoard(seed: game?.info.boardSeed ?? 11, cornerRadius: AppTheme.Radius.card) }
                 .elevation(.resting)
-                .setDownEntrance()
-            Text("Starting \(game?.info.title ?? "the game")\u{2026}")
+                .setDownEntrance(isEnabled: animatesEntrance)
+            Text(title)
                 .textRole(.display)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
-                .setDownEntrance(index: 1)
-            if players.count > 1 {
-                // Up to eight 40 pt avatars; a tighter overlap keeps eight inside a 375 pt screen.
-                HStack(spacing: players.count > 5 ? -6 : AppTheme.Spacing.xs) {
-                    ForEach(Array(players.enumerated()), id: \.element.id) { index, player in
-                        PlayerAvatarView(player: player, size: 40)
-                            .playerMark(colorIndex: player.colorIndex, avatarSize: 40)
-                            .padding(2)
-                            .background(AppTheme.Surface.base, in: .circle)
-                            .setDownEntrance(index: index + 2)
+                .setDownEntrance(index: 1, isEnabled: animatesEntrance)
+            if reason == .starting {
+                if players.count > 1 {
+                    // Up to eight 40 pt avatars; a tighter overlap keeps eight inside a 375 pt screen.
+                    HStack(spacing: players.count > 5 ? -6 : AppTheme.Spacing.xs) {
+                        ForEach(Array(players.enumerated()), id: \.element.id) { index, player in
+                            PlayerAvatarView(player: player, size: 40)
+                                .playerMark(colorIndex: player.colorIndex, avatarSize: 40)
+                                .padding(2)
+                                .background(AppTheme.Surface.base, in: .circle)
+                                .setDownEntrance(index: index + 2, isEnabled: animatesEntrance)
+                        }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("\(players.count) players"))
+                } else {
+                    ProgressView()
+                        .tint(AppTheme.Ink.secondary)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(players.count) players"))
-            } else {
-                ProgressView()
-                    .tint(AppTheme.Ink.secondary)
             }
         }
         .padding(AppTheme.Spacing.xl)
@@ -270,6 +367,14 @@ private struct StartingView: View {
         .readableColumn()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
+        .contentShape(.rect)   // opaque to touches too: nothing under it is tappable while it is up
+    }
+
+    private var title: String {
+        switch reason {
+        case .starting: return "Starting \(game?.info.title ?? "the game")\u{2026}"
+        case .leaving: return game?.info.title ?? ""
+        }
     }
 }
 

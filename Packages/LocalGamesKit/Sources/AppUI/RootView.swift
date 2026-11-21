@@ -52,6 +52,14 @@ private struct RootContent: View {
                     }
                 }
         }
+        // A game started from a sheet: "Starting …" covers Home as the sheet slides away, and the session appears
+        // over it (without a slide) showing the same card, so Home never flashes between the two.
+        .overlay {
+            if let game = model.launchingGame {
+                GameCurtainCard(game: game, animatesEntrance: false)
+                    .transition(.opacity)
+            }
+        }
         .fullScreenCover(item: $model.activeSession) { active in
             SessionContainerView(model: model, active: active)
         }

@@ -109,12 +109,15 @@ struct HomeView: View {
         .sheet(item: $detailGame, onDismiss: runAfterDetail) { game in
             GameDetailSheet(game: game,
                             onHost: { close(then: { model.path.append(.hostSetup(gameID: game.id)) }) },
-                            onSolo: { close(then: { _ = model.playSolo(game) }) },
+                            onSolo: {
+                                launch(game) { _ = model.playSolo(game) }
+                                detailGame = nil
+                            },
                             onComputer: { close(then: { computerGame = game }) })
         }
         .sheet(item: $computerGame, onDismiss: runAfterDetail) { game in
             ComputerSetupSheet(model: model, game: game) { opponents, difficulty in
-                afterDetail = { _ = model.playVsComputer(game, opponents: opponents, difficulty: difficulty) }
+                launch(game) { _ = model.playVsComputer(game, opponents: opponents, difficulty: difficulty) }
                 computerGame = nil
             }
         }
@@ -168,6 +171,22 @@ struct HomeView: View {
     private func close(then action: @escaping () -> Void) {
         afterDetail = action
         detailGame = nil
+    }
+
+    /// Starts a game from the sheet that is closing, in one movement: the game's curtain ("Starting …") fades in
+    /// over Home as the sheet slides away, then the session appears over it at once (no slide-up) showing the same
+    /// card, which stays up until the game has its orientation (`GameCurtain`). Call before clearing the sheet's item.
+    private func launch(_ game: AnyGame, start: @escaping () -> Void) {
+        withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion)) {
+            model.launchingGame = game
+        }
+        afterDetail = { [model] in
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { start() }
+            // It could not start: show Home again.
+            if model.activeSession == nil { model.launchingGame = nil }
+        }
     }
 
     private func runAfterDetail() {

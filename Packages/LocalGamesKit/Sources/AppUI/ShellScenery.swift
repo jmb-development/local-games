@@ -125,15 +125,16 @@ public extension View {
 private struct SetDownEntrance: ViewModifier {
     let index: Int
     let delay: Double
+    var isEnabled = true
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : AppTheme.Motion.entranceRise)
+            .opacity(shown || !isEnabled ? 1 : 0)
+            .offset(y: shown || !isEnabled || reduceMotion ? 0 : AppTheme.Motion.entranceRise)
             .onAppear {
-                guard !shown else { return }
+                guard isEnabled, !shown else { return }
                 let step = Double(min(index, AppTheme.Motion.entranceStaggerCap)) * AppTheme.Motion.entranceStagger
                 let animation = reduceMotion ? AppTheme.Motion.reduced : AppTheme.Motion.setDown.delay(delay + step)
                 withAnimation(animation) { shown = true }
@@ -143,9 +144,10 @@ private struct SetDownEntrance: ViewModifier {
 
 extension View {
     /// The shared entrance (docs/ART_DIRECTION.md 7): a 12 pt rise and fade with the `setDown` spring, 40 ms apart
-    /// per `index` (capped at 6), after `delay` seconds. Under Reduce Motion it is a short fade.
-    func setDownEntrance(index: Int = 0, delay: Double = 0) -> some View {
-        modifier(SetDownEntrance(index: index, delay: delay))
+    /// per `index` (capped at 6), after `delay` seconds. Under Reduce Motion it is a short fade. `isEnabled: false`
+    /// shows the view in place at once (it must not change while the view is on screen).
+    func setDownEntrance(index: Int = 0, delay: Double = 0, isEnabled: Bool = true) -> some View {
+        modifier(SetDownEntrance(index: index, delay: delay, isEnabled: isEnabled))
     }
 }
 

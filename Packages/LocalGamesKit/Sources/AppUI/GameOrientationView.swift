@@ -135,6 +135,18 @@ public final class OrientationController {
         guard orientation != current else { return }
         current = orientation
         guard DeviceKind.current == .phone else { return }
+        OrientationLog.note("apply \(orientation.rawValue)")
+        request()
+    }
+
+    /// Asks iOS again for the applied orientation, for when a request made mid-presentation was dropped. Phone only.
+    public func retry() {
+        guard DeviceKind.current == .phone else { return }
+        OrientationLog.note("retry \(current.rawValue)")
+        request()
+    }
+
+    private func request() {
         let mask = supportedMask
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
@@ -144,8 +156,31 @@ public final class OrientationController {
                     controller = vc.presentedViewController
                 }
             }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+                let text = error.localizedDescription
+                Task { @MainActor in OrientationLog.note("geometry update refused: \(text)") }
+            }
         }
+    }
+}
+
+/// Debug-build log of the orientation hand-offs (requests, the curtain going up and down, the game revealed), with
+/// a timestamp relative to the first entry so a run reads as a timeline. Filter Xcode's console on
+/// "[orientation]". Compiled out of release builds.
+enum OrientationLog {
+    #if DEBUG
+    @MainActor private static var start: ContinuousClock.Instant?
+    #endif
+
+    @MainActor static func note(_ message: @autoclosure () -> String) {
+        #if DEBUG
+        let now = ContinuousClock.now
+        let origin = start ?? now
+        if start == nil { start = now }
+        let ms = Int((now - origin) / .milliseconds(1))
+        let window = DeviceKind.interfaceIsPortrait ? "portrait" : "landscape"
+        print("[orientation] +\(ms) ms \(message()) (window \(window))")
+        #endif
     }
 }
 

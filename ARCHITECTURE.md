@@ -127,8 +127,15 @@ else { MinigameView().gameOrientation(.landscape) }              // ...landscape
 - `GameContainerView` reads it while the match is playing and calls `OrientationController.shared.apply(_:)`
   (narrows the mask that `GameOrientationAppDelegate` reports and calls `UIWindowScene.requestGeometryUpdate`).
   Info.plist allows portrait + both landscapes; the app target installs the delegate with
-  `@UIApplicationDelegateAdaptor`. The container's `onDisappear` and `RootView` (session closed) restore portrait, so
-  results, lobby and home are always portrait.
+  `@UIApplicationDelegateAdaptor`. `SessionContainerView` (match over, Leave) and `RootView` (session closed)
+  restore portrait, so results, lobby and home are always portrait.
+- **The curtain** (`GameCurtain.swift`, `GameCurtainCard`): an opaque, centred "Starting Spoon Ball…" card covers
+  every turn of the window, so no game or shell screen is ever drawn in the wrong shape. Entering, it is up from
+  the Starting phase (from Home's vs Computer / solo sheets, from the tap on Start: the sheet slides away over it
+  and the session cover appears over it without a slide) until the container has the declaration, iOS has turned
+  and settled; then it fades off the game. Leaving a landscape match (Leave, match over, round ended) it fades in
+  over the game, the window turns to portrait under it, then it fades off the results/lobby or slides away with the
+  session. Debug builds log each step to the console as `[orientation] +ms …`.
 - **Chrome in landscape:** the navigation bar and status bar hide and the home indicator auto-hides; Leave plus a
   menu (How to play, host's End this round) float as two quiet 32 pt glass circles (44 pt hit targets,
   `ChromeCircleLabel`, the same as the portrait toolbar) at the top-leading corner of the safe area. Keep important game UI out of `GameChrome.landscapeCorner` (92 x 48 pt from the safe area's top-leading

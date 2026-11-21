@@ -13,6 +13,13 @@ struct GameContainerView: View {
     let session: any PlaySession
     let game: AnyGame
     let runtime: any ClientGameRuntime
+    /// Set once the game has its orientation and the window has finished turning: the session's curtain
+    /// (`GameCurtain`) covers the game until then, so no frame of it is seen in the wrong shape.
+    @Binding var revealed: Bool
+    /// Leave / End for everyone (the session turns the window back to portrait under the curtain first).
+    let leave: () -> Void
+    /// The window had to turn for this game, so the reveal waits for iOS's rotation to finish.
+    @State private var awaitedRotation = false
     @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var confirmingEndRound = false
@@ -63,17 +70,34 @@ struct GameContainerView: View {
                 isWide = wide
             }
             .onChange(of: orientation, initial: true) { _, wanted in
+                OrientationLog.note("game \(game.id) wants \(wanted.rawValue)")
                 OrientationController.shared.apply(wanted)
             }
-            .onDisappear { OrientationController.shared.apply(.portrait) }
-            // iOS normally rotates at once; only if it still hasn't after a moment, ask the player to turn the phone.
+            // (Leaving turns back to portrait in `SessionContainerView`, under the curtain, not here: doing it as
+            // this view goes would turn the window while the game is still fading out.)
+            //
+            // The curtain lifts once the window matches the game: after a short beat for the game's declaration to
+            // arrive, or after iOS's turn has finished. iOS normally rotates at once; if it still hasn't after a
+            // moment, the game shows anyway and asks the player to turn the phone.
             .task(id: orientationMismatch) {
                 guard orientationMismatch else {
                     showingRotateHint = false
+                    guard !revealed else { return }
+                    try? await Task.sleep(for: GameCurtain.revealDelay(afterRotation: awaitedRotation))
+                    if !Task.isCancelled && !orientationMismatch { reveal() }
                     return
                 }
-                try? await Task.sleep(for: .seconds(1.5))
-                if !Task.isCancelled && orientationMismatch { showingRotateHint = true }
+                if !revealed { awaitedRotation = true }
+                // A request made while the session was still being presented can be dropped: ask once more.
+                try? await Task.sleep(for: GameCurtain.rotationRetry)
+                guard !Task.isCancelled, orientationMismatch else { return }
+                OrientationController.shared.retry()
+                try? await Task.sleep(for: GameCurtain.rotationTimeout - GameCurtain.rotationRetry)
+                if !Task.isCancelled && orientationMismatch {
+                    OrientationLog.note("iOS did not turn to \(orientation.rawValue); showing the hint")
+                    showingRotateHint = true
+                    reveal()
+                }
             }
             .toolbar(isLandscape ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(isLandscape)
@@ -234,8 +258,15 @@ struct GameContainerView: View {
         Binding(get: { confirmingLeave && isLandscape == landscape }, set: { confirmingLeave = $0 })
     }
 
+    /// Lifts the session's curtain off the game (a fade).
+    private func reveal() {
+        guard !revealed else { return }
+        OrientationLog.note("game \(game.id) revealed (\(isWide ? "wide" : "tall"), after rotation: \(awaitedRotation))")
+        withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion)) { revealed = true }
+    }
+
     @ViewBuilder private var leaveActions: some View {
-        Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
+        Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { leave() }
         Button("Keep playing", role: .cancel) {}
     }
 
