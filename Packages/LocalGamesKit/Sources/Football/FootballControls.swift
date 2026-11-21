@@ -658,16 +658,17 @@ enum FootballFraming {
     /// the edge, as a share of the screen's height) with the camera looking at (`cameraX`, `focusZ`) on a screen
     /// `aspect` wide: the furthest point on the board from the look-at point toward me that is still inside that
     /// margin. Nil while I'm comfortably on screen, or for nonsense input.
+    /// The bottom keeps a wider margin, so the arrow stays above the thumbs and the buttons.
     static func edgeMarker(me: Vec2, cameraX: Double, focusZ: Double, fov: Double = baseFOV, aspect: Double,
-                           margin: Double = 0.09) -> Vec2? {
+                           margin: Double = 0.09, bottomMargin: Double = 0.17) -> Vec2? {
         guard me.isFinite, cameraX.isFinite, focusZ.isFinite, aspect.isFinite, aspect > 0.5, fov > 1, fov < 170 else {
             return nil
         }
-        let h = 1000.0, w = aspect * h, m = margin * h
+        let h = 1000.0, w = aspect * h, m = margin * h, bottom = max(margin, bottomMargin) * h
         func inside(_ p: Vec2) -> Bool {
             guard let q = project(x: p.x, height: 0, y: p.y, cameraX: cameraX, focusZ: focusZ, fov: fov,
                                   width: w, screenHeight: h) else { return false }
-            return q.x > m && q.x < w - m && q.y > m && q.y < h - m
+            return q.x > m && q.x < w - m && q.y > m && q.y < h - bottom
         }
         if inside(me) { return nil }
         let from = Vec2(cameraX, focusZ)
