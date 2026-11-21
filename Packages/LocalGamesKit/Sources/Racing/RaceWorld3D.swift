@@ -144,6 +144,9 @@ final class Race3DScene {
     private var marbles: [Entity] = []
     private var corks: [Entity] = []
     private var syrups: [SyrupRig] = []
+    private var burners: [BurnerRig] = []
+    /// The race clock the burners are drawn on.
+    private var hazardClock = RaceSmoothClock()
     private var lamps: [(off: Entity, red: Entity, green: Entity)] = []
     private var lampState = -1
     private var steams: [RaceTrackside.Steam] = []
@@ -153,6 +156,15 @@ final class Race3DScene {
     private var marks: [Entity] = []
     private var nextMark = 0
     private var noise: UInt32 = 0x9E37_79B9
+
+    /// A stove burner's moving parts: the orange glow that warns it is about to light, the ring of blue gas jets
+    /// and the flame itself (a column stretched to height each frame).
+    private struct BurnerRig {
+        let feature: CourseFeature
+        let glow: Entity
+        let jets: Entity
+        let flame: Entity
+    }
 
     /// A falling Syrup Storm: the drop and its shrinking warning ring.
     private struct SyrupRig {
@@ -438,6 +450,36 @@ final class Race3DScene {
             box.orientation = simd_quatf(angle: Float(time * 1.6) + Float(i), axis: [0, 1, 0])
             box.position.y = (i < boxBase.count ? boxBase[i] : 0) + Self.deckTop + 12 + Float(sin(time * 3 + Double(i))) * 2
         }
+        // Stove burners glow, then flare up, on the race clock (`RaceBurner`), so every phone shows the same flame:
+        // the host's newest clock run on smoothly between snapshots (`RaceSmoothClock`), not the drawn snapshot's,
+        // which sits behind it. The throb and flicker run on the display's own clock.
+        let hazardTime = hazardClock.advance(snapshot: frame.latest.raceTime, racing: frame.latest.phase == .racing,
+                                             dt: Double(dt))
+        let burnerRadius = Float(CourseFeature.burnerRadius)
+        for (i, rig) in burners.enumerated() {
+            let look = hazardTime > 0 ? RaceBurner.look(rig.feature, raceTime: hazardTime)
+                : (phase: RaceBurner.Phase.off, through: 0.0)
+            Self.setEnabled(rig.glow, look.phase != .off)
+            Self.setEnabled(rig.jets, look.phase == .lit)
+            Self.setEnabled(rig.flame, look.phase == .lit)
+            switch look.phase {
+            case .off:
+                break
+            case .warming:
+                // The ring heats up: the glow spreads and throbs faster as it gets close to lighting.
+                let through = Float(look.through)
+                let throb = 0.85 + 0.15 * Float(sin(displayTime * (8 + 14 * look.through)))
+                let spread = burnerRadius * (0.55 + 0.4 * through) * throb
+                rig.glow.scale = [spread, 0.6, spread]
+            case .lit:
+                // Whoomph up, flicker, then die back down.
+                let through = Float(look.through)
+                let rise = min(1, through * 8) * min(1, (1 - through) * 5)
+                let flicker = 1 + 0.12 * Float(sin(displayTime * 31 + Double(i) * 1.7))
+                rig.glow.scale = [burnerRadius, 0.6, burnerRadius]
+                rig.flame.scale = [flicker, 6 + 44 * rise * flicker, flicker]
+            }
+        }
         // Marbles and flying items come from fixed pools: no allocation per frame, and an entity is only switched
         // on or off when that actually changes.
         let traps = view.traps ?? []
@@ -533,6 +575,7 @@ final class Race3DScene {
         var copies: [Entity] = []
         for pool in [marbles, corks, crumbEntities, marks] { if let first = pool.first { copies.append(first) } }
         if let syrup = syrups.first { copies.append(syrup.root) }
+        if let burner = burners.first { copies += [burner.glow, burner.jets, burner.flame] }
         copies += mine.flames + mine.rocketFlames + mine.sparks + [mine.shield, mine.syrup]
         for (id, rig) in cars where id != me {
             let ghost = rig.root.clone(recursive: true)
@@ -577,6 +620,7 @@ final class Race3DScene {
         entity.addChild(gantry.entity)
         lamps = gantry.lamps
         boxes = Self.makeBoxes(course, in: entity)
+        burners = Self.makeBurners(course, in: entity)
         boxBase = course.boxes.map { Float(course.roadHeight(atDistance: $0.distance)) }
         sky?.removeFromParent()
         // Above the kitchen's walls: the kit's warm wall-to-ceiling backdrop, sized to the room.
@@ -1134,6 +1178,7 @@ final class Race3DScene {
         let bone = KitchenMaterial.matteFood(HexColor(0xEFE3CC))
         let sauce = KitchenMaterial.glazedFood(KitchenPalette.tomato)
         let parmesan = KitchenMaterial.matteFood(KitchenPalette.chalk)
+        let iron = KitchenMaterial.enamel(tint: HexColor(0x2E2C2B))
 
         let box = MeshResource.generateBox(size: 1)
         let roundBox = MeshResource.generateBox(size: 1, cornerRadius: 0.12)
@@ -1223,10 +1268,64 @@ final class Race3DScene {
                 part(m.box, m.herb, size: [3.0, 0.6, 1.8], at: [cos(a) * r * 0.2, r * 1.87, sin(a) * r * 0.2], in: e,
                      turn: simd_quatf(angle: a, axis: [0, 1, 0]))
             }
+        case .burner:
+            // A gas ring set into the road: a steel tray, a cast-iron cap and a star of grate arms over it. The
+            // glow and the flame are separate (`makeBurners`), switched on the race clock.
+            let r = Float(CourseFeature.burnerRadius)
+            part(m.cylinder, m.steel, size: [r, 1.2, r], at: [0, 0.6, 0], in: e)
+            part(m.cylinder, m.iron, size: [r * 0.45, 2.2, r * 0.45], at: [0, 1.3, 0], in: e)
+            for k in 0..<4 {
+                part(m.box, m.iron, size: [2 * r + 4, 1.4, 2.4], at: [0, 3.0, 0], in: e,
+                     turn: simd_quatf(angle: Float(k) * .pi / 4, axis: [0, 1, 0]))
+            }
         case .hill:
             break
         }
         return e
+    }
+
+    /// The glow, gas jets and flame of every stove burner on the course, placed on the road and switched off until
+    /// `update` lights them.
+    private static func makeBurners(_ course: RaceCourse, in parent: Entity) -> [BurnerRig] {
+        let placed = course.obstacles.filter { $0.kind == .burner }
+        guard !placed.isEmpty else { return [] }
+        let disc = MeshResource.generateCylinder(height: 1, radius: 1)
+        let cone = MeshResource.generateCone(height: 1, radius: 1)
+        let glowing = KitchenMaterial.unlit(HexColor(0xFF5A1F), opacity: 0.85)
+        let gas = KitchenMaterial.unlit(HexColor(0x4F8CFF), opacity: 0.9)
+        let outer = KitchenMaterial.unlit(HexColor(0xFF7A1A), opacity: 0.8)
+        let inner = KitchenMaterial.unlit(HexColor(0xFFD34D), opacity: 0.95)
+        let r = Float(CourseFeature.burnerRadius)
+        return placed.map { f in
+            let root = Entity()
+            root.position = world(f.center, y: deckTop + Float(course.roadHeight(atDistance: f.distance)))
+            parent.addChild(root)
+            let glow = ModelEntity(mesh: disc, materials: [glowing])
+            glow.scale = [r, 0.6, r]
+            glow.position = [0, 1.6, 0]
+            glow.isEnabled = false
+            root.addChild(glow)
+            let jets = ModelEntity(mesh: disc, materials: [gas])
+            jets.scale = [r * 0.8, 1.6, r * 0.8]
+            jets.position = [0, 3.4, 0]
+            jets.isEnabled = false
+            root.addChild(jets)
+            // A unit-tall column (an orange tongue round a yellow core) on top of the jets, stretched each frame.
+            let flame = Entity()
+            flame.position = [0, 4, 0]
+            flame.isEnabled = false
+            let tongue = ModelEntity(mesh: cone, materials: [outer])
+            tongue.scale = [r * 0.85, 1, r * 0.85]
+            tongue.position = [0, 0.5, 0]
+            flame.addChild(tongue)
+            let core = ModelEntity(mesh: cone, materials: [inner])
+            core.scale = [r * 0.5, 0.7, r * 0.5]
+            core.position = [0, 0.35, 0]
+            flame.addChild(core)
+            root.addChild(flame)
+            KitchenProps.castsShadows(root, false)
+            return BurnerRig(feature: f, glow: glow, jets: jets, flame: flame)
+        }
     }
 
     /// Giant kitchen tools over the road (scenery only), at the spots `RaceScenery.bridgeDistances` picks

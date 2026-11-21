@@ -28,13 +28,14 @@ final class RacingLearningTests: XCTestCase {
                 Self.run(arena, watching: &watcher)
                 XCTAssertTrue(arena.isOver)
                 let h = watcher.observed
-                XCTAssertEqual(h.evidence, Double(Racing.laps), accuracy: 1e-9, "one pace per lap")
+                let laps = Double(arena.state.laps)
+                XCTAssertEqual(h.evidence, laps, accuracy: 1e-9, "one pace per lap")
                 let bucket = RaceDifficultyBucket(info.stats)
-                XCTAssertEqual(h.pace(bucket).weight, Double(Racing.laps), accuracy: 1e-9)
+                XCTAssertEqual(h.pace(bucket).weight, laps, accuracy: 1e-9)
                 let pace = try XCTUnwrap(h.overall.raw)
                 // The host's total race time gives the same average pace (the first lap includes the standing start).
                 let total = try XCTUnwrap(arena.state.racers[0].finishTime)
-                XCTAssertEqual(pace, 3 * RaceLine.line(info.id).idealLapTime / total, accuracy: 0.08)
+                XCTAssertEqual(pace, laps * RaceLine.line(info.id).idealLapTime / total, accuracy: 0.08)
                 paces.append(pace)
             }
             measured.append(paces.reduce(0, +) / Double(paces.count))

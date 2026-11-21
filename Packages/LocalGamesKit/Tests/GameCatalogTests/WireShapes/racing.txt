@@ -6,6 +6,7 @@ action.input.steer:num
 action.input.throttle:num
 action.input.uses:num
 private.ack:num
+private.lift:num
 private.place:num
 private.uses:num
 public.bx:num

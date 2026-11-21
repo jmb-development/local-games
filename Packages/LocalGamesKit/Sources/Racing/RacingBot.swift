@@ -471,6 +471,10 @@ public struct RacingBot: GameBot {
                 let size = f.halfSize
                 obstacles.append((f.center, 0, f.heading, size.width, size.length))
             }
+            // A stove burner that is glowing or lit is steered round like a steak; an unlit one is ignored.
+            for f in kitchen where f.kind == .burner && RaceBurner.look(f, raceTime: view.raceTime).phase != .off {
+                obstacles.append((f.center, 0, f.heading, RaceBurner.reach, RaceBurner.reach))
+            }
         }
         let edge = RaceTracks.halfWidth - RaceLine.edgeMargin
         for other in obstacles {

@@ -40,7 +40,7 @@ final class RacingFuzzTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(car.progress, 0, context, file: file, line: line)
             XCTAssertLessThan(car.progress, 1, context, file: file, line: line)
             XCTAssertLessThanOrEqual(abs(car.speed), RaceKart.topSpeed + 0.01, context, file: file, line: line)
-            XCTAssertLessThanOrEqual(car.lap, Racing.laps, context, file: file, line: line)
+            XCTAssertLessThanOrEqual(car.lap, view.laps, context, file: file, line: line)
             // The outer wall holds (collisions may nudge a car a little past it for one step).
             XCTAssertLessThan(track.closestPoint(to: car.position).distance,
                               track.halfWidth + RacePhysics.grassWidth + RacePhysics.carRadius * 2, context,
@@ -257,7 +257,7 @@ final class RacingFuzzTests: XCTestCase {
             let result = try XCTUnwrap(sim.result)
             XCTAssertEqual(result.standings.count, players)
             XCTAssertEqual(result.headline, players == 1 ? "Time's up" : "Time's up — Ava was leading")
-            XCTAssertEqual(result.standings.first?.detail, "DNF — lap 1 of 3")
+            XCTAssertEqual(result.standings.first?.detail, "DNF — lap 1 of \(sim.state.laps)")
         }
     }
 
@@ -353,7 +353,7 @@ final class RacingFuzzTests: XCTestCase {
             try sim.step()
         }
         XCTAssertEqual(sim.racer(done).finishTime, finish)
-        XCTAssertEqual(sim.racer(done).lap, Racing.laps)
+        XCTAssertEqual(sim.racer(done).lap, sim.state.laps)
         XCTAssertLessThan(sim.racer(done).car.speed, 200, "a finished car coasts down")
     }
 
@@ -379,7 +379,7 @@ final class RacingFuzzTests: XCTestCase {
         }
         // A's private view only ever holds A's own numbers.
         XCTAssertEqual(sim.privateView(for: b).ack, 4242)
-        XCTAssertEqual(Set(Mirror(reflecting: privA).children.compactMap(\.label)), ["bestLap", "place", "ack", "uses"])
+        XCTAssertEqual(Set(Mirror(reflecting: privA).children.compactMap(\.label)), ["bestLap", "place", "ack", "uses", "lift"])
     }
 
     // MARK: Cost
