@@ -10,7 +10,7 @@ import RealtimeKit
 /// cooler a hill and a ketchup bottle a tower. Giant people only ever show as a hand or a utensil reaching in.
 public enum CookoutCup {
     /// The finished scenes, in story order.
-    public static let scenes: [RaceScene] = [patioPicnic, grillsOn, gardenGames]
+    public static let scenes: [RaceScene] = [patioPicnic, grillsOn, gardenGames, dessert]
 
     /// What the 3D view draws for each of the cup's hazards and platforms (`RaceScene.Hazard.look`,
     /// `RaceScene.Platform.look`), read by `CookoutCupArt`.
@@ -32,6 +32,11 @@ public enum CookoutCup {
         public static let sprinkler = 20
         /// The kids' big beach ball rolling across the road from the right (its shadow first): it knocks you left.
         public static let ball = 21
+        /// A marshmallow on a long stick, held from outside the bend and swung down across the road to the fire (its
+        /// shadow first, and the marshmallow glowing): it knocks you toward the fire's stones.
+        public static let marshmallow = 30
+        /// A chocolate sauce bottle squeezed from above: a sticky brown puddle that holds you up.
+        public static let chocolate = 31
     }
 
     /// The backyard's colours: wooden decking, red-and-white picnic check, lawn and a summer sky.
@@ -373,5 +378,109 @@ public enum CookoutCup {
         static let lawn = RaceScene.Surface(.grass)
         /// Mud: it drags and slides a little.
         static let mud = RaceScene.Surface(.gravy, grip: 0.85, speed: 0.78)
+    }
+
+    // MARK: 4. Dessert
+
+    /// Dessert on the patio as the sun goes down, the fire pit lit.
+    ///
+    /// The start is on the dessert table, along its edge (cakes and bowls on the left, the drop to the lawn on the
+    /// right), past the chocolate sauce getting squeezed, then up the watermelon slices at the table's end and off
+    /// in a jump over the half watermelon onto the log bench. Off the end of the log and round the fire pit on the
+    /// flagstones, where marshmallow sticks swing down across the road to the fire. Back along the lawn, round an S
+    /// through a tub of ice cream that has tipped over and melts slipperier every lap, and up a baking tray leant
+    /// against the table. On lap 2 or 3 a scoop falls off a cone onto the table and that stretch turns slick too.
+    static let dessert: RaceScene = {
+        let track = RaceScene.filleted(
+            [Vec2(-1100, -400), Vec2(1000, -400), Vec2(1000, 300), Vec2(100, 300), Vec2(-150, 520), Vec2(-1100, 520)],
+            radii: [260, 350, 350, 200, 200, 260], start: 0.3)
+        // Lap fractions (about 5,365 long: 0.01 is about 54).
+        let table = 90.0, log = 50.0
+        typealias D = Dessert
+        let theme = RaceTheme(
+            road: RaceRGB(0.62, 0.6, 0.56), kerb: RaceRGB(0.9, 0.55, 0.62), ground: RaceRGB(0.36, 0.55, 0.3),
+            groundAlt: RaceRGB(0.32, 0.5, 0.27), barrier: RaceRGB(0.45, 0.42, 0.4), prop: RaceRGB(0.9, 0.42, 0.5),
+            propAlt: RaceRGB(0.95, 0.85, 0.75), sky: RaceRGB(0.98, 0.72, 0.55), pattern: .tiles, props: .trees)
+        return RaceScene(
+            cup: .cookout, order: 3, name: "Dessert", symbol: "moon.stars.fill", theme: theme, track: track,
+            art: D.art,
+            pieces: [
+                // The watermelon slices at the table's end: three ramps across the road, lips at the gap.
+                RaceScene.Piece(.ramp, at: D.ramp, lateral: -46),
+                RaceScene.Piece(.ramp, at: D.ramp, lateral: 0),
+                RaceScene.Piece(.ramp, at: D.ramp, lateral: 46),
+            ],
+            levels: [
+                RaceScene.Level(at: 0.000, height: table),
+                // Along the table to its end, then over the watermelon down onto the log.
+                RaceScene.Level(at: D.gap.from, height: table),
+                RaceScene.Level(at: D.gap.to, height: log),
+                RaceScene.Level(at: D.log.to, height: log),
+                // Down the log's sawn end onto the flagstones, round the fire and back along the lawn.
+                RaceScene.Level(at: D.log.to + 0.030, height: 0),
+                RaceScene.Level(at: D.tray.from, height: 0),
+                // Up the baking tray onto the table.
+                RaceScene.Level(at: D.tray.to, height: table),
+            ],
+            sections: [
+                // The table: plates and cakes on the left, the drop to the lawn on the right.
+                RaceScene.Section(from: D.tray.to, to: D.ramp - 0.006, surface: .wood, left: .wall, right: .open),
+                // After the scoop falls, a slick of ice cream on the table.
+                RaceScene.Section(from: D.scoop.from, to: D.scoop.to, surface: .wood, left: .wall, right: .open,
+                                  after: (event: D.drop, surface: .iceCream)),
+                // The watermelon slices: no sides, then the jump over the half watermelon.
+                .ledge(from: D.ramp - 0.006, to: D.gap.from, surface: .wood),
+                .gap(from: D.gap.from, to: D.gap.to, surface: .grass),
+                // The log bench, and down its sawn end: no sides.
+                .ledge(from: D.gap.to, to: D.log.to + 0.030, surface: .wood),
+                // The flagstones round the fire pit: its stones on the right.
+                RaceScene.Section(from: D.log.to + 0.030, to: D.firePit.to, surface: .deck),
+                // The lawn, then the melted ice cream through the S, and the lawn again.
+                RaceScene.Section(from: D.firePit.to, to: D.melt.from, surface: D.lawn),
+                RaceScene.Section(from: D.melt.from, to: D.melt.to, surface: .iceCream),
+                RaceScene.Section(from: D.melt.to, to: D.tray.from, surface: D.lawn),
+                // Up the baking tray.
+                RaceScene.Section(from: D.tray.from, to: D.tray.to, surface: .foil),
+            ],
+            hazards: [
+                // The chocolate sauce, squeezed onto the table.
+                RaceScene.Hazard(at: D.chocolate, lateral: -20, halfLength: 48, halfWidth: 42, period: 150, offset: 0,
+                                 warn: 36, active: 45, effect: .slow, look: Look.chocolate),
+                // Marshmallow sticks swinging down across the road round the fire pit, one after another.
+                RaceScene.Hazard(at: D.sticks[0], lateral: 0, halfLength: 16, halfWidth: 66, round: false, period: 165,
+                                 offset: 0, warn: 40, active: 24, effect: .knock(220), look: Look.marshmallow),
+                RaceScene.Hazard(at: D.sticks[1], lateral: 0, halfLength: 16, halfWidth: 66, round: false, period: 165,
+                                 offset: 55, warn: 40, active: 24, effect: .knock(220), look: Look.marshmallow),
+                RaceScene.Hazard(at: D.sticks[2], lateral: 0, halfLength: 16, halfWidth: 66, round: false, period: 165,
+                                 offset: 110, warn: 40, active: 24, effect: .knock(220), look: Look.marshmallow),
+            ],
+            events: [
+                // A scoop falls off a cone onto the table on lap 2 or 3.
+                RaceScene.Event(laps: 2...3, warn: 90),
+            ])
+    }()
+
+    /// Where Dessert's parts are, for its art.
+    enum Dessert {
+        static let art = "cookout.dessert"
+        /// The middle of the watermelon-slice ramps (their lips, 26 further on, are where the gap starts), the jump
+        /// over the half watermelon and the log bench it lands on.
+        static let ramp = 0.1152
+        static let gap = (from: 0.1200, to: 0.1300)
+        static let log = (from: 0.1300, to: 0.1600)
+        /// The bend round the fire pit, whose middle is at `pit` (world), and the marshmallow sticks round it.
+        static let firePit = (from: 0.200, to: 0.420)
+        static let pit = Vec2(650, -50)
+        static let sticks = [0.255, 0.310, 0.365]
+        /// The melted ice cream through the S, and the baking tray back up onto the table.
+        static let melt = (from: 0.498, to: 0.594)
+        static let tray = (from: 0.778, to: 0.858)
+        /// The chocolate sauce; where the scoop lands, and the event that drops it.
+        static let chocolate = 0.030
+        static let chocolateBottle = (at: 0.030, lateral: -190.0)
+        static let scoop = (from: 0.055, to: 0.085)
+        static let drop = 0
+        /// The mown lawn: full speed (unlike the rough grass verges).
+        static let lawn = RaceScene.Surface(.grass)
     }
 }
