@@ -114,9 +114,15 @@ public enum RaceTracks {
     /// Half the road width on every circuit (the road is 140 units wide; a car is 26 long).
     public static let halfWidth: Double = 70
 
-    /// Every classic circuit, indexed by id. Ids 0–2 keep their original shapes (only their names and looks
-    /// changed), so a classic id always means the same layout.
-    public static let all: [RaceTrackInfo] = [
+    /// Every classic circuit, indexed by id, with the scene tracks in the slots they have taken over
+    /// (`RaceScenes.slots`).
+    public static let all: [RaceTrackInfo] = classics.map { info in
+        guard case let .classic(slot) = info.id, let scene = RaceScenes.scene(slot: slot) else { return info }
+        return RaceScenes.info(scene)
+    }
+
+    /// The twelve hand-made classic circuits, by id (before any scene takes a slot).
+    static let classics: [RaceTrackInfo] = [
         RaceTrackInfo(id: 0, name: "Breakfast Table Loop", symbol: "cup.and.saucer.fill", theme: Themes.breakfast,
                       track: Track.oval(center: .zero, radiusX: 900, radiusY: 520, segments: 72, halfWidth: halfWidth)),
         RaceTrackInfo(id: 1, name: "Cutlery Drawer Chicane", symbol: "fork.knife", theme: Themes.cutlery,

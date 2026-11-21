@@ -111,8 +111,17 @@ public struct RaceCircuit: Sendable, Hashable {
         let points = info.track.centerline.points.map { Vec2(quantized($0.x), quantized($0.y)) }
         let track = Track(points, halfWidth: quantized(info.track.halfWidth))
         let placed = RaceCourse(id: info.id, track: track)
-        let pads = placed.pads.map { Spot(distance: $0.distance, lateral: $0.lateral) }
-        let boxes = placed.boxes.map { Spot(distance: $0.distance, lateral: $0.lateral) }
+        var pads = placed.pads.map { Spot(distance: $0.distance, lateral: $0.lateral) }
+        var boxes = placed.boxes.map { Spot(distance: $0.distance, lateral: $0.lateral) }
+        if case let .classic(slot) = info.id, let scene = RaceScenes.scene(slot: slot) {
+            // A scene: its own set pieces where it put them, and pads and boxes only where karts can reach them.
+            let rules = RaceSceneCourse(scene: scene, track: track)
+            pads = RaceScenes.keepReachable(pads, scene: rules)
+            boxes = RaceScenes.keepReachable(boxes, scene: rules)
+            return RaceCircuit(id: info.id, name: info.name, symbol: info.symbol, difficulty: info.stats.difficulty,
+                               theme: info.theme, halfWidth: track.halfWidth, points: points, pads: pads,
+                               boxes: boxes, features: RaceScenes.features(scene, track: track))
+        }
         return RaceCircuit(id: info.id, name: info.name, symbol: info.symbol, difficulty: info.stats.difficulty,
                            theme: info.theme, halfWidth: track.halfWidth, points: points, pads: pads, boxes: boxes,
                            features: RaceFeatures.place(id: info.id, track: track, pads: pads, boxes: boxes))

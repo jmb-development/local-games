@@ -173,6 +173,7 @@ extension Racing {
         s.circuit = circuit
         let track = RaceCourse.course(for: circuit).track
         s.laps = Racing.laps(lapLength: track.length)
+        RaceSceneRules.pickEventLaps(&s, scene: RaceCourse.course(for: circuit).scene?.scene)
         var grid = s.racers.indices.filter { !s.racers[$0].hasLeft }
         if s.race > 0 {
             grid.sort { a, b in
@@ -201,6 +202,7 @@ extension Racing {
             r.shield = 0
             r.wantsItem = false
             r.bumpCooldown = 0
+            r.hazardCooldown = 0
             r.ready = false
             r.vote = nil
             s.racers[i] = r

@@ -34,6 +34,9 @@ public struct KartState: Codable, Hashable, Sendable {
     /// Extra top speed in thousandths, from tucking in behind another kart and from being far behind
     /// (`RaceKart.lift`). Set by the host every step; rides along so my phone's prediction drives the same kart.
     public var lift: Int = 0
+    /// Steps of a fall left (off an open edge or into a gap on a scene track; 0 = not falling): dropping out of
+    /// sight, then giant tongs lowering the kart back onto the road (`RaceSceneRules.fallSteps`). No control.
+    public var fall: Int = 0
 
     public init() {}
 
@@ -49,9 +52,13 @@ public struct KartState: Codable, Hashable, Sendable {
     public var isBoosting: Bool { boost > 0 || rocket > 0 }
     /// True while flying off a spoon ramp.
     public var isAirborne: Bool { air > 0 }
-    /// Height above the road (world units), `partial` of a step after this state.
+    /// True while falling or being put back by the tongs.
+    public var isFalling: Bool { fall > 0 }
+    /// Height above the road (world units), `partial` of a step after this state: up off a ramp, or down off an
+    /// edge and back up in the tongs.
     public func airHeight(partial: Double = 0) -> Double {
-        RaceKart.airHeight(left: air, total: airSteps, partial: partial)
+        if fall > 0 { return RaceSceneRules.fallHeight(left: fall, partial: partial) }
+        return RaceKart.airHeight(left: air, total: airSteps, partial: partial)
     }
 }
 
@@ -397,6 +404,8 @@ public final class RaceCourse: Sendable {
     public let hills: [CourseFeature]
     /// The circuit this course was built from (nil for courses placed straight on a track).
     public let circuit: RaceCircuit?
+    /// The scene raced here (heights, open edges, gaps, platforms, timed hazards, events), on a scene track.
+    public let scene: RaceSceneCourse?
 
     /// Item boxes in a row across the road, at these offsets.
     public static let boxLaterals: [Double] = [-42, 0, 42]
@@ -416,6 +425,7 @@ public final class RaceCourse: Sendable {
         self.obstacles = []
         self.hills = []
         self.circuit = nil
+        self.scene = nil
     }
 
     /// A bare course on `track`: no pads, no boxes (plain driving, e.g. for physics tests).
@@ -428,6 +438,7 @@ public final class RaceCourse: Sendable {
         self.obstacles = []
         self.hills = []
         self.circuit = nil
+        self.scene = nil
     }
 
     /// A course on `track` with exactly these set pieces (and no pads or boxes): for tests and tools.
@@ -441,6 +452,22 @@ public final class RaceCourse: Sendable {
         self.obstacles = placed.filter { $0.kind != .hill }
         self.hills = placed.filter { $0.kind == .hill }
         self.circuit = nil
+        self.scene = nil
+    }
+
+    /// A course on `scene`'s road with its set pieces and its scene rules, but no pads or boxes: for tests and
+    /// tools (a real race builds it from the circuit, `init(circuit:)`).
+    public init(scene: RaceScene) {
+        self.id = .classic(scene.slot)
+        self.track = scene.track
+        self.pads = []
+        self.boxes = []
+        let placed = Self.place(RaceScenes.features(scene, track: scene.track), on: scene.track)
+        self.features = placed
+        self.obstacles = placed.filter { $0.kind != .hill }
+        self.hills = placed.filter { $0.kind == .hill }
+        self.circuit = nil
+        self.scene = RaceSceneCourse(scene: scene, track: scene.track)
     }
 
     static func place(_ features: [RaceFeature], on track: Track) -> [CourseFeature] {
@@ -452,11 +479,15 @@ public final class RaceCourse: Sendable {
         }
     }
 
-    /// The road's height (bread loaf hills) at centreline distance `d`; 0 on a flat circuit.
+    /// True when the road is flat all the way round (no hills, no scene levels).
+    public var isFlat: Bool { hills.isEmpty && (scene?.levels.isEmpty ?? true) }
+
+    /// The road's height (bread loaf hills, and a scene's levels) at centreline distance `d`; 0 on a flat circuit.
     public func roadHeight(atDistance d: Double) -> Double {
-        guard !hills.isEmpty else { return 0 }
+        guard !isFlat else { return 0 }
         let length = track.length
-        return hills.reduce(0) { $0 + $1.hillHeight(atDistance: d, lapLength: length) }
+        let level = scene?.level(atDistance: d) ?? 0
+        return hills.reduce(level) { $0 + $1.hillHeight(atDistance: d, lapLength: length) }
     }
 
     /// The height of whatever a grounded kart at `p` (centreline distance `d`) sits on: the road's hills plus a
@@ -485,6 +516,7 @@ public final class RaceCourse: Sendable {
         self.obstacles = placed.filter { $0.kind != .hill }
         self.hills = placed.filter { $0.kind == .hill }
         self.circuit = circuit
+        self.scene = RaceScenes.scene(for: circuit).map { RaceSceneCourse(scene: $0, track: track) }
     }
 
     /// The course for any circuit as built on this phone (`RaceCircuit.local`; cached).
