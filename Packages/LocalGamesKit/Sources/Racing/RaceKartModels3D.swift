@@ -201,23 +201,23 @@ enum KartModel {
 
     private static func addChassis(_ b: inout RaceBatch, _ m: Paints) {
         b.add("deep", m.deep) {
-            // The tray, a slim 24 x 10 plank, 2.8 off the ground.
-            $0.box([24, 1.4, 10], corner: 0.6, place: put(0, 3.5))
+            // The tray, 25 x 10, 2.4 off the ground.
+            $0.box([25, 1.8, 10], corner: 0.8, place: put(0, 3.3))
             // The rear panel that carries the mark plate, square to the chase camera.
             $0.box([1.4, 5.2, 8], corner: 0.6, place: put(-13.0, 7.4))
         }
         b.add("steel", m.steel) {
             for x in [Float(-8.5), 8.5] {
-                $0.cylinder(radius: 0.5, height: 13, segments: 10, caps: false, place: put(x, 4, 0, turn: acrossKart))
+                $0.cylinder(radius: 0.5, height: 14.4, segments: 10, caps: false, place: put(x, 4, 0, turn: acrossKart))
             }
             for z in [Float(-5.8), 5.8] {
                 $0.cylinder(radius: 0.95, height: 3.2, segments: 12, place: put(-13.4, 6.4, z, turn: alongKart))
             }
         }
         b.add("rubber", m.rubber) {
-            // Slim rubber bumpers, front and back.
-            $0.box([1.8, 1.8, 12.5], corner: 0.8, place: put(13.2, 4.4))
-            $0.box([1.8, 1.8, 11.5], corner: 0.8, place: put(-13.3, 4.4))
+            // Rubber bumpers front and back, a little narrower than the wheels.
+            $0.box([2.6, 2.4, 13], corner: 1.1, place: put(13.4, 4.4))
+            $0.box([2.4, 2.4, 12], corner: 1.0, place: put(-13.4, 4.4))
             // The exhausts' dark mouths.
             for z in [Float(-5.8), 5.8] {
                 $0.cylinder(radius: 0.6, height: 0.2, segments: 10, place: put(-15.02, 6.4, z, turn: alongKart))
@@ -248,11 +248,11 @@ enum KartModel {
     private static func addPotLid(_ b: inout RaceBatch, _ m: Paints) {
         // Pot Lid: a round lid strapped to the front as a bumper, knob forward.
         b.add("brushed", m.brushed) {
-            $0.cylinder(radius: 6, height: 1.0, segments: 24, place: put(14.7, 7.0, 0, turn: alongKart))
-            $0.cylinder(radius: 5.3, height: 0.4, segments: 24, place: put(15.3, 7.0, 0, turn: alongKart))
+            $0.cylinder(radius: 7, height: 1.2, segments: 24, place: put(14.9, 7.4, 0, turn: alongKart))
+            $0.cylinder(radius: 6.2, height: 0.4, segments: 24, place: put(15.6, 7.4, 0, turn: alongKart))
         }
         b.add("woodDark", KitchenMaterial.wood(.dark)) {
-            $0.sphere(radius: 1.3, segments: 12, rings: 8, place: put(16.0, 7.0, 0, scale: [0.8, 1, 1]))
+            $0.sphere(radius: 1.5, segments: 12, rings: 8, place: put(16.4, 7.4, 0, scale: [0.8, 1, 1]))
         }
     }
 
@@ -374,7 +374,7 @@ enum KartModel {
             b.add("paint", m.paint) { $0.box([22, 12.5, 13], corner: 3.6, place: at(0.4, 10.45)) }
             b.add("brushed", m.brushed) {
                 $0.box([18.5, 0.7, 10.2], corner: 0.35, place: at(0.4, 16.75))
-                $0.box([22.4, 1.0, 13.4], corner: 0.5, place: at(0.4, 5.2))
+                $0.box([22.6, 1.3, 13.4], corner: 0.6, place: at(0.4, 5.2))
             }
             b.add("rubber", m.rubber) {
                 $0.box([7.4, 0.25, 2.6], corner: 0, place: at(5.2, 17.15))
@@ -432,15 +432,15 @@ enum KartModel {
             // Butter Dish: a cream plate, the domed lid in the driver's colour over the front, and the driver on
             // a pat of butter behind it with a deep-colour backrest.
             b.add("ceramic", m.ceramic) {
-                $0.box([24, 1.8, 11.6], corner: 0.9, place: at(0, 5.1))
+                $0.box([24.5, 2.2, 11.6], corner: 1.0, place: at(0, 5.3))
                 $0.sphere(radius: 1.8, segments: 14, rings: 8, place: at(5.2, 13.7))
             }
             b.add("butter", KitchenMaterial.glazedFood(KitchenPalette.butter)) {
-                $0.box([7.2, 2.6, 7.6], corner: 1.0, place: at(-4.4, 7.4))
+                $0.box([7.2, 2.6, 7.6], corner: 1.0, place: at(-4.4, 7.7))
             }
-            b.add("paint", m.paint) { $0.box([12.5, 6.6, 11.0], corner: 3.2, place: at(5.2, 9.5)) }
+            b.add("paint", m.paint) { $0.box([12.5, 6.6, 11.0], corner: 3.2, place: at(5.2, 9.7)) }
             b.add("deep", m.deep) {
-                $0.box([12.9, 0.8, 11.4], corner: 0.4, place: at(5.2, 6.4))
+                $0.box([12.9, 1.0, 11.4], corner: 0.5, place: at(5.2, 6.9))
                 // A low, rounded backrest: the driver's helmet stays clear over it.
                 $0.box([2.2, 4.2, 8.2], corner: 1.0, place: at(-8.8, 10.6))
             }
@@ -449,7 +449,7 @@ enum KartModel {
             // Lunchbox: a chunky box with a deep-colour lid seam, a steel latch, the driver sitting in its open
             // top and the carry handle behind them like a roll bar.
             b.add("paint", m.paint) { $0.box([22, 7.6, 13], corner: 3.2, place: at(0.6, 8.0)) }
-            b.add("deep", m.deep) { $0.box([22.4, 1.0, 13.4], corner: 0.5, place: at(0.6, 9.6)) }
+            b.add("deep", m.deep) { $0.box([22.4, 1.2, 13.4], corner: 0.6, place: at(0.6, 9.6)) }
             b.add("rubber", m.rubber) {
                 $0.box([9.5, 0.3, 9], corner: 0, place: at(-2.6, 11.85))
                 // The carry handle, folded back flat on the lid behind the driver (a low arch, not a roll bar).
