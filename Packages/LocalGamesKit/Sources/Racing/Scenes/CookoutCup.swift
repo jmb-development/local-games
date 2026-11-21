@@ -201,21 +201,21 @@ public enum CookoutCup {
             ],
             sections: [
                 // The back of the grate and round its far end.
-                RaceScene.Section(from: 0.8849, to: G.front.from, surface: .grate),
+                RaceScene.Section(from: 0.927, to: G.front.from, surface: .grate),
                 // The front of the grate: nothing on the left but a drop to the patio.
                 RaceScene.Section(from: G.front.from, to: G.front.to, surface: .grate, left: .open, right: .wall),
                 // Up the hot dog pack (no sides) and the jump down onto the side shelf.
                 .ledge(from: G.front.to, to: G.gap.from, surface: .plastic),
                 .gap(from: G.gap.from, to: G.gap.to, surface: .wood),
                 // The side shelf.
-                RaceScene.Section(from: G.gap.to, to: 0.5807, surface: .steel),
+                RaceScene.Section(from: G.gap.to, to: 0.6045, surface: .steel),
                 // Back across the middle of the grate and round the hairpin.
-                RaceScene.Section(from: 0.5807, to: G.rack.from - 0.025, surface: .grate),
+                RaceScene.Section(from: 0.6045, to: G.rack.from - 0.025, surface: .grate),
                 // Up the burger box and along the warming rack: no sides.
                 .ledge(from: G.rack.from - 0.025, to: G.rack.from, surface: .paper),
                 .ledge(from: G.rack.from, to: G.rack.to, surface: .grate),
                 // Down the rack's bracket to the back of the grate.
-                RaceScene.Section(from: G.rack.to, to: 0.8849, surface: .steel),
+                RaceScene.Section(from: G.rack.to, to: 0.927, surface: .steel),
             ],
             hazards: [
                 // Flare-ups round the far end of the grate, in turn.
@@ -267,6 +267,6 @@ public enum CookoutCup {
         /// The grill's grate (world x, z extents: the far end, back and front edges and the end by the shelf) and
         /// the side shelf's.
         static let grillTop = (minX: -347.0, maxX: 845.0, minZ: -705.0, maxZ: 630.0)
-        static let shelfTop = (minX: -1000.0, maxX: -395.0, minZ: 25.0, maxZ: 705.0)
+        static let shelfTop = (minX: -1000.0, maxX: -404.0, minZ: 25.0, maxZ: 705.0)
     }
 }

@@ -1065,13 +1065,13 @@ final class GrillsOnArt: RaceSceneArt {
         CookoutKit.panel(kit, from: [sx0, 0, sz0], to: [sx0, 0, sz1], top: shelfY, thickness: 6, material: enamel,
                          in: props)
         // A smaller plate (it's further off), on the shelf inside the bend, clear of the road and the sauce bottle.
-        let plate = KitchenProps.plate(unit: 4.5)
-        plate.position = [-495, shelfY, 340]
+        let plate = KitchenProps.plate(unit: 4)
+        plate.position = [-500, shelfY, 365]
         props.addChild(plate)
         for k in 0..<2 {
             let raw = CookoutKit.burger(kit, cheese: false, raw: true)
             raw.scale = [0.75, 0.75, 0.75]
-            raw.position = plate.position + [Float(k) * 6 - 3, 0.8 * 4.5 + Float(k) * 9, Float(k) * 5]
+            raw.position = plate.position + [Float(k) * 6 - 3, 0.8 * 4 + Float(k) * 9, Float(k) * 5]
             props.addChild(raw)
         }
 
@@ -1092,7 +1092,7 @@ final class GrillsOnArt: RaceSceneArt {
         }
 
         // The hot dog pack: raw sausages showing through the film along both its sides, below the road's edges.
-        for at in [G.front.to + 0.005, G.front.to + 0.017] {
+        for at in [G.front.to + 0.009, G.front.to + 0.018] {
             for side in [-1.0, 1.0] {
                 kit.place(CookoutKit.hotDog(kit, raw: true), at: at, lateral: side * 80, up: -14)
             }
