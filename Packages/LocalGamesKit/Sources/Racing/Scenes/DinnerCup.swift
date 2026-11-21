@@ -35,8 +35,8 @@ public enum DinnerCup {
         art: "dinner.settingUp",
         // Three spoon ramps side by side across the bread bin's lid, so the whole road takes off over the gap. They
         // sit far enough up the straight that even a boosted flight lands before the bend.
-        pieces: [RaceScene.Piece(.ramp, at: 0.47, lateral: -44), RaceScene.Piece(.ramp, at: 0.47),
-                 RaceScene.Piece(.ramp, at: 0.47, lateral: 44), RaceScene.Piece(.butter, at: 0.88, lateral: 30)],
+        pieces: [RaceScene.Piece(.ramp, at: 0.471, lateral: -44), RaceScene.Piece(.ramp, at: 0.471),
+                 RaceScene.Piece(.ramp, at: 0.471, lateral: 44), RaceScene.Piece(.butter, at: 0.88, lateral: 30)],
         levels: [RaceScene.Level(at: 0.0, height: 0), RaceScene.Level(at: 0.21, height: 0),
                  RaceScene.Level(at: 0.29, height: 45), RaceScene.Level(at: 0.475, height: 45),
                  RaceScene.Level(at: 0.49, height: 15), RaceScene.Level(at: 0.76, height: 15),
