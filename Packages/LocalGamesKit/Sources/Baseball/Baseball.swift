@@ -1106,7 +1106,7 @@ public enum Baseball: GameDefinition {
             state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
             state.runCatcher = player
             noteRun(&state, record: hit, chance: chance, fielded: true, board: nil)
-            return [.haptic(.medium, players: state.teams[1 - state.half])]
+            return catchHaptic(state, by: player)
         }
         let board = state.runOn ? runBoard(state) : nil
         hit.chance = chance
@@ -1121,8 +1121,17 @@ public enum Baseball: GameDefinition {
             state.runCatcher = fielded ? player : nil
             noteRun(&state, record: hit, chance: chance, fielded: fielded, board: board)
         }
-        if fielded { effects.append(.haptic(.medium, players: state.teams[1 - state.half])) }
+        if fielded { effects += catchHaptic(state, by: player) }
         return effects
+    }
+
+    /// The fielding side's tap on a catch: everyone on it but the catcher (`by`, whose tap sent the try), whose
+    /// own phone gave theirs at once, scaled to how it went (`SpoonBallFeel.catchHaptic`), so a second, flatter
+    /// one doesn't land on top of it. None when the catcher is the whole side (an empty list would go to
+    /// everyone).
+    static func catchHaptic(_ state: State, by player: PlayerID?) -> [GameEffect] {
+        let side = state.teams[1 - state.half].filter { $0 != player }
+        return side.isEmpty ? [] : [.haptic(.medium, players: side)]
     }
 
     /// A steered fielder's try that got a glove on the ball and didn't hold it (`misplay`, real flight, steering on

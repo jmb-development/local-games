@@ -45,12 +45,12 @@ struct SpoonBallView: View {
     @State private var client: BaseballClient
     /// This match's game time: it stands still while the match is paused and skips the paused time after.
     private let clock: SystemClock
-    /// Haptic triggers.
-    @State private var perfects = 0
-    @State private var contacts = 0
-    @State private var whiffs = 0
+    /// Haptic triggers: my swing and my catch (`SpoonBallFeel.contactHaptic`, `catchHaptic`, weighted to how it
+    /// went), and my throws.
+    @State private var feelTap: SpoonBallFeelTap?
     @State private var thrown = 0
-    @State private var catches = 0
+    /// The feel's watch (`SpoonBallFeelWatch`): the scene steps it; the field calls and a tap to skip read it.
+    @State private var feel = SpoonBallFeelWatch()
     /// The "Perfect!" / "Good!" pop after my pitch goes (`SpoonBallPitchPop`), how many pitches have popped, and
     /// the Perfect ones (a success tap).
     @State private var pitchPop: SpoonBallPitchPop?
@@ -74,10 +74,15 @@ struct SpoonBallView: View {
     var body: some View {
         let view = context.publicView
         ZStack {
-            BaseballWorld3DView(client: client, clock: clock, players: context.players)
+            BaseballWorld3DView(client: client, clock: clock, players: context.players, feel: feel)
                 .ignoresSafeArea()
+                // A tap on the field skips a celebration (the home run's sprinkles), never anything else.
+                .simultaneousGesture(TapGesture().onEnded { _ = feel.skip(client: client, at: clock.now()) })
                 .accessibilityElement()
                 .accessibilityLabel(Text(accessibilitySummary(view)))
+
+            // Out and Safe over the play, where it happened (`SpoonBallFeel.Call`).
+            SpoonBallFieldCalls(feel: feel, client: client)
 
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
@@ -142,7 +147,11 @@ struct SpoonBallView: View {
                     sendThrow(held)
                 }
                 // A still thumb steering the fielder aims again as the camera glides under it.
-                if let mark = client.chaseTick(now: clock.now()) { context.send(mark) }
+                // A try that waited for its moment goes now, with its tap (the host leaves the catcher's out).
+                if let mark = client.chaseTick(now: clock.now()) {
+                    context.send(mark)
+                    if case .field = mark { catchTap() }
+                }
                 // A runner call that waited for its send slot.
                 if let call = client.runTick(now: clock.now()) { context.send(call) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
@@ -152,13 +161,11 @@ struct SpoonBallView: View {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
-        // Ball contact is a light tap, a Perfect one firmer; a miss is softer still.
-        .sensoryFeedback(.impact(weight: .medium, intensity: 1), trigger: perfects)
-        .sensoryFeedback(.impact(weight: .light, intensity: 1), trigger: contacts)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.4), trigger: whiffs)
+        // Ball contact scaled to how good it was (off the end a light tap, Good a knock, Perfect the heavy thump),
+        // a miss softer still; a catch a firm pop, a juggle lighter, a drop a soft knock (`SpoonBallFeel`).
+        .sensoryFeedback(trigger: feelTap) { _, tap in tap?.feedback }
         .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
         .sensoryFeedback(.success, trigger: perfectPitches)
-        .sensoryFeedback(.impact(weight: .medium), trigger: catches)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
     }
 
@@ -232,17 +239,23 @@ struct SpoonBallView: View {
     private func sendSwing(_ action: Baseball.Action?) {
         guard let action else { return }
         context.send(action)
-        switch client.myContact?.grade {
-        case .perfect?: perfects += 1
-        case nil: whiffs += 1
-        default: contacts += 1
-        }
+        tap(SpoonBallFeel.contactHaptic(grade: client.myContact?.grade, quality: client.myContact?.quality ?? 0))
+    }
+
+    /// One of my haptics (`SpoonBallFeelTap`).
+    private func tap(_ haptic: SpoonBallFeel.Haptic) {
+        feelTap = SpoonBallFeelTap(serial: (feelTap?.serial ?? 0) + 1, haptic: haptic)
+    }
+
+    /// My catch's tap, from how it went.
+    private func catchTap() {
+        tap(SpoonBallFeel.catchHaptic(made: client.myCatchMade == true, feel: client.usesStick ? client.myCatchFeel : nil))
     }
 
     private func field() {
         guard !clock.isPaused, let action = client.field(at: clock.now()) else { return }
         context.send(action)
-        if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
+        catchTap()
     }
 
     /// What a touch on the stick layer came to: a steering mark, or the catch or dive (with its haptic).
@@ -250,7 +263,7 @@ struct SpoonBallView: View {
         guard !clock.isPaused else { return }
         context.send(action)
         guard case .field = action else { return }
-        if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
+        catchTap()
     }
 
     /// A pad button's throw: a tap or a touch-down (`touchBegan`: when the thumb came down), or VoiceOver's
@@ -1078,15 +1091,9 @@ private struct CallSlot: View {
                     sub = chance.hang > 0 ? "Dropped" : "Through the infield"
                 }
             }
-            if let base = hit.throwTo, (1...4).contains(base), hit.runners.count == 4 {
-                // Out or safe where the ball went: the runner racing it there.
-                let fate = hit.runners[base - 1]
-                if fate == 0 {
-                    sub = "Out at \(Baseball.baseName(base))"
-                } else if fate == base {
-                    sub = "Safe at \(Baseball.baseName(base))"
-                }
-            }
+            // Out or safe where the ball went: the runner racing it there (on a raced play, whoever the race had
+            // going there, `Baseball.throwCall`).
+            if let call = Baseball.throwCallText(hit, run: view.run) { sub = call }
             // The runs that counted (the run limit can cut some), as the scoreboard and the home run card say.
             let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs
             if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }

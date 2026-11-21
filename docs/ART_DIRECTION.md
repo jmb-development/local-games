@@ -247,6 +247,45 @@ Turned off under Increase Contrast and Reduce Transparency.
 Haptics via existing `HapticKind` (no new wire cases), max one per 80 ms, never from a tick loop, only for events about
 me: `light` selection, join, my tap on a piece, ball contact; `medium` something set down, collision involving me;
 `heavy` goal against me, KO, race finish (sparingly); `success` I won; `warning` rejected move; `error` disconnected.
+Contact may be scaled to how good it was (section 7a): a whiff `soft`, off the end `light`, a good hit `medium`, a
+perfect one `heavy`, always on the hitter's own phone only.
+
+### 7a. Feel: warnings, impacts, big moments
+
+What makes a toy-scale game read as *things happening*, not pieces sliding about. Spoon Ball has the reference
+version (`SpoonBallFeel` and `SpoonBallFeelWatch`, platform-free and unit-tested; `SpoonBallEffects` draws it; see
+`BaseballFeel.swift`). Other games follow the same rules.
+
+- **Warn first, then hit.** Anything coming at the player gets a warning they can time to: a glint beside the ball
+  (its centre 1.3 radii off, at most 2.4 radii across and 80 % opaque, its bright core clear of the ball, so the
+  ball is never covered) that swells over the last quarter of its flight and peaks a beat *before* the moment to
+  act, gone a moment after; a
+  landing marker on the table under anything falling (a dashed chalk ring on a dark edge with a dot, growing from a
+  third to full as it comes down). Dashed means "coming"; solid rings mean "here, now".
+- **Every impact makes something of the kitchen fly.** Contact: a quick flash (butter on a perfect hit, chalk
+  otherwise) and a spray of cookie crumbs, more and further the better it was. A catch: a puff of flour at the glove.
+  A drop: crumbs knocked off, falling. A throw into a glove on a base: a flour thud and a chalk ring spreading on the
+  table. A slide: flour kicked up behind. Hard running: a small puff each time a foot comes down. Particles are
+  crumbs (rounded cookie/crust blocks that tumble and fall), flour puffs (soft camera-facing spots that swell and
+  fade) and sprinkles (glazed rods in the four `glazes`); never sparks, smoke or anything not found in a kitchen.
+- **Calls on the field.** An out or a safe runner gets a small chip over the bag, runner or glove for under a second,
+  the HUD's cream chip with the word and its symbol (cross for Out in tomato, tick for Safe in sage, so colour is
+  never the only cue). It sets down with one small overshoot; under Reduce Motion it only fades. It never holds the
+  play up, and it says the same words as the call slot, for the same runner (the one the throw raced there). A
+  player's own catch is called at once from their phone's judgement, but once the host's play arrives the call is
+  the host's: never Out on a ball the host has dropped.
+- **Big moments are short and skippable.** A home run throws sprinkles from where it lands, at most 1.5 s, a tap on
+  the field fades them in 0.15 s. A diving catch gets a pinch at the glove, a double play at the bag where its
+  last out is made.
+- **The camera nudges, never shakes.** A push in of at most 3 % of the distance to what it looks at, with at most 0.5°
+  of roll, up in about 0.07 s and back by 0.24 s, half as much on a phone that only watches. Off under Reduce Motion.
+- **Timing and budget.** Every effect is a pure function of state the phone already has (the latest view and its own
+  clocks), so it costs no wire change and shows on every phone together. Effects last 0.3 to 0.6 s (sprinkles
+  1.4 s). Pools are built once and sized by the tier (`GraphicsProfile.particles`: crumbs 24, puffs 28, sprinkles 30
+  at full), no new lists are built per frame, nothing casts a shadow, and a full pool draws fewer pieces rather than
+  making more. Seeds come from the pitch, so every phone draws the same burst.
+- **Reduce Motion.** No camera nudge, no footfall puffs, half the particles, half the speed and fall, sprinkles drop
+  instead of fountaining, calls fade without the pop.
 
 ## 8. 3D kitchen kit
 
@@ -295,8 +334,26 @@ PBR misbehaves or a scene runs hot.
 ### 8c. Textures (`KitchenTextures`)
 
 256×256 `CGImage` drawn once with CoreGraphics, cached, `TextureResource` (semantic `.color`, mipmaps): gingham,
-linen weave, wood grain (sine-perturbed bands), tea-towel stripe, radial contact falloff, vertical sky gradient. No
-normal maps. Tile with `textureCoordinateTransform.scale`. One textured cloth plane replaces many stripe entities.
+linen weave, wood grain (sine-perturbed bands), tea-towel stripe, radial contact falloff, vertical sky gradient. Tile
+with `textureCoordinateTransform.scale`. One textured cloth plane replaces many stripe entities. Generated detail
+normal maps (`detailNormal`) are added on the high tier only.
+
+**Surfaces with depth** (`KitchenSurfaces`, platform-free and unit-tested; `KitchenTextures.surface`,
+`KitchenMaterial.surface(_:base:second:...)`). A scene's few biggest surfaces should never read as flat colour.
+Each pattern bakes its light and shade into the colour (so the depth shows on every tier, even with no normal map),
+averages out to its palette colour from across the table, tiles exactly, and gives a height for a normal map:
+
+- `gingham`: woven, thread over thread; the thread on top shows its colour, so a single band is half coloured and
+  the crossings fully; rounded threads in light and shade, a little fibre. `linen` is the same weave with no check.
+- `board`: long grain with wandering latewood lines, pores along the grain and a few fine knife marks.
+- `chocolate`: two raised squares per bar segment, bevelled down to a darker groove, lit from the top left; glossier
+  (roughness 0.35, clearcoat 0.5) because tempered chocolate shines.
+- `cookie`: crumb and pits at three sizes, toasted in patches.
+
+Unlike the kit's other detail maps, a surface's normal map is added on the **standard** tier too (iPhone 12): it is a
+handful of textures for the scene's largest surfaces, not one per prop. The simple tier keeps a flat colour at the
+pattern's average. The textures are worked out off the main thread before the scene is built
+(`KitchenTextures.prewarmSurfaces`, awaited in the `RealityView`'s make), so the first frame doesn't hitch.
 
 ### 8d. Camera, background, haze
 

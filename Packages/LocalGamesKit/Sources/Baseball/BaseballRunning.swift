@@ -976,9 +976,10 @@ extension Baseball {
     }
 
     /// A raced play's fielder has the ball: the bases a throw could matter at light up for `thrower`, or with
-    /// none (nobody running), the play is settled where everyone is going.
-    static func openRacedThrow(_ state: inout State, chance: FieldChance, thrower: PlayerID?, lag: Double)
-        -> [GameEffect] {
+    /// none (nobody running), the play is settled where everyone is going. `caughtBy`: the player whose own try
+    /// made the catch (their phone gave its own tap, `catchHaptic`).
+    static func openRacedThrow(_ state: inout State, chance: FieldChance, thrower: PlayerID?, lag: Double,
+                               caughtBy: PlayerID? = nil) -> [GameEffect] {
         guard let run = state.run, let thrower else { return settleRaced(&state) }
         let clock = RunClock(release: chance.time + throwRelease)
         let targets = racedTargets(run, clock: clock)
@@ -990,7 +991,7 @@ extension Baseball {
         state.throwChoice = choice
         state.run?.closes = nil
         state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
-        return [.haptic(.medium, players: state.teams[1 - state.half])]
+        return catchHaptic(state, by: caughtBy)
     }
 
     /// A raced play's fielding chance is settled: a catch (or a grounder fielded) goes to the throw pick, unless
@@ -1008,7 +1009,7 @@ extension Baseball {
             // Caught for the third out: the half is over, so there is no throw to pick.
             if chance.hang > 0, state.outs + 1 >= outsPerHalf { return settleRaced(&state) }
             return openRacedThrow(&state, chance: chance, thrower: player ?? chance.by ?? state.pitcher,
-                                  lag: racedThrowLag)
+                                  lag: racedThrowLag, caughtBy: player)
         }
         record.chance = chance
         record.fielded = false
@@ -1106,6 +1107,43 @@ extension Baseball {
             effects.append(.haptic(.success, players: state.teams[1 - state.half]))
         }
         return effects
+    }
+}
+
+// MARK: - Who the throw went for
+
+extension Baseball {
+    /// The call where a settled play's throw went (`HitRecord.throwTo`): the bag, the runner it raced there
+    /// (`RunnerSpot.start`: 0 the batter, 1...3 the base they began on) and whether the ball beat them. On the old
+    /// play that is the runner forced there, one base back (the batter for first, the runner on third tagging
+    /// home). On a raced play (`RunPlay.raced`) it is whoever was heading for that bag as the ball left the hand,
+    /// walked as the host's race walked them (`race`): after a caught fly a runner off first going back, say,
+    /// not the batter caught out. Nil when the play has no throw or nobody was going there (no Out or Safe to
+    /// call). The same on every phone: it reads only the settled play.
+    public static func throwCall(_ hit: HitRecord, run: RunPlay?) -> (base: Int, start: Int, out: Bool)? {
+        guard let base = hit.throwTo, (1...4).contains(base), hit.runners.count == 4 else { return nil }
+        guard let run, run.raced else {
+            let fate = hit.runners[base - 1]
+            guard fate == 0 || fate == base else { return nil }
+            return (base, base - 1, fate == 0)
+        }
+        guard let chance = hit.chance, let thrown = hit.throwAt else { return nil }
+        let release = chance.time + throwRelease
+        let going = runTrace(run, clock: RunClock(release: release, thrown: thrown), at: release)
+            .filter { !$0.out && $0.target == base && hit.runners.indices.contains($0.start) }
+        if let beaten = going.first(where: { $0.moving && hit.runners[$0.start] == 0 }) {
+            return (base, beaten.start, true)
+        }
+        if let made = going.first(where: { hit.runners[$0.start] == base }) {
+            return (base, made.start, false)
+        }
+        return nil
+    }
+
+    /// The words for `throwCall`: "Out at second", "Safe at home".
+    public static func throwCallText(_ hit: HitRecord, run: RunPlay?) -> String? {
+        guard let call = throwCall(hit, run: run) else { return nil }
+        return "\(call.out ? "Out" : "Safe") at \(baseName(call.base))"
     }
 }
 
