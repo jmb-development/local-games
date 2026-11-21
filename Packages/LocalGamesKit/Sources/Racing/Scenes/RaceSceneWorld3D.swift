@@ -215,8 +215,8 @@ final class RaceSceneWorld3D {
         rig.root.orientation = Race3DScene.rotation(heading: heading)
         // Closed round the kart while carrying it down, opening in the last few steps to let go.
         let open = Float(max(0, 8 - fall)) / 8
-        rig.left.orientation = simd_quatf(angle: 0.12 + 0.35 * open, axis: [1, 0, 0])
-        rig.right.orientation = simd_quatf(angle: -0.12 - 0.35 * open, axis: [1, 0, 0])
+        rig.left.orientation = simd_quatf(angle: 0.35 * open, axis: [1, 0, 0])
+        rig.right.orientation = simd_quatf(angle: -0.35 * open, axis: [1, 0, 0])
     }
 
     /// Hides the tongs of every kart not drawn with them this frame.
@@ -483,9 +483,10 @@ final class RaceSceneKit {
             let a = Entity()
             pivot.addChild(a)
             // The long arm down to the tip, a scalloped pad at the tip and a red grip up top.
-            part(box, steel, size: [6, 120, 3], at: [0, -60, side * 16], in: a)
-            part(roundBox, steel, size: [16, 10, 3], at: [0, -118, side * 16], in: a)
-            part(roundBox, grip, size: [8, 40, 5], at: [0, 30, side * 6], in: a)
+            // The tips close on a kart's sides (it draws about 14 wide over the wheels, `KartModel.displayScale`).
+            part(box, steel, size: [6, 120, 3], at: [0, -60, side * 9], in: a)
+            part(roundBox, steel, size: [16, 10, 3], at: [0, -118, side * 9], in: a)
+            part(roundBox, grip, size: [8, 40, 3], at: [0, 30, side * 9], in: a)
             root.addChild(pivot)
             return pivot
         }
