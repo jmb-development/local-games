@@ -351,7 +351,7 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   and posed by `ToyFigureRig` / `ToyFigureState` (AppUI/Kitchen). A game picks its colours
   (`ToyFigurePalette`, e.g. `init(key:team:)` from a `TeamStyle`), its outfit (`ToyFigure.Outfit`: team cap, cream
   band, oven mitt on one hand) and its people-to-table `scale`, and adds its own poses on top of the shared stand,
-  run, lean and reach. Spoon Ball is its first user; Splat Pack and Table Kickabout move to it next. The peg
+  run, lean and reach. Spoon Ball and Table Kickabout use it; Splat Pack moves to it next. The peg
   figurine (`KitchenProps.figure`, 8e) is legacy until they do.
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
   cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
@@ -406,7 +406,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
   #E6EDFA backdrop). Goals are wire fry baskets on their side, wide and low: team-coloured frame and handle, see-through steel mesh. Mint / Mustard figurines, mark-shaped
-  ground markers. Goal: the basket billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
+  ground markers. The players are the shared toy person (`KickaboutFigure`: team cap, Mustard with the cream band, 45
+  scene units to the cap) with Kickabout's own poses: a kick that swings through, the poke tackle with a foot jabbed
+  out, the slide feet first along the board, the dive, dizzy arms out. Goal: the basket billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
   `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
 - **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
   drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk
