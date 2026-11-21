@@ -26,6 +26,8 @@ struct GameContainerView: View {
     @State private var showingRotateHint = false
     /// iPad: the game space as if the keyboard were down (`keyboardFreeArea`).
     @State private var keyboardFreeSize: CGSize = .zero
+    /// The game's extra items for the "..." menu (`gameMenuItems`).
+    @State private var menuItems: [GameMenuItem] = []
     private let device = DeviceKind.current
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -152,6 +154,7 @@ struct GameContainerView: View {
             .environment(\.gameArea, area)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(GameOrientationPreferenceKey.self) { value in declaredOrientation = value }
+            .onPreferenceChange(GameMenuItemsPreferenceKey.self) { value in menuItems = value }
             .background { AppBackground(subtle: true) }
             // A real-time match waiting for someone: a card over the game (the chrome stays usable on top).
             .overlay {
@@ -176,7 +179,8 @@ struct GameContainerView: View {
                 if isLandscape {
                     LandscapeControls(onRules: { showingRules = true },
                                       onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil,
-                                      phoneSettings: game.phoneSettings(lobby: session.lobby.settings(for: game))) {
+                                      phoneSettings: game.phoneSettings(lobby: session.lobby.settings(for: game)),
+                                      menuItems: menuItems) {
                         ChromeLeaveButton(title: leaveTitle, isPresented: leaveBinding(landscape: true)) {
                             leaveActions
                         } message: {
@@ -303,6 +307,8 @@ private struct LandscapeControls<Leave: View>: View {
     let onEndRound: (() -> Void)?
     /// The selected game's choices for this phone (none for most games).
     let phoneSettings: [PhoneSetting]
+    /// The game's own extra buttons (`gameMenuItems`).
+    var menuItems: [GameMenuItem] = []
     /// The Leave circle, with its confirmation attached (`ChromeLeaveButton`).
     @ViewBuilder let leave: () -> Leave
 
@@ -319,6 +325,9 @@ private struct LandscapeControls<Leave: View>: View {
                     }
                     ForEach(phoneSettings) { setting in
                         PhoneSettingMenuPicker(setting: setting)
+                    }
+                    ForEach(menuItems) { item in
+                        Button(item.title, systemImage: item.systemImage) { item.action() }
                     }
                 }
                 .accessibilityLabel("Game options")

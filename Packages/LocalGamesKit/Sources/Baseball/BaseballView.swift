@@ -107,6 +107,7 @@ struct SpoonBallView: View {
             }
         }
         .background(SpoonBallScene.backdrop)
+        .spoonBallPlaytest(context: context, client: client, clock: clock)   // test builds: recorder, marks, practice
         .gameOrientation(.landscape)
         .animation(.smooth(duration: 0.3), value: view.phase)
         .animation(.smooth(duration: 0.25), value: view.chance != nil)

@@ -43,3 +43,41 @@ and stay in the PR tier whatever they are called.
    (`scripts/test.sh --filter 'RacingTests.KartTests/testBoost'`), fix it, and push once. Never re-run the
    whole suite in CI to check one test.
 4. **Never add macOS jobs, Xcode builds or archives to CI.** John builds and archives the app in Xcode himself.
+
+## Playtesting Spoon Ball on a phone
+
+Test builds (Xcode and Labs/TestFlight builds, never the App Store build) record every Spoon Ball match on the phone,
+so a play that felt wrong can be read back exactly. Nothing is sent to the other phones.
+
+**Recording.** Each match is one file, `Documents/Playtests/spoonball-<date>_<time>.jsonl` in the app's container
+(JSON Lines; the newest 60 are kept, each stops at 6 MB). The host phone writes the whole match: every input from
+every player and computer, the pitch and its grade, the swing and its contact, the ball off the spoon (where it
+lands, bounces, hits the wall), every fielding chance and how it ended, throw picks and throws, the covers on the
+bags, every runner's legs, every Out and Safe with the timing behind it, the board, how long each play took, and
+five snapshots a second of the ball, the runners and the fielders in the play. Every phone also writes the views as
+they arrive, the actions it sends and its own marks. Code: `Sources/Baseball/BaseballRecorder.swift` (the hook is
+`Baseball.reduce`, around the game's `reduceGame`).
+
+**Marking a moment.** When something feels weird, mark it right then: tap twice with two fingers anywhere on the
+screen (in the open field is best, away from the buttons), or open the "..." menu and pick **Felt weird**. The phone
+taps and says "Marked". The summary shows what happened in the 5 seconds either side.
+
+**Practice.** In a match against the computer, open "..." and pick **Practice**: choose what you play (Bat and run,
+or Field), the ball (a live pitch, or a scripted ball: grounders to each infielder, a comebacker, liners to each
+outfielder, the gaps, a deep fly, a pop-up, a bunt, a home run, or any of them), the outs, the runners and the
+count, then Start. **Again** (top of the screen) sets the same situation up again; the x stops. With a scripted ball
+the ball is hit for you, so let the pitch go (or swing at anything) and run; fielding, the pitch is thrown for you.
+It all runs on the normal host. The test-only hook is `State.practiceBall` (`Sources/Baseball/BaseballPractice.swift`).
+
+**Pulling the files.** Plug the phone in (or have it on the same Wi-Fi), unlock it, then:
+
+```
+scripts/pull-playtests.sh                 # the first paired iPhone; or pass a UDID or name
+python3 scripts/summarize-playtest.py playtests/spoonball-<date>_<time>.jsonl
+```
+
+`playtests/` is git-ignored. The summary lists the flags first, each with its context, then every pitch: one line
+for a ball, strike or foul, and for a ball in play its timeline (seconds from contact) and numbers: contact to first
+touch, glove to release, throw flight, how long the ball was held, and the play's length. `--snaps` adds every
+snapshot; `--context 8` widens the window around flags. When John says a play felt weird, pull, summarize and read
+the flagged play before changing anything.

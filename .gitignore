@@ -10,3 +10,6 @@ DerivedData/
 .testflight.env
 *.p8
 private_keys/
+
+# Spoon Ball playtest recordings pulled off a phone (scripts/pull-playtests.sh).
+/playtests/

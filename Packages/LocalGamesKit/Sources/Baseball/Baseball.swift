@@ -512,6 +512,8 @@ public enum Baseball: GameDefinition {
         public var ending: Ending?
         /// The level the host picked in the lobby (`SpoonBallDifficulty`), fixed for the match.
         public var difficulty: SpoonBallDifficulty = .easy
+        /// Test builds' practice: a scripted ball the next pitch is put in play as (`SpoonBallPractice`). Host only.
+        public var practiceBall: BallLaunch?
     }
 
     /// What every phone sees. Changes only at events (no per-tick fields), so it is re-sent rarely.
@@ -728,7 +730,7 @@ public enum Baseball: GameDefinition {
 
     // MARK: Reduce
 
-    public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
+    static func reduceGame(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
         switch input {
         case let .action(action, from: player):
             guard !state.finished else { throw GameError.gameOver }
@@ -998,6 +1000,7 @@ public enum Baseball: GameDefinition {
     }
 
     static func resolveTake(_ state: inout State, pitch: PitchRecord) -> [GameEffect] {
+        if state.practiceBall != nil { return resolveSwing(&state, practiceSwing(for: pitch), pitch: pitch) }
         guard state.steal != nil else { return callPitch(&state, pitch: pitch) }
         // Stealers: the catcher's throw first, then the call.
         let at = phaseElapsed(state)
@@ -1061,7 +1064,9 @@ public enum Baseball: GameDefinition {
 
     static func resolveSwing(_ state: inout State, _ swing: Swing, pitch: PitchRecord) -> [GameEffect] {
         state.swing = swing
-        guard let contact = contact(pitch: pitch, swing: swing, difficulty: state.difficulty) else {
+        let practice = takePracticeBall(&state)
+        guard let contact = practice.map({ _ in practiceContact(swing) })
+                ?? contact(pitch: pitch, swing: swing, difficulty: state.difficulty) else {
             state.contactQuality = nil
             let at = phaseElapsed(state)
             let stolen = settleSteal(&state, foul: false, strikeout: state.strikes + 1 >= strikesForOut)
@@ -1073,8 +1078,8 @@ public enum Baseball: GameDefinition {
         // Real flight (`flightPlay`) or the rules table (`fieldBall`, `fieldingChance`), drawing on the RNG in the
         // same order as ever when it is off.
         let real = state.realFlightOn
-        let ball = real ? flightBattedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
-            : battedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
+        let ball = practice ?? (real ? flightBattedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
+            : battedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng))
         if ball.isFoul {
             // Real flight: a foul pop-up a fielder can get under is a chance to catch it (`flightFoulPlay`). With base
             // running on the runners wait on their bags for it like any fly (a catch is a tag-up; a miss sends
