@@ -108,6 +108,8 @@ public enum RacePhysics {
         public var landed = false
         /// The kart bounced off a meatball this step.
         public var bonked = false
+        /// The kart went over a scene's open edge or into a gap this step (`KartState.fall` has started).
+        public var fell = false
     }
 
     /// How many segments either side of the hint the projection searches (≈ 300+ units of road).
@@ -125,10 +127,33 @@ public enum RacePhysics {
 
     /// Advances one kart by `dt` seconds on `course` (its boost pads included). `drift` is the Drift button:
     /// held while turning at speed it starts a drift, and letting go of it ends one (see `RaceKart`).
+    /// On a scene track, `moment` says which scene events are on and how many laps the kart has done (for the road
+    /// surface under it: `RaceSceneCourse.surface`).
     public static func step(_ car: CarState, kart: KartState, input: CarInput, drift: Bool = false,
-                            course: RaceCourse, segment: Int?, dt: Double) -> KartOutput {
+                            course: RaceCourse, segment: Int?, dt: Double, moment: RaceSceneMoment = .none)
+        -> KartOutput {
         kartStep(car, kart: kart, input: input, drift: drift, track: course.track, pads: course.pads,
-                 features: course.obstacles, segment: segment, dt: dt)
+                 features: course.obstacles, segment: segment, dt: dt, scene: course.scene, moment: moment)
+    }
+
+    /// One step of a fall (`KartState.fall`): no control, no motion; as the drop ends the tongs pick the kart up and
+    /// carry it to where it goes back on the road (`RaceSceneCourse.respawn`), facing along it.
+    static func fallStep(_ car: CarState, kart: KartState, track: Track, segment: Int?, scene: RaceSceneCourse?)
+        -> KartOutput {
+        var k = kart
+        var next = car
+        next.speed = 0
+        k.fall -= 1
+        if k.fall == RaceSceneRules.liftSteps {
+            next = scene?.respawn(from: car.position) ?? {
+                let proj = track.closestPoint(to: car.position)
+                let pose = track.pose(atDistance: proj.distanceAlong)
+                return CarState(position: pose.position, heading: pose.heading, speed: 0)
+            }()
+        }
+        let proj = project(next.position, track: track, segment: k.fall == RaceSceneRules.liftSteps ? nil : segment)
+        return KartOutput(car: next, kart: k, segment: proj.segmentIndex, offTrack: false, padHit: false,
+                          driftBoost: 0)
     }
 
     /// The kart step. In order: the rocket start window, driving with the kart's current tuning (boosts, syrup,
@@ -138,10 +163,23 @@ public enum RacePhysics {
     /// take-offs and landings.
     static func kartStep(_ car: CarState, kart: KartState, input rawInput: CarInput, drift driftHeld: Bool,
                          track: Track, pads: [BoostPad], features: [CourseFeature], segment: Int?,
-                         dt: Double) -> KartOutput {
+                         dt: Double, scene: RaceSceneCourse? = nil, moment: RaceSceneMoment = .none) -> KartOutput {
         var k = kart
+        if k.fall > 0 { return fallStep(car, kart: k, track: track, segment: segment, scene: scene) }
         var input = rawInput
         let wasAir = k.air > 0
+        // Riding a scene's drifting platform: it carries the kart with it (host and my phone alike).
+        var car = car
+        if let scene, !wasAir {
+            car.position = scene.carry(car.position, proj: project(car.position, track: track, segment: segment),
+                                       step: moment.step)
+        }
+        // A scene's road surface: soap suds and melting ice cream slip, gravy and lawn drag.
+        var surface = RaceScene.Surface.deck
+        if let scene, !wasAir {
+            surface = scene.surface(atDistance: project(car.position, track: track, segment: segment).distanceAlong,
+                                    events: moment)
+        }
         // What the kart is sitting on as the step starts (nothing while flying).
         var onButter = false, onSteak = false
         if !wasAir {
@@ -172,6 +210,7 @@ public enum RacePhysics {
         } else {
             var tuned = tuning(speed: car.speed, kart: k)
             if onButter { tuned.turnRate *= RaceKart.butterGrip }
+            tuned.turnRate *= surface.grip(lap: moment.lap)
             next = CarModel.step(car, input: RaceKart.effectiveInput(input, kart: k), params: tuned, dt: dt)
         }
         if !next.position.isFinite || !next.speed.isFinite || !next.heading.isFinite {
@@ -210,6 +249,11 @@ public enum RacePhysics {
             } else if next.speed < -cap {
                 next.speed = min(-cap, next.speed + offTrackDrag * dt)
             }
+        }
+        // Draggy going on a scene's gravy or lawn (a Toaster Rocket doesn't notice).
+        if surface.speed < 1 && k.rocket == 0 && !wasAir {
+            let cap = params.maxSpeed * surface.speed
+            if next.speed > cap { next.speed = max(cap, next.speed - RaceKart.steakDrag * dt) }
         }
         // A steak is chewy going (a Toaster Rocket doesn't notice).
         if onSteak && k.rocket == 0 {
@@ -306,6 +350,16 @@ public enum RacePhysics {
                 break
             }
         }
+        // Over a scene's open edge or into a gap with nothing under it: down it goes, and the tongs come for it.
+        if let scene, k.air == 0, scene.dropsOff(next.position, proj: proj, step: moment.step) {
+            var fallen = KartState(build: k.build)
+            fallen.fall = RaceSceneRules.fallSteps
+            next.speed = 0
+            var out = KartOutput(car: next, kart: fallen, segment: proj.segmentIndex, offTrack: false, padHit: false,
+                                 driftBoost: 0)
+            out.fell = true
+            return out
+        }
         var out = KartOutput(car: next, kart: k, segment: proj.segmentIndex, offTrack: offTrack, padHit: padHit,
                              driftBoost: released)
         out.launched = launched
@@ -317,6 +371,7 @@ public enum RacePhysics {
     /// Moves a kart `dt` seconds on between simulation steps for drawing: like the step's driving (straight on
     /// while it is in the air), without the course.
     public static func coast(_ car: CarState, kart: KartState, input: CarInput, dt: Double) -> CarState {
+        if kart.fall > 0 { return car }
         var next: CarState
         if kart.isAirborne {
             next = car

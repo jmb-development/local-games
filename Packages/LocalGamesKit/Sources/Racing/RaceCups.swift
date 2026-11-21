@@ -32,7 +32,17 @@ public enum RaceCups {
     public static let pantrySeeds: [UInt32] = [2_024, 77_777, 31_415, 9_001]
 
     /// Every cup, easiest first. Each classic circuit is in exactly one cup; the last cup is four generated ones.
-    public static let all: [RaceCup] = [
+    public static let all: [RaceCup] = classicCups.map { cup in
+        guard let scenes = RaceScene.Cup.allCases.first(where: { RaceScenes.cupIndex(for: $0) == cup.id }),
+              RaceScenes.hasScenes(scenes) else { return cup }
+        // A scene cup: its slots in story order, under its own name once its first scene is in.
+        let look = RaceScenes.cupLook(scenes)
+        return RaceCup(id: cup.id, name: look.name, symbol: look.symbol, blurb: look.blurb,
+                       tracks: RaceScenes.slots(for: scenes).map { .classic($0) })
+    }
+
+    /// The cups before any scene cup takes one over.
+    static let classicCups: [RaceCup] = [
         RaceCup(id: 0, name: "Breakfast Cup", symbol: "sun.horizon.fill",
                 blurb: "Wide, sweeping bends to warm up on",
                 tracks: [.classic(0), .classic(10), .classic(6), .classic(5)]),
