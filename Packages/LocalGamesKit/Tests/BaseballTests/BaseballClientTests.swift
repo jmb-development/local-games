@@ -162,21 +162,23 @@ final class BaseballClientTests: XCTestCase {
         batter.moveAim(from: batter.batAim, dx: 900, dy: 0, span: 240)
         XCTAssertEqual(batter.batAim.x, B.batLimit, "clamped")
         batter.setAim(.zero)
-        XCTAssertEqual(batter.swingChoice, .swing, "Swing to begin with")
+        XCTAssertEqual(batter.shownSwing, .swing, "Swing to begin with")
         XCTAssertNil(batter.swing(at: 0.5), "nothing to swing at during the aim")
+        XCTAssertNil(batter.swing(kind: .power, at: 0.5), "nor with Power")
 
-        // Power picked while the pitcher aims: the spoon shows it at once.
-        batter.chooseSwing(.power)
-        XCTAssertEqual(batter.swingChoice, .power)
+        // A thumb held on Power while the pitcher aims: the spoon shows its bowl, and goes back once it lifts.
+        batter.pressSwing(.power)
         XCTAssertEqual(batter.shownSwing, .power)
+        batter.pressSwing(nil)
+        XCTAssertEqual(batter.shownSwing, .swing, "nothing is picked ahead: the disc pressed is the swing")
         try sim.send(.pitch(B.Aim(kind: .simmer, x: 0.5, y: -0.5, accuracy: 1)), as: sim[1])
         batter.receive(sim.publicView(), at: 1)
-        XCTAssertEqual(batter.swingChoice, .power, "the pick carries into the pitch")
         let pitch = try XCTUnwrap(sim.state.pitch)
         batter.setAim(Vec2(pitch.x + 0.1, pitch.y - 0.1))
         for _ in 0..<Int((pitch.plateTime + 0.05) * B.stepRate) { try sim.tick(B.dt) }
         let at = 1 + pitch.plateTime
-        let action = try XCTUnwrap(batter.swing(at: at))
+        // One tap on Power is the power swing, timed by that tap.
+        let action = try XCTUnwrap(batter.swing(kind: .power, at: at))
         guard case let .swing(swing) = action else { return XCTFail() }
         XCTAssertEqual(swing.kind, .power)
         XCTAssertEqual(swing.power, 1, "the power an older host judges it by")
@@ -184,6 +186,7 @@ final class BaseballClientTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(swing.x), pitch.x + 0.1, accuracy: 1e-3)
         XCTAssertEqual(swing.height, pitch.y - 0.1, accuracy: 1e-3)
         XCTAssertNil(batter.swing(at: at + 0.1), "one swing per pitch")
+        XCTAssertEqual(batter.shownSwing, .power, "the spoon stays the swing made")
         let local = try XCTUnwrap(batter.myContact)
         XCTAssertEqual(local.kind, .power)
         try sim.send(action, as: sim[0])
@@ -191,46 +194,58 @@ final class BaseballClientTests: XCTestCase {
         XCTAssertEqual(sim.state.swing, swing)
     }
 
-    /// Picking: a tap on Power or Bunt picks it, a second tap on the same one goes back to Swing; only the batter
-    /// picks, and only with a pitch to come or on its way; a new at-bat starts on Swing again.
-    func testPickingASwingAndPuttingItBack() throws {
+    /// One tap per swing, the disc pressed is the swing: Swing and Power each swing at once (a tap on Swing is never
+    /// a power swing, whatever was pressed before); Bunt squares round and a second tap pulls back; a tap on Swing
+    /// or Power while squared swings that instead. Only the batter can, and squared lasts one pitch.
+    func testEachDiscIsItsOwnSwing() throws {
         var sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let batter = BaseballClient(me: sim[0])
         let pitcher = BaseballClient(me: sim[1])
         batter.receive(sim.publicView(), at: 0)
         pitcher.receive(sim.publicView(), at: 0)
-        pitcher.chooseSwing(.power)
-        XCTAssertEqual(pitcher.swingChoice, .swing, "only the batter picks")
-        batter.chooseSwing(.bunt)
-        XCTAssertEqual(batter.swingChoice, .bunt)
+        pitcher.toggleBunt()
+        XCTAssertFalse(pitcher.isSquared, "only the batter squares round")
+        batter.toggleBunt()
         XCTAssertTrue(batter.isSquared, "squared round")
-        XCTAssertNil(batter.swing(at: 0.2), "squared, a tap on Swing does nothing")
-        batter.chooseSwing(.power)
-        XCTAssertEqual(batter.swingChoice, .power, "another pick replaces it")
-        XCTAssertFalse(batter.isSquared)
-        batter.chooseSwing(.power)
-        XCTAssertEqual(batter.swingChoice, .swing, "the same one again goes back to Swing")
-        batter.chooseSwing(.swing)
-        XCTAssertEqual(batter.swingChoice, .swing, "Swing stays Swing")
-        batter.pickSwing(.power)
-        XCTAssertEqual(batter.swingChoice, .power)
+        XCTAssertEqual(batter.shownSwing, .bunt, "the spoon shows the bunt at once")
+        batter.toggleBunt()
+        XCTAssertFalse(batter.isSquared, "a second tap pulls back")
+        XCTAssertEqual(batter.shownSwing, .swing)
+        batter.toggleBunt()
 
-        // A pitch taken: the count moves on, the pick stays.
-        try sim.send(.pitch(B.Aim(kind: .sizzler, x: 1.5, y: 1.5, accuracy: 1)), as: sim[1])
+        // Squared, then a tap on Swing as the pitch comes: a normal swing, not a bunt.
+        try sim.send(.pitch(B.Aim(kind: .sizzler, x: 0, y: 0, accuracy: 1)), as: sim[1])
         batter.receive(sim.publicView(), at: 1)
         let pitch = try XCTUnwrap(sim.state.pitch)
-        XCTAssertNotNil(batter.takeIfPassed(at: 1 + pitch.plateTime + 0.35))
-        while sim.publicView().phase != .aim { try sim.tick(B.dt) }
-        batter.receive(sim.publicView(), at: 10)
-        XCTAssertEqual(batter.swingChoice, .power, "the pick lasts the at-bat")
+        XCTAssertTrue(batter.isSquared, "squared carries into its pitch")
+        let action = try XCTUnwrap(batter.swing(at: 1 + pitch.plateTime))
+        guard case let .swing(swing) = action else { return XCTFail() }
+        XCTAssertEqual(swing.kind, .swing)
+        XCTAssertFalse(batter.isSquared)
+        XCTAssertEqual(batter.shownSwing, .swing)
 
-        // A new batter (a fresh client sees a new at-bat at 0 and 0): Swing again.
-        var state = sim.state
-        state.balls = 0
-        state.strikes = 0
-        state.pitchNumber += 1
-        batter.receive(B.publicView(state), at: 20)
-        XCTAssertEqual(batter.swingChoice, .swing, "a new at-bat starts on Swing")
+        // Squared for one pitch only: a pitch taken while squared, and the next starts with the spoon held normally.
+        var next = GameSimulator<B>(playerCount: 2, seed: 4)
+        let squared = BaseballClient(me: next[0])
+        squared.receive(next.publicView(), at: 0)
+        squared.toggleBunt()
+        try next.send(.pitch(B.Aim(kind: .sizzler, x: 1.5, y: 1.5, accuracy: 1)), as: next[1])
+        squared.receive(next.publicView(), at: 1)
+        let wide = try XCTUnwrap(next.state.pitch)
+        squared.setAim(Vec2(-1.2, -1.2))
+        XCTAssertEqual(squared.takeIfPassed(at: 1 + wide.plateTime + 0.01), .take(wide.number), "pulled back")
+        while next.publicView().phase != .aim { try next.tick(B.dt) }
+        squared.receive(next.publicView(), at: 10)
+        XCTAssertFalse(squared.squared, "the next pitch starts unsquared")
+        XCTAssertEqual(squared.shownSwing, .swing)
+        // A Power tap while squared on this pitch is the power swing.
+        squared.toggleBunt()
+        try next.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: next[1])
+        squared.receive(next.publicView(), at: 11)
+        let third = try XCTUnwrap(next.state.pitch)
+        guard case let .swing(power)? = squared.swing(kind: .power, at: 11 + third.plateTime) else { return XCTFail() }
+        XCTAssertEqual(power.kind, .power)
+        XCTAssertFalse(squared.isSquared)
     }
 
     /// Squared to bunt, the bunt goes by itself the moment the ball reaches the spoon (timed at the plate) when
@@ -240,7 +255,7 @@ final class BaseballClientTests: XCTestCase {
         var sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let batter = BaseballClient(me: sim[0])
         batter.receive(sim.publicView(), at: 0)
-        batter.chooseSwing(.bunt)
+        batter.toggleBunt()
         try sim.send(.pitch(B.Aim(kind: .simmer, x: 0.2, y: -0.2, accuracy: 1)), as: sim[1])
         batter.receive(sim.publicView(), at: 1)
         let pitch = try XCTUnwrap(sim.state.pitch)
@@ -264,7 +279,7 @@ final class BaseballClientTests: XCTestCase {
         var other = GameSimulator<B>(playerCount: 2, seed: 4)
         let squared = BaseballClient(me: other[0])
         squared.receive(other.publicView(), at: 0)
-        squared.chooseSwing(.bunt)
+        squared.toggleBunt()
         try other.send(.pitch(B.Aim(kind: .simmer, x: 0.6, y: 0.6, accuracy: 1)), as: other[1])
         squared.receive(other.publicView(), at: 1)
         let high = try XCTUnwrap(other.state.pitch)

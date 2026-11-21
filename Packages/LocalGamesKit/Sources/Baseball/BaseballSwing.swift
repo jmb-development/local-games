@@ -286,7 +286,7 @@ public enum SpoonBallSwing {
     }
 
     /// The batter and the spoon for a ring at `aim`: `load` (0 ... 1) cocks the spoon back before the swing (the
-    /// count-in as the pitch comes, or Power picked); `progress` is how far through the swing (nil before it; past
+    /// count-in as the pitch comes, or a thumb held on Power); `progress` is how far through the swing (nil before it; past
     /// 1 it holds the follow-through). At `progress == contact` the spoon lies along `contactLine` exactly.
     ///
     /// Before the swing the batter stands ready (`readyCock`): the hands up by the rear shoulder (`readyHandsUp`,
@@ -366,7 +366,7 @@ public enum SpoonBallSwing {
     }
 
     /// The load the waiting batter is posed with, from the last frame's (`previous`) toward this frame's `target`
-    /// (the count-in, or Power picked) over `delta` seconds. As designed (`SpoonBallProportions.zoneFit` 0) it is
+    /// (the count-in, or a thumb held on Power) over `delta` seconds. As designed (`SpoonBallProportions.zoneFit` 0) it is
     /// the target at once, exactly as it always was. Fitted, the load also moves the hands (forward to the swing's
     /// depth) and the spoon's tilt (flatter over the shoulder), so it is never let jump: at most a whole load in
     /// `loadEaseSeconds`, so a take (the pitch goes by unswung and the next aim begins with no load) eases the

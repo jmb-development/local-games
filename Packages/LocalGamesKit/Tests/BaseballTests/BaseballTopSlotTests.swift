@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import GameCore
 @testable import Baseball
 
 /// The top row's one slot (`SpoonBallTopSlot`, `SpoonBallLayout.topSlot`): the app's toasts, the turn strip and
@@ -69,6 +70,45 @@ final class BaseballTopSlotTests: XCTestCase {
             XCTAssertTrue(Self.holds(slot, SpoonBallMomentLayout.homeRun(in: layout)), "the banner is in it on \(name)")
             XCTAssertEqual(slot.maxX, layout.turnStrip.maxX, accuracy: 0.01, "flush with the strip's end on \(name)")
         }
+    }
+
+    /// My swing's card goes top-centre, in the turn strip's place and a little taller, never under a thumb: clear of the
+    /// app's circles, the scoreboard and every batting control, in the top sixth of the screen, the width of the
+    /// slot and room for its two lines.
+    func testTheSwingCardIsTopCentreClearOfTheThumbs() {
+        for (layout, name) in Self.screens {
+            let card = layout.swingCard
+            XCTAssertEqual(card.minX, layout.turnStrip.minX, "in the turn strip's place on \(name)")
+            XCTAssertEqual(card.width, layout.turnStrip.width, name)
+            XCTAssertEqual(card.minY, layout.topSlot.minY, name)
+            XCTAssertGreaterThanOrEqual(card.height, 53, "two lines on \(name)")
+            XCTAssertLessThanOrEqual(card.maxY, layout.size.height / 6, "up top on \(name)")
+            for (rect, what) in layout.battingHUD where !["turn strip", "swing card"].contains(what) {
+                XCTAssertFalse(card.intersects(rect), "the swing card over the \(what) on \(name)")
+            }
+        }
+    }
+
+    /// The card is up for `SpoonBallSwingCard.seconds` from my tap, for a hit as for a miss, then gone; never for
+    /// someone else's swing or before I swing.
+    func testTheSwingCardIsUpForASecondAndAHalf() throws {
+        XCTAssertEqual(SpoonBallSwingCard.seconds, 1.5)
+        var sim = GameSimulator<Baseball>(playerCount: 2, seed: 4)
+        let batter = BaseballClient(me: sim[0])
+        let pitcher = BaseballClient(me: sim[1])
+        try sim.send(.pitch(Baseball.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: sim[1])
+        batter.receive(sim.publicView(), at: 1)
+        pitcher.receive(sim.publicView(), at: 1)
+        let pitch = try XCTUnwrap(sim.state.pitch)
+        let at = 1 + pitch.plateTime - 0.3
+        XCTAssertFalse(SpoonBallSwingCard.isUp(batter, at: at), "not before the swing")
+        XCTAssertNotNil(batter.swing(at: at))
+        XCTAssertTrue(SpoonBallSwingCard.isUp(batter, at: at))
+        XCTAssertTrue(SpoonBallSwingCard.isUp(batter, at: at + 1.49))
+        XCTAssertFalse(SpoonBallSwingCard.isUp(batter, at: at + 1.5))
+        XCTAssertFalse(SpoonBallSwingCard.isUp(pitcher, at: at + 0.1), "the pitcher has no swing card")
+        XCTAssertTrue(Slot.holdsAgainstToasts(homeRun: false, swingCard: true), "a toast waits for it")
+        XCTAssertFalse(Slot.holdsAgainstToasts(homeRun: false, swingCard: true, paused: true))
     }
 
     /// `outer` holds `inner` (to a hundredth of a point).

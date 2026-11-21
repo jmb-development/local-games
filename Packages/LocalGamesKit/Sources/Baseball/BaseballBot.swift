@@ -46,7 +46,7 @@ public struct BaseballBot: GameBot {
     private var pitchArrived: TimeInterval = 0
     private var swingAt: TimeInterval?
     private var swingAim = Vec2.zero
-    /// The swing it picked for this pitch (`chooseSwing`).
+    /// The swing it picked for this pitch (`planSwing`).
     private var swingKind = Baseball.SwingKind.swing
     private var done = false
 

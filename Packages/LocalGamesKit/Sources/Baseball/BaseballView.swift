@@ -190,7 +190,7 @@ struct SpoonBallView: View {
         case .batting:
             // Up through the call too, so the pad and the disc do not come and go between pitches.
             BattingControls(client: client, clock: clock, view: view, tint: tint, onSwing: tapSwing,
-                            onChoose: chooseSwing, onAccessibleSwing: accessibleSwing)
+                            onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         case .pitching:
             // Mirrored like the pitcher's camera behind the mound, so a push right on the stick moves the target
@@ -229,24 +229,21 @@ struct SpoonBallView: View {
         }
     }
 
-    /// The right thumb went down: swing now with the swing picked (the timing is this moment).
-    private func tapSwing() {
+    /// A thumb went down on a swing disc (the timing is this moment): Swing or Power swings now, Bunt squares
+    /// round or pulls back.
+    private func tapSwing(_ kind: Baseball.SwingKind) {
         guard !clock.isPaused else { return }
         client.cancelGhost()
-        sendSwing(client.swing(at: clock.now()))
-    }
-
-    /// A tap on Power or Bunt: pick it (or back to Swing).
-    private func chooseSwing(_ kind: Baseball.SwingKind) {
-        guard !clock.isPaused else { return }
-        client.cancelGhost()
-        client.chooseSwing(kind)
-    }
-
-    /// VoiceOver: swing now (`kind`).
-    private func accessibleSwing(_ kind: Baseball.SwingKind) {
-        guard !clock.isPaused else { return }
+        if kind == .bunt {
+            client.toggleBunt()
+            return
+        }
         sendSwing(client.swing(kind: kind, at: clock.now()))
+    }
+
+    /// VoiceOver: the same, without a touch.
+    private func accessibleSwing(_ kind: Baseball.SwingKind) {
+        tapSwing(kind)
     }
 
     private func sendSwing(_ action: Baseball.Action?) {
@@ -395,7 +392,7 @@ final class SpoonBallDemoDriver {
     private var ghostOffset = 0.0
     private var thrownFor: String?
 
-    func step(client: BaseballClient, view: Baseball.PublicView, now: Double, release: () -> Void,
+    func step(client: BaseballClient, view: Baseball.PublicView, now: Double, release: (Baseball.SwingKind) -> Void,
               throwPitch: () -> Void, field: () -> Void, throwBall: (Int) -> Void) {
         guard !view.finished else { return }
         if client.isBatting, view.phase == .aim || view.phase == .pitch {
@@ -420,11 +417,19 @@ final class SpoonBallDemoDriver {
             if client.batAim != pose.aim { client.setAim(pose.aim) }
             // Every fifth pitch is let go by, so a session also shows a take landing in the mitt.
             if index % 5 == 4 {
-                if client.swingChoice != .swing { client.pickSwing(.swing) }
+                if client.squared { client.square(false) }
                 return
             }
-            if let kind = pose.choose, client.swingChoice != kind { client.pickSwing(kind) }
-            if pose.tap, client.canSwing { release() }
+            // The disc the step's swing is on: Bunt squared ahead, Power held (its bowl shown) until its tap.
+            if let kind = pose.choose {
+                if client.squared != (kind == .bunt) { client.square(kind == .bunt) }
+                let held: Baseball.SwingKind? = kind == .power ? .power : nil
+                if client.pressedSwing != held { client.pressSwing(held) }
+            }
+            if pose.tap, client.canSwing {
+                release(pose.choose ?? .swing)
+                client.pressSwing(nil)
+            }
         } else {
             if client.aimTouching { client.aimTouching = false }
             if client.isPitching, view.phase == .aim, client.phaseTime(at: now) >= 1.2 {
@@ -481,18 +486,16 @@ struct SpoonBallHUD: View {
     ///
     /// Batting shot (`SpoonBallFraming.showsBattingHUD`): the batter's piece stands bottom-left, so the turn pill
     /// becomes a one-row strip (`turnStripSize`) just left of the scoreboard, whose pitcher half carries the
-    /// pitch note's words, and the call slot sits on the right, 12 pt in, its bottom `battingBlockBottom` above
-    /// the safe area's bottom (just over the Swing disc): 180 x 60, y = 197 to 257 on the SE, below first base.
-    /// `SpoonBallFraming` keeps every piece and everything a player watches out of all of them.
+    /// pitch note's words. The call, and what to do, take the strip's place in the top slot while they are up
+    /// (`CallSlot.battingTop`): nothing to read sits in the bottom corners, where the thumbs are (it used to be in
+    /// a call slot just over the Swing disc, under John's right thumb). My swing's card goes over the top slot in
+    /// every shot (`SpoonBallSwingCard`). `SpoonBallFraming` keeps every piece and everything a player watches out
+    /// of all of them.
     static let columnWidth: CGFloat = 200
     static let turnPillHeight: CGFloat = 56
     static let callSlotHeight: CGFloat = 66
     static let pitchNoteHeight: CGFloat = 34
     static let turnStripSize = SpoonBallLayout.turnStripSize
-    /// The batting shot's call slot (smaller than the column's, so first base and the aim ring at its far-right
-    /// limit stay clear of it) and how far its bottom is above the safe area's.
-    static let battingSlotSize = SpoonBallLayout.callSlotSize
-    static let battingBlockBottom: CGFloat = SpoonBallLayout.callSlotBottom
     /// The scoreboard's fixed size and top margin (top-right: it ends 46 pt down and 188 pt in from the right edge
     /// of the safe area). Short and narrow, so the far fielders stand clear below it in the pitch shots and every
     /// fence mug in the field shot stays clear of it.
@@ -521,37 +524,62 @@ struct SpoonBallHUD: View {
             // app's toast in its place; one at a time.
             VStack {
                 HStack(spacing: SpoonBallTopSlot.gap) {
-                    ZStack(alignment: .trailing) {
-                        // While the home run banner is due the game holds the slot: a toast waits for it to end.
-                        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                            let homeRun = client.moment(at: clock.now())?.card.kind == .homeRun
+                    // One timeline for the slot (a tenth of a second, so the swing card comes and goes on time).
+                    TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                        let now = clock.now()
+                        let homeRun = client.moment(at: now)?.card.kind == .homeRun
+                        // My swing's card (`SpoonBallSwingCard`): over everything here but the home run banner.
+                        let swingCard = !homeRun && SpoonBallSwingCard.isUp(client, at: now)
+                        let free = !swingCard && SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: homeRun,
+                                                                           turnStrip: true) == .turnStrip
+                        // The batting shot's call (and what to do) is up here too, in the turn strip's place,
+                        // never over the Swing disc: John's thumb is there.
+                        let battingCall = batting && free && battingTop.hasBattingTopItem
+                        ZStack(alignment: .trailing) {
+                            // While the home run banner is due, or my swing card is up, the game holds the slot: a
+                            // toast waits for it to end.
                             Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: Self.scoreboardSize.height)
-                                .sessionToastSlot(holding: SpoonBallTopSlot.holdsAgainstToasts(homeRun: homeRun,
-                                                                                                paused: clock.isPaused))
-                        }
-                        if strip {
-                            TurnPill(view: view, me: me, players: players, singleRow: true, swing: client.swingChoice)
-                                .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
-                                .transition(.opacity)
-                        }
-                        if playLine {
-                            // The play line: what to do (or why there is nothing to press), then the call. It steps
-                            // aside for a toast and for the home run banner (`SpoonBallTopSlot`).
-                            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                                let homeRun = client.moment(at: clock.now())?.card.kind == .homeRun
-                                let shown = SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: homeRun,
-                                                                      turnStrip: true) == .turnStrip
+                                .sessionToastSlot(holding: SpoonBallTopSlot.holdsAgainstToasts(
+                                    homeRun: homeRun, swingCard: swingCard, paused: clock.isPaused))
+                            if strip, free, !battingCall {
+                                TurnPill(view: view, me: me, players: players, singleRow: true,
+                                         swing: client.isSquared ? .bunt : .swing)
+                                    .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
+                                    .transition(.opacity)
+                            }
+                            if battingCall {
+                                battingTop
+                                    .frame(width: Self.turnStripSize.width)
+                                    .frame(height: Self.turnStripSize.height)
+                                    .transition(.opacity)
+                            }
+                            if playLine {
+                                // The play line: what to do (or why there is nothing to press), then the call. It
+                                // steps aside for a toast, the home run banner and my swing card (`SpoonBallTopSlot`).
                                 CallSlot(view: view, client: client, clock: clock, me: me, players: players,
                                          alignment: .center, row: true)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: Self.scoreboardSize.height)
-                                    .opacity(shown ? 1 : 0)
-                                    .animation(AppTheme.Motion.state, value: shown)
+                                    .opacity(free ? 1 : 0)
+                                    .transition(.opacity)
                             }
-                            .transition(.opacity)
                         }
+                        .frame(height: Self.scoreboardSize.height)
+                        // In the turn strip's place, a little taller, without moving the scoreboard beside it.
+                        .overlay(alignment: .topTrailing) {
+                            if swingCard {
+                                CallSlot(view: view, client: client, clock: clock, me: me, players: players,
+                                         alignment: .top, swingCard: true)
+                                    .frame(width: Self.turnStripSize.width)
+                                    .frame(height: SpoonBallLayout.swingCardHeight, alignment: .top)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(AppTheme.Motion.state, value: swingCard)
+                        .animation(AppTheme.Motion.state, value: battingCall)
+                        .animation(AppTheme.Motion.state, value: free)
                     }
                     .padding(.leading, SpoonBallLayout.chromeSize.width + SpoonBallTopSlot.gap)
                     Scoreboard(view: view)
@@ -565,24 +593,7 @@ struct SpoonBallHUD: View {
             .animation(AppTheme.Motion.state, value: strip)
             .animation(AppTheme.Motion.state, value: playLine)
 
-            if batting {
-                // Batting shot: the call slot, on the right above the Swing disc.
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer(minLength: 0)
-                        Self.slot(height: Self.battingSlotSize.height, alignment: .bottomTrailing) {
-                            CallSlot(view: view, client: client, clock: clock, me: me, players: players,
-                                     alignment: .bottomTrailing, compact: true)
-                        }
-                        .frame(width: Self.battingSlotSize.width)
-                    }
-                }
-                .padding(.horizontal, AppTheme.Spacing.s)
-                .padding(.bottom, Self.battingBlockBottom)
-                .allowsHitTesting(false)
-                .transition(.opacity)
-            } else {
+            if !batting {
                 // Field and pitching shots, bottom-left: who is up, the call slot and how the pitch came out.
                 // While I aim a pitch, the pitch chips take this corner and the column steps aside; so it does while
                 // I run my runners (the runner picker is here) and while my side fields a ball in play (the
@@ -621,6 +632,12 @@ struct SpoonBallHUD: View {
         .animation(AppTheme.Motion.state, value: batting)
     }
 
+    /// The batting shot's top-slot card (`CallSlot.battingTop`): the call, what to do.
+    private var battingTop: CallSlot {
+        CallSlot(view: view, client: client, clock: clock, me: me, players: players, alignment: .center, row: true,
+                 battingTop: true)
+    }
+
     /// A reserved slot: a clear box `height` tall (and as wide as its column) with `content` laid over it, so the
     /// slot keeps its place whether or not its card is showing.
     private static func slot<Content: View>(height: CGFloat, alignment: Alignment,
@@ -641,7 +658,7 @@ private struct TurnPill: View {
     let me: PlayerID
     let players: [PlayerInfo]
     let singleRow: Bool
-    /// The swing I have picked, when I bat (said up here too, where no thumb covers it: "Power swing", "Bunting").
+    /// `.bunt` while I am squared to bunt (said up here too, where no thumb covers it: "Bunting").
     var swing: Baseball.SwingKind = .swing
 
     var body: some View {
@@ -649,7 +666,7 @@ private struct TurnPill: View {
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         layout {
             if let batter = view.batter, let player = players.first(where: { $0.id == batter }) {
-                let mine = swing == .power ? "Power swing" : swing == .bunt ? "Bunting" : "Your swing"
+                let mine = swing == .bunt ? "Bunting" : "Your swing"
                 role(player, label: batter == me ? mine : "Batting", team: view.battingTeam,
                      loud: batter == me && swing != .swing)
             }
@@ -848,6 +865,11 @@ private struct CallSlot: View {
     /// The play line (`SpoonBallPlayLine`): one row in the top slot, as tall as the scoreboard, while my side
     /// fields a ball in play. What to do (or why there is nothing to press) comes first there, then the call.
     var row = false
+    /// The batting shot's top slot (with `row`), in the turn strip's place while it has something
+    /// (`battingTopItem`): the call, the batter's swing on a watcher's phone, and what to do.
+    var battingTop = false
+    /// My swing's card (`SpoonBallSwingCard`): two lines over the top slot, the timing over where it met the spoon.
+    var swingCard = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the slot holds: a short note (a capsule) or a call (a card with a line under it).
@@ -866,8 +888,8 @@ private struct CallSlot: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: view.phase != .play)) { _ in
-            let item = row ? currentInRow : current
-            let anchor: UnitPoint = alignment == .center ? .center
+            let item = swingCard ? mySwingItem : battingTop ? battingTopItem : row ? currentInRow : current
+            let anchor: UnitPoint = alignment == .center ? .center : alignment == .top ? .top
                 : alignment == .bottomTrailing ? .bottomTrailing : .bottomLeading
             ZStack(alignment: alignment) {
                 if let item {
@@ -888,7 +910,33 @@ private struct CallSlot: View {
 
     @ViewBuilder
     private func card(_ item: Item) -> some View {
-        if row {
+        if swingCard {
+            // Two lines, centred: the timing (or how it met the ball) over where on the spoon and how fast, or
+            // where the spoon was. Capped at Large type: 53 pt tall (22 and 20, 1 between, 5 above and below),
+            // inside `SpoonBallLayout.swingCardHeight`.
+            VStack(spacing: 1) {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    if let symbol = item.symbol { Image(systemName: symbol) }
+                    Text(item.title)
+                }
+                .font(.headline.weight(.heavy))
+                if let sub = item.sub {
+                    Text(sub)
+                        .font(.subheadline.weight(.bold))
+                        .monospacedDigit()
+                }
+            }
+            .fontDesign(.rounded)
+            .foregroundStyle(item.fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+            .padding(.horizontal, AppTheme.Spacing.m)
+            .padding(.vertical, 5)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous), tint: item.fill?.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(item.spoken ?? [item.title, item.sub].compactMap { $0 }.joined(separator: ". ")))
+        } else if row {
             // One row: the symbol (or the call's dot), the words big, and the second line after a dot.
             HStack(spacing: AppTheme.Spacing.xs) {
                 if item.isCall, let fill = item.fill {
@@ -1075,33 +1123,10 @@ private struct CallSlot: View {
             }
             return Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
         }
-        // A swing: mine at once, anyone's once the call is in. Contact adds how it came off the spoon and how fast.
+        // A swing: anyone's once the call is in (mine is the swing card's, top-centre: `SpoonBallSwingCard`).
         // Not on the play line: once the ball is in play my side's fielders have the play to watch, not the swing
         // ("Good, aim higher / Weak, 56 mph" sat over John's stick).
-        if !row, let report = swingReport {
-            let readout = contactReadout
-            func contact(_ title: String, _ symbol: String, _ fill: HexColor?) -> Item {
-                Item(title: title, sub: readout?.detail, symbol: symbol, fill: fill, isCall: false, big: true,
-                     spoken: readout.map { "\(title). \($0.spokenDetail)" })
-            }
-            switch report.grade {
-            case .perfect?: return contact(report.perfectTitle, "star.fill", DesignTokens.Accent.butter.light)
-            case .good?: return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
-            case .early?, .late?: return contact(report.line, "circle.lefthalf.filled", nil)
-            case nil:
-                // A miss says both parts: the timing on top, where the spoon was under it ("A bit early" over
-                // "Spoon too low"), as the zone shows it (`SpoonBallSpoonMark`).
-                return Item(title: report.missTitle, sub: report.spoonWords, symbol: "xmark.circle.fill", fill: nil,
-                            isCall: false, big: true,
-                            spoken: "Missed. \(report.missTitle). \(report.spoonWords).")
-            }
-        }
-        // What to do now.
-        if view.batter == me, view.phase == .aim {
-            return Item(title: client.swingChoice == .bunt ? "Bunt: put the spoon on the ball"
-                            : "Tap \(client.swingChoice.title) as the ball arrives",
-                        symbol: client.swingChoice.symbol, fill: nil, isCall: false, big: false)
-        }
+        if !row, view.batter != me, let report = swingReport { return swingItem(report, readout: contactReadout) }
         if view.phase == .play, let chance = view.chance, view.isFielding(me) {
             // A teammate runs this one: my phone has nothing to press, and says whose ball it is.
             if let wait = fieldingWaitItem { return wait }
@@ -1148,6 +1173,54 @@ private struct CallSlot: View {
         }
         return nil
     }
+
+    /// A swing's card: how it met the ball (or the timing) over where on the spoon and how fast; a miss says both
+    /// parts, the timing on top and where the spoon was under it ("A bit early" over "Spoon too low"), as the zone
+    /// shows it (`SpoonBallSpoonMark`).
+    private func swingItem(_ report: Baseball.SwingReport, readout: Baseball.ContactReadout?) -> Item {
+        func contact(_ title: String, _ symbol: String, _ fill: HexColor?) -> Item {
+            Item(title: title, sub: readout?.detail, symbol: symbol, fill: fill, isCall: false, big: true,
+                 spoken: readout.map { "\(title). \($0.spokenDetail)" })
+        }
+        switch report.grade {
+        case .perfect?: return contact(report.perfectTitle, "star.fill", DesignTokens.Accent.butter.light)
+        case .good?: return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
+        case .early?, .late?: return contact(report.line, "circle.lefthalf.filled", nil)
+        case nil:
+            return Item(title: report.missTitle, sub: report.spoonWords, symbol: "xmark.circle.fill", fill: nil,
+                        isCall: false, big: true, spoken: "Missed. \(report.missTitle). \(report.spoonWords).")
+        }
+    }
+
+    /// My swing's card (`SpoonBallSwingCard`), while it is up.
+    private var mySwingItem: Item? {
+        guard SpoonBallSwingCard.isUp(client, at: clock.now()), let report = client.myReport else { return nil }
+        return swingItem(report, readout: client.myReadout)
+    }
+
+    /// The batting shot's top slot (`battingTop`): the call once it is revealed; on a watcher's phone the batter's
+    /// swing before it; on mine, squared to bunt, what the bunt needs; and for my first pitches, what to do. Nil:
+    /// the turn strip has the slot.
+    private var battingTopItem: Item? {
+        guard view.phase == .aim || view.phase == .pitch || view.phase == .play else { return nil }
+        if view.phase == .play, revealClock >= revealTime, !client.moments.takesOverCall(for: view), let call {
+            return call
+        }
+        if view.batter != me, let report = swingReport { return swingItem(report, readout: contactReadout) }
+        guard view.batter == me, client.mySwing == nil else { return nil }
+        if client.isSquared {
+            return Item(title: "Bunting: put the spoon on the ball", symbol: Baseball.SwingKind.bunt.symbol, fill: nil,
+                        isCall: false, big: false)
+        }
+        if view.phase == .aim, client.showsAimHint {
+            return Item(title: "Tap a swing as the ball arrives", symbol: Baseball.SwingKind.swing.symbol, fill: nil,
+                        isCall: false, big: false)
+        }
+        return nil
+    }
+
+    /// Whether the batting shot's top slot has a card (the turn strip steps aside for it).
+    var hasBattingTopItem: Bool { battingTopItem != nil }
 
     /// How long my catch's note ("Got it", "Missed it") holds the play line before the line says what happens next.
     private static let catchNoteSeconds = 1.2

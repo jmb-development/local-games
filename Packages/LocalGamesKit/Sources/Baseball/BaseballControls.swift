@@ -38,23 +38,23 @@ private struct TapAnywhere: View {
 /// the left thumb lands and moves the spoon ring on the zone in the 3D view the way it is pushed, as fast as it is
 /// pushed; let go, the ring stays where it is. At rest the kit's stick face is drawn bottom-left, where the thumb
 /// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the kit's "Aim" hint over it while I am
-/// learning. Bottom-right is the kit's Swing button (`SwingButton`): the thumb going down anywhere on the right
-/// half swings, there and then (one tap, timed by the touch: no hold, no power meter), with the swing picked.
-/// Power and Bunt (`SwingKindButton`, `SpoonBallLayout.powerButton` and `.buntButton`) arc round it and take their
-/// own touch: a tap picks that swing (the spoon on the zone changes at once), a tap on the one picked puts it back
-/// to Swing (for a bunt, pulling the spoon back). Squared to bunt, the bunt goes by itself as the ball arrives. The
-/// controls stay up through a ball, strike or foul call, so nothing comes and goes between pitches. Places and
-/// sizes: `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
+/// learning. One tap per swing, and the disc pressed is the swing: bottom-right is the kit's Swing button
+/// (`SwingButton`): the thumb going down anywhere on the right half is a normal swing, there and then (timed by the
+/// touch: no hold, no power meter). Power and Bunt (`SwingKindButton`, `SpoonBallLayout.powerButton` and
+/// `.buntButton`) sit beside it and take their own touch: the thumb going down on Power is a power swing, timed
+/// the same way (held before the pitch, the spoon on the zone shows Power's bowl); a tap on Bunt squares round
+/// (the bunt goes by itself as the ball arrives) and a tap on it again pulls back. There is no swing to pick ahead
+/// any more: in John's playtest four of five picks came after the pitch was on its way. The controls stay up
+/// through a ball, strike or foul call, so nothing comes and goes between pitches. Places and sizes:
+/// `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
 struct BattingControls: View {
     let client: BaseballClient
     let clock: SystemClock
     let view: Baseball.PublicView
     let tint: HexColor
-    /// The right thumb went down on the Swing half: swing now.
-    let onSwing: () -> Void
-    /// A tap on Power or Bunt.
-    let onChoose: (Baseball.SwingKind) -> Void
-    /// VoiceOver: swing now (`kind`; the named actions pick Power or Bunt).
+    /// A thumb went down on a disc: Swing (the right half) or Power swings now, Bunt squares round or pulls back.
+    let onSwing: (Baseball.SwingKind) -> Void
+    /// VoiceOver: the same, without a touch (`kind`: Swing by default; the named actions Power and Bunt).
     let onAccessibleSwing: (Baseball.SwingKind) -> Void
     @State private var pressed = false
     @GestureState private var touching = false
@@ -96,7 +96,7 @@ struct BattingControls: View {
                 .allowsHitTesting(false)
         }
         // Power over Bunt, just left of the Swing disc (`SpoonBallLayout.powerButton`, `.buntButton`): their own
-        // touch, so a tap on them never swings.
+        // touch, so a thumb on them is never a normal swing.
         .overlay(alignment: .bottomTrailing) {
             VStack(spacing: SpoonBallLayout.typeGap) {
                 typeButton(.power)
@@ -108,7 +108,7 @@ struct BattingControls: View {
             .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
-        .sensoryFeedback(.selection, trigger: client.swingChoice)
+        .sensoryFeedback(.selection, trigger: client.isSquared)
         // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
         .onChange(of: client.aimStick == nil) { _, up in
             if up {
@@ -128,9 +128,10 @@ struct BattingControls: View {
         }
     }
 
-    /// Power or Bunt: the kit's round button, painted while it is the swing picked.
+    /// Power or Bunt: the kit's round button, acting the moment the thumb goes down on it.
     private func typeButton(_ kind: Baseball.SwingKind) -> some View {
-        SwingKindButton(client: client, kind: kind, tint: tint, side: SpoonBallLayout.typeSide) { onChoose(kind) }
+        SwingKindButton(client: client, kind: kind, tint: tint, side: SpoonBallLayout.typeSide,
+                        onDown: { onSwing(kind) })
             .frame(width: SpoonBallLayout.typeSide, height: SpoonBallLayout.typeSide)
     }
 
@@ -145,20 +146,23 @@ struct BattingControls: View {
                     .onChanged { _ in
                         guard !pressed else { return }
                         pressed = true
-                        onSwing()
+                        onSwing(.swing)
                     }
                     .onEnded { _ in pressed = false }
             )
             .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
             .accessibilityElement()
-            .accessibilityLabel(Text(client.swingChoice.title))
-            .accessibilityHint(Text(client.swingChoice == .bunt
-                ? "Squared to bunt: move the spoon onto the ball and it bunts as the ball arrives."
+            .accessibilityLabel(Text("Swing"))
+            .accessibilityValue(Text(client.isSquared ? "Squared to bunt" : ""))
+            .accessibilityHint(Text(client.isSquared
+                ? "Squared to bunt: move the spoon onto the ball and it bunts as the ball arrives. Or double tap to swing as the ring closes on the ball."
                 : "Double tap as the ring closes on the ball."))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onAccessibleSwing(client.swingChoice) }
+            .accessibilityAction { onAccessibleSwing(.swing) }
             .accessibilityAction(named: Text("Power swing")) { onAccessibleSwing(.power) }
-            .accessibilityAction(named: Text("Bunt")) { onChoose(.bunt) }
+            .accessibilityAction(named: Text(client.isSquared ? "Pull back the bunt" : "Bunt")) {
+                onAccessibleSwing(.bunt)
+            }
     }
 
     /// The left half: the floating aim stick. It appears where the thumb lands and moves the spoon ring the way it
@@ -265,11 +269,10 @@ private struct RestingAimStick: View {
 }
 
 /// The Swing button: the kit's primary action button in my team's colour, the whole Swing disc
-/// (`SpoonBallLayout.swingDisc`, 108 across). It says the swing my tap makes, with its symbol: "Swing", "Power"
-/// (picked on the button beside it), or "Bunt", drawn pressed while I am squared round (the bunt goes by itself,
-/// so a tap on it does nothing then). Pressed under the thumb; an oat disc when a swing can't be made. It redraws
-/// per frame only during the first-pitch ghost press (which swells it a little). Greyed until the pitch is on its
-/// way (a tap before it does nothing; there is no load to half-charge). Drawn only: the right half takes the touch.
+/// (`SpoonBallLayout.swingDisc`, 108 across). It is always the normal swing ("Swing", a tap): Power and Bunt are
+/// their own discs beside it. Pressed under the thumb; an oat disc when a swing can't be made. It redraws per frame
+/// only during the first-pitch ghost press (which swells it a little). Greyed until the pitch is on its way (a tap
+/// before it does nothing). Drawn only: the right half takes the touch.
 private struct SwingButton: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -277,39 +280,78 @@ private struct SwingButton: View {
     let pressed: Bool
 
     var body: some View {
-        let kind = client.shownSwing
+        let kind = Baseball.SwingKind.swing
         let ghost = client.ghostStart != nil && !client.ghostDone
         TimelineView(.animation(minimumInterval: 1 / 60, paused: !ghost)) { _ in
             let ghostFill = client.ghostTime(at: clock.now()).flatMap { SpoonBallAimDemo.ghostHold(at: $0) }
             SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, tint: tint.color,
                                       size: SpoonBallLayout.discSize,
-                                      showsPressed: pressed || client.isSquared || ghostFill != nil,
+                                      showsPressed: pressed || ghostFill != nil,
                                       action: {})
                 // Quiet until the pitch is on its way: a tap before then does nothing, and looks it.
-                .disabled(!(client.canSwing || client.isSquared))
+                .disabled(!client.canSwing)
                 .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
         }
         .accessibilityHidden(true)
     }
 }
 
-/// Power or Bunt beside the Swing disc: the kit's round button (secondary, on the plate), painted in my team's
-/// colour while it is the swing picked. A tap picks it; a tap on the one picked goes back to Swing (for a bunt,
-/// pulls the spoon back). It takes its own touch. VoiceOver reads it as a button with whether it is picked.
+/// Power or Bunt beside the Swing disc: the kit's round button (secondary, on the plate). It acts the moment the
+/// thumb goes down (`onDown`), so a Power swing is timed by that touch as the Swing disc's is: Power swings
+/// (pressed while the thumb is on it; held before the pitch is on its way, the spoon on the zone shows Power's
+/// bowl: `BaseballClient.pressSwing`), Bunt squares round or pulls back (painted in my team's colour while squared).
+/// VoiceOver reads it as a button, with whether I am squared.
 private struct SwingKindButton: View {
     let client: BaseballClient
     let kind: Baseball.SwingKind
     let tint: HexColor
     let side: CGFloat
-    let action: () -> Void
+    let onDown: () -> Void
+    @State private var down = false
+    @GestureState private var touching = false
 
     var body: some View {
-        let picked = client.swingChoice == kind
-        SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, emphasis: picked ? .primary : .secondary,
-                                  tint: tint.color, size: side,
-                                  spoken: picked ? "\(kind.title), picked. Tap to go back to Swing" : kind.title,
-                                  action: action)
-            .disabled(!client.canChooseSwing)
+        let lit = kind == .bunt ? client.isSquared : down
+        Color.clear
+            .contentShape(.circle)
+            .overlay {
+                // Drawn only: the clear circle under it takes the touch.
+                SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, emphasis: lit ? .primary : .secondary,
+                                          tint: tint.color, size: side, showsPressed: down, action: {})
+                    .disabled(!client.canChooseSwing)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, state, _ in state = true }
+                    .onChanged { _ in
+                        guard !down else { return }
+                        down = true
+                        if kind == .power { client.pressSwing(.power) }
+                        onDown()
+                    }
+                    .onEnded { _ in lift() }
+            )
+            // A touch the system cancelled (no `onEnded`).
+            .onChange(of: touching) { _, on in
+                if !on { lift() }
+            }
+            .accessibilityElement()
+            .accessibilityLabel(Text(kind == .power ? "Power swing" : kind.title))
+            .accessibilityValue(Text(kind == .bunt && client.isSquared ? "Squared" : ""))
+            .accessibilityHint(Text(kind == .bunt
+                ? (client.isSquared ? "Double tap to pull back."
+                    : "Double tap to square round; it bunts as the ball arrives.")
+                : "Double tap as the ring closes on the ball."))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onDown() }
+    }
+
+    private func lift() {
+        guard down else { return }
+        down = false
+        if kind == .power { client.pressSwing(nil) }
     }
 }
 

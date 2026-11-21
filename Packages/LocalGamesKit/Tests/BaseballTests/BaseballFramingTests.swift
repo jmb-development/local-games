@@ -746,12 +746,14 @@ class BaseballFramingTests: XCTestCase {
         }
     }
 
-    /// The batter's read: a ring on the zone plane at the ball that is exactly the ball's drawn size as the ball
-    /// crosses, at least three times it when it appears a third of the way in, and only ever closes.
+    /// The batter's read: a ring on the zone plane round the ball whose inner edge is exactly on the ball's drawn
+    /// edge as the ball crosses, at least three times it when it appears a third of the way in, and only ever
+    /// closes.
     func testTheClosingRingMeetsTheBall() throws {
         let ball = F.ballRadius * F.plateBallScale
-        XCTAssertEqual(F.closingRingRadius(depth: 1), ball, accuracy: 1e-6)
-        XCTAssertEqual(F.closingRingRadius(depth: 1.2), ball, accuracy: 1e-6, "it stays closed after")
+        XCTAssertEqual(F.closingRingRadius(depth: 1) * F.closingRingInner, ball, accuracy: 1e-6)
+        XCTAssertEqual(F.closingRingRadius(depth: 1.2) * F.closingRingInner, ball, accuracy: 1e-6,
+                       "it stays closed after")
         XCTAssertGreaterThanOrEqual(F.closingRingRadius(depth: F.closingRingFrom), 3 * ball)
         var last = Float.infinity
         for k in 0...20 {
@@ -771,6 +773,41 @@ class BaseballFramingTests: XCTestCase {
         let (depth, _) = try XCTUnwrap(F.batting.depthAndPoint([0, F.zoneY, 0], width: size.x, height: size.y))
         XCTAssertGreaterThan(2 * F.closingRingRadius(depth: F.closingRingFrom) * focal / depth, 60 * zoneShare)
         XCTAssertGreaterThan(0.22 * ball * focal / depth, 2 * zoneShare)
+    }
+
+    /// "Ring closed" is the Perfect moment, as the batting camera sees it: the ring's inner edge stays off the
+    /// drawn ball's edge (the ball looms over the last quarter-second) until the ball crosses the plate, then sits
+    /// on it, and the gap closes at a steady rate. (The ring that closed to the ball's size met its edge 28 to 48
+    /// ms early on the SE.)
+    func testTheClosingRingShutsAsTheBallCrosses() throws {
+        let size: SIMD2<Float> = [667, 375]
+        let shot = F.batting
+        let focal = size.y / 2 / tan(shot.fieldOfView / 2 * .pi / 180)
+        let minimum = F.ballMinimum(fieldOfView: shot.fieldOfView)
+        for kind in B.PitchKind.allCases {
+            for grade in [B.PitchGrade.perfect, nil, .hanging] {
+                var pitch = B.PitchRecord(number: 1, kind: kind, x: 0.3, y: -0.2, aimX: 0, aimY: 0)
+                pitch.grade = grade
+                var gaps: [Float] = []
+                for k in 0...40 {
+                    let c = F.closingRingFrom + (1 - F.closingRingFrom) * Double(k) / 40
+                    let ball = SpoonBallPitchPath.drawn(pitch, at: B.windup + c * pitch.flight)
+                    let (depth, _) = try XCTUnwrap(shot.depthAndPoint(ball, width: size.x, height: size.y))
+                    let scale = F.ballScale(distance: simd_distance(ball, shot.eye), behindPlate: 1, minimum: minimum)
+                    let ballOnScreen = F.ballRadius * scale * focal / depth
+                    // The ring stands on the zone plane where the line from the eye through the ball meets it.
+                    let along = (0.14 - shot.eye.z) / (ball - shot.eye).z
+                    let ring = F.closingRingRadius(depth: c, ball: F.ballRadius * scale * along) * focal / (depth * along)
+                    gaps.append(ring * F.closingRingInner - ballOnScreen)
+                }
+                let name = "\(kind) \(grade.map { "\($0)" } ?? "-")"
+                for k in 0..<40 { XCTAssertGreaterThan(gaps[k], 0, "\(name): shut early at \(k)/40") }
+                XCTAssertEqual(gaps[40], 0, accuracy: 0.05, "\(name): on the ball's edge as it crosses")
+                // Steady: each step closes it by the same amount (to a tenth of a point).
+                let step = gaps[0] / 40
+                for k in 1...40 { XCTAssertEqual(gaps[k - 1] - gaps[k], step, accuracy: 0.1, name) }
+            }
+        }
     }
 
     /// The zone lights up at the moment: full inside the Perfect band, warming just before, gone soon after.

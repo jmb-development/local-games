@@ -7,9 +7,9 @@ import simd
 #endif
 
 /// The phone side of Spoon Ball, platform-free so it is tested: remembers when each pitch and play view arrived
-/// (every animation is timed from that, on this phone's own clock), holds my spoon's spot on the zone and the swing
-/// I picked, and turns my tap (or a squared bunt meeting the ball) into a `Swing` judged right here (so contact feels
-/// instant even over a FaceTime call), judges my catch tap the same way, and runs the pitcher's wind-up gauge.
+/// (every animation is timed from that, on this phone's own clock), holds my spoon's spot on the zone and whether I
+/// am squared to bunt, and turns my tap on Swing or Power (or a squared bunt meeting the ball) into a `Swing` judged
+/// right here (so contact feels instant even over a FaceTime call), judges my catch tap the same way, and runs the pitcher's wind-up gauge.
 @Observable
 public final class BaseballClient {
     public let me: PlayerID
@@ -136,14 +136,14 @@ public final class BaseballClient {
             myContact = nil
             myGuess = nil
         }
-        // The swing I picked (Power, Bunt) lasts the at-bat: a new batter, or a new at-bat (the count back to 0 and
-        // 0 while the next pitch is aimed), starts on Swing again, so nobody is left on Power or squared to bunt
-        // without knowing it.
+        // Squared round to bunt lasts one pitch: each pitch (and a new batter) starts with the spoon held normally,
+        // so nobody is left squared without knowing it.
         if view.batter != me || view.finished {
-            swingChoice = .swing
-        } else if view.phase == .aim, view.balls == 0, view.strikes == 0, choiceResetFor != view.pitchNumber {
-            choiceResetFor = view.pitchNumber
-            swingChoice = .swing
+            squared = false
+            pressedSwing = nil
+        } else if view.phase == .aim, squareResetFor != view.pitchNumber {
+            squareResetFor = view.pitchNumber
+            squared = false
         }
         // Every pitch starts with the spoon in the middle of the zone (or where a thumb already on the stick
         // points), so it never begins the next pitch where the last swing left it, off the zone.
@@ -328,11 +328,14 @@ public final class BaseballClient {
     /// Where my spoon ring is on the zone (zone units, +y up; the middle by default), moved by the left thumb. It
     /// stays where I left it from pitch to pitch.
     public var batAim: Vec2 = .zero
-    /// The swing my next tap makes (`chooseSwing`): Swing, Power, or Bunt (squared round, the spoon held level in
-    /// the zone, bunting by itself as the ball arrives). Back to Swing at each new at-bat.
-    public private(set) var swingChoice: Baseball.SwingKind = .swing
-    /// The aim phase (by pitch number) the choice was last put back to Swing for.
-    @ObservationIgnored private var choiceResetFor: Int?
+    /// Squared round to bunt (`toggleBunt`): the spoon held level in the zone, bunting by itself as the ball
+    /// arrives (`takeIfPassed`). For this pitch only.
+    public private(set) var squared = false
+    /// A swing disc a thumb is holding down that has not swung (before the pitch is on its way): the spoon on the
+    /// zone shows its shape meanwhile (`shownSwing`). Nil when no thumb is on one.
+    public private(set) var pressedSwing: Baseball.SwingKind?
+    /// The aim phase (by pitch number) the bunt was last let go of for.
+    @ObservationIgnored private var squareResetFor: Int?
     /// The aim phase (by pitch number) the spoon was last put back in the middle for.
     @ObservationIgnored private var aimResetFor: Int?
 
@@ -478,38 +481,53 @@ public final class BaseballClient {
         return view.phase == .aim || canSwing
     }
 
-    /// A tap on Power or Bunt: picks that swing for my next tap (the spoon on the zone changes at once: Power's
-    /// smaller bowl, the bunt's level spoon). A tap on the one already picked puts it back to Swing: for a bunt,
-    /// that pulls the spoon back (a take, unless I then swing). Swing itself is never "picked off".
-    public func chooseSwing(_ kind: Baseball.SwingKind) {
+    /// A tap on Bunt: squares round (the spoon on the zone turns to the bunt's wide, level spoon at once, and it
+    /// bunts by itself as the ball arrives if the ball's middle is on it); a tap while squared pulls the spoon
+    /// back (a take, unless I then swing).
+    public func toggleBunt() {
         guard canChooseSwing else { return }
-        swingChoice = swingChoice == kind ? .swing : kind
+        squared.toggle()
     }
 
-    /// Picks `kind` outright (no toggling): the screenshot demo, and VoiceOver's named actions.
-    public func pickSwing(_ kind: Baseball.SwingKind) {
+    /// Squares round to bunt or pulls back, outright (the screenshot demo, and VoiceOver).
+    public func square(_ on: Bool) {
         guard canChooseSwing else { return }
-        swingChoice = kind
+        squared = on
     }
 
-    /// The swing the spoon on the zone is drawn for: the one I swung, or the one I have picked.
-    public var shownSwing: Baseball.SwingKind { mySwing?.kind ?? swingChoice }
+    /// A thumb went down on (`kind`) or came off (nil) a swing disc: while it is down and has not swung, the spoon
+    /// on the zone shows that swing's shape.
+    public func pressSwing(_ kind: Baseball.SwingKind?) {
+        if pressedSwing != kind { pressedSwing = kind }
+    }
 
-    /// Whether I am squared round to bunt (picked Bunt, the pitch still to come or on its way, not yet bunted).
-    public var isSquared: Bool { swingChoice == .bunt && canChooseSwing && mySwing == nil }
+    /// The swing the spoon on the zone is drawn for: the one I swung, the bunt while squared, the disc a thumb is
+    /// on, or Swing.
+    public var shownSwing: Baseball.SwingKind {
+        if let kind = mySwing?.kind { return kind }
+        if isSquared { return .bunt }
+        return pressedSwing ?? .swing
+    }
 
-    /// A tap on Swing: swings now with the swing I picked (Swing or Power; one tap, timed by the moment the
-    /// thumb went down). Squared to bunt, a tap on Swing does nothing: the bunt goes by itself as the ball
-    /// arrives (`takeIfPassed`). Returns the action to send (once per pitch), or nil when there is nothing to
-    /// swing at.
+    /// Whether I am squared round to bunt (the pitch still to come or on its way, not yet bunted).
+    public var isSquared: Bool { squared && canChooseSwing && mySwing == nil }
+
+    /// A tap on the Swing disc: a normal swing now (one tap, timed by the moment the thumb went down). Returns
+    /// the action to send (once per pitch), or nil when there is nothing to swing at.
     public func swing(at now: Double) -> Baseball.Action? {
-        guard swingChoice != .bunt else { return nil }
-        return swing(kind: swingChoice, at: now)
+        swing(kind: .swing, at: now)
     }
 
-    /// Swings now with `kind` (VoiceOver's actions and the tests). Returns the action to send (once per pitch).
+    /// Swings now with `kind`: the Swing disc (`.swing`) or the Power disc (`.power`), each timed by its own tap,
+    /// even while squared to bunt (the disc pressed is the swing). A bunt is not swung (`toggleBunt`): `.bunt`
+    /// squares round instead and returns nil. Returns the action to send (once per pitch).
     public func swing(kind: Baseball.SwingKind, at now: Double) -> Baseball.Action? {
+        guard kind != .bunt else {
+            square(true)
+            return nil
+        }
         guard canSwing, let pitch = view?.pitch else { return nil }
+        squared = false
         return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y, x: batAim.x,
                                      kind: kind), at: now)
     }
@@ -590,7 +608,7 @@ public final class BaseballClient {
     public func takeIfPassed(at now: Double) -> Baseball.Action? {
         guard canSwing, let pitch = view?.pitch else { return nil }
         let t = pitchTime(at: now)
-        if swingChoice == .bunt, t >= pitch.plateTime {
+        if squared, t >= pitch.plateTime {
             let bunt = Baseball.Swing(pitch: pitch.number, time: pitch.plateTime, height: batAim.y, x: batAim.x,
                                       kind: .bunt)
             if Baseball.contact(pitch: pitch, swing: bunt, difficulty: level) != nil {
@@ -1389,6 +1407,7 @@ extension BaseballClient {
         // The aim stick lets go where it is, at once (nothing moves while paused).
         aimStick = nil
         aimTouching = false
+        pressedSwing = nil
         if chaseHeld, steersChance, view?.chance != nil, !chaseBandIsOpen(at: now) {
             queuedMark = (target: nil, stick: nil, time: playTime(at: now))
         }

@@ -51,12 +51,14 @@ final class BaseballPauseTests: XCTestCase {
         pitcher.beginWindUp(at: 1)
         XCTAssertNotNil(pitcher.windStart)
 
+        batter.pressSwing(.power)
         pitcher.releaseHeldInputs(at: 1.2)
         batter.releaseHeldInputs(at: 1.2)
         XCTAssertNil(pitcher.windStart)
         XCTAssertNil(pitcher.throwPitch(at: 1.5), "no pitch from a wind-up let go by the pause")
         XCTAssertNil(pitcher.throwIfBoiledOver(at: 10), "and it can't boil over")
-        XCTAssertEqual(batter.swingChoice, .swing)
+        XCTAssertEqual(batter.shownSwing, .swing)
+        XCTAssertNil(batter.pressedSwing, "a thumb held on Power is let go")
         XCTAssertFalse(batter.chaseHeld)
         XCTAssertNil(batter.chaseUp(now: 2), "no catch or mark from a chase let go by the pause")
 

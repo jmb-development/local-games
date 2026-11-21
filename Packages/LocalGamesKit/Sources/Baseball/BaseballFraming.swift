@@ -1604,11 +1604,25 @@ public enum SpoonBallFraming {
     /// The flight depth at which the closing ring appears.
     public static let closingRingFrom: Double = 0.35
 
-    /// The batter's read: a chalk ring on the zone plane at the ball's current zone position, which closes to
-    /// exactly the ball's drawn size as the ball crosses. Its radius (world units) at flight `depth`.
-    public static func closingRingRadius(depth: Double) -> Float {
+    /// The closing ring's inner edge as a share of its radius (the dark band is half the radius wide, drawn
+    /// centred on it: `BaseballWorld3D.makeZone`).
+    public static let closingRingInner: Float = 0.75
+    /// How far the closing ring's inner edge stands off the ball as it appears, in plate-sized ball radii.
+    public static let closingRingGap: Float = 2
+
+    /// The batter's read: a ring on the zone plane round the ball whose inner edge closes onto the ball's edge, as
+    /// this camera sees it, exactly as the ball crosses (the moment judged Perfect) and not before. Its radius
+    /// (world units) at flight `depth`, for a ball `ball` across (radius, world units) on the ring's plane
+    /// (default: the ball at the plate). The gap between the ring's inner edge and the ball closes at a steady
+    /// rate, so the eye can read it in.
+    ///
+    /// Before (a ring closing linearly to the ball's size, measured on the SE in the batting shot): its inner edge
+    /// met the ball's edge 28 to 48 ms before the plate, the ball looming over the last quarter-second, and the
+    /// gap shrank fastest at the very end, so it looked shut early. John's 17 swings were all early (mean -0.13 s).
+    public static func closingRingRadius(depth: Double, ball: Float = ballRadius * plateBallScale) -> Float {
         let u = Float(min(max((depth - closingRingFrom) / (1 - closingRingFrom), 0), 1))
-        return ballRadius * plateBallScale * (1 + 2.2 * (1 - u))
+        let gap = closingRingGap * ballRadius * plateBallScale * (1 - u)
+        return (ball + gap) / closingRingInner
     }
 
     /// The closing ring's opacity at flight `depth`: 0.75 as it appears (it was 0.35: too faint on the cream in
@@ -1908,7 +1922,7 @@ public struct SpoonBallCamera: Sendable {
 ///     scoreboard         x 479 to 655, y 4 to 46       x 605 to 781
 ///     aim stick at rest  x 12 to 116, y 261 to 365     x 71 to 175, y 258 to 362
 ///     "Aim" hint         x 12 to 104, y 217 to 257     x 71 to 163, y 214 to 254
-///     call slot          x 475 to 655, y 197 to 257    x 601 to 781, y 194 to 254
+///     (call slot, unused) x 475 to 655, y 197 to 257 x 601 to 781, y 194 to 254 (kept for the Steal button)
 ///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
 ///     Power button       x 482 to 532, y 261 to 311    x 608 to 658, y 258 to 308
 ///     Bunt button        x 482 to 532, y 317 to 367    x 608 to 658, y 314 to 364
@@ -1951,8 +1965,8 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// the disc's edge hid under the thumb (and a ring outside would reach into the call slot just above).
     public static let discSize: CGFloat = 108
     public static let discMargin: CGFloat = 8
-    /// The call slot in the batting shot, just over the Swing disc. (Moved up under the scoreboard it covered the
-    /// first baseman, the right fielder, a runner on first and the high outside pitch in the batting shot.)
+    /// The space just over the Swing disc where the batting call slot was. Nothing to read goes there now (the
+    /// right thumb covers it: the call and the swing card are in the top slot); it only places the Steal button.
     public static let callSlotSize = CGSize(width: 180, height: 60)
     public static var callSlotBottom: CGFloat { discMargin + discSize + 2 }
     /// The gap from the scoreboard down to the pitch's timing meter (`SpoonBallPitchingLayout.timingMeter`), and
@@ -2028,16 +2042,18 @@ public struct SpoonBallLayout: Sendable, Hashable {
         buntButton.offsetBy(dx: 0, dy: -(Self.typeSide + Self.typeGap))
     }
     /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base).
+    /// The turn strip also holds the batting call while it is up; my swing card (`swingCard`, 1.5 s after a swing,
+    /// a little taller) is not in this list: for that moment it may cover the centre fielder or a follow-through.
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
-         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (powerButton, "Power button"),
+         (aimLabel, "aim label"), (swingDisc, "Swing disc"), (powerButton, "Power button"),
          (buntButton, "Bunt button"), (stealButton, "Steal button")]
     }
 
     /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone
     /// watching): the batter's own aim stick, its hint and the Swing disc are on the batter's phone only.
     public var watchersHUD: [(rect: CGRect, name: String)] {
-        [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (callSlot, "call slot")]
+        [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard")]
     }
 
     // MARK: The pad's mapping
