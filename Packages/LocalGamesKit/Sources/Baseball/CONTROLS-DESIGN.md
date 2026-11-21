@@ -139,12 +139,16 @@ RUNNING
   onPress: startLoad, onRelease: swing)`.
 - Pitching (`PitchingControls`, built): two modes, picked per phone in the lobby under "How I pitch · on this
   phone" (`SpoonBallPitchMode`, a GameCore `PhoneSetting`; stored per level, so Easy defaults to hold and Pro to
-  draw until the player picks). Both throw the same `.pitch(Aim)`; the host and the bots don't know which.
+  draw until the player picks; it can also be switched mid-match from the "..." game options menu). Both throw
+  the same `.pitch(Aim)`; the host and the bots don't know which. One pitch per aim (`BaseballClient.pitchSent`).
+  A Perfect or Good pitch pops "Perfect!" / "Good!" with a ring that turns gold in the hint's spot as the
+  controls fade (`SpoonBallPitchPopView`). VoiceOver: the Throw button's value is the time left, announced at 5.
   - Hold: `HoldMeter(value: needle, zones: .pitch(kind), style: .arc)` round a hold `ActionButton`, the needle
     from the client each frame. Let go in the gold for Perfect, the blue for Good; early hangs, late goes wild.
   - Draw (`SpoonBallDrawPitch`): Sizzler a quick flick up, Swirl a curl, Simmer a rainbow. The stroke is scored
     on shape, pace and finish into a release the host grades like a held one; finishing off the ring nudges the
-    pitch that way (at most 0.3).
+    pitch that way (at most 0.3). The stroke is measured from where the thumb landed (the start dot), so a guide
+    slid in from an edge doesn't count against it; a pause drops a stroke being drawn.
   - Places: `SpoonBallPitchingLayout`, checked in `BaseballFramingTests` on the 667, 852 and 844 phones.
 - Ends are covered: `ThumbStick` calls `onRelease` and a hold `ActionButton` calls its release whether the thumb
   lifts, the system cancels the touch, the control is disabled under the thumb, or it leaves the screen. A tap

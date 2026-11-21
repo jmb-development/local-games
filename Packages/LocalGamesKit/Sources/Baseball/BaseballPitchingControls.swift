@@ -26,7 +26,10 @@ import RealtimeKit
 ///
 /// VoiceOver: the chips are buttons; the left half is the target (swipe up or down to move it, actions to move
 /// it sideways or back to the middle); the right half is a Throw button (a Good pitch at the target, no timing
-/// or drawing needed).
+/// or drawing needed) whose value is the time left, announced once at 5 seconds.
+///
+/// One pitch an aim (`BaseballClient.pitchSent`): a wind-up that boiled over under a thumb still down can't wind
+/// up again until it lifts, and a pause drops a stroke being drawn.
 ///
 /// Places: `SpoonBallPitchingLayout` (tested against the pitching shot's keep-clear corners). The mode-specific
 /// parts sit in the same spot, so the right thumb rests in one place either way.
@@ -78,8 +81,16 @@ struct PitchingControls: View {
     @State private var stroke: [SpoonBallDrawPitch.Sample] = []
     @State private var trail: [SpoonBallKit.GestureTrail.Point] = []
     @State private var anchor: CGPoint?
+    /// Draw mode: where the thumb landed (the stroke is measured from here, `SpoonBallDrawPitch.unit(_:touchStart:)`).
+    @State private var touchStart: CGPoint?
     /// Draw mode: the last stroke was too short to throw (the hint says to draw it bigger).
     @State private var tooShort = false
+    /// A pause dropped the stroke under the thumb: nothing more is drawn until that thumb lifts.
+    @State private var waitsForLift = false
+    /// Whole seconds left to throw (the hint's countdown and VoiceOver's value), and whether VoiceOver was told
+    /// that time is short.
+    @State private var secondsLeft = 0
+    @State private var announcedHurry = false
     /// The touches' own state: the system resets these when it cancels a touch (`onEnded` does not run then).
     @GestureState private var aimTouching = false
     @GestureState private var throwTouching = false
@@ -97,10 +108,25 @@ struct PitchingControls: View {
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.selection, trigger: client.pitchKind)
         .sensoryFeedback(.impact(weight: .light), trigger: client.windStart != nil) { _, winding in winding }
-        // The wind-up ended without the thumb's lift reaching us (it boiled over and threw itself): the next press
-        // starts anew.
+        // The wind-up ended without the thumb's lift reaching us: the next press starts anew. Not while the thumb
+        // is still down (it boiled over and threw itself): it must lift first, so a jiggle can't wind up again.
         .onChange(of: client.windStart == nil) { _, idle in
-            if idle && mode == .hold { throwing = false }
+            if idle && mode == .hold && !throwTouching { throwing = false }
+        }
+        // Paused (`BaseballClient.releaseHeldInputs`): a stroke being drawn is dropped, unthrown, and the thumb
+        // under it draws nothing more until it lifts (its time would count the pause).
+        .onChange(of: client.heldInputsReleased) { _, _ in dropStroke() }
+        .onChange(of: mode) { _, _ in
+            dropStroke()
+            tooShort = false
+        }
+        // The countdown: the hint shows it once it is short, VoiceOver reads it as the Throw button's value and
+        // hears it once at 5.
+        .task {
+            while !Task.isCancelled {
+                tickCountdown()
+                try? await Task.sleep(for: .milliseconds(250))
+            }
         }
         // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
         .onChange(of: client.pitchStick == nil) { _, up in
@@ -177,7 +203,7 @@ struct PitchingControls: View {
                         stickOrigin = origin
                         stickPoint = value.location
                         let push = SpoonBallAimStick.vector(from: Vec2(origin), to: Vec2(value.location))
-                        client.pitchStickMoved(Vec2(mirrored ? -push.x : push.x, push.y), at: clock.now())
+                        client.pitchStickMoved(push, mirrored: mirrored, at: clock.now())
                     }
                     .onEnded { _ in releaseStick() }
             )
@@ -192,10 +218,15 @@ struct PitchingControls: View {
             .accessibilityHint(Text("Swipe up or down to aim higher or lower. "
                                     + "Use the actions to aim left, right, or back to the middle."))
             .accessibilityAdjustableAction { direction in
-                client.nudgeTarget(Vec2(0, direction == .increment ? 0.25 : -0.25), at: clock.now())
+                client.nudgeTarget(Vec2(0, direction == .increment ? 0.25 : -0.25), mirrored: mirrored,
+                                   at: clock.now())
             }
-            .accessibilityAction(named: Text("Aim left")) { nudgeAcross(-0.25) }
-            .accessibilityAction(named: Text("Aim right")) { nudgeAcross(0.25) }
+            .accessibilityAction(named: Text("Aim left")) {
+                client.nudgeTarget(Vec2(-0.25, 0), mirrored: mirrored, at: clock.now())
+            }
+            .accessibilityAction(named: Text("Aim right")) {
+                client.nudgeTarget(Vec2(0.25, 0), mirrored: mirrored, at: clock.now())
+            }
             .accessibilityAction(named: Text("Back to the middle")) { client.placeTarget(.zero, at: clock.now()) }
     }
 
@@ -204,11 +235,6 @@ struct PitchingControls: View {
         stickOrigin = nil
         stickPoint = nil
         client.pitchStickReleased(at: clock.now())
-    }
-
-    /// Moves the target left or right as the pitcher sees the screen.
-    private func nudgeAcross(_ step: Double) {
-        client.nudgeTarget(Vec2(mirrored ? -step : step, 0), at: clock.now())
     }
 
     /// The stick under the thumb: the kit's stick face where the thumb landed, its knob toward the thumb.
@@ -260,18 +286,38 @@ struct PitchingControls: View {
 
     /// One short line: the pitch and what to do, or how long is left once it gets short.
     private var hint: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let left = view.phaseSeconds - client.phaseTime(at: clock.now())
-            let urgent = left <= 5 && left > 0 && !throwing
-            SpoonBallKit.HintPill(text: urgent ? "Throw it! \(Int(left.rounded(.up)))" : hintText,
-                                  systemImage: urgent ? "timer" : client.pitchKind.symbol, tint: tint.color)
-                .frame(height: L.hintSize.height)
-                .frame(maxWidth: L.hintSize.width, alignment: .trailing)
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .contentTransition(.numericText())
-                .allowsHitTesting(false)
+        let urgent = secondsLeft <= 5 && secondsLeft > 0 && !throwing
+        return SpoonBallKit.HintPill(text: urgent ? "Throw it! \(secondsLeft)" : hintText,
+                                     systemImage: urgent ? "timer" : client.pitchKind.symbol, tint: tint.color)
+            .frame(height: L.hintSize.height)
+            .frame(maxWidth: L.hintSize.width, alignment: .trailing)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .contentTransition(.numericText())
+            .animation(AppTheme.Motion.state, value: secondsLeft)
+            .allowsHitTesting(false)
+            // VoiceOver hears the time as the Throw button's value instead (`tickCountdown`).
+            .accessibilityHidden(true)
+    }
+
+    /// Seconds left to throw, from the phase's length and when this view of it arrived (0 once it is up).
+    private func currentSecondsLeft() -> Int {
+        guard let phase = client.view, phase.phase == .aim else { return 0 }
+        return max(0, Int((phase.phaseSeconds - client.phaseTime(at: clock.now())).rounded(.up)))
+    }
+
+    /// Moves the countdown on, and tells VoiceOver once when 5 seconds are left (unless the pitch is on its way).
+    private func tickCountdown() {
+        let left = currentSecondsLeft()
+        if left != secondsLeft { secondsLeft = left }
+        if left > 0, left <= 5, !announcedHurry, !client.pitchSent {
+            announcedHurry = true
+            AccessibilityNotification.Announcement(Self.timeLeftText(left)).post()
         }
-        .accessibilityHidden(true)
+    }
+
+    /// "5 seconds to throw", "1 second to throw".
+    static func timeLeftText(_ seconds: Int) -> String {
+        seconds == 1 ? "1 second to throw" : "\(seconds) seconds to throw"
     }
 
     private var hintText: String {
@@ -324,12 +370,8 @@ struct PitchingControls: View {
             Circle().fill(.clear).spoonBallPlate(in: Circle())
             SpoonBallKit.GestureTrail(points: [], now: 0, tint: tint.color, guide: points,
                                       target: points.last, targetRadius: CGFloat(SpoonBallDrawPitch.targetRadius) * scale)
-            // Where to start: a small dot in the team colour.
-            Circle()
-                .fill(tint.color)
-                .overlay(Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 2))
-                .frame(width: 14, height: 14)
-                .position(points.first ?? centre)
+            // Where to start.
+            startDot.position(points.first ?? centre)
         }
         .frame(width: side, height: side)
         .opacity(stroke.isEmpty ? 1 : 0.35)
@@ -349,7 +391,10 @@ struct PitchingControls: View {
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
                         .updating($throwTouching) { _, down, _ in down = true }
                         .onChanged { value in
-                            guard !clock.isPaused else { return }   // paused: touches don't count
+                            guard !clock.isPaused else {   // paused: touches don't count, and a stroke is dropped
+                                dropStroke()
+                                return
+                            }
                             switch mode {
                             case .hold: holdChanged()
                             case .draw: drawChanged(value, bounds: bounds)
@@ -367,6 +412,7 @@ struct PitchingControls: View {
         .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
         .accessibilityElement()
         .accessibilityLabel(Text("Throw the \(client.pitchKind.title)"))
+        .accessibilityValue(Text(secondsLeft > 0 ? Self.timeLeftText(secondsLeft) : ""))
         .accessibilityHint(Text(mode == .hold
                                 ? "Hold and let go on the gold. Double tap throws a good pitch at the target."
                                 : "Draw the pitch's shape. Double tap throws a good pitch at the target."))
@@ -381,22 +427,40 @@ struct PitchingControls: View {
     }
 
     private func drawChanged(_ value: DragGesture.Value, bounds: CGRect) {
+        guard !waitsForLift else { return }
         let now = clock.now()
         if anchor == nil {
-            guard client.isPitching, view.phase == .aim else { return }
+            guard client.isPitching, view.phase == .aim, !client.pitchSent else { return }
             throwing = true
             tooShort = false
+            touchStart = value.startLocation
             anchor = SpoonBallDrawPitch.anchor(for: value.startLocation, kind: client.pitchKind, in: bounds)
             stroke = []
             trail = []
         }
-        guard let anchor else { return }
-        stroke.append(.init(SpoonBallDrawPitch.unit(value.location, anchor: anchor, kind: client.pitchKind), time: now))
+        guard let anchor, let touchStart else { return }
+        // Measured from where the thumb landed, so the stroke starts at the guide's start even where the guide is
+        // drawn slid in from an edge.
+        stroke.append(.init(SpoonBallDrawPitch.unit(value.location, touchStart: touchStart, anchor: anchor,
+                                                    kind: client.pitchKind), time: now))
         trail.append(.init(value.location, time: now))
+    }
+
+    /// Drops the stroke being drawn, unthrown (a pause, or the mode changed); the thumb draws nothing more until
+    /// it lifts.
+    private func dropStroke() {
+        guard anchor != nil else { return }
+        anchor = nil
+        touchStart = nil
+        stroke = []
+        trail = []
+        throwing = false
+        if throwTouching { waitsForLift = true }
     }
 
     /// The thumb left the right half (lifted, or the touch cancelled).
     private func finishThrow(cancelled: Bool) {
+        waitsForLift = false
         switch mode {
         case .hold:
             guard throwing else { return }
@@ -406,6 +470,7 @@ struct PitchingControls: View {
             guard anchor != nil else { return }
             let drawn = stroke
             anchor = nil
+            touchStart = nil
             stroke = []
             trail = []
             throwing = false
@@ -418,20 +483,92 @@ struct PitchingControls: View {
         }
     }
 
-    /// Draw mode, while the thumb is down: the guide laid where it landed, the target ring at its end, and the
-    /// fading trail.
+    /// Draw mode, while the thumb is down: the guide laid where it landed (slid in from an edge if need be), the
+    /// target ring at its end, the start dot under the thumb (the stroke is measured from there) and the fading
+    /// trail.
     @ViewBuilder private var liveGuide: some View {
-        if mode == .draw, let anchor {
+        if mode == .draw, let anchor, let touchStart {
             let kind = client.pitchKind
             let guide = SpoonBallDrawPitch.guide(kind).map { SpoonBallDrawPitch.point($0, anchor: anchor, kind: kind) }
             TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
-                SpoonBallKit.GestureTrail(points: trail, now: clock.now(), tint: tint.color, fade: 0.9, guide: guide,
-                                          target: guide.last,
-                                          targetRadius: CGFloat(SpoonBallDrawPitch.targetRadius) * SpoonBallDrawPitch.drawScale)
+                ZStack(alignment: .topLeading) {
+                    SpoonBallKit.GestureTrail(points: trail, now: clock.now(), tint: tint.color, fade: 0.9,
+                                              guide: guide, target: guide.last,
+                                              targetRadius: CGFloat(SpoonBallDrawPitch.targetRadius)
+                                                  * SpoonBallDrawPitch.drawScale)
+                    startDot.position(touchStart)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+    }
+
+    /// Where a stroke starts: a small dot in the team colour with a chalk edge.
+    private var startDot: some View {
+        Circle()
+            .fill(tint.color)
+            .overlay(Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 2))
+            .frame(width: 14, height: 14)
+    }
+}
+
+// MARK: - The "nice!" moment
+
+/// A pitch that went out well, for the pop over the right thumb: Perfect or Good, and whether a drawn stroke
+/// ended on its target ring. Misses don't pop (the field shows how they went).
+struct SpoonBallPitchPop: Equatable {
+    let grade: Baseball.PitchGrade
+    let onTarget: Bool
+    let id: Int
+
+    init?(grade: Baseball.PitchGrade, onTarget: Bool, id: Int) {
+        guard grade == .perfect || grade == .good else { return nil }
+        self.grade = grade
+        self.onTarget = onTarget
+        self.id = id
+    }
+}
+
+/// The pop, in the hint's spot as the controls fade: a ring that turns gold (a Perfect, or a stroke that ended on
+/// the target; sky blue for a Good one) springing open beside "Perfect!" or "Good!". A moment's decoration on the
+/// pitch that just went, so it is hidden from VoiceOver and takes no touches.
+struct SpoonBallPitchPopView: View {
+    let pop: SpoonBallPitchPop
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let perfect = pop.grade == .perfect
+        let ring = perfect || pop.onTarget ? SpoonBallKit.Palette.perfect : SpoonBallKit.Palette.good
+        HStack(spacing: 8) {
+            ZStack {
+                // Gold always has a chalk edge (`SpoonBallKit.Palette.perfect`).
+                Circle().strokeBorder(SpoonBallKit.Palette.chalk, lineWidth: 8)
+                Circle().strokeBorder(ring, lineWidth: 5).padding(1.5)
+                Image(systemName: perfect ? "star.fill" : "checkmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(SpoonBallKit.Palette.ink)
+            }
+            .frame(width: 28, height: 28)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.4)
+            Text(perfect ? "Perfect!" : "Good!")
+                .font(.headline.weight(.heavy))
+                .fontDesign(.rounded)
+                .foregroundStyle(SpoonBallKit.Palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: SpoonBallPitchingLayout.hintSize.height)
+        .spoonBallPlate(in: Capsule())
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .scaleEffect(shown || reduceMotion ? 1 : 0.85)
+        .onAppear {
+            withAnimation(SpoonBallKit.spring(reduceMotion: reduceMotion)) { shown = true }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 #endif

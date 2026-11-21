@@ -5,7 +5,7 @@ import RealtimeKit
 // MARK: - The two ways to pitch (platform-free: what a hold or a drawn stroke throws)
 
 /// How this phone pitches. A choice each player makes for their own phone (`PhoneSetting`, kept in `UserDefaults`
-/// and shown in the lobby to every player), never sent anywhere: both modes end in the same
+/// and shown in the lobby to every player and in the in-match "..." menu), never sent anywhere: both modes end in the same
 /// `Baseball.Action.pitch(Aim)` with a wind-up `release` the host judges as it always has (`Baseball.pitchGrade`,
 /// the level's `SpoonBallPitchAccuracy`), so the rules, the bots and the wire are untouched.
 ///
@@ -259,6 +259,16 @@ public enum SpoonBallDrawPitch {
                             scale: CGFloat = drawScale) -> Vec2 {
         let s = Double(max(scale, 1))
         return start(kind) + Vec2(Double(location.x - anchor.x) / s, Double(anchor.y - location.y) / s)
+    }
+
+    /// A point of a stroke whose thumb landed at `touchStart`, in guide units, for a guide laid at `anchor`
+    /// (`anchor(for:kind:in:)`). Measured from where the thumb landed, so every stroke begins at the guide's
+    /// start: near an edge the guide is drawn slid in from under the thumb, but the shape the thumb draws from
+    /// where it landed is what counts, and a true trace still ends on the ring.
+    public static func unit(_ location: CGPoint, touchStart: CGPoint, anchor: CGPoint, kind: Baseball.PitchKind,
+                            scale: CGFloat = drawScale) -> Vec2 {
+        unit(CGPoint(x: location.x - (touchStart.x - anchor.x), y: location.y - (touchStart.y - anchor.y)),
+             anchor: anchor, kind: kind, scale: scale)
     }
 
     /// The inverse of `unit`: where a guide point is drawn.

@@ -134,4 +134,26 @@ private struct PhoneSettingRow: View {
         .sensoryFeedback(.selection, trigger: stored)
     }
 }
+
+/// One phone setting as a submenu in the in-match options menu (`LandscapeControls`): its title with the pick
+/// beside it, opening onto the choices with a check by the current one. The same `UserDefaults` key as the
+/// lobby's row, so a change there or here is the same change, and a game reading it switches at once.
+struct PhoneSettingMenuPicker: View {
+    let setting: PhoneSetting
+    @AppStorage private var stored: String
+
+    init(setting: PhoneSetting) {
+        self.setting = setting
+        _stored = AppStorage(wrappedValue: setting.setting.defaultChoice, setting.storageKey)
+    }
+
+    var body: some View {
+        let value = setting.value(stored: stored)
+        Picker(setting.setting.title, selection: Binding(get: { value }, set: { stored = $0 })) {
+            ForEach(setting.setting.choices) { Text($0.title).tag($0.id) }
+        }
+        .pickerStyle(.menu)
+        .accessibilityHint(Text("Only changes this phone"))
+    }
+}
 #endif

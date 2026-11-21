@@ -112,7 +112,7 @@ final class BaseballPitchModesTests: XCTestCase {
         XCTAssertNil(pitcher.aimTarget)
         pitcher.startAiming()
         XCTAssertEqual(pitcher.aimTarget, .zero, "the target starts down the middle, so the preview shows")
-        pitcher.pitchStickMoved(Vec2(1, 0), at: 0)
+        pitcher.pitchStickMoved(Vec2(1, 0), mirrored: false, at: 0)
         for k in 1...15 { pitcher.stepPitchAim(at: Double(k) * 0.02) }
         pitcher.pitchStickReleased(at: 0.3)
         let moved = try XCTUnwrap(pitcher.aimTarget)
@@ -141,23 +141,25 @@ final class BaseballPitchModesTests: XCTestCase {
         pitcher.resetAimIfNeeded()
         batter.resetAimIfNeeded()
         batter.startAiming()
-        batter.pitchStickMoved(Vec2(1, 1), at: 0)
+        batter.pitchStickMoved(Vec2(1, 1), mirrored: false, at: 0)
         XCTAssertNil(batter.aimTarget, "the batter has no pitch to aim")
         XCTAssertNil(batter.pitchStick)
 
-        pitcher.pitchStickMoved(Vec2(0, 1), at: 0)
+        pitcher.pitchStickMoved(Vec2(0, 1), mirrored: false, at: 0)
         for k in 1...300 { pitcher.stepPitchAim(at: Double(k) * 0.02) }
         let top = try XCTUnwrap(pitcher.aimTarget)
         XCTAssertEqual(top.y, B.aimLimit, accuracy: 1e-9, "held up, it stops at the top of the range")
         pitcher.pitchStickReleased(at: 6)
         for k in 1...20 { pitcher.stepPitchAim(at: 6 + Double(k) * 0.02) }
         XCTAssertEqual(pitcher.aimTarget, top, "let go, it stays put")
-        pitcher.nudgeTarget(Vec2(-0.25, -0.25), at: 7)
+        pitcher.nudgeTarget(Vec2(-0.25, -0.25), mirrored: false, at: 7)
         XCTAssertEqual(pitcher.aimTarget?.x ?? 0, -0.25, accuracy: 1e-9)
         XCTAssertEqual(pitcher.aimTarget?.y ?? 0, B.aimLimit - 0.25, accuracy: 1e-9)
+        pitcher.nudgeTarget(Vec2(0.25, 0), mirrored: true, at: 7.5)
+        XCTAssertEqual(pitcher.aimTarget?.x ?? 0, -0.5, accuracy: 1e-9, "mirrored, the screen's right is the zone's -x")
 
         // A pause lets the stick go.
-        pitcher.pitchStickMoved(Vec2(1, 0), at: 8)
+        pitcher.pitchStickMoved(Vec2(1, 0), mirrored: false, at: 8)
         XCTAssertNotNil(pitcher.pitchStick)
         pitcher.releaseHeldInputs(at: 8.1)
         XCTAssertNil(pitcher.pitchStick)
@@ -166,7 +168,7 @@ final class BaseballPitchModesTests: XCTestCase {
         try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1)), as: sim[1])
         pitcher.receive(sim.publicView(), at: 9)
         let before = pitcher.aimTarget
-        pitcher.pitchStickMoved(Vec2(1, 0), at: 9)
+        pitcher.pitchStickMoved(Vec2(1, 0), mirrored: false, at: 9)
         pitcher.stepPitchAim(at: 9.02)
         XCTAssertNil(pitcher.pitchStick)
         XCTAssertEqual(pitcher.aimTarget, before)
@@ -289,13 +291,17 @@ final class BaseballPitchModesTests: XCTestCase {
             let level: SpoonBallDifficulty = trial % 2 == 0 ? .easy : .pro
             let sim = GameSimulator<B>(playerCount: 2, seed: UInt64(trial + 1))
             let pitcherID = try XCTUnwrap(sim.publicView().pitcher)
-            let pitcher = BaseballClient(me: pitcherID)
-            pitcher.receive(sim.publicView(), at: 0)
-            pitcher.resetAimIfNeeded()
-            pitcher.startAiming()
-            pitcher.placeTarget(Vec2(Double.random(in: -2...2, using: &rng), Double.random(in: -2...2, using: &rng)),
-                                at: 0)
-            pitcher.pitchKind = kind
+            let spot = Vec2(Double.random(in: -2...2, using: &rng), Double.random(in: -2...2, using: &rng))
+            // A fresh pitcher for each stroke: one pitch goes out per aim.
+            func aiming() -> BaseballClient {
+                let pitcher = BaseballClient(me: pitcherID)
+                pitcher.receive(sim.publicView(), at: 0)
+                pitcher.resetAimIfNeeded()
+                pitcher.startAiming()
+                pitcher.placeTarget(spot, at: 0)
+                pitcher.pitchKind = kind
+                return pitcher
+            }
             let n = Int.random(in: 3...40, using: &rng)
             var t = 0.0
             let samples: [D.Sample] = (0..<n).map { _ in
@@ -308,6 +314,7 @@ final class BaseballPitchModesTests: XCTestCase {
                                 shift: Vec2(Double.random(in: -1...1, using: &rng), Double.random(in: -1...1, using: &rng)),
                                 wobble: Double.random(in: 0...0.4, using: &rng))
             for s in [samples, shaped] {
+                let pitcher = aiming()
                 guard let thrown = pitcher.throwDrawn(s, mirrored: trial % 4 < 2, at: 1) else {
                     XCTAssertNil(D.score(s, kind: kind, level: level))
                     continue
@@ -326,9 +333,10 @@ final class BaseballPitchModesTests: XCTestCase {
         }
     }
 
-    /// Not mine, mid wind-up or a tap: nothing is thrown.
+    /// Not mine, mid wind-up or a tap: nothing is thrown. And one pitch an aim: once one went out (let go, drawn
+    /// or VoiceOver's Throw), nothing more winds up or throws until the next pitch.
     func testOnlyMyStrokeThrows() throws {
-        let sim = GameSimulator<B>(playerCount: 2, seed: 5)
+        var sim = GameSimulator<B>(playerCount: 2, seed: 5)
         let pitcher = BaseballClient(me: sim[1])
         let batter = BaseballClient(me: sim[0])
         pitcher.receive(sim.publicView(), at: 0)
@@ -336,12 +344,92 @@ final class BaseballPitchModesTests: XCTestCase {
         pitcher.resetAimIfNeeded()
         let good = stroke(.swirl, seconds: 0.4)
         XCTAssertNil(batter.throwDrawn(good, mirrored: true, at: 1))
+        XCTAssertNil(batter.accessiblePitch())
         XCTAssertNil(pitcher.throwDrawn([D.Sample(.zero, time: 0)], mirrored: true, at: 1))
         pitcher.startAiming()
         pitcher.beginWindUp(at: 1)
         XCTAssertNil(pitcher.throwDrawn(good, mirrored: true, at: 1.1), "not while a hold is winding up")
-        _ = pitcher.throwPitch(at: 1.2)
-        XCTAssertNotNil(pitcher.throwDrawn(good, mirrored: true, at: 1.3))
+        XCTAssertNotNil(pitcher.throwPitch(at: 1.2))
+        XCTAssertTrue(pitcher.pitchSent)
+        XCTAssertNil(pitcher.throwDrawn(good, mirrored: true, at: 1.3), "the hold's pitch already went")
+        XCTAssertNil(pitcher.accessiblePitch())
+        pitcher.beginWindUp(at: 1.4)
+        XCTAssertNil(pitcher.windStart)
+
+        // Drawn first, the same.
+        let drawer = BaseballClient(me: sim[1])
+        drawer.receive(sim.publicView(), at: 0)
+        drawer.resetAimIfNeeded()
+        drawer.startAiming()
+        let drawn = try XCTUnwrap(drawer.throwDrawn(good, mirrored: true, at: 1))
+        XCTAssertNil(drawer.throwDrawn(good, mirrored: true, at: 1.5))
+        drawer.beginWindUp(at: 1.6)
+        XCTAssertNil(drawer.windStart)
+
+        // The next pitch is a fresh aim.
+        let first = sim.publicView().pitchNumber
+        try sim.send(drawn.action, as: sim[1])
+        let pitch = try XCTUnwrap(sim.publicView().pitch)
+        while B.phaseElapsed(sim.state) < pitch.plateTime + 0.35 { try sim.tick(B.dt) }
+        try sim.send(.take(pitch.number), as: sim[0])
+        for _ in 0..<3000 where !(sim.publicView().phase == .aim && sim.publicView().pitchNumber != first) {
+            try sim.tick(B.dt)
+        }
+        XCTAssertEqual(sim.publicView().phase, .aim)
+        XCTAssertEqual(sim.publicView().pitcher, sim[1])
+        drawer.receive(sim.publicView(), at: 40)
+        drawer.resetAimIfNeeded()
+        XCTAssertFalse(drawer.pitchSent)
+        XCTAssertNotNil(drawer.accessiblePitch(), "VoiceOver's Throw, once")
+        XCTAssertNil(drawer.accessiblePitch())
+    }
+
+    /// Held to the top with the thumb still down, the wind-up boils over and throws by itself; the thumb jiggling
+    /// before it lifts can't wind up a second pitch.
+    func testABoilOverThrowsOnce() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 6)
+        let pitcher = BaseballClient(me: sim[1])
+        pitcher.receive(sim.publicView(), at: 0)
+        pitcher.resetAimIfNeeded()
+        pitcher.startAiming()
+        pitcher.pitchKind = .sizzler
+        pitcher.beginWindUp(at: 1)
+        XCTAssertNotNil(pitcher.throwIfBoiledOver(at: 1 + H.boilsOverAfter(.sizzler) + 0.01))
+        pitcher.beginWindUp(at: 2.2)
+        XCTAssertNil(pitcher.windStart)
+        XCTAssertNil(pitcher.throwPitch(at: 2.5))
+        XCTAssertNil(pitcher.throwIfBoiledOver(at: 5))
+    }
+
+    /// Near an edge the guide is laid slid in from under the thumb (`anchor(for:kind:in:)`), but the stroke is
+    /// measured from where the thumb landed: the shape traced from the thumb is Perfect, on the ring and nudges
+    /// nothing, however far the guide slid, on the 667 and 852 phones' drawing halves.
+    func testATraceUnderASlidGuideIsPerfect() throws {
+        let surfaces = [CGRect(x: 6, y: 6, width: 321, height: 284), CGRect(x: 6, y: 6, width: 414, height: 302)]
+        for surface in surfaces {
+            for kind in B.PitchKind.allCases {
+                for touch in [CGPoint(x: surface.maxX - 4, y: surface.maxY - 4), CGPoint(x: surface.minX + 4, y: surface.minY + 4),
+                              CGPoint(x: surface.maxX - 10, y: surface.midY), CGPoint(x: surface.midX, y: surface.midY)] {
+                    let anchor = D.anchor(for: touch, kind: kind, in: surface)
+                    // The guide's shape, drawn from where the thumb landed, at the pitch's pace.
+                    let guide = D.guide(kind)
+                    let samples = guide.enumerated().map { i, g -> D.Sample in
+                        let p = D.point(g, anchor: touch, kind: kind)
+                        let t = pace(kind) * Double(i) / Double(guide.count - 1)
+                        return D.Sample(D.unit(p, touchStart: touch, anchor: anchor, kind: kind), time: 10 + t)
+                    }
+                    for level in SpoonBallDifficulty.allCases {
+                        let score = try XCTUnwrap(D.score(samples, kind: kind, level: level))
+                        XCTAssertEqual(score.grade, .perfect, "\(kind) at \(touch), slid to \(anchor): \(score)")
+                        XCTAssertTrue(score.hitTarget, "\(kind) at \(touch)")
+                        XCTAssertEqual(score.nudge, .zero, "\(kind) at \(touch)")
+                    }
+                }
+            }
+        }
+        // And the slide is real near the corner, so the test means something.
+        let corner = CGPoint(x: 323, y: 286)
+        XCTAssertGreaterThan(abs(D.anchor(for: corner, kind: .simmer, in: surfaces[0]).x - corner.x), 20)
     }
 
     /// The guide laid under a thumb near an edge slides in to stay on the drawing surface, and a point and its

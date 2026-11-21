@@ -46,6 +46,15 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(CatalogFilter(playerCount: 2).apply(to: games).map(\.id), ["bump", "duel"])
     }
 
+    /// A game that declares no phone settings has none through `AnyGame` (so the lobby row and the in-match menu
+    /// show nothing for it), whatever the host picked.
+    func testAGameWithoutPhoneSettingsHasNone() {
+        for game in [AnyGame(BumpGame.self), AnyGame(DuelGame.self)] {
+            XCTAssertEqual(game.phoneSettings(lobby: [:]), [], game.id)
+            XCTAssertEqual(game.phoneSettings(lobby: ["difficulty": "pro"]), [], game.id)
+        }
+    }
+
     func testCategoriesShownAreThosePresentInCanonicalOrder() {
         XCTAssertEqual(CatalogFilter.categories(in: infos), [.cards, .party, .socialDeduction, .realtime, .kids, .solo])
         XCTAssertEqual(CatalogFilter.categories(in: [infos[0]]), [.party, .kids])

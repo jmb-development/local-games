@@ -1940,7 +1940,9 @@ class BaseballFramingTests: XCTestCase {
     }
 
     /// The pitching aim stick moves the target the way it is pushed on screen in the pitcher's own (mirrored)
-    /// shot: `PitchingControls` flips the stick's x for the mirrored camera before the client moves the target.
+    /// shot, through the very call `PitchingControls` makes (`BaseballClient.pitchStickMoved(_:mirrored:at:)`,
+    /// which flips x for the mirrored camera): right, left, up, down and diagonally, and held, it reaches the
+    /// corner of the aim range and stops there.
     func testThePitchingStickPushesTheTargetTheWayItIsPushed() throws {
         let sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let pitcher = BaseballClient(me: try XCTUnwrap(sim.publicView().pitcher))
@@ -1949,16 +1951,19 @@ class BaseballFramingTests: XCTestCase {
         XCTAssertTrue(mirrored, "the pitcher aims from behind the mound")
         let shot = F.shotKind(for: pitcher, at: 0).shot
         var now = 0.0
-        func seen(after push: Vec2, on size: SIMD2<Float>, flip: Bool = true) throws -> SIMD2<Float> {
+        func push(_ push: Vec2, mirrored: Bool, steps: Int) -> Vec2? {
             pitcher.placeTarget(.zero, at: now)
-            // As `PitchingControls` hands it on: screen right is the zone's left in the mirrored shot.
-            pitcher.pitchStickMoved(Vec2(flip && mirrored ? -push.x : push.x, push.y), at: now)
-            for k in 1...10 { pitcher.stepPitchAim(at: now + Double(k) * 0.02) }
-            pitcher.pitchStickReleased(at: now + 0.2)
+            pitcher.pitchStickMoved(push, mirrored: mirrored, at: now)
+            for k in 1...steps { pitcher.stepPitchAim(at: now + Double(k) * 0.02) }
+            pitcher.pitchStickReleased(at: now + Double(steps) * 0.02)
             // Let it stop, and start the next push later.
-            for k in 11...30 { pitcher.stepPitchAim(at: now + Double(k) * 0.02) }
-            now += 1
-            let aim = try XCTUnwrap(pitcher.aimTarget)
+            for k in 1...20 { pitcher.stepPitchAim(at: now + Double(steps + k) * 0.02) }
+            now += Double(steps + 30) * 0.02
+            return pitcher.aimTarget
+        }
+        func seen(after p: Vec2, on size: SIMD2<Float>, mirrored: Bool = mirrored,
+                  steps: Int = 10) throws -> SIMD2<Float> {
+            let aim = try XCTUnwrap(push(p, mirrored: mirrored, steps: steps))
             let world = SIMD3<Float>(Float(aim.x) * F.zoneScale, F.zoneY + Float(aim.y) * F.zoneScale, 0.13)
             return try XCTUnwrap(shot.project(world, width: size.x, height: size.y))
         }
@@ -1967,9 +1972,24 @@ class BaseballFramingTests: XCTestCase {
             XCTAssertGreaterThan(try seen(after: Vec2(1, 0), on: size).x, middle.x + 1, "pushed right on \(size)")
             XCTAssertLessThan(try seen(after: Vec2(-1, 0), on: size).x, middle.x - 1, "pushed left on \(size)")
             XCTAssertLessThan(try seen(after: Vec2(0, 1), on: size).y, middle.y - 1, "pushed up on \(size)")
-            XCTAssertLessThan(try seen(after: Vec2(1, 0), on: size, flip: false).x, middle.x - 1,
+            XCTAssertGreaterThan(try seen(after: Vec2(0, -1), on: size).y, middle.y + 1, "pushed down on \(size)")
+            let upRight = try seen(after: Vec2(0.7, 0.7), on: size)
+            XCTAssertGreaterThan(upRight.x, middle.x + 1, "up and right goes right on \(size)")
+            XCTAssertLessThan(upRight.y, middle.y - 1, "up and right goes up on \(size)")
+            let downLeft = try seen(after: Vec2(-0.7, -0.7), on: size)
+            XCTAssertLessThan(downLeft.x, middle.x - 1, "down and left goes left on \(size)")
+            XCTAssertGreaterThan(downLeft.y, middle.y + 1, "down and left goes down on \(size)")
+            XCTAssertLessThan(try seen(after: Vec2(1, 0), on: size, mirrored: false).x, middle.x - 1,
                               "unflipped, a push right would go across on \(size)")
         }
+        // Held into a corner for three seconds: it reaches the corner of the aim range, as the pad's corners did,
+        // and no further. Mirrored, the screen's top right is the zone's -x, +y.
+        let corner = try XCTUnwrap(push(Vec2(1, 1), mirrored: true, steps: 150))
+        XCTAssertEqual(corner.x, -B.aimLimit, accuracy: 1e-9)
+        XCTAssertEqual(corner.y, B.aimLimit, accuracy: 1e-9)
+        let other = try XCTUnwrap(push(Vec2(1, -1), mirrored: false, steps: 150))
+        XCTAssertEqual(other.x, B.aimLimit, accuracy: 1e-9)
+        XCTAssertEqual(other.y, -B.aimLimit, accuracy: 1e-9)
     }
 
     /// The pitching controls (`SpoonBallPitchingLayout`, both modes) sit inside the safe area and inside the

@@ -51,6 +51,11 @@ struct SpoonBallView: View {
     @State private var whiffs = 0
     @State private var thrown = 0
     @State private var catches = 0
+    /// The "Perfect!" / "Good!" pop after my pitch goes (`SpoonBallPitchPop`), how many pitches have popped, and
+    /// the Perfect ones (a success tap).
+    @State private var pitchPop: SpoonBallPitchPop?
+    @State private var pops = 0
+    @State private var perfectPitches = 0
     /// The throw meter's hold on the pad (`Baseball.throwMeter`; unused while it is off).
     @State private var throwMeter = SpoonBallThrowMeter()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,6 +80,8 @@ struct SpoonBallView: View {
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
             controls(view)
+
+            pitchPopLayer
 
             if client.runsRunners {
                 // Base running: my side's runners, under the left thumb.
@@ -148,6 +155,7 @@ struct SpoonBallView: View {
         .sensoryFeedback(.impact(weight: .light, intensity: 1), trigger: contacts)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.4), trigger: whiffs)
         .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
+        .sensoryFeedback(.success, trigger: perfectPitches)
         .sensoryFeedback(.impact(weight: .medium), trigger: catches)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
     }
@@ -263,6 +271,9 @@ struct SpoonBallView: View {
         guard !clock.isPaused, let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
         thrown += 1
+        if case let .pitch(aim) = action, let release = aim.release {
+            popPitch(Baseball.pitchGrade(release: release, kind: aim.kind), onTarget: false)
+        }
     }
 
     /// Draw mode: a finished stroke, scored and thrown (nothing for a tap or a smudge).
@@ -272,15 +283,53 @@ struct SpoonBallView: View {
                                             at: clock.now()) else { return }
         context.send(drawn.action)
         thrown += 1
+        popPitch(drawn.score.grade, onTarget: drawn.score.hitTarget)
     }
 
     /// VoiceOver: a Good release on the current target (or down the middle).
     private func accessibleThrow() {
-        guard !clock.isPaused, client.isPitching, context.publicView.phase == .aim else { return }
-        let kind = client.pitchKind
-        context.send(.pitch(BaseballClient.aim(kind: kind, target: client.aimTarget ?? .zero,
-                                               release: kind.sweetSpot + (kind.perfectBand + kind.goodBand) / 2)))
+        guard !clock.isPaused, let action = client.accessiblePitch() else { return }
+        context.send(action)
         thrown += 1
+    }
+
+    /// The "nice!" moment for a pitch that went out Perfect or Good (nothing for a miss).
+    private func popPitch(_ grade: Baseball.PitchGrade, onTarget: Bool) {
+        pops += 1
+        guard let pop = SpoonBallPitchPop(grade: grade, onTarget: onTarget, id: pops) else { return }
+        withAnimation(.smooth(duration: 0.2)) { pitchPop = pop }
+        if grade == .perfect { perfectPitches += 1 }
+    }
+
+    /// The pop in the hint's spot over the right thumb (`SpoonBallPitchingLayout`), for a moment after the pitch.
+    private var pitchPopLayer: some View {
+        typealias L = SpoonBallPitchingLayout
+        return VStack(alignment: .trailing, spacing: L.hintGap - L.meterPad) {
+            ZStack(alignment: .trailing) {
+                if let pop = pitchPop {
+                    SpoonBallPitchPopView(pop: pop)
+                        .id(pop.id)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: L.hintSize.width, height: L.hintSize.height, alignment: .trailing)
+            Color.clear
+                .frame(width: L.meterWidth, height: L.clusterHeight)
+        }
+        .padding(.trailing, SpoonBallLayout.sideMargin)
+        .padding(.bottom, SpoonBallLayout.padBottom)
+        .spoonBallThumbReach(.bottomTrailing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: pitchPop?.id) {
+            // Real time, not the match's: a pause doesn't hold the pop up.
+            guard let id = pitchPop?.id else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            if pitchPop?.id == id {
+                withAnimation(.easeOut(duration: 0.3)) { pitchPop = nil }
+            }
+        }
     }
 
     private func accessibilitySummary(_ view: Baseball.PublicView) -> String {
