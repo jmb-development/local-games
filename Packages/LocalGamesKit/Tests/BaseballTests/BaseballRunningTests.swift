@@ -389,6 +389,32 @@ final class BaseballRunningTests: XCTestCase {
         try playOut(&sim)
     }
 
+    /// A raced play lasts as the race ran it: the ball's own play (`baseDuration`) and until the race is done and
+    /// the throw settled, not the settled play's longer clock (`HitRecord.duration`, the rules' runners going
+    /// round at the settled pace), which the race's runners never ran.
+    func testARacedPlayLastsAsTheRaceRanIt() throws {
+        var sim = try ballInPlay(bases: 0) { sim in
+            guard sim.state.chance != nil, let missed = sim.state.ifMissed else { return false }
+            return missed.kind != .homeRun && missed.duration > missed.baseDuration + 0.5
+        }
+        let chance = try XCTUnwrap(sim.state.chance)
+        var hit = try XCTUnwrap(sim.state.ifMissed)
+        hit.chance = chance
+        hit.fielded = false
+        try tick(&sim, to: 0.5)
+        let elapsed = B.phaseElapsed(sim.state)
+        // Done early (the ball sets the length), or late (the race does), short of the settled clock either way.
+        for finish in [1.0, (hit.baseDuration + hit.duration) / 2 - B.throwSettle] {
+            var state = sim.state
+            _ = B.settleRacedRecord(&state, hit, finish: finish)
+            let length = max(hit.baseDuration, elapsed + 0.9, finish + B.throwSettle)
+            XCTAssertEqual(Double(state.phaseSteps) / B.stepRate, length, accuracy: 2 / B.stepRate,
+                           "\(hit.kind): \(hit.baseDuration) s ball, race done at \(finish)")
+            XCTAssertLessThan(Double(state.phaseSteps) / B.stepRate, hit.duration,
+                              "\(hit.kind): not the settled clock's \(hit.duration) s")
+        }
+    }
+
     /// What the host settles is what every phone draws: by the end of the play each runner stands on the base the
     /// play put them on (or is out).
     func testThePhoneDrawsWhatTheHostSettled() throws {
@@ -470,7 +496,7 @@ final class BaseballRunningTests: XCTestCase {
         phone.selectRunner(1)
         XCTAssertEqual(phone.runSelection, 1)
         XCTAssertEqual(phone.runnerPicks(at: 10.1).map(\.selected), [false, true])
-        XCTAssertEqual(phone.runButton(go: true, at: 10.15).title, "Go 3rd")
+        XCTAssertEqual(phone.runButton(go: true, at: 10.15).title, "Go to 3rd")
         let first = try XCTUnwrap(phone.sendRun(go: true, at: 10.2))
         guard case let .run(sent) = first else { return XCTFail("\(first)") }
         XCTAssertEqual(sent.seq, 1)
@@ -505,7 +531,7 @@ final class BaseballRunningTests: XCTestCase {
         try tick(&sim, to: 0.45)
         // The runner from second, alone: home.
         phone.selectRunner(2)
-        XCTAssertEqual(phone.runButton(go: true, at: 0.4).title, "Go Home")
+        XCTAssertEqual(phone.runButton(go: true, at: 0.4).title, "Go home")
         XCTAssertFalse(phone.runButton(go: false, at: 0.4).enabled, "the runner from first is forced to second: no way back")
         let lead = try XCTUnwrap(phone.sendRun(go: true, at: 0.4))
         try sim.send(lead, as: by)

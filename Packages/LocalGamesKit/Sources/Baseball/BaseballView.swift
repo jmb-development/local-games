@@ -88,6 +88,8 @@ struct SpoonBallView: View {
         .animation(.smooth(duration: 0.25), value: view.chance != nil)
         .animation(.smooth(duration: 0.25), value: view.throwChoice != nil)
         .onChange(of: context.updateCount, initial: true) { _, _ in
+            // The match clock runs at the host's pace (`Baseball.pace`), carrying on from where it is.
+            context.timeline.rate = Baseball.clockRate(context.publicView)
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
         }
@@ -1076,7 +1078,9 @@ private struct SpoonBallMomentsOverlay: View {
         .task(id: client.moments.current) {
             // Sleep until the card starts, then until it ends; each wake redraws with the timeline let go or paused.
             while let next = client.moments.nextChange(after: clock.now()) {
-                try? await Task.sleep(for: .seconds(max(next - clock.now(), 0) + 0.01))
+                // Game seconds to real ones at the match clock's pace (`Baseball.pace`).
+                let rate = clock.timeline?.rate ?? 1
+                try? await Task.sleep(for: .seconds(max(next - clock.now(), 0) / rate + 0.01))
                 if Task.isCancelled { return }
                 wake &+= 1
             }
