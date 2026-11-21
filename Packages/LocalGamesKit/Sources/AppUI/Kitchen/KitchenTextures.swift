@@ -254,6 +254,62 @@ public enum KitchenTextures {
         return tex
     }
 
+    // MARK: Surfaces with depth (KitchenSurfaces)
+
+    /// A colour texture of a `KitchenSurfaces` pattern: `base` blended toward `second` by the pattern's `mix`,
+    /// times its baked light and shade. 256 x 256, mipmapped, tiles exactly. Cached.
+    public static func surface(_ pattern: KitchenSurfaces.Pattern, base: HexColor, second: HexColor) -> TextureResource? {
+        let key = "surface-\(pattern.rawValue)-\(base.rgb)-\(second.rgb)"
+        if let hit = cache[key] { return hit }
+        let n = size
+        let a = SIMD3<Float>(Float(base.red), Float(base.green), Float(base.blue))
+        let b = SIMD3<Float>(Float(second.red), Float(second.green), Float(second.blue))
+        let image = pixelImage(size: n, linear: false) { x, y in
+            let s = KitchenSurfaces.sample(pattern, u: (Float(x) + 0.5) / Float(n), v: (Float(y) + 0.5) / Float(n))
+            let c = (a + (b - a) * s.mix) * s.shade
+            return SIMD4<Float>(c.x, c.y, c.z, 1)
+        }
+        guard let image, let tex = texture(image, name: "kitchen-\(key)") else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
+    /// A tangent-space normal map (semantic `.normal`) from a `KitchenSurfaces` pattern's height, its steepest
+    /// slope `slope`, at the tier's `detailTextureSize`. Cached.
+    public static func surfaceNormal(_ pattern: KitchenSurfaces.Pattern, slope: Float) -> TextureResource? {
+        let n = GraphicsSettings.profile.detailTextureSize
+        let key = "surfaceNormal-\(pattern.rawValue)-\(n)-\(slope)"
+        if let hit = cache[key] { return hit }
+        var heights = [Float](repeating: 0, count: n * n)
+        for y in 0..<n {
+            for x in 0..<n {
+                heights[y * n + x] = KitchenSurfaces.sample(pattern, u: (Float(x) + 0.5) / Float(n),
+                                                            v: (Float(y) + 0.5) / Float(n)).height
+            }
+        }
+        var steepest: Float = 1e-6
+        var gradients = [SIMD2<Float>](repeating: .zero, count: n * n)
+        for y in 0..<n {
+            for x in 0..<n {
+                let dx = heights[y * n + (x + 1) % n] - heights[y * n + (x + n - 1) % n]
+                let dy = heights[((y + 1) % n) * n + x] - heights[((y + n - 1) % n) * n + x]
+                gradients[y * n + x] = SIMD2<Float>(dx, dy)
+                steepest = max(steepest, max(abs(dx), abs(dy)))
+            }
+        }
+        let scale = slope / steepest
+        let image = pixelImage(size: n, linear: true) { x, y in
+            let g = gradients[y * n + x] * scale
+            let normal = simd_normalize(SIMD3<Float>(-g.x, -g.y, 1))
+            return SIMD4<Float>(normal.x * 0.5 + 0.5, normal.y * 0.5 + 0.5, normal.z * 0.5 + 0.5, 1)
+        }
+        guard let image,
+              let tex = try? TextureResource(image: image, withName: "kitchen-\(key)", options: .init(semantic: .normal))
+        else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
     // MARK: Atmosphere textures
 
     /// A haze veil for a vertical sheet: `colour` with alpha 1 across the middle, easing to clear at all four

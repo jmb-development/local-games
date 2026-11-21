@@ -41,10 +41,13 @@ struct BaseballWorld3DView: View {
     let client: BaseballClient
     let clock: SystemClock
     let players: [PlayerInfo]
+    /// The feel's watch (`SpoonBallFeelWatch`): the scene steps it each frame; the view's haptics, the field calls
+    /// and the tap to skip a celebration read it.
+    let feel: SpoonBallFeelWatch
     @State private var scene = SpoonBallScene()
 
     var body: some View {
-        let scene = self.scene, client = self.client, clock = self.clock
+        let scene = self.scene, client = self.client, clock = self.clock, feel = self.feel
         RealityView { [scene] content in
             content.camera = .virtual
             scene.setUp()
@@ -53,7 +56,7 @@ struct BaseballWorld3DView: View {
                 let delta = event.deltaTime
                 MainActor.assumeIsolated {
                     guard let scene else { return }
-                    scene.update(client: client, now: clock.now(), delta: delta)
+                    scene.update(client: client, feel: feel, now: clock.now(), delta: delta)
                 }
             }
         } update: { _ in
@@ -208,6 +211,8 @@ final class SpoonBallScene {
     /// The pointer over my own figurine (the batter or the pitcher).
     private lazy var pointer = ModelEntity()
     private var pointerColour: Int?
+    /// The feel's effects (`SpoonBallEffects`), built in `setUp`.
+    private var effects: SpoonBallEffects?
 
     init() {}
 
@@ -238,6 +243,9 @@ final class SpoonBallScene {
         makeBall()
         makeZone()
         makeRings()
+        let effects = SpoonBallEffects()
+        root.addChild(effects.root)
+        self.effects = effects
     }
 
     /// A copy of a one-sided plane turned to face the other way, at the same place.
@@ -320,7 +328,7 @@ final class SpoonBallScene {
         // The bread-board infield, turned to a diamond, grain running toward centre field.
         let boardCentre = SIMD3<Float>(0, 0, F.boardCentreZ)
         add(.generateBox(width: F.boardSide, height: boardTop, depth: F.boardSide, cornerRadius: 0.3),
-            KitchenMaterial.wood(.light, grain: true, grainRepeats: 1.5), at: boardCentre + [0, boardTop / 2, 0], yaw: .pi / 4)
+            SpoonBallLook.boardMaterial, at: boardCentre + [0, boardTop / 2, 0], yaw: .pi / 4)
         // Its juice groove: the detail that makes a wooden square a bread board.
         let groove = Entity()
         let grooveMaterial = KitchenMaterial.matteFood(SpoonBallLook.Tint.groove)
@@ -372,7 +380,7 @@ final class SpoonBallScene {
         mound.name = "mound"
         let r = SpoonBallMound.radius, thick = SpoonBallMound.thickness
         let cookie = KitchenProps.model(.generateCylinder(height: thick, radius: r),
-                                        KitchenMaterial.matteFood(KitchenPalette.cookie), name: "cookie")
+                                        SpoonBallLook.cookieMaterial, name: "cookie")
         cookie.position = [0, thick / 2, 0]
         mound.addChild(cookie)
         let chocolate = KitchenMaterial.matteFood(KitchenPalette.chocolate)
@@ -759,8 +767,9 @@ final class SpoonBallScene {
 
     // MARK: Per frame
 
-    func update(client: BaseballClient, now: Double, delta: Double) {
+    func update(client: BaseballClient, feel: SpoonBallFeelWatch, now: Double, delta: Double) {
         guard let view = client.view else { return }
+        let still = UIAccessibility.isReduceMotionEnabled
         time += delta
         // The aim stick moves the spoon ring on every frame, so it glides (the view's loop steps it too).
         client.stepAimStick(at: now)
@@ -788,15 +797,43 @@ final class SpoonBallScene {
         // A foul pop-up nobody caught: its fielder stays where they ran for it (`PublicView.foul`).
         let ran = chance ?? (view.phase == .play && hit == nil ? view.foul : nil)
         updateFielders(client: client, view: view, hit: hit, chance: ran, now: now, playTime: motionTime, held: held,
-                       pitchTime: pitchTime, ball: ballPosition, delta: delta)
+                       pitchTime: pitchTime, ball: ballPosition, delta: delta, feel: feel, still: still)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
-        updateRunners(client.followedRunners(at: now, still: UIAccessibility.isReduceMotionEnabled), delta: delta)
+        // Asked once a frame (it steps the runners' following); the feel's watch reads the same list.
+        let drawn = client.followedRunners(at: now, still: still)
+        updateRunners(drawn, delta: delta, feel: feel, now: now, still: still)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
                     motionTime: motionTime, pitchTime: pitchTime)
         updatePointer(client: client, view: view)
+        updateFeel(client: client, feel: feel, view: view, hit: hit, drawn: drawn, ball: ballPosition, now: now,
+                   motionTime: motionTime, pitchTime: pitchTime, still: still)
+    }
+
+    // MARK: Feel
+
+    /// The feel (`SpoonBallFeel`, docs/ART_DIRECTION.md "Feel"): steps the watch with this frame's runners and
+    /// draws its bursts, the glint on a pitch nearing the zone (until my own swing) and a fly ball's landing marker.
+    private func updateFeel(client: BaseballClient, feel: SpoonBallFeelWatch, view: Baseball.PublicView,
+                            hit: Baseball.HitRecord?, drawn: [DrawnRunner], ball: SIMD3<Float>?, now: Double,
+                            motionTime: Double, pitchTime: Double, still: Bool) {
+        feel.update(client: client, runners: drawn, at: now, ballScale: plateScale)
+        guard let effects else { return }
+        effects.update(bursts: feel.bursts, still: still, eye: rig.eye)
+        var glint: Float = 0
+        if view.phase == .pitch, client.mySwing == nil, let pitch = view.pitch,
+           Baseball.pitchPoint(pitch, at: pitchTime).released {
+            glint = SpoonBallFeel.pitchGlint(closure: Baseball.ringClosure(pitch, at: pitchTime))
+        }
+        effects.updateGlint(glint, ball: ball, radius: F.ballRadius * self.ball.scale.x, time: time, still: still)
+        var marker: (spot: SIMD3<Float>, size: Float, opacity: Float)?
+        if let hit, let m = SpoonBallFeel.landingMarker(hit: hit, at: motionTime) {
+            let w = F.world(F.drawnSpot(m.spot), height: 0)
+            marker = ([w.x, Self.groundHeight(x: w.x, z: w.z), w.z], m.size, m.opacity)
+        }
+        effects.updateLanding(marker, radius: Self.gloveRingRadius)
     }
 
     private func colorIndex(of id: PlayerID?) -> Int? {
@@ -819,7 +856,14 @@ final class SpoonBallScene {
         if abs(camera.camera.fieldOfViewInDegrees - fieldOfView) > 0.001 {
             camera.camera.fieldOfViewInDegrees = fieldOfView
         }
-        camera.look(at: rig.look, from: rig.eye, relativeTo: nil)
+        // A soft nudge in (and a hair of roll) as the spoon meets the ball (`SpoonBallFeel.cameraNudge`): never a
+        // shake, none under Reduce Motion. The shot the field overlays project through stays the rig's own.
+        let contact = SpoonBallFeel.contact(client: client, at: now)
+        let nudge = SpoonBallFeel.cameraNudge(age: contact?.age, quality: contact?.quality ?? 0,
+                                              mine: client.myContact != nil, still: still)
+        let eye = nudge.push > 0 ? rig.eye + (rig.look - rig.eye) * nudge.push : rig.eye
+        camera.look(at: rig.look, from: eye, relativeTo: nil)
+        if nudge.roll != 0 { camera.orientation = camera.orientation * simd_quatf(angle: nudge.roll, axis: [0, 0, 1]) }
         // The throw targets over the field project the bases through this frame's camera.
         client.cameraShot = rig.shot
     }
@@ -836,7 +880,8 @@ final class SpoonBallScene {
     /// draws it (`BaseballClient.fielderSpot`: steered, with any correction blended out).
     private func updateFielders(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
                                 chance: Baseball.FieldChance?, now: Double, playTime: Double, held: Double,
-                                pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
+                                pitchTime: Double, ball: SIMD3<Float>?, delta: Double, feel: SpoonBallFeelWatch,
+                                still: Bool) {
         let playing = view.phase == .play
         let dt = Float(delta)
         // The ball the fielders watch: in play, or (mitts ready, nobody reaching) on its way to the plate.
@@ -877,6 +922,8 @@ final class SpoonBallScene {
             var feet = Self.ground(i == 0 ? p + Vec2(Double(Fig.pitcherStep), 0) : p)
             if i == 1 { feet = Fig.catcherDrawn(feet, away: catcherAway) }
             let gait = figure.gait(feet: feet, delta: dt)
+            // Puffs under hard-running feet (`SpoonBallFeelWatch.footfall`); fielders by negative ids.
+            feel.footfall(id: -1 - i, stride: figure.stride, run: gait.run, feet: feet, at: now, still: still)
             var run = gait.run
             let heading = gait.heading
             // Face the ball while it's live, home plate otherwise (the pitcher straight in); running elsewhere,
@@ -997,7 +1044,8 @@ final class SpoonBallScene {
 
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
-    private func updateRunners(_ drawn: [DrawnRunner], delta: Double) {
+    private func updateRunners(_ drawn: [DrawnRunner], delta: Double, feel: SpoonBallFeelWatch, now: Double,
+                               still: Bool) {
         // Each runner keeps the figure it had (by `DrawnRunner.id`); a new one takes a free figure, from a standing
         // start. Figures whose runner has gone are freed.
         if runnerIDs.count != runners.count { runnerIDs = Array(repeating: nil, count: runners.count) }
@@ -1030,6 +1078,7 @@ final class SpoonBallScene {
             }
             let feet = Self.ground(Baseball.basePath(s))
             let (run, _) = figure.gait(feet: feet, delta: Float(delta))
+            feel.footfall(id: runner.id, stride: figure.stride, run: run, feet: feet, at: now, still: still)
             let along = Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s)
             let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
             // A stealer sliding into the bag leans back, feet first (`Baseball.stealSlide`); one waiting for the
@@ -1706,14 +1755,10 @@ final class SpoonBallScene {
         return [w.x, groundHeight(x: w.x, z: w.z), w.z]
     }
 
-    /// The surface height at world (x, z).
-    static func groundHeight(x: Float, z: Float) -> Float {
-        let mound = F.world(Baseball.fielderHomes[0], height: 0)
-        if simd_length(SIMD2<Float>(x - mound.x, z - mound.z)) < moundRadius * 0.85 { return moundTop }
-        // The board and the cloth are squares turned 45 degrees.
-        if F.isOnBoard(x: x, z: z) { return boardTop }
-        return F.isOnCloth(x: x, z: z) ? placematTop : 0
-    }
+    /// The surface height at world (x, z): the cookie mound, the bread board, the cloth or the counter (the board
+    /// and the cloth are squares turned 45 degrees). Shared with the feel (`SpoonBallFeel.groundHeight`, tested),
+    /// so its puffs and calls sit on the same table.
+    static func groundHeight(x: Float, z: Float) -> Float { SpoonBallFeel.groundHeight(x: x, z: z) }
 
     static func setEnabled(_ entity: Entity, _ on: Bool) {
         if entity.isEnabled != on { entity.isEnabled = on }
