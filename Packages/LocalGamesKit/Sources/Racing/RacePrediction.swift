@@ -40,6 +40,20 @@ public struct CarPredictor {
         public var drift: Bool = false
     }
 
+    /// On a scene track: which scene events are on and my laps, so my prediction drives on the same road surface
+    /// as the host's (`RaceSceneMoment`). Set by `RaceClient` from each snapshot.
+    public var moment: RaceSceneMoment = .none
+    /// The race step `state` is at (the snapshot's step plus the steps replayed and advanced since), so platforms
+    /// and events move on step by step in my prediction as they do on the host.
+    private var stepAtState = 0
+
+    /// `moment` at race step `step`.
+    private func moment(at step: Int) -> RaceSceneMoment {
+        var m = moment
+        m.step = step
+        return m
+    }
+
     /// Longest re-simulation window (seconds), bounding the work and the size of a correction.
     public static let maxLead: Double = 0.35
     /// RTT assumed before any measurement.
@@ -230,10 +244,12 @@ public struct CarPredictor {
         }
         var prevOthers = others
         // Up to (and one step past) `now`, so the frame being drawn falls inside the last step.
+        var raceStep = moment.step
         while t < now - Self.timeEpsilon {
             let controls = replayControls(at: t + dt - Self.timeEpsilon)
+            raceStep += 1
             let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
-                                       segment: seg, dt: dt)
+                                       segment: seg, dt: dt, moment: moment(at: raceStep))
             prevTangent = prev.map { Self.nodeTangent(car, after: $0) }
             prev = car
             prevKart = k
@@ -249,6 +265,7 @@ public struct CarPredictor {
         state = car
         kart = k
         stateTime = t
+        stepAtState = raceStep
         previous = prev
         previousKart = prevKart
         previousTangent = prevTangent
@@ -304,8 +321,9 @@ public struct CarPredictor {
         // One step past `now` (see `state`): the frame at `now` is drawn between `previous` and `state`.
         while stateTime < now - Self.timeEpsilon && steps < 60 {
             let controls = controls(at: stateTime + dt - Self.timeEpsilon)
+            stepAtState += 1
             let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
-                                       segment: segment, dt: dt)
+                                       segment: segment, dt: dt, moment: moment(at: stepAtState))
             previousTangent = previous.map { Self.nodeTangent(car, after: $0) }
             previous = car
             previousKart = k
@@ -439,11 +457,11 @@ public struct CarPredictor {
             // landing step reaches the road exactly as the next one starts).
             let u = stepFraction(at: now)
             if u <= 1 + Self.timeEpsilon / Racing.dt {
-                guard previousKart.isAirborne else { return 0 }
+                guard previousKart.isAirborne || previousKart.isFalling else { return 0 }
                 return previousKart.airHeight(partial: min(max(u, 0), 1))
             }
         }
-        guard kart.isAirborne else { return 0 }
+        guard kart.isAirborne || kart.isFalling else { return 0 }
         return kart.airHeight(partial: min(max((now - stateTime) / Racing.dt, 0), 1))
     }
 
@@ -480,7 +498,7 @@ public struct CarPredictor {
     func bumpRivals(_ car: inout CarState, _ kart: inout KartState, _ rivals: inout [Rival], at t: Double) {
         guard !rivals.isEmpty else { return }
         for i in rivals.indices { rivals[i].step(Racing.dt, track: track) }
-        guard t - rivalsFrom <= Rival.maxAge, !finished, !kart.isAirborne else { return }
+        guard t - rivalsFrom <= Rival.maxAge, !finished, !kart.isAirborne, !kart.isFalling else { return }
         for i in rivals.indices where rivals[i].bumps {
             Self.bump(&car, &kart, shielded: shielded, against: &rivals[i])
         }
@@ -650,7 +668,7 @@ public struct Rival: Sendable, Equatable {
     }
 
     /// It takes part in bumps (not flying over everyone off a spoon ramp).
-    var bumps: Bool { !kart.isAirborne }
+    var bumps: Bool { !kart.isAirborne && !kart.isFalling }
 
     var body: BumpBody {
         BumpBody(car: car, kart: kart, mass: RaceSimulation.bumpMass(kart: kart, shielded: shielded))
@@ -681,6 +699,7 @@ public struct Rival: Sendable, Equatable {
     /// then the outer wall of `track` (the host's own wall maths: it is never carried through the grass divider
     /// between two close stretches of road, onto my kart's side).
     mutating func step(_ dt: Double, track: Track? = nil) {
+        if kart.isFalling { return }
         if acceleration != 0 {
             let next = car.speed + acceleration * dt
             // Slowing stops at a standstill; speeding up stops at the fastest any kart goes.

@@ -184,6 +184,10 @@ public enum Racing: GameDefinition {
         public var randomTrack: RaceTrackID = 0
         /// Laps to win this race (`Racing.laps(lapLength:)`, set as it starts).
         public var laps: Int = Racing.lapRange.lowerBound
+        /// On a scene track: the lap each scene event comes on (picked at the start), and the race step it is on
+        /// from once the leader has set it off (`RaceSceneRules`). Empty elsewhere.
+        public var sceneLaps: [Int] = []
+        public var sceneOn: [Int?] = []
         /// Steps left in the setup phase or on the cup standings.
         public var waitSteps: Int = 0
         /// The cup race being run, 0-based.
@@ -345,7 +349,8 @@ public enum Racing: GameDefinition {
         public var shield: Int?
         /// The kart's parts (`KartBuild.code`); nil for the standard kart.
         public var build: Int?
-        /// Flying off a spoon ramp: `airSteps * 100 + air` (one short number; nil on the ground).
+        /// Flying off a spoon ramp: `airSteps * 100 + air` (one short number; nil on the ground). Negative while
+        /// falling off a scene's edge: minus the steps of the fall left (`KartState.fall`).
         public var air: Int?
         /// Height above the road to draw the kart at, when the phone has worked out a smoother one than `air`
         /// alone gives (blended between snapshots, or predicted). Never sent.
@@ -392,7 +397,9 @@ public enum Racing: GameDefinition {
                 k.push = push.isFinite ? push : .zero
                 k.launch = max(0, launch ?? 0)
                 k.build = kartBuild
-                if let a = air, a > 0 {
+                if let a = air, a < 0 {
+                    k.fall = a == .min ? RaceSceneRules.fallSteps : min(-a, RaceSceneRules.fallSteps)
+                } else if let a = air, a > 0 {
                     let total = min(a / 100, RaceKart.maxAirSteps), left = min(a % 100, total)
                     if left > 0 {
                         k.air = left
@@ -416,6 +423,8 @@ public enum Racing: GameDefinition {
                 build = newValue.build != .standard ? newValue.build.code : nil
                 let left = min(max(newValue.air, 0), 99), total = min(max(newValue.airSteps, left), 99)
                 air = left > 0 ? total * 100 + left : nil
+                // Falling (scene tracks) rides in the same number, negative: no new bytes in a full snapshot.
+                if newValue.fall > 0 { air = -min(newValue.fall, RaceSceneRules.fallSteps) }
             }
         }
     }
@@ -482,9 +491,18 @@ public enum Racing: GameDefinition {
         /// My slipstream and catch-up, thousandths of top speed (`KartState.lift`; nil at 0). Only my own phone
         /// needs it (to predict my top speed), so it rides here rather than on every car in the public view.
         public var lift: Int?
+        /// On a scene track with events: the race step each event is on from, -1 while not yet set off
+        /// (`RaceSceneMoment.wire`); nil elsewhere.
+        public var events: [Int]?
 
-        public init(bestLap: Double? = nil, place: Int? = nil, ack: Int = 0, uses: Int? = nil, lift: Int? = nil) {
+        enum CodingKeys: String, CodingKey {
+            case bestLap, place, ack, uses, lift, events = "ev"
+        }
+
+        public init(bestLap: Double? = nil, place: Int? = nil, ack: Int = 0, uses: Int? = nil, lift: Int? = nil,
+                    events: [Int]? = nil) {
             self.bestLap = bestLap; self.place = place; self.ack = ack; self.uses = uses; self.lift = lift
+            self.events = events
         }
     }
 
@@ -737,10 +755,14 @@ public enum Racing: GameDefinition {
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
-        guard let r = state.racers.first(where: { $0.id == player && !$0.hasLeft }) else { return PrivateView() }
+        guard let r = state.racers.first(where: { $0.id == player && !$0.hasLeft }) else {
+            // Watching: still told when the scene's events come on, so hazards and the road look right.
+            return PrivateView(events: RaceSceneMoment(on: state.sceneOn).wire)
+        }
         let place = liveOrder(state).firstIndex { $0.id == player }.map { $0 + 1 }
         return PrivateView(bestLap: r.bestLap.map(round2), place: place, ack: r.lastSeq,
-                           uses: r.usesSeen > 0 ? r.usesSeen : nil, lift: r.kart.lift > 0 ? r.kart.lift : nil)
+                           uses: r.usesSeen > 0 ? r.usesSeen : nil, lift: r.kart.lift > 0 ? r.kart.lift : nil,
+                           events: RaceSceneMoment(on: state.sceneOn).wire)
     }
 
     /// Rounds to 2 decimals; non-finite values become 0 (`GameCoding` cannot encode NaN/∞).

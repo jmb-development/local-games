@@ -145,8 +145,10 @@ final class Race3DScene {
     private var corks: [Entity] = []
     private var syrups: [SyrupRig] = []
     private var burners: [BurnerRig] = []
-    /// The race clock the burners are drawn on.
+    /// The race clock the burners and a scene's hazards and platforms are drawn on.
     private var hazardClock = RaceSmoothClock()
+    /// A scene track's own road, platforms, hazards and art (nil on a classic circuit).
+    private var sceneWorld: RaceSceneWorld3D?
     private var lamps: [(off: Entity, red: Entity, green: Entity)] = []
     private var lampState = -1
     private var steams: [RaceTrackside.Steam] = []
@@ -410,7 +412,10 @@ final class Race3DScene {
                                                      countingDown: countingDown, raceTime: time)
                 fade = (Float(rival) * 20).rounded() / 20
             }
-            let opacity = min(car.isFinished ? 0.5 : 1, fade)
+            // A kart that fell off a scene's edge fades out as it drops and back in as the tongs bring it.
+            let fallFade = Float(RaceSceneRules.fallOpacity(left: car.kart.fall))
+            let opacity = min(car.isFinished ? 0.5 : 1, fade) * fallFade
+            sceneWorld?.tongs(for: car.id, at: rig.root.position, heading: car.heading, fall: car.kart.fall)
             Self.setEnabled(rig.root, opacity > 0.01)
             if rig.root.components[OpacityComponent.self]?.opacity != opacity {
                 rig.root.components.set(OpacityComponent(opacity: opacity))
@@ -435,6 +440,7 @@ final class Race3DScene {
             effects(rig, &m, car: car, under: under, dt: dt)
             motions[car.id] = m
         }
+        sceneWorld?.endTongs()
         for (id, rig) in cars where !seen.contains(id) {
             rig.root.removeFromParent()
             cars[id] = nil
@@ -480,6 +486,8 @@ final class Race3DScene {
                 rig.flame.scale = [flicker, 6 + 44 * rise * flicker, flicker]
             }
         }
+        // A scene's platforms drift, its hazards warn and act, its art moves, on the same clock.
+        sceneWorld?.update(time: hazardTime, displayTime: displayTime, events: frame.events)
         // Marbles and flying items come from fixed pools: no allocation per frame, and an entity is only switched
         // on or off when that actually changes.
         let traps = view.traps ?? []
@@ -615,7 +623,10 @@ final class Race3DScene {
         let track = course.track
         let frame = RaceTrackPieces.Frame(track: track, course: course)
         shape = frame
-        Self.makeTrack(circuit, course: course, frame: frame, into: entity)
+        sceneWorld = course.scene.map {
+            RaceSceneWorld3D(course: course, scene: $0, theme: circuit.theme, frame: frame, parent: entity)
+        }
+        Self.makeTrack(circuit, course: course, frame: frame, into: entity, scene: sceneWorld != nil)
         let gantry = RaceTrackPieces.gantry(track: track, course: course, theme: circuit.theme)
         entity.addChild(gantry.entity)
         lamps = gantry.lamps
@@ -635,6 +646,18 @@ final class Race3DScene {
         let bridges = RaceScenery.bridgeDistances(course)
         let landmarks = RaceScenery.landmarks(course, bridges: bridges, seed: seed)
         let profile = GraphicsSettings.profile
+        if let sceneWorld {
+            // A scene track: the kitchen round it, then the scene's own set dressing (its road, rails, platforms
+            // and hazards are built already). The classic circuits' trackside furniture would sit in its way.
+            pending = [
+                { [weak entity] in
+                    entity?.addChild(RaceKitchen.room(plan, seed: seed))
+                    entity?.addChild(RaceKitchen.haze(plan))
+                },
+                { [weak sceneWorld] in sceneWorld?.buildArt() },
+            ]
+            return
+        }
         pending = [
             { [weak entity] in
                 // The kitchen: a butcher-block worktop, walls with cabinets, a window and everyday things, and warm
@@ -694,6 +717,14 @@ final class Race3DScene {
         guard let shape, shape.count >= 3 else {
             return Ground(ground: ground, surface: RaceTrackShape.deckTop, tilt: 0, tangent: [1, 0, 0], lateral: 0)
         }
+        if course.scene != nil {
+            // A scene's road is flat out to its rails (or its open edges, the platforms in its gaps): no kerb lip.
+            let direction = track.direction(atDistance: proj.distanceAlong)
+            let lateral = (p - proj.point).dot(direction.perpendicular)
+            return Ground(ground: ground, surface: RaceTrackShape.deckTop, tilt: 0,
+                          tangent: SIMD3<Float>(Float(direction.x), 0, Float(direction.y)),
+                          lateral: lateral.isFinite ? lateral : 0)
+        }
         let i = ((proj.segmentIndex % shape.count) + shape.count) % shape.count, j = (i + 1) % shape.count
         let direction = (shape.points[j] - shape.points[i]).normalized
         let lateral = (p - proj.point).dot(direction.perpendicular)
@@ -722,7 +753,7 @@ final class Race3DScene {
 
     /// The road's height at `p` (for marbles and flying items on a hilly circuit).
     static func roadHeight(at p: Vec2, _ course: RaceCourse) -> Float {
-        guard !course.hills.isEmpty else { return 0 }
+        guard !course.isFlat else { return 0 }
         return Float(course.roadHeight(atDistance: course.track.closestPoint(to: p).distanceAlong))
     }
 
@@ -1085,8 +1116,10 @@ final class Race3DScene {
     /// The tablecloth (or tiles, or a wooden table), the toy track (deck, kerb lips, slab sides, joint clips,
     /// guard rails and their shadows), boost pads, the start line and the set pieces on the road, all from the
     /// circuit the host sent (the road and the physics are untouched; only how it is dressed changed).
+    /// With `scene`, only what sits on the road (pads, set pieces, the start line): a scene draws its own road
+    /// (`RaceSceneWorld3D`).
     private static func makeTrack(_ circuit: RaceCircuit, course: RaceCourse, frame f: RaceTrackPieces.Frame,
-                                  into entity: Entity) {
+                                  into entity: Entity, scene: Bool = false) {
         let track = course.track
         let theme = circuit.theme
         let points = f.points, rights = f.rights
@@ -1103,6 +1136,10 @@ final class Race3DScene {
             entity.addChild(e)
         }
 
+        if scene {
+            addOnRoad(course: course, into: entity)
+            return
+        }
         // The table under the track: a linen gingham cloth, glazed tiles or a wooden table (`RaceLook.ground`),
         // covering the road and all its scenery, with world-space UVs so the pattern runs on under the raised
         // loaf of a hill without a seam.
@@ -1141,7 +1178,12 @@ final class Race3DScene {
         RaceKitchen.dress(pieces, theme: theme)
         entity.addChild(pieces)
         entity.addChild(RaceKitchen.icingEdge(f))
+        addOnRoad(course: course, into: entity)
+    }
 
+    /// The boost pads, the kitchen set pieces and the start line.
+    private static func addOnRoad(course: RaceCourse, into entity: Entity) {
+        let track = course.track
         entity.addChild(makePads(course))
         let kitchen = TrackKit()
         for feature in course.obstacles {

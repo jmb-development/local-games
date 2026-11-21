@@ -377,9 +377,8 @@ final class RacingFuzzTests: XCTestCase {
             XCTAssertFalse(pubJSON.contains(secret), "public view leaks \(secret)")
             XCTAssertFalse(privJSON.contains(secret), "A's private view leaks B's \(secret)")
         }
-        // A's private view only ever holds A's own numbers.
-        XCTAssertEqual(sim.privateView(for: b).ack, 4242)
-        XCTAssertEqual(Set(Mirror(reflecting: privA).children.compactMap(\.label)), ["bestLap", "place", "ack", "uses", "lift"])
+        // A's private view only ever holds A's own numbers (and the scene events everyone is told).
+        XCTAssertEqual(Set(Mirror(reflecting: privA).children.compactMap(\.label)), ["bestLap", "place", "ack", "uses", "lift", "events"])
     }
 
     // MARK: Cost

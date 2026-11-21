@@ -33,7 +33,7 @@ public enum RaceInterpolation {
             c.heading = AngleMath.lerpAngle(ca.heading, cb.heading, t)
             c.speed = Easing.lerp(ca.speed, cb.speed, t)
             let ha = ca.kart.airHeight(), hb = cb.kart.airHeight()
-            if ha > 0 || hb > 0 { c.airLift = Easing.lerp(ha, hb, t) }
+            if ha != 0 || hb != 0 { c.airLift = Easing.lerp(ha, hb, t) }
             return c
         }
         // Corks fly at up to ~600 units/s: drawn straight from 30 Hz snapshots they visibly hop. The host keeps
@@ -323,6 +323,8 @@ public struct RaceFrame {
     /// The circuit being raced (the host's copy once it has arrived) and its course.
     public var circuit: RaceCircuit
     public var course: RaceCourse
+    /// On a scene track: which scene events are on (from my private view).
+    public var events: RaceSceneMoment = .none
 }
 
 /// Everything the race screen keeps between frames on a client: the snapshot buffer, my car's predictor and the
@@ -410,6 +412,8 @@ public final class RaceClient {
             }
             var kart = mine.kart
             kart.lift = myLift
+            predictor.moment = RaceSceneMoment(on: myEvents.on, step: Int((view.raceTime / Racing.dt).rounded()),
+                                               lap: mine.lap)
             predictor.reconcile(server: mine.carState, kart: kart, at: time,
                                 course: course ?? RaceCourse(bare: track),
                                 others: view.cars, me: me, tick: view.tick,
@@ -449,6 +453,8 @@ public final class RaceClient {
 
     /// My slipstream and catch-up from the latest private view (`KartState.lift`), for predicting my top speed.
     private var myLift = 0
+    /// The scene events from the latest private view (when each is on), for the prediction and the 3D view.
+    public private(set) var myEvents = RaceSceneMoment.none
 
     /// Both views of one host update arrived. The private view goes first, so my car's snapshot is reconciled
     /// knowing exactly which of my inputs the host had at that moment.
@@ -461,6 +467,7 @@ public final class RaceClient {
     public func receive(_ priv: Racing.PrivateView, at time: Double) {
         predictor.continueSequence(after: priv.ack)
         myLift = min(max(priv.lift ?? 0, 0), RaceKart.maxLift)
+        myEvents = RaceSceneMoment(wire: priv.events)
         // A rebuilt race screen keeps counting item presses from where the host has got to (plus any taps made
         // before it heard from the host).
         if !itemsSynced {
@@ -717,6 +724,6 @@ public final class RaceClient {
         }
         cameraHeading = heading
         return RaceFrame(view: view, latest: latest, camera: camera, cameraHeading: heading, circuit: circuit,
-                         course: course)
+                         course: course, events: myEvents)
     }
 }
