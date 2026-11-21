@@ -1066,7 +1066,7 @@ final class GrillsOnArt: RaceSceneArt {
                          in: props)
         // A smaller plate (it's further off), on the shelf inside the bend, clear of the road and the sauce bottle.
         let plate = KitchenProps.plate(unit: 4.5)
-        plate.position = [-705, shelfY, 340]
+        plate.position = [-495, shelfY, 340]
         props.addChild(plate)
         for k in 0..<2 {
             let raw = CookoutKit.burger(kit, cheese: false, raw: true)
@@ -1076,8 +1076,8 @@ final class GrillsOnArt: RaceSceneArt {
         }
 
         // Burgers and hot dogs sizzling between the roads.
-        let grill = [(660.0, -300.0), (800.0, -150.0), (660.0, 0.0), (800.0, 150.0), (660.0, 300.0),
-                     (800.0, -330.0), (800.0, 330.0)]
+        let grill = [(505.0, -330.0), (520.0, -220.0), (505.0, -110.0), (520.0, 0.0), (505.0, 110.0),
+                     (520.0, 220.0), (505.0, 330.0)]
         for (k, spot) in grill.enumerated() {
             let b = CookoutKit.burger(kit, cheese: k % 2 == 0)
             b.position = Race3DScene.world(Vec2(spot.0, spot.1), y: grate)
@@ -1086,7 +1086,7 @@ final class GrillsOnArt: RaceSceneArt {
         }
         for k in 0..<6 {
             let dog = CookoutKit.hotDog(kit)
-            dog.position = Race3DScene.world(Vec2(-420 + Double(k) * 150, 365), y: grate)
+            dog.position = Race3DScene.world(Vec2(-294 + Double(k) * 105, 365), y: grate)
             dog.orientation = simd_quatf(angle: Float(k % 2) * 0.25 - 0.12, axis: [0, 1, 0])
             props.addChild(dog)
         }
