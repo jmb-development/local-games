@@ -48,7 +48,8 @@ final class TrackTests: XCTestCase {
         let layout = RaceTracks.Layouts.toyBox
         XCTAssertEqual(RaceTracks.filleted(layout.corners, radii: layout.radii, start: layout.start),
                        RaceTracks.filleted(layout.corners, radii: layout.radii, start: layout.start))
-        XCTAssertEqual(RaceTracks.track(4).centerline.points[0], Vec2(-800 + 1300 * 0.4, -800))
+        XCTAssertEqual(RaceTracks.filleted(layout.corners, radii: layout.radii, start: layout.start)[0],
+                       Vec2(-800 + 1300 * 0.4, -800))
     }
 
     /// Parts of the lap that are far apart along the road must also be far apart in space, so the invisible wall
