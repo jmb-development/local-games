@@ -191,7 +191,7 @@ final class RacingCupTests: XCTestCase {
         XCTAssertEqual(result.standings.map(\.rank), [1, 2, 3])
         XCTAssertEqual(result.standings[0].detail, RaceFormat.points(points[0]))
         XCTAssertEqual(totals.values.reduce(0, +), 4 * 22)
-        XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == result.standings[0].playerID }!.name) wins the Breakfast Cup")
+        XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == result.standings[0].playerID }!.name) wins the \(RaceCups.all[0].name)")
         XCTAssertNotNil(sim.publicView().cup?.scores, "the podium has the scores")
     }
 
@@ -279,7 +279,7 @@ final class RacingCupTests: XCTestCase {
         XCTAssertEqual(sim.state.phase, .finished)
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.winners, [sim[0]])
-        XCTAssertEqual(result.headline, "Ava wins the Breakfast Cup — everyone else left")
+        XCTAssertEqual(result.headline, "Ava wins the \(RaceCups.all[0].name) — everyone else left")
         XCTAssertEqual(Set(result.standings.dropFirst().map(\.detail)), ["Left the cup"])
         XCTAssertEqual(Set(result.standings.dropFirst().map(\.rank)), [2])
         XCTAssertEqual(sim.racer(sim[1]).gained, 0, "no points for leaving mid-race")

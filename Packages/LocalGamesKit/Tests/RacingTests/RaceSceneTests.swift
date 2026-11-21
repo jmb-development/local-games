@@ -370,8 +370,21 @@ final class RaceSceneTests: XCTestCase {
     func testPadsAndBoxesStayOutOfGapsAndHazards() {
         let spots = [RaceCircuit.Spot(distance: 0.33 * lap, lateral: 0), RaceCircuit.Spot(distance: 0.45 * lap, lateral: 0),
                      RaceCircuit.Spot(distance: 0.05 * lap, lateral: 0)]
-        let kept = RaceScenes.keepReachable(spots, scene: scene)
+        let kept = spots.filter { RaceScenes.isReachable(distance: $0.distance, lateral: $0.lateral, scene: scene) }
         XCTAssertEqual(kept.map(\.distance), [spots[2].distance])
+        // Placing a scene's pads and boxes keeps only reachable ones, the same however its course is built.
+        for scene in RaceScenes.all {
+            let course = RaceCourse.course(.classic(scene.slot))
+            guard let rules = course.scene else { XCTFail("\(scene.name): raced as a scene"); continue }
+            for pad in course.pads {
+                XCTAssertTrue(RaceScenes.isReachable(distance: pad.distance, lateral: pad.lateral, scene: rules))
+            }
+            for box in course.boxes {
+                XCTAssertTrue(RaceScenes.isReachable(distance: box.distance, lateral: box.lateral, scene: rules))
+            }
+            XCTAssertEqual(RaceCourse(id: course.id, track: course.track).pads, course.pads, scene.name)
+            XCTAssertEqual(RaceCourse(id: course.id, track: course.track).boxes, course.boxes, scene.name)
+        }
     }
 
     func testScenesTakeTheirCupsClassicSlotsOneAtATime() {
@@ -392,5 +405,50 @@ final class RaceSceneTests: XCTestCase {
         let free = (0..<RaceTracks.count).first { RaceScenes.scene(slot: $0) == nil }!
         XCTAssertNil(RaceCourse.course(.classic(free)).scene)
         XCTAssertEqual(RaceTracks.all[free].name, RaceTracks.classics[free].name)
+    }
+
+    // MARK: Every real scene
+
+    /// Every scene in the cups: its hazards warn, its pads and boxes sit on solid road, it gets a sensible number of
+    /// laps, and a field of bots gets round it (falls happen but don't stop anyone finishing).
+    @MainActor
+    func testEveryScenePlaysThrough() async throws {
+        for scene in RaceScenes.all {
+            let course = RaceCourse.course(.classic(scene.slot))
+            let rules = try XCTUnwrap(course.scene, scene.name)
+            let lap = course.track.length
+            XCTAssertTrue((4200...6200).contains(lap), "\(scene.name): a lap of \(Int(lap))")
+            for h in scene.hazards { XCTAssertGreaterThanOrEqual(h.warn, RaceSceneCourse.minWarnSteps, scene.name) }
+            for pad in course.pads {
+                XCTAssertFalse(rules.isGap(atDistance: pad.distance), "\(scene.name): a pad in a gap")
+            }
+            for e in scene.events { XCTAssertGreaterThanOrEqual(e.laps.lowerBound, 2, "\(scene.name): events wait a lap") }
+
+            let skills: [BotSkill] = [.easy, .medium, .hard, .expert]
+            let arena = BotArena<Racing>(skills: skills, seed: RacingBotTests.seed(forTrack: .classic(scene.slot), after: 30))
+            XCTAssertEqual(arena.state.trackID, .classic(scene.slot))
+            var falls = [Int](repeating: 0, count: skills.count), caught = 0
+            var wasFalling = [Bool](repeating: false, count: skills.count)
+            var wasCaught = [Bool](repeating: false, count: skills.count)
+            while !arena.isOver && arena.now < 400 {
+                arena.advance(by: Racing.dt)
+                for (i, r) in arena.state.racers.enumerated() {
+                    if r.kart.fall > 0 && !wasFalling[i] { falls[i] += 1 }
+                    wasFalling[i] = r.kart.fall > 0
+                    if r.hazardCooldown > 0 && !wasCaught[i] { caught += 1 }
+                    wasCaught[i] = r.hazardCooldown > 0
+                }
+            }
+            let result = try XCTUnwrap(arena.result, scene.name)
+            XCTAssertTrue(arena.rejections.isEmpty, "\(scene.name): \(arena.rejections)")
+            XCTAssertNotNil(arena.state.sceneOn.first ?? 0, "\(scene.name): the event came on")
+            for seat in 2...3 {
+                XCTAssertNotNil(arena.state.racers[seat].finishTime, "\(scene.name): \(skills[seat]) finished")
+            }
+            XCTAssertLessThan(falls[3], arena.state.laps * 2, "\(scene.name): the expert mostly stays on")
+            XCTAssertGreaterThan(caught, 0, "\(scene.name): hazards catch someone")
+            print("\(scene.name): lap \(Int(lap)), \(arena.state.laps) laps, falls by skill \(falls), caught \(caught), "
+                  + result.standings.map { $0.detail ?? "" }.joined(separator: ", "))
+        }
     }
 }
