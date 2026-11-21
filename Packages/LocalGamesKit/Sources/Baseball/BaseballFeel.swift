@@ -545,7 +545,8 @@ extension SpoonBallFeel {
                 body(Arrival(spot: plan.target, base: plan.base, at: plan.arrive, wide: plan.miss != nil,
                              onPitchClock: false))
                 if let relay = plan.relayArrive {
-                    body(Arrival(spot: Baseball.basePosition(1), base: 1, at: relay, wide: false, onPitchClock: false))
+                    body(Arrival(spot: Baseball.basePosition(plan.relayBase), base: plan.relayBase, at: relay,
+                                 wide: false, onPitchClock: false))
                 }
             } else if let at = autoThrowArrival(hit) {
                 body(Arrival(spot: Baseball.basePosition(1), base: 1, at: at, wide: false, onPitchClock: false))
@@ -602,7 +603,8 @@ extension SpoonBallFeel {
         if hit.kind == .doublePlay, hit.outs >= 2 {
             if let plan = Baseball.throwTimeline(hit) {
                 if let relay = plan.relayArrive {
-                    return (fieldPoint(Baseball.basePosition(1), height: Baseball.gloveHeight), relay, smallSprinkles)
+                    return (fieldPoint(Baseball.basePosition(plan.relayBase), height: Baseball.gloveHeight), relay,
+                            smallSprinkles)
                 }
                 let call = if let client { client.throwCall(for: hit, run: view.run) } else {
                     Baseball.throwCall(hit, run: view.run)

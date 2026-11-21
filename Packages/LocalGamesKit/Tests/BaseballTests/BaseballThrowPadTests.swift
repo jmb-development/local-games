@@ -115,6 +115,20 @@ final class BaseballThrowPadTests: XCTestCase {
         }
     }
 
+    /// On a live play (base running) the star is the throw the host makes if nobody picks (`ThrowChoice.auto`,
+    /// `Baseball.bestLiveThrow`: the computer's own), on a base runners are running for; any base may be thrown to.
+    func testTheBestLiveThrowIsLit() throws {
+        for chase in [true, false] {
+            let t = try spoonBallThrowing(chase: chase, bases: 1, running: true)
+            let choice = try XCTUnwrap(t.sim.state.throwChoice)
+            XCTAssertEqual(t.phone.recommendedThrow, choice.auto)
+            XCTAssertTrue(choice.targets.contains(choice.auto), "\(choice.targets)")
+            XCTAssertTrue(choice.targets.contains(1), "the batter is running for first")
+            let lit = Pad.bases.filter { t.phone.throwPadLook($0, at: t.live + 0.05) == .best }
+            XCTAssertEqual(lit, [choice.auto])
+        }
+    }
+
     /// The best throw is lit on exactly one live button: the computer fielder's pick (`Baseball.bestThrow`), the
     /// lead runner's force when it beats them.
     func testTheBestThrowIsLit() throws {
@@ -408,11 +422,11 @@ struct SpoonBallThrowing {
 /// `caughtAfter`: the catch is made this long after the ball reaches the glove (inside the window), so the pick can open
 /// before the fresh-touch guard on the catcher's phone has run out.
 func spoonBallThrowing(chase: Bool, bases: Int = 7, seeds: ClosedRange<UInt64> = 1...800,
-                       caughtAfter: Double = 0) throws -> SpoonBallThrowing {
+                       caughtAfter: Double = 0, running: Bool = false) throws -> SpoonBallThrowing {
     for seed in seeds {
         var rng = GameRNG(seed: seed &* 17 &+ 3)
         var sim = Table(playerCount: 4, seed: seed)
-        sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase))
+        sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase, running: running))
         sim.state.bases = bases
         guard let pitcher = sim.state.pitcher, let batter = sim.state.batter else { continue }
         let y = Double.random(in: -0.6...0.6, using: &rng)

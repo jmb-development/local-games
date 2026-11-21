@@ -373,8 +373,7 @@ final class BaseballChaseTests: XCTestCase {
         try tick(&sim, to: late + 0.1)
         XCTAssertNil(sim.state.hit, "still waiting for the tap")
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: late)), as: by)
-        // Caught: on the board, or (a person runs the batting side's runners, so the play is raced) in the glove
-        // with the throw to pick.
+        // Caught: on the board, or (base running: the play is live) in the glove with the throw to pick.
         XCTAssertTrue(sim.state.hit?.fielded == true || (sim.state.throwChoice != nil && sim.state.runCatcher == by),
                       "a catch")
         // Not steered, the same tap is too late for the dive.
@@ -502,8 +501,8 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertEqual(phone.myCatchMade, true)
             let drawn = try XCTUnwrap(phone.drawnChance(phone.view?.chance)?.layout)
             try tick(&sim, to: lift + 0.05)
-            // With runners on, the one running them sends them all (a person's runners only run when told: with
-            // nobody running a fly's catch waits for a tag-up, `Baseball.holdForTagUp`), so there is a throw.
+            // With runners on, the one running them sends them all before the catch (they leave early, so the
+            // catch has a throw to pick: back to their bags).
             if sim.state.bases != 0, let by = sim.state.run?.by {
                 let go = B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runners: B.RunCall.all, go: true,
                                    time: B.phaseElapsed(sim.state))
@@ -511,15 +510,18 @@ final class BaseballChaseTests: XCTestCase {
             }
             try sim.send(action, as: me)
             if let choice = sim.state.throwChoice {
+                // The ball in the fielder's hand (base running: every catch, someone to throw at or not).
                 XCTAssertEqual(sim.state.chance?.layout, drawn, "the host records the dive where the phone drew it")
                 XCTAssertGreaterThanOrEqual(choice.opens, chance.time + B.diveGetUp - 1e-9)
-                phone.receive(sim.publicView(), at: lift + 0.06)
-                XCTAssertFalse(phone.canThrow(at: chance.time + B.diveGetUp - 0.1), "still getting up")
-                XCTAssertTrue(phone.canThrow(at: max(choice.opens, try XCTUnwrap(phone.throwPadLive)) + 0.01))
+                if !choice.targets.isEmpty {
+                    phone.receive(sim.publicView(), at: lift + 0.06)
+                    XCTAssertFalse(phone.canThrow(at: chance.time + B.diveGetUp - 0.1), "still getting up")
+                    XCTAssertTrue(phone.canThrow(at: max(choice.opens, try XCTUnwrap(phone.throwPadLive)) + 0.01))
+                }
                 thrown += 1
-            } else {
-                XCTAssertEqual(sim.state.hit?.fielded, true)
-                XCTAssertEqual(sim.state.hit?.chance?.layout, drawn)
+            }
+            if sim.state.run?.caught == true || sim.state.hit?.fielded == true {
+                XCTAssertEqual((sim.state.chance ?? sim.state.hit?.chance)?.layout, drawn)
                 outs += 1
             }
             if thrown >= 4, outs >= 2 { break }

@@ -185,19 +185,20 @@ public enum SpoonBallThrowPad {
 
 extension BaseballClient {
     /// The throw pad is up on this phone: a throw is being picked and it is mine (I made the catch). Everyone else
-    /// watches the throw on the field.
+    /// watches the throw on the field. On a live play (base running) it waits until someone is running, so there
+    /// is a base to throw to.
     public var showsThrowPad: Bool {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice else { return false }
-        return choice.thrower == me
+        return choice.thrower == me && (view.run == nil || !choice.targets.isEmpty)
     }
 
     /// The base the pad lights as the best throw: where the computer fielder would throw
     /// (`Baseball.bestThrow`: outs first, then the lead runner). nil when no throw is being picked.
     public var recommendedThrow: Int? {
         guard let view, view.phase == .play, let choice = view.throwChoice, let chance = view.chance else { return nil }
-        if let run = view.run, run.raced {
-            // A play the runners reopened (base running): the best race to throw into, as the computer would.
-            return Baseball.racedAutoThrow(run, chance: chance, choice: choice, outs: view.outs)
+        if view.run != nil {
+            // A live play (base running): the throw the host makes if nobody picks, the computer's own.
+            return choice.auto
         }
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }

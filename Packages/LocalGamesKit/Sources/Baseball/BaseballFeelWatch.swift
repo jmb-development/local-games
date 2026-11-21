@@ -44,10 +44,10 @@ extension SpoonBallFeel {
     /// its age, for tests and for `claimedOuts`): a fly caught (Out at the glove, as the ball goes in), the out or
     /// safe at the bag a picked throw went to (as the ball gets there, the same words as the call slot's "Out at
     /// second"), a relay to first on a double play, the plain play's throw to first on a ground out, and a
-    /// steal's throw (caught stealing, or in safe). The throw's call is for the runner it raced there
-    /// (`Baseball.throwCall`): on the old play the one forced there, on a raced one (`RunPlay.raced`) whoever the
-    /// race had going there. Any other runner put out is the watch's (`SpoonBallFeelWatch`), from the drawn
-    /// runners. The catch's Out is the fielder's own try until the host has said, then the host's
+    /// steal's throw (caught stealing, or in safe). On the old play the throw's call is for the runner forced
+    /// there (`Baseball.throwCall`); on a live play (base running) every Out and Safe is the play's own
+    /// (`RunPlay.events`), shown from the moment the host made it, at that bag. Any other runner put out is the
+    /// watch's (`SpoonBallFeelWatch`), from the drawn runners. The catch's Out is the fielder's own try until the host has said, then the host's
     /// (`calledGloveEvent`).
     public static func playCalls(client: BaseballClient, at now: Double, all: Bool = false) -> [Call] {
         var calls: [Call] = []
@@ -71,7 +71,12 @@ extension SpoonBallFeel {
             add("catch", out: true, spot: [event.at.x, groundHeight(x: event.at.x, z: event.at.z), event.at.z],
                 age: event.age)
         }
-        if view.phase == .play, let hit = view.hit, hit.runners.count == 4 {
+        if view.phase == .play, let run = view.run {
+            let clock = client.playTime(at: now)
+            for (k, event) in (run.events ?? []).enumerated() {
+                add("live\(k)", out: event.out, spot: bag(event.base), age: clock - event.at)
+            }
+        } else if view.phase == .play, let hit = view.hit, hit.runners.count == 4 {
             let clock = client.motionTime(at: now)
             if let plan = Baseball.throwTimeline(hit) {
                 if let call = client.throwCall(for: hit, run: view.run) {
@@ -80,7 +85,7 @@ extension SpoonBallFeel {
                 if let relay = plan.relayArrive, hit.runners[0] >= 0 {
                     add("relay", out: hit.runners[0] == 0, spot: bag(1), age: clock - relay)
                 }
-            } else if view.run?.raced != true, let arrive = autoThrowArrival(hit), hit.runners[0] == 0 {
+            } else if let arrive = autoThrowArrival(hit), hit.runners[0] == 0 {
                 add("first", out: true, spot: bag(1), age: clock - arrive)
             }
         }
@@ -105,11 +110,13 @@ extension SpoonBallFeel {
            hostFielded(view) ?? (client.myCatchMade == true) {
             starts.insert(0)
         }
-        if let hit = view.hit, hit.runners.count == 4 {
+        if let run = view.run {
+            for event in run.events ?? [] where event.out { starts.insert(event.start) }
+        } else if let hit = view.hit, hit.runners.count == 4 {
             if let plan = Baseball.throwTimeline(hit) {
                 if let call = client.throwCall(for: hit, run: view.run), call.out { starts.insert(call.start) }
                 if plan.relayArrive != nil, hit.runners[0] == 0 { starts.insert(0) }
-            } else if view.run?.raced != true, autoThrowArrival(hit) != nil, hit.runners[0] == 0 {
+            } else if autoThrowArrival(hit) != nil, hit.runners[0] == 0 {
                 starts.insert(0)
             }
         }

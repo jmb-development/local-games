@@ -259,7 +259,12 @@ final class BaseballMomentsTests: XCTestCase {
                 let counts = Dictionary(grouping: phone.seen.values, by: { $0.moment.card.kind }).mapValues(\.count)
                 for kind in M.Kind.allCases {
                     if phone.name == "lossy" {
-                        XCTAssertLessThanOrEqual(counts[kind] ?? 0, expected[kind]!, "\(kind) on the lossy phone")
+                        // A half's first batter is named by the inning card; a phone that lost that card's view names
+                        // them with a now-batting card instead (one each).
+                        let missedInnings = kind == .nowBatting
+                            ? max(0, expected[.inningChange]! - (counts[.inningChange] ?? 0)) : 0
+                        XCTAssertLessThanOrEqual(counts[kind] ?? 0, expected[kind]! + missedInnings,
+                                                 "\(kind) on the lossy phone")
                     } else {
                         XCTAssertEqual(counts[kind] ?? 0, expected[kind]!, "\(kind) on the \(phone.name) phone, seed \(seed)")
                     }

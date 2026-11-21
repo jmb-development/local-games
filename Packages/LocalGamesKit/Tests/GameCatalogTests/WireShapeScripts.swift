@@ -65,6 +65,15 @@ enum WireShapeScripts {
             try send(.field(dive), by)
             out.append((try GameCoding.encoder.encode(B.Action.field(dive)), "action"))
             out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
+            // And the play on the board (with base running it is live until then), the dive and the run on it.
+            var steps = 0
+            while state.phase == .play, state.run.map({ $0.done == nil }) == true, steps < 900 {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                steps += 1
+            }
+            if state.phase == .play, state.hit != nil {
+                out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
+            }
             return out
         }
         return []
@@ -121,9 +130,8 @@ enum WireShapeScripts {
         for seed in 1...4000 as ClosedRange<UInt64> where !(made && missed) {
             var rng = GameRNG(seed: seed &* 31 &+ 7)
             var state = B.initialState(players: players, seed: seed, chase: true)
-            // The batting side's runners are computers' (they choose nothing): a made dive opens the old play's
-            // throw pick at once. A person's runners would wait on their bags for a tag-up first
-            // (`Baseball.holdForTagUp`); base running has its own script (`spoonBallRunning`).
+            // The batting side's runners are computers' (they choose nothing): a made dive opens the throw pick at
+            // once; base running has its own script (`spoonBallRunning`).
             state.bots = Set(state.teams[state.half])
             // First a made dive with runners on (a throw to pick), then a missed one.
             let late = made
@@ -202,6 +210,12 @@ enum WireShapeScripts {
             while B.phaseElapsed(caught) < chance.time - 1e-9 { _ = try B.reduce(&caught, .tick(elapsed: B.dt)) }
             _ = try B.reduce(&caught, .action(.field(B.CatchAttempt(pitch: caught.pitchNumber, time: chance.time)),
                                               from: fielder))
+            // With base running the catch is live a beat (a tag-up), then on the board.
+            var settling = 0
+            while caught.phase == .play, caught.run.map({ $0.done == nil }) == true, settling < 900 {
+                _ = try B.reduce(&caught, .tick(elapsed: B.dt))
+                settling += 1
+            }
             guard caught.hit?.chance?.foul == true else { continue }
             var steps = 0
             while state.chance != nil, steps < 900 {
@@ -263,10 +277,10 @@ enum WireShapeScripts {
     }
 
     /// Spoon Ball's base running (`Baseball.baseRunning`, on here whatever the build), with real flight on: a deep
-    /// fly with runners on first and third. The runner on first goes too early (Go) and comes back (Back) before
-    /// the catch; after the catch the runner on third tags up (Go), the catch becomes a throw to pick, and the throw
-    /// home is a race. Every call, and the views of the running play: waiting on the fly, raced with a throw to
-    /// pick, settled.
+    /// fly with runners on first and third. The runner on first goes too early (Run) and comes back (Back) before
+    /// the catch; after the catch the runner on third tags up (Run), the throw home is picked and called as it gets
+    /// there. Every call, and the views of the live play: waiting on the fly, the throw in the air, the call, and
+    /// the play on the board.
     static func spoonBallRunning() throws -> [(Data, String)] {
         typealias B = Baseball
         let players = [PlayerInfo].sample(4)
@@ -299,7 +313,7 @@ enum WireShapeScripts {
             try send(.run(B.RunCall(pitch: state.pitchNumber, seq: 1, runner: 1, go: true, time: 0.45)), by)
             try tick(to: 0.9)
             try send(.run(B.RunCall(pitch: state.pitchNumber, seq: 2, runner: 1, go: false, time: 0.85)), by)
-            guard state.run?.calls?.count == 2 else { continue }
+            guard state.run?.calls == 2 else { continue }
             try view()
             try tick(to: chance.time)
             let catcher = chance.by ?? state.teams[1 - state.half][0]
@@ -307,12 +321,23 @@ enum WireShapeScripts {
             let tag = chance.time + 0.2
             try tick(to: tag + 0.03)
             try send(.run(B.RunCall(pitch: state.pitchNumber, seq: 3, runner: 3, go: true, time: tag)), by)
-            guard let choice = state.throwChoice, choice.targets.contains(4) else { continue }
+            guard let choice = state.throwChoice, state.run?.runners.first(where: { $0.start == 3 })?.goal == 4 else {
+                continue
+            }
             try view()
             try tick(to: choice.opens + 0.1)
             try send(.throwTo(B.ThrowAttempt(pitch: state.pitchNumber, base: 4, time: choice.opens + 0.05)),
                      choice.thrower)
-            guard state.hit?.relay != nil else { continue }
+            guard let thrown = state.hit, thrown.throwTo == 4, let plan = B.throwTimeline(thrown) else { continue }
+            try view()
+            // The call at the plate, made as the ball gets there; then the play on the board.
+            try tick(to: plan.arrive + B.runnerTie + 0.05)
+            guard state.run?.events?.isEmpty == false else { continue }
+            try view()
+            while state.phase == .play, state.run?.done == nil, B.phaseElapsed(state) < 30 {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+            }
+            guard state.run?.done != nil else { continue }
             try view()
             return out
         }

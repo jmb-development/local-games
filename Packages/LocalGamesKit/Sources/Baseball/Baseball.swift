@@ -494,11 +494,9 @@ public enum Baseball: GameDefinition {
         public var runOn = false
         /// The ball in play's running (`RunPlay`; nil with base running off or no ball in play).
         public var run: RunPlay?
-        /// The board before the open play was put on it (taken back if a call reopens it).
-        var runBoard: RunBoard?
-        /// The raced play has been put on the board: nothing changes it any more.
+        /// The live play has been put on the board: nothing changes it any more.
         public var runDone = false
-        /// Who caught the raced play's ball (they throw it).
+        /// Who caught the live play's ball (they throw it).
         public var runCatcher: PlayerID?
         /// Stealing is on in this match (`Baseball.baseStealing`), and the steal on the pitch in flight (`Steal`).
         public var stealOn = false
@@ -636,17 +634,19 @@ public enum Baseball: GameDefinition {
 
 
         Running: when your side hits the ball, one of you runs the runners (whoever isn't batting, or the batter \
-        on a side of one). The batter runs to first by themselves, and a runner the batter pushes along runs to \
-        the next base. Everything else is up to you: pick a runner on the little diamond, or All, then tap the Go \
-        button to run on one more base, or Back to stop a base sooner. The base they are heading for lights up. \
-        On a fly ball, tap Go and they wait on the base until it is caught, then run for the next base. A runner \
-        who gets to the base before the throw is safe; if the ball is waiting at a base they run past, they are \
-        out there.
+        on a side of one). They run on their own until you tell them otherwise: the batter runs to first, a \
+        runner the batter pushes along runs to the next base, and everyone else stays. Tap the Run button to send \
+        them on one more base (tap again for another), or Back to send them back to the last base they touched. \
+        You can change your mind any time while the ball is loose. To send just one runner, tap the base on the \
+        little diamond where they last were (tap All, or the same base again, for everyone). The base they are \
+        heading for lights up. On a fly ball, wait on the base until it is caught, then tap Run to tag up: leave \
+        too early and a throw to your base gets you out. A runner who gets to the base before the throw is safe; \
+        if the ball beats them there, they are out.
         """ : ""
         let stealingText = running && stealing ? """
-         Stealing: while the pitch is on its way, the one running the runners can pick runners and tap Steal: \
-        they lean and go the moment the pitcher lets go. If you bat and run the runners too, tap Steal before the \
-        pitch instead (tap it again to stay). The catcher throws to the base: get there first and it's yours. A \
+         Stealing: while the pitch is on its way, the one running the runners can pick runners and tap Steal \
+        (Run, at the pitch): they lean and go the moment the pitcher lets go. If you bat and run the runners \
+        too, tap Steal before the pitch instead (tap it again to stay). The catcher throws to the base: get there first and it's yours. A \
         foul sends them back, and if the batter hits it they have a head start.
         """ : ""
         let fielding = chase ? """
@@ -923,7 +923,10 @@ public enum Baseball: GameDefinition {
             throw GameError("That play is already over")
         }
         guard choice.thrower == player else { throw GameError("It's not your throw") }
-        guard choice.targets.contains(attempt.base) else { throw GameError("There's no play at that base") }
+        // On a live play any base will do (the runners may have changed their minds since the pad lit up).
+        guard choice.targets.contains(attempt.base) || (isLive(state) && (1...4).contains(attempt.base)) else {
+            throw GameError("There's no play at that base")
+        }
         if meter, let release = attempt.release {
             guard release.isFinite, (0...1).contains(release) else { throw GameError("That throw didn't make sense") }
         }
@@ -1115,12 +1118,10 @@ public enum Baseball: GameDefinition {
             openRun(&state, chance: chance)
             return stealIntoPlay(&state, swing: swing)
         }
-        let board = runBoard(state)
+        // With base running the ball is live, not on the board, until the runners are done with it.
+        if openRun(&state, hit: auto) { return stealIntoPlay(&state, swing: swing) }
         let effects = applyHit(&state, auto)
-        // A person running the runners takes the hit off the board at once (it is theirs to run): what it scored
-        // hasn't happened.
-        let reopened = openRun(&state, hit: auto, board: board)
-        return (reopened ? [] : effects) + stealIntoPlay(&state, swing: swing)
+        return effects + stealIntoPlay(&state, swing: swing)
     }
 
     /// Settles a waiting fielding chance: the fielded or the missed ending, on the same clock as the ball already
@@ -1130,7 +1131,7 @@ public enum Baseball: GameDefinition {
     static func resolveCatch(_ state: inout State, fielded: Bool, by player: PlayerID? = nil,
                              lag: Double = 0) -> [GameEffect] {
         if !fielded, let chance = state.chance, chance.foul == true { return missFoul(&state, chance) }
-        if state.run?.raced == true { return resolveRacedCatch(&state, fielded: fielded, by: player) }
+        if isLive(state) { return resolveLiveCatch(&state, fielded: fielded, by: player) }
         guard let chance = state.chance, var hit = fielded ? state.ifFielded : state.ifMissed else { return [] }
         if fielded, let player, let throwing = throwTargets(for: hit, bases: state.bases) {
             let opens = throwOpens(chance, caughtAt: phaseElapsed(state))
@@ -1141,10 +1142,8 @@ public enum Baseball: GameDefinition {
             // get here (their round trip, plus the call's jitter), then throws for them.
             state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
             state.runCatcher = player
-            noteRun(&state, record: hit, chance: chance, fielded: true, board: nil)
             return catchHaptic(state, by: player)
         }
-        let board = state.runOn ? runBoard(state) : nil
         hit.chance = chance
         hit.fielded = fielded
         hit.route = state.route.isEmpty ? nil : state.route
@@ -1153,10 +1152,6 @@ public enum Baseball: GameDefinition {
         state.ifMissed = nil
         state.route = []
         var effects = applyHit(&state, hit, continuing: true)
-        if let board {
-            state.runCatcher = fielded ? player : nil
-            noteRun(&state, record: hit, chance: chance, fielded: fielded, board: board)
-        }
         if fielded { effects += catchHaptic(state, by: player) }
         return effects
     }
@@ -1219,8 +1214,8 @@ public enum Baseball: GameDefinition {
     /// judged here (`judgeThrow`, a roll of the host's RNG only for a release outside the green); nil without the
     /// meter, and the throw is exactly as before.
     /// `late`: the phone marked the release as a hold that began too late to reach the green; if it was
-    /// (`isLateHold`) it is slow, never wide, with no roll. A raced play (base running: a person's runners, or a
-    /// play the runners reopened) is decided by its races instead (`resolveRacedThrow`), with the same verdict.
+    /// (`isLateHold`) it is slow, never wide, with no roll. On a live play (base running) the ball flies to the base
+    /// and the call is made as it gets there instead (`resolveLiveThrow`), with the same verdict.
     static func resolveThrow(_ state: inout State, to base: Int, at time: Double,
                              release: Double? = nil, late: Bool = false) -> [GameEffect] {
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
@@ -1230,7 +1225,7 @@ public enum Baseball: GameDefinition {
         } else {
             strength = release.map { judgeThrow(release: $0, rng: &state.rng) } ?? .strong
         }
-        if state.run?.raced == true { return resolveRacedThrow(&state, to: base, at: time, strength: strength) }
+        if isLive(state) { return resolveLiveThrow(&state, to: base, at: time, strength: strength) }
         var hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
                               outs: state.outs, strength: strength)
         hit.route = state.route.isEmpty ? nil : state.route
@@ -1240,14 +1235,13 @@ public enum Baseball: GameDefinition {
         state.ifFielded = nil
         state.ifMissed = nil
         var effects = applyHit(&state, hit, continuing: true)
-        closeRun(&state)
         if hit.outs > record.outs { effects.append(.haptic(.success, players: state.teams[1 - state.half])) }
         return effects
     }
 
     /// Puts a settled ball in play on the board. `continuing`: the play phase already began (a fielding chance
     /// was waiting), so its clock carries on and only its length changes. `length`: how long the play lasts, when
-    /// not `hit.duration` (a raced play, timed by its race: `settleRacedRecord`).
+    /// not `hit.duration` (a live play, put on the board once it is over: `settleLive`).
     static func applyHit(_ state: inout State, _ hit: HitRecord, continuing: Bool = false,
                          length: Double? = nil) -> [GameEffect] {
         let length = length ?? hit.duration
@@ -1307,15 +1301,16 @@ public enum Baseball: GameDefinition {
             return resolveTake(&state, pitch: pitch)
         case .play:
             extendForHustledDive(&state)
-            if let effects = advanceRun(&state) { return effects }
-            guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
-            // Nobody picked a base in time: the ball goes where the old play sent it.
-            if let choice = state.throwChoice { return resolveThrow(&state, to: choice.auto, at: elapsed) }
+            // A live play (base running): the runners run and the throws are called every step.
+            let live = stepLive(&state) ?? []
+            guard state.step - state.phaseStep >= state.phaseSteps else { return live }
             // Nobody tapped in time: the ball drops or gets through.
-            if state.chance != nil { return resolveCatch(&state, fielded: false) }
-            // A raced play still loose when the clock ran out (it can't, but never leave it hanging).
-            if state.run?.raced == true, !state.runDone { return settleRaced(&state) }
-            return afterPlay(&state)
+            if state.chance != nil, state.throwChoice == nil { return live + resolveCatch(&state, fielded: false) }
+            // A live play still going when the clock ran out (it can't, but never leave it hanging).
+            if isLive(state) { return live + settleLive(&state) }
+            // Nobody picked a base in time: the ball goes where the old play sent it.
+            if let choice = state.throwChoice { return live + resolveThrow(&state, to: choice.auto, at: elapsed) }
+            return live + afterPlay(&state)
         case .switchSides:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
             beginPhase(&state, .aim, seconds: aimGameSeconds)

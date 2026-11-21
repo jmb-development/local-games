@@ -10,20 +10,23 @@ import RealtimeKit
 /// pitch, in the batting shot; or a ball in play, in the field shot):
 ///
 /// - **Left thumb**: the kit's base picker (`BasePicker`, the kit's smallest 52 pt bases, no best-throw halo),
-///   laid out like the field from home, one base per runner, at the base they started from (the batter at home,
-///   "Bat"), with **All** in the middle, picked to begin with. A picked runner gets a check; a runner running or
-///   waiting gets a badge (a running figure, an hourglass), not colour alone; runners out or home are faint and take
-///   no touch; a base with nobody on it is faint too, so the diamond never changes shape. It takes the bottom-left
-///   column's place (the column steps aside while I run the runners).
-/// - **Right thumb**: the kit's round **Go** (primary, where the Swing disc sits) and, with the ball in play,
-///   **Back** (secondary) beside it. The word on each says where it sends them ("Go 3rd", "All go", "Back 2nd",
-///   "Steal!"); VoiceOver hears the whole of it ("Runner on 2nd: go to 3rd"), and "dimmed" when it can't be used.
-///   Go pulses when a tag-up is on. During a steal Back is not shown: it never does anything then.
+///   laid out like the field from home, each runner at the last base they touched (the batter at home, "Bat",
+///   until first), with **All** in the middle, picked to begin with and again on every new play. Tap a base to pick
+///   the runner who was last there (tap again: All). A picked runner gets a check; a runner running or waiting gets
+///   a badge (a running figure, an hourglass), not colour alone; runners out or home are faint and take no touch; a
+///   base with nobody on it is faint too, so the diamond never changes shape. It takes the bottom-left column's
+///   place (the column steps aside while I run the runners).
+/// - **Right thumb**: the kit's round **Run** (primary, an arrow on, where the Swing disc sits) and, with the ball
+///   in play, **Back** (secondary, an arrow back) beside it. Run sends the picked runner (or everyone) one more base
+///   each tap; Back sends them back to the last base they touched. Both work any time the ball is live, so a runner
+///   can be turned round and sent again. VoiceOver hears the whole of it ("Runner on 2nd: run to 3rd"), and
+///   "dimmed" when it can't be used. Run pulses when a tag-up is on. During a steal the right button is Steal, and
+///   Back is not shown: it never does anything then.
 /// - **The hint** (the kit's hint pill, up to two lines) says what is happening ("Wait at 2nd for the catch",
-///   "Caught! Go to 3rd!"): over Go and Back with the ball in play; over the picker during a steal, so the zone,
-///   the pitch and the call slot stay clear.
+///   "Caught! Tap Run to tag up", "Out at 2nd!" as it is made): over Run and Back with the ball in play; over the
+///   picker during a steal, so the zone, the pitch and the call slot stay clear.
 ///
-/// The touches are what they were: a tap on a base picks it (again: back to All), a tap on Go or Back sends the
+/// The touches are what they were: a tap on a base picks it (again: back to All), a tap on Run or Back sends the
 /// call on the lift, and nothing counts while the match is paused.
 struct RunnerPad: View {
     let client: BaseballClient
@@ -70,24 +73,25 @@ struct RunnerPad: View {
         .defersSystemGestures(on: .bottom)
     }
 
-    /// The base picker: each runner at the base they started from (the batter at home), All in the middle.
+    /// The base picker: each runner at the last base they touched (the batter at home until first), All in the
+    /// middle.
     private func picker(_ picks: [RunnerPick]) -> some View {
         let all = client.runSelection == nil
         typealias Picker = SpoonBallKit.BasePicker
         let bases = Picker.Spot.allCases.map { spot -> Picker.Base in
-            let start = spot == .home ? 0 : spot.base
-            guard let pick = picks.first(where: { $0.start == start }) else {
-                // Nobody started here: faint, no button, the diamond keeps its shape.
-                return Picker.Base(spot, look: .empty, title: start == 0 ? "Bat" : nil, spoken: "")
+            let base = spot == .home ? 0 : spot.base
+            guard let pick = picks.first(where: { $0.base == base }) else {
+                // Nobody here: faint, no button, the diamond keeps its shape.
+                return Picker.Base(spot, look: .empty, title: base == 0 ? "Bat" : nil, spoken: "")
             }
-            let name = start == 0 ? "The batter" : "Runner from \(Baseball.baseName(start))"
-            return Picker.Base(spot, look: Self.look(pick, allPicked: all), title: start == 0 ? "Bat" : nil,
+            let name = pick.start == 0 ? "The batter" : "Runner from \(Baseball.baseName(pick.start))"
+            return Picker.Base(spot, look: Self.look(pick, allPicked: all), title: base == 0 ? "Bat" : nil,
                                spoken: "\(name), \(pick.stateWords)", badge: pick.badge)
         }
         return Picker(bases: bases, centre: Picker.Centre("All", isSelected: all, spoken: "All runners"),
                       tint: tint.color, buttonSide: L.runnerBase,
-                      onPick: { spot in select(spot == .home ? 0 : spot.base) },
-                      onCentre: { select(nil) }, showsBest: false)
+                      onPick: { spot in selectBase(spot == .home ? 0 : spot.base) },
+                      onCentre: { selectAll() }, showsBest: false)
             .frame(width: L.pickerSide, height: L.pickerSide)
     }
 
@@ -97,9 +101,14 @@ struct RunnerPad: View {
         return pick.selected && !allPicked ? .selected : .live
     }
 
-    private func select(_ start: Int?) {
+    private func selectBase(_ base: Int) {
         guard !clock.isPaused else { return }   // paused: touches don't count
-        client.selectRunner(start)
+        client.selectBase(base, at: clock.now())
+    }
+
+    private func selectAll() {
+        guard !clock.isPaused, client.runSelection != nil else { return }   // paused: touches don't count
+        client.selectRunner(nil)
     }
 
     /// The hint pill, up to two lines, in its slot (as wide as the slot allows; the slot keeps its place).
@@ -119,12 +128,12 @@ struct RunnerPad: View {
         .allowsHitTesting(false)
     }
 
-    /// Go, and Back beside it (a little higher, along the thumb's arc) when it is shown.
+    /// Run, and Back beside it (a little higher, along the thumb's arc) when it is shown.
     private func rightThumb(go: RunnerButton, back: RunnerButton?, now: Double) -> some View {
         let pulse: CGFloat = go.urgent && !reduceMotion ? 1 + 0.06 * CGFloat(sin(now * 8)) : 1
         return HStack(alignment: .bottom, spacing: L.runGap) {
             if let back {
-                SpoonBallKit.ActionButton(back.word, systemImage: "arrow.uturn.left", emphasis: .secondary,
+                SpoonBallKit.ActionButton(back.word, systemImage: "arrow.left", emphasis: .secondary,
                                           tint: tint.color, size: L.backSide, spoken: back.title) {
                     send(go: false)
                 }
@@ -132,7 +141,7 @@ struct RunnerPad: View {
                 .padding(.bottom, L.backLift)
                 .transition(.opacity)
             }
-            SpoonBallKit.ActionButton(go.word, systemImage: go.waits ? "hourglass" : "arrow.right",
+            SpoonBallKit.ActionButton(go.word, systemImage: "arrow.right",
                                       tint: tint.color, size: L.primarySide, spoken: go.title) {
                 send(go: true)
             }

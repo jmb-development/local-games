@@ -423,19 +423,22 @@ final class BaseballGameTests: XCTestCase {
 
     // MARK: Fielding chances
 
-    /// A pitch and a well-timed swing that puts a ball where a fielder can get to it.
-    func contestedPlay() throws -> (Table, B.FieldChance) {
-        guard let found = try findContestedPlay(seeds: 1...200) else {
+    /// A pitch and a well-timed swing that puts a ball where a fielder can get to it. `running`: base running on
+    /// (the live play); off, the play is settled at the tap, the contract these chance tests check.
+    func contestedPlay(running: Bool = false) throws -> (Table, B.FieldChance) {
+        guard let found = try findContestedPlay(seeds: 1...200, running: running) else {
             XCTFail("no fielding chance found")
             throw GameError("none")
         }
         return found
     }
 
-    func findContestedPlay(seeds: ClosedRange<UInt64>) throws -> (Table, B.FieldChance)? {
+    func findContestedPlay(seeds: ClosedRange<UInt64>, running: Bool = false) throws -> (Table, B.FieldChance)? {
         for seed in seeds {
             for (y, late) in [(-0.4, 0.0), (0.0, 0.0), (0.3, 0.06), (-0.2, -0.05)] {
                 var sim = Table(playerCount: 2, seed: seed)
+                sim.state.runOn = running
+                sim.state.stealOn = running && sim.state.stealOn
                 let p = try pitch(&sim, x: 0, y: y)
                 try run(&sim, p.plateTime + abs(late) + 0.05)
                 try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late)), as: sim[0])
@@ -478,6 +481,30 @@ final class BaseballGameTests: XCTestCase {
                              "one tap per play")
         try run(&sim, until: .aim)
         XCTAssertEqual(sim.state.phase, .aim)
+    }
+
+    /// With base running on the same tap is the catch, and the play goes on live: the ball is in the fielder's
+    /// hand (a throw to pick), and the board takes the out when the play is over.
+    func testWithRunningACatchKeepsThePlayLiveUntilItIsOver() throws {
+        let found = try contestedPlay(running: true)
+        var sim = found.0
+        let chance = found.1
+        let outs = sim.state.outs
+        try run(&sim, chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time + chance.window * 0.5)),
+                     as: sim[1])
+        XCTAssertNil(sim.state.hit, "not on the board yet")
+        XCTAssertEqual(sim.state.chance, chance, "the ball where the fielder caught it")
+        XCTAssertNotNil(sim.state.throwChoice)
+        XCTAssertEqual(sim.state.outs, outs)
+        var steps = 0
+        while sim.state.run?.done == nil, sim.state.phase == .play, steps < 900 { try sim.tick(B.dt); steps += 1 }
+        let hit = try XCTUnwrap(sim.state.hit)
+        XCTAssertEqual(hit.fielded, true)
+        if chance.hang > 0 {
+            XCTAssertFalse(hit.kind.isHit, "\(hit.kind)")
+            XCTAssertGreaterThan(sim.state.outs, outs)
+        }
     }
 
     func testUntappedOrMistimedChanceIsAHit() throws {

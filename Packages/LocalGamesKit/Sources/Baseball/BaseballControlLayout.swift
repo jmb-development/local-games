@@ -60,13 +60,13 @@ public enum SpoonBallKitGeometry {
 ///
 /// **Running** (my side's runners: a steal, during the pitch, and a ball in play):
 ///
-/// - **Go** (108, no ring) in the bottom-right corner, 8 pt in, where the Swing disc sits; **Back** (72) beside it
+/// - **Run** (108, no ring) in the bottom-right corner, 8 pt in, where the Swing disc sits; **Back** (72) beside it
 ///   on the left, a little higher. Both inside the corner the cameras keep clear of the play (the pitching pad's
 ///   corner), so nothing in the field shot goes under them. During a steal Back is not shown (it never works then).
 /// - **The runner picker** (`BasePicker` with All in the middle, the kit's smallest 52 pt bases, packed with no
 ///   room for a best-throw halo: the runner picker never shows one) in the bottom-left corner, inside the bottom-left
 ///   column's place (the column steps aside while I run the runners).
-/// - **The runner hint** (what my runners are doing, a kit `HintPill` of up to two lines): over Go and Back in the
+/// - **The runner hint** (what my runners are doing, a kit `HintPill` of up to two lines): over Run and Back in the
 ///   field shot, as wide as the pair; over the picker during a steal, where the batting shot keeps the zone, the
 ///   pitch and the call slot clear on the right.
 ///

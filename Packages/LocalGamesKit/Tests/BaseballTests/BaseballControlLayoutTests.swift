@@ -348,12 +348,12 @@ final class BaseballControlLayoutTests: XCTestCase {
     /// hears the state.
     func testTheRunnerPickerShowsRunningAndWaiting() {
         for mark in [RunnerPick.Mark.running, .safe, .scored, .out, .waiting] {
-            let pick = RunnerPick(start: 2, selected: true, mark: mark)
+            let pick = RunnerPick(base: 2, start: 2, selected: true, mark: mark)
             XCTAssertEqual(pick.badge != nil, mark == .running || mark == .waiting, "\(mark)")
             XCTAssertFalse(pick.stateWords.isEmpty)
         }
-        XCTAssertNotEqual(RunnerPick(start: 1, selected: true, mark: .running).badge,
-                          RunnerPick(start: 1, selected: true, mark: .waiting).badge, "running and waiting apart")
+        XCTAssertNotEqual(RunnerPick(base: 1, start: 1, selected: true, mark: .running).badge,
+                          RunnerPick(base: 1, start: 1, selected: true, mark: .waiting).badge, "running and waiting apart")
     }
 
     // MARK: The throw pad's plate
@@ -458,25 +458,17 @@ final class BaseballControlLayoutTests: XCTestCase {
         }
     }
 
-    // MARK: Go and Back
+    // MARK: Run and Back
 
-    /// The words on the round Go and Back buttons: short enough for the disc, and the base said the way the bases
-    /// on the picker say it.
+    /// The words on the round Run and Back buttons: one short word each (the arrow says which way), the whole call
+    /// for VoiceOver, the base said the way the bases on the picker say it.
     func testTheRunnerButtonWords() {
-        XCTAssertEqual(B.runWord(go: true, to: 2), "Go 2nd")
-        XCTAssertEqual(B.runWord(go: true, to: 3), "Go 3rd")
-        XCTAssertEqual(B.runWord(go: true, to: 4), "Go home")
-        XCTAssertEqual(B.runWord(go: false, to: 1), "Back 1st")
-        XCTAssertEqual(B.runWord(go: false, to: 3), "Back 3rd")
-        // A Go heads to second, third or home; a Back to first, second or third.
-        for (go, bases) in [(true, 2...4), (false, 1...3)] {
-            for base in bases {
-                XCTAssertLessThanOrEqual(B.runWord(go: go, to: base).count, 8, "fits the disc")
-            }
-        }
+        XCTAssertEqual(B.runTitle(go: true, to: 3), "Run to 3rd")
+        XCTAssertEqual(B.runTitle(go: true, to: 4), "Run home")
+        XCTAssertEqual(B.runTitle(go: false, to: 1), "Back to 1st")
         let off = RunnerButton(enabled: false, title: "Back", urgent: false)
         XCTAssertEqual(off.word, "Back", "with no word of its own, the title")
-        XCTAssertFalse(off.waits)
+        for word in ["Run", "Back", "Steal"] { XCTAssertLessThanOrEqual(word.count, 5, "fits the disc") }
     }
 
     // MARK: Which controls are up

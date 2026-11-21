@@ -271,7 +271,8 @@ version (`SpoonBallFeel` and `SpoonBallFeelWatch`, platform-free and unit-tested
 - **Calls on the field.** An out or a safe runner gets a small chip over the bag, runner or glove for under a second,
   the HUD's cream chip with the word and its symbol (cross for Out in tomato, tick for Safe in sage, so colour is
   never the only cue). It sets down with one small overshoot; under Reduce Motion it only fades. It never holds the
-  play up, and it says the same words as the call slot, for the same runner (the one the throw raced there). A
+  play up, and it says the same words as the call slot, for the same runner, at the moment the host made the call
+  (the runner touching the bag ahead of the throw, or the ball getting there first), never before. A
   player's own catch is called at once from their phone's judgement, but once the host's play arrives the call is
   the host's: never Out on a ball the host has dropped.
 - **Big moments are short and skippable.** A home run throws sprinkles from where it lands, at most 1.5 s, a tap on

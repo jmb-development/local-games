@@ -492,30 +492,31 @@ extension Baseball {
         /// drawn landing off the bag, so everyone sees why the runner went on. nil (left out of the message) for
         /// every other throw, and always without the meter.
         public var wide: Bool? = nil
-        /// A raced play's slow throw (the throw meter: `Baseball.resolveRacedThrow`): it left `slowThrowSeconds`
-        /// after the pick (`throwAt` is when it left) and the runners ran on meanwhile, so every phone walks them
-        /// from the pick (`Baseball.racedThrowClock`). nil for every other throw (the old play's slow throw needs no
-        /// mark: its runners are drawn from the record), and always without the meter.
+        /// A live play's slow throw (the throw meter: `Baseball.resolveLiveThrow`): it left `slowThrowSeconds` after
+        /// the pick (`throwAt` is when it left). nil for every other throw, and always without the meter.
         public var slow: Bool? = nil
         /// Decided and drawn by real flight (`BallFlight` of `speed`, `launch` and `spray`); nil: the rules table.
         public var realFlight: Bool? = nil
-        /// A play decided by base running's races (`Baseball.race`): whether the ball went on from second to first
-        /// for the batter. Nil on every other play (which says so from the throw choice, as before).
-        public var relay: Bool? = nil
+        /// A live play's throw on from the base the ball went to (base running, `Baseball.stepLive`): the base (0:
+        /// none, so a live play never takes the old play's double-play relay) and when it left (play clock). Nil on
+        /// every other play (which says so from the throw choice, as before).
+        public var relayTo: Int? = nil
+        public var relayAt: Double? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
             case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd", slow = "sw"
-            case realFlight = "rf", relay = "rl"
+            case realFlight = "rf", relayTo = "rb", relayAt = "ra"
         }
 
         /// Outs made on the play.
         public var outs: Int { runners.filter { $0 == 0 }.count }
 
-        /// A double play turned at second: the ball goes on from second to first for the batter.
-        public var relaysToFirst: Bool {
-            if let relay { return relay }
-            return throwTo == 2 && choice?.isTagUp == false && runners.first == 0
+        /// The base the ball goes on to after the base it was thrown to (nil: it doesn't): a live play's own throw
+        /// on (`relayTo`), or the old play's double play turned at second, on to first for the batter.
+        public var relayBase: Int? {
+            if let relayTo { return relayTo > 0 ? relayTo : nil }
+            return throwTo == 2 && choice?.isTagUp == false && runners.first == 0 ? 1 : nil
         }
 
         /// Seconds the play is shown before the next pitch (from the moment the ball left the spoon). A play with
@@ -907,8 +908,8 @@ extension Baseball {
         }
     }
 
-    /// Seconds the fielding player has to pick a base. Generous, for 6 to 8 year olds; the pick itself costs no
-    /// time in the race (below), so a slow pick is never punished.
+    /// Seconds the fielding player has to pick a base on the old play (no base running), where the pick costs no
+    /// time. With base running the runners keep running while it is picked (`liveThrowWindow`).
     public static let throwWindow = 1.8
     /// Seconds from the glove to the ball leaving the hand (the scoop and the step), counted in every race.
     public static let throwRelease = 0.3

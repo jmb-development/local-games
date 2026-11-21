@@ -108,7 +108,7 @@ final class BaseballFollowerTests: XCTestCase {
             var lines: [String] = []
             var held: [Double] = []
             var backs = 0
-            // The round Go button while they wait (its word and the hourglass), and its word once caught.
+            // The round Run button while they wait, and its word once caught.
             var waitingGo: [RunnerButton] = []
             var caughtWords: [String] = []
             var found: MotionProbe.Play?
@@ -139,15 +139,14 @@ final class BaseballFollowerTests: XCTestCase {
             XCTAssertEqual(backs, 0, "nowhere to go back to from second")
             XCTAssertLessThanOrEqual(held.max() ?? 0, 2 + B.leadOff(base: 2) + 1e-6, "waiting by the bag")
             XCTAssertGreaterThanOrEqual(held.min() ?? 0, 2 - 1e-6)
-            XCTAssertFalse(waitingGo.isEmpty, "Go can be pressed while they wait")
+            XCTAssertFalse(waitingGo.isEmpty, "Run can be pressed while they wait (they leave early)")
             for go in waitingGo {
-                XCTAssertEqual(go.title, "All go at the catch", "All picked: the batter and the runner both go at it")
-                XCTAssertEqual(go.word, "All go", "the hourglass says it waits")
-                XCTAssertTrue(go.waits)
+                XCTAssertEqual(go.title, "All run", "All picked: the batter and the runner both go")
+                XCTAssertEqual(go.word, "Run")
             }
             if tap {
-                XCTAssertTrue(lines.contains("Caught! Go to 3rd!"), "\(lines)")
-                XCTAssertTrue(caughtWords.contains("Go 3rd!"), "\(caughtWords)")
+                XCTAssertTrue(lines.contains("Caught! Tap Run to tag up"), "\(lines)")
+                XCTAssertTrue(caughtWords.contains("Run"), "\(caughtWords)")
             } else {
                 XCTAssertTrue(lines.contains { $0.hasPrefix("Running") }, "\(lines)")
             }

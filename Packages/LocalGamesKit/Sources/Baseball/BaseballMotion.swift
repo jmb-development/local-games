@@ -516,6 +516,8 @@ extension Baseball {
         public var arrive: Double
         public var relayStart: Double?
         public var relayArrive: Double?
+        /// The base the ball goes on to (first on the old play's double play; any base on a live play).
+        public var relayBase: Int = 1
         /// Where a wide throw lands instead of the bag (`HitRecord.wide`); nil for a throw into the glove there.
         public var miss: Vec2? = nil
 
@@ -547,7 +549,13 @@ extension Baseball {
         let arrive = start + throwFlight(from: chance.point, to: base)
         var plan = ThrowTimeline(from: chance.point, base: base, start: start, arrive: arrive)
         if hit.wide == true { plan.miss = wideThrowMiss(from: chance.point, to: base) }
-        if hit.relaysToFirst {
+        if let relayBase = hit.relayBase, hit.relayTo != nil {
+            // A live play's throw on, from the bag the ball went to, when the host made it.
+            let start = hit.relayAt ?? arrive + relayPivot
+            plan.relayBase = relayBase
+            plan.relayStart = start
+            plan.relayArrive = start + throwFlight(from: basePosition(base), to: relayBase)
+        } else if hit.relayBase != nil {
             if chance.flight != nil {
                 // Real flight: the double-play rule's relay (`relayArrival`, as `turnMargin`), held at second for
                 // the turn, so the ball reaches first just as the batter is out there.
@@ -561,6 +569,18 @@ extension Baseball {
             }
         }
         return plan
+    }
+
+    /// When a double play's relay reaches first (play clock): the ball thrown at `thrown` from `from` to second,
+    /// turned there and thrown across. With real flight it is the double-play rule's relay (`turnMargin`: the feed,
+    /// `doublePlayTurn`, the throw across), so the drawn relay reaches first exactly when `turnsTwo` says; with the
+    /// rules table, the quick pivot (`relayPivot`).
+    static func relayArrival(from: Vec2, thrown: Double, realFlight: Bool) -> Double {
+        if realFlight {
+            return thrown + (basePosition(2) - from).length / throwSpeed + doublePlayTurn
+                + (basePosition(1) - basePosition(2)).length / throwSpeed
+        }
+        return thrown + throwFlight(from: from, to: 2) + relayPivot + throwFlight(from: basePosition(2), to: 1)
     }
 
     /// Where a wide throw to `base` from `from` comes down: past the bag and off to one side of it (the same on
@@ -608,7 +628,7 @@ extension Baseball {
             return arc(from: plan.from, lift, to: target, flight: plan.arrive - plan.start, elapsed: time - plan.start)
         }
         if let relay = plan.relayStart, let relayArrive = plan.relayArrive, time > relay {
-            let first = basePosition(1)
+            let first = basePosition(plan.relayBase)
             if time <= relayArrive {
                 return arc(from: target, gloveHeight, to: first, flight: relayArrive - relay, elapsed: time - relay)
             }

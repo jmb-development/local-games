@@ -195,9 +195,8 @@ public struct SpoonBallMoments: Sendable, Equatable {
     /// on a play that makes the third out). A view from before the host sent them says every runner who crossed.
     public static func runsCounted(on view: Baseball.PublicView) -> Int? {
         guard view.phase == .play, let hit = view.hit else { return nil }
-        // A play the runners reopened (base running) isn't decided yet: the board is back as it was before the
-        // hit, so nothing has counted so far (the runs the hit first counted are off the scoreboard again).
-        if view.run?.raced == true, hit.relay == nil { return 0 }
+        // A live play (base running) isn't on the board yet: no settled play.
+        if let run = view.run, run.done == nil { return nil }
         return hit.counted ?? hit.runs
     }
 

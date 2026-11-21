@@ -5,15 +5,16 @@ import AppUI
 
 // MARK: - Stealing (behind its own gate, off in App Store builds)
 
-/// **Stealing**: while the pitch is on its way, the player running the runners (`chooseRunBy`) may pick runners on
-/// the diamond and tap Go: they run for the next base (`Steal`), never before the pitcher lets go (a Go during the
-/// wind-up leans them out and they go on the release, `stealStart`). During the pitch only when that player isn't
+/// **Stealing**: a steal is a Run at the pitch. While the pitch is on its way, the player running the runners
+/// (`chooseRunBy`) may pick runners on the diamond and tap Steal (the Run button, during the pitch): they run for the
+/// next base (`Steal`), never before the pitcher lets go (a Go, the steal call, during the wind-up leans them out
+/// and they go on the release, `stealStart`). During the pitch only when that player isn't
 /// the batter (a side of two: the one waiting their turn), so nobody has to bat and run at once. A batter who runs
 /// their own runners (a side of one: the solo player against the computer) calls it before the pitch instead
 /// (`stealArmBy`): Steal while the pitcher gets ready, Stay to call it off, and the runners go with the wind-up.
 ///
-/// - The ball is hit: the stealers are already on their way (`RunPlay.steal`, `RunPlay.jump`), and the play is
-///   decided by races (on a fly that is caught they are off the bag and head back).
+/// - The ball is hit: the stealers start the live play already on their way (`stealIntoPlay`), steered like any
+///   runner from then on (on a fly that is caught they are off the bag and head back to touch it).
 /// - A foul: everyone goes back.
 /// - Any other pitch (a ball, a strike, a walk, a strikeout): the catcher has it at the plate and throws to the
 ///   lead stealer's base (`Steal.release` after it arrives, at `stealThrowSpeed`); that runner is out if the ball
@@ -350,10 +351,11 @@ extension Baseball {
         state.phaseSteps = max(state.phaseSteps, Int((need * stepRate).rounded(.up)))
     }
 
-    /// The ball is in play with stealers running: they start the play already on their way, and the play is
-    /// decided by races from the start. A ball in play with no running play (a home run: everyone scores) ends the
-    /// steal there all the same, so no phone draws a throw for it (the catcher stays down, and the cover carries
-    /// on into the play from where it was, `BaseballClient.stealCoverOffset`).
+    /// The ball is in play with stealers running: a steal is a Run at the pitch, so they start the live play
+    /// already on their way to the next base, from where they were drawn as the spoon met the ball (on a fly that
+    /// is caught they are off the bag, and head back to it). A ball in play with no running play (a home run:
+    /// everyone scores) ends the steal there all the same, so no phone draws a throw for it (the catcher stays
+    /// down, and the cover carries on into the play from where it was, `BaseballClient.stealCoverOffset`).
     static func stealIntoPlay(_ state: inout State, swing: Swing) -> [GameEffect] {
         guard let steal = state.steal else { return [] }
         guard var run = state.run else {
@@ -361,15 +363,14 @@ extension Baseball {
             return []
         }
         run.steal = steal.runners
-        // Seconds of full stride it took to get where they are (from their lean, `stealFrom`), and how much of the
-        // lean they still had to go (a late Go), so the play picks them up where they were drawn.
-        run.jump = round(stealRunDistance(steal, at: swing.time) / runnerSpeed, 3)
-        let short = 1 - stealLeanOut(steal, at: swing.time)
-        if short > 0.0005 { run.lean = round(short, 3) }
-        run.calls = run.calls ?? []
+        for base in 1...3 where steal.has(base) {
+            guard let i = run.index(base) else { continue }
+            let spot = stealSpot(steal, base: base, at: swing.time)
+            run.runners[i] = LiveRunner(start: base, s: min(Double(base) + 0.95, spot.s), target: base + 1,
+                                        touched: base)
+        }
         state.run = run
         state.steal = nil
-        if state.chance == nil, state.hit != nil, state.runBoard != nil { return reopenRun(&state) }
         return []
     }
 }

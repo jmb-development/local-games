@@ -66,6 +66,7 @@ public struct BaseballBot: GameBot {
     private var throwFor: Int?
     private var pickAt: TimeInterval = 0
     private var pickBase: Int?
+    private var pickSensible = false
 
     /// The play being run (base running): when its view arrived, when it next looks at its runners, the calls it
     /// has made (one each way per runner a play), and each runner's misjudgement this play.
@@ -268,63 +269,41 @@ public struct BaseballBot: GameBot {
         return Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: t, target: target)
     }
 
-    /// Running the runners (base running): after a reaction delay it looks at them every `runLook` seconds. A
-    /// runner it could send on goes when the race there looks safe by `runDaring` (by its own reckoning, off by
-    /// up to `runJudgement`); one heading for a base where the throw looks sure to beat them comes back. On a fly it
-    /// waits for the catch, then tags up the same way. One Go and one Back per runner a play, so it never dithers.
+    /// Running the runners (base running, the live play): after a reaction delay it looks at them every `runLook`
+    /// seconds, lead runner first. A runner it could send on goes when the race there looks safe by `runDaring` (by
+    /// its own reckoning, off by up to `runJudgement`) against where the ball is and when it can be thrown
+    /// (`Baseball.liveBall`, `Baseball.liveRunMargin`); one running for a base the throw looks sure to beat them to
+    /// comes back. On a fly it waits for the catch, then tags up the same way. Each send (a runner to a base) at
+    /// most once a play, so it never dithers.
     private mutating func runCall(_ view: Baseball.PublicView, run: Baseball.RunPlay,
                                   now: TimeInterval) -> Baseball.RunCall? {
         let t = now - playArrived
         if nextRunLook < 0 { nextRunLook = runReaction + Double.random(in: 0...0.2, using: &runRng) }
         guard t >= nextRunLook else { return nil }
         nextRunLook = t + Self.runLook
-        if let closes = run.closes, t >= closes - 0.15 { return nil }
-        if view.hit?.relay != nil { return nil }
-        // Where the ball is and when it leaves the fielder's hand.
-        let point: Vec2
-        let release: Double
-        if let chance = view.chance {
-            // Still in the air (or on its way to the glove): only a fly matters, and only once it's caught.
-            guard view.throwChoice != nil || run.planAt != nil else { return nil }
-            point = chance.point
-            release = chance.time + Baseball.throwRelease
-        } else if let hit = view.hit {
-            if let chance = hit.chance, run.caught {
-                point = chance.point
-                release = chance.time + Baseball.throwRelease
-            } else {
-                point = Vec2(hit.fieldX, hit.fieldY)
-                release = hit.fieldTime + Baseball.throwRelease
-            }
-        } else {
-            return nil
-        }
-        let clock = Baseball.RunClock(release: release)
-        let traceClock = view.throwChoice != nil ? clock : Baseball.RunClock()
-        let spots = Baseball.runTrace(run, clock: traceClock, at: traceClock.race(t))
+        guard run.done == nil, (run.calls ?? 0) < Baseball.runCallCap - 1,
+              let ball = Baseball.liveBall(chance: view.chance, choice: view.throwChoice, hit: view.hit, run: run,
+                                           at: t) else { return nil }
         // The lead runner first: a runner behind can only go where the one ahead has left.
-        for spot in spots.reversed() where !spot.out && spot.target < 4 {
-            if runError[spot.start] == nil { runError[spot.start] = Self.gaussian(&runRng) * runJudgement }
-            let error = runError[spot.start] ?? 0
-            if !runMade.contains(spot.start * 2 + 1) {
-                let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq + 1, runner: spot.start, go: true, time: t)
-                if Baseball.runChoice(run, clock: traceClock, runner: spot.start, go: true, pitch: view.pitchNumber,
-                                      at: t) != nil,
-                   let margin = Baseball.runMargin(run, extra: [call], clock: clock, from: point, runner: spot.start),
-                   margin + error > runDaring {
-                    runMade.insert(spot.start * 2 + 1)
-                    runSeq += 1
-                    return call
-                }
-            }
-            if !runMade.contains(spot.start * 2), spot.moving,
-               let margin = Baseball.runMargin(run, clock: clock, from: point, runner: spot.start),
-               margin + error < -runDaring - 0.4,
-               Baseball.runChoice(run, clock: traceClock, runner: spot.start, go: false, pitch: view.pitchNumber,
-                                  at: t) != nil {
-                runMade.insert(spot.start * 2)
+        for leg in run.runners(at: t).reversed() where leg.inPlay {
+            let start = leg.start
+            if runError[start] == nil { runError[start] = Self.gaussian(&runRng) * runJudgement }
+            let error = runError[start] ?? 0
+            let ahead = leg.running(at: t) ? leg.goal + 1 : Int(floor(leg.spot(at: t) + 1e-6)) + 1
+            if ahead <= 4, !runMade.contains(start * 8 + ahead),
+               let margin = Baseball.liveRunMargin(run, ball: ball, runner: start, to: ahead, at: t),
+               margin + error > runDaring {
+                runMade.insert(start * 8 + ahead)
                 runSeq += 1
-                return Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq, runner: spot.start, go: false, time: t)
+                return Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq, runner: start, go: true, time: t)
+            }
+            if leg.running(at: t), Double(leg.goal) > leg.spot(at: t), !runMade.contains(start * 8),
+               let margin = Baseball.liveRunMargin(run, ball: ball, runner: start, to: leg.goal, at: t),
+               margin + error < -runDaring - 0.4,
+               !Baseball.liveChoices(run, runners: 1 << start, go: false, pitch: view.pitchNumber, at: t).isEmpty {
+                runMade.insert(start * 8)
+                runSeq += 1
+                return Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq, runner: start, go: false, time: t)
             }
         }
         return nil
@@ -345,29 +324,35 @@ public struct BaseballBot: GameBot {
             throwFor = view.pitchNumber
             let think = throwThink + Double.random(in: -0.15...0.15, using: &rng)
             pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
+            pickSensible = false
             if Double.random(in: 0..<1, using: &rng) < throwSense {
                 pickBase = Self.sensibleThrow(view, choice: choice, chance: chance)
+                pickSensible = true
             } else if Double.random(in: 0..<1, using: &rng) < 0.5 {
                 pickBase = choice.targets.randomElement(using: &rng)
             } else {
                 pickBase = nil
             }
         }
-        // A raced hit's throw comes without a catch of its own: its clock is the play's.
-        let t = now - (view.run?.raced == true ? playArrived : chanceArrived)
-        guard let base = pickBase, t >= pickAt else { return .wait }
+        // A live play's throw may come without a catch of its own (a loose ball picked up): its clock is the play's.
+        let t = now - (view.run != nil ? playArrived : chanceArrived)
+        guard var base = pickBase, t >= pickAt else { return .wait }
+        if view.run != nil {
+            // Live: nobody to throw at yet, so it holds the ball; the best throw is the one as it lets go.
+            guard !choice.targets.isEmpty else { return .wait }
+            if pickSensible { base = choice.auto }
+            if !choice.targets.contains(base) { base = choice.auto }
+        }
         pickBase = nil
         return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))
     }
 
-    /// The base it throws to when it works out the best one (`throwSense`), from what its phone shows: on a raced
-    /// play the host's own throw if nobody picks (`Baseball.racedAutoThrow`, the throw pad's star too), otherwise
-    /// `Baseball.bestThrow`.
+    /// The base it throws to when it works out the best one (`throwSense`), from what its phone shows: on a live
+    /// play the host's own throw if nobody picks (`ThrowChoice.auto`, `Baseball.bestLiveThrow`: the throw pad's star
+    /// too), otherwise `Baseball.bestThrow`.
     static func sensibleThrow(_ view: Baseball.PublicView, choice: Baseball.ThrowChoice,
                               chance: Baseball.FieldChance) -> Int {
-        if let run = view.run, run.raced {
-            return Baseball.racedAutoThrow(run, chance: chance, choice: choice, outs: view.outs)
-        }
+        if view.run != nil { return choice.auto }
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }
 

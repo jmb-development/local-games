@@ -92,11 +92,13 @@ final class WireShapeTests: XCTestCase {
         for path in ["public.h.ch.mx:num", "public.h.ch.my:num", "public.h.ch.mt:num"] {
             XCTAssertTrue(paths.contains(path), path)
         }
-        // Base running: the calls (Go, Back, the tag-up) and the running play, waiting, raced and settled.
+        // Base running: the calls (Run, Back, the tag-up) and the live play: its runners, the catch, the calls made
+        // as they happen, and the play on the board.
         for path in ["action.run._0.g:num", "action.run._0.r:num", "action.run._0.s:num", "action.run._0.t:num",
                      "action.run._0.n:num",
-                     "public.rp.h:num", "public.rp.a[]:num", "public.rp.at:num", "public.rp.c[].g:num",
-                     "public.rp.sq:num", "public.rp.x:num", "public.h.rl:num"] {
+                     "public.rp.h:num", "public.rp.rr[].w:num", "public.rp.rr[].s:num", "public.rp.rr[].t:num",
+                     "public.rp.rr[].g:num", "public.rp.rr[].b:num", "public.rp.ca:num", "public.rp.ev[].o:num",
+                     "public.rp.sq:num", "public.rp.x:num", "public.h.rb:num"] {
             XCTAssertTrue(paths.contains(path), "\(path) in \(paths.sorted())")
         }
     }

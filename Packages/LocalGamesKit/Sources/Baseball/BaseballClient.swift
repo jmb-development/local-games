@@ -96,9 +96,8 @@ public final class BaseballClient {
 
     // MARK: Views
 
-    /// `Baseball.throwCall` for the settled play `hit` on the current pitch, worked out once per settled play
-    /// rather than every frame (on a raced play it walks the race): the field calls, the claimed outs, the
-    /// celebration and the call slot all read this one.
+    /// `Baseball.throwCall` for the play `hit` on the current pitch, worked out once per view rather than every
+    /// frame: the field calls, the claimed outs, the celebration and the call slot all read this one.
     public func throwCall(for hit: Baseball.HitRecord, run: Baseball.RunPlay?) -> Baseball.ThrowCall? {
         let pitch = view?.pitchNumber ?? -1
         if let memo = throwCallMemo, memo.pitch == pitch, memo.hit == hit, memo.run == run { return memo.call }
@@ -183,8 +182,8 @@ public final class BaseballClient {
                 // drop, the roll, the throw, a foul pop-up dropping on past the glove) starts from here.
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
-            } else if view.chance != nil, view.hit == nil, view.run?.raced == true {
-                // A raced hit's fielder has the loose ball now: the play waits for the throw like a chance.
+            } else if view.chance != nil, view.hit == nil, view.run.map({ $0.done == nil }) == true {
+                // A live hit's fielder has the loose ball now: the play waits for the throw like a chance.
                 playOpenedWithChance = true
             }
             // The first view to settle the chance this play opened with (the catch's throw choice, or the play):

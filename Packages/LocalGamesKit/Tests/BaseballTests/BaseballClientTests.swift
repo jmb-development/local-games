@@ -303,9 +303,12 @@ final class BaseballClientTests: XCTestCase {
         while Double(sim.state.step - sim.state.phaseStep) * B.dt < hostElapsed { try sim.tick(B.dt) }
         if sim.state.chance == nil { return XCTFail("the host stopped waiting before the tap arrived") }
         try sim.send(action, as: sim[1])
-        XCTAssertEqual(sim.state.hit?.fielded, true)
-        chance = try XCTUnwrap(sim.state.hit?.chance)
-        // The settled play keeps the same key on the fielder's phone, so its clock carries on.
+        // Caught: with base running the ball is in the fielder's hand (the live play goes on), the throw to pick.
+        XCTAssertEqual(sim.state.runCatcher, sim[1])
+        XCTAssertNotNil(sim.state.throwChoice)
+        chance = try XCTUnwrap(sim.state.chance)
+        if chance.hang > 0 { XCTAssertEqual(sim.state.run?.caught, true) }
+        // The play keeps the same key on the fielder's phone, so its clock carries on.
         fielder.receive(sim.publicView(), at: tap + latency)
         XCTAssertEqual(fielder.playArrival, 100)
         XCTAssertEqual(fielder.myCatch?.pitch, sim.state.pitchNumber, "the tap is remembered until the next play")

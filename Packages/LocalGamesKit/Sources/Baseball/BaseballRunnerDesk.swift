@@ -4,10 +4,10 @@ import RealtimeKit
 
 // MARK: - The runner controls' brain (platform-free, so it is tested)
 
-/// One phone's base running: which runners are picked on the diamond (`selection`; nil: All), the calls it has
-/// sent that the host hasn't shown back yet (drawn at once, so a Go moves the runners the moment the thumb lands),
-/// sending at most `Baseball.runSendRate` a second (a call that comes sooner waits its turn), and a gentle blend
-/// whenever the host's runners and this phone's disagree, so nobody jumps.
+/// One phone's base running: which runner is picked on the diamond (`selection`, by where they started the play;
+/// nil: All), the calls it has sent that the host hasn't shown back yet (drawn at once, so a Run moves the runners
+/// the moment the thumb lands), sending at most `Baseball.runSendRate` a second (a call that comes sooner waits
+/// its turn), and a gentle blend whenever the host's runners and this phone's disagree, so nobody jumps.
 struct RunnerDesk {
     var pitch: Int?
     var selection: Int?
@@ -36,23 +36,30 @@ struct RunnerDesk {
             if view.phase != .pitch { queued = nil }
             return
         }
-        let seen = max(run.seen ?? 0, run.calls?.last?.seq ?? 0)
+        let seen = run.seen ?? 0
         seq = max(seq, seen)
         pending.removeAll { $0.seq <= seen }
+        if run.done != nil {
+            pending = []
+            queued = nil
+        }
     }
 }
 
-/// A runner's button on the diamond picker: where it sits (the base the runner stood on when the ball was hit, 0
-/// home for the batter), whether it is picked, and how the runner stands.
+/// A base on the diamond picker with a runner on it: the base (`base`, 0 home), the runner it picks (`start`: where
+/// they started the play; the batter is 0), whether they are picked, and how they stand. A runner shows at the
+/// last base they touched (the batter at home until they touch first), so to send the runner who is going from
+/// first to second back to first, pick first.
 public struct RunnerPick: Sendable, Hashable, Identifiable {
     public enum Mark: Sendable, Hashable { case running, safe, scored, out, waiting }
+    public var base: Int
     public var start: Int
     public var selected: Bool
     public var mark: Mark
-    public var id: Int { start }
+    public var id: Int { base }
 
     /// The state badge on the runner's base on the picker (an SF Symbol), so running and waiting are never told by
-    /// colour alone: a runner running, or waiting (a tag-up on the bag, a stealer leaning for the pitch).
+    /// colour alone: a runner running, or waiting (on the bag for a fly, a stealer leaning for the pitch).
     public var badge: String? {
         switch mark {
         case .running: return "figure.run"
@@ -73,38 +80,28 @@ public struct RunnerPick: Sendable, Hashable, Identifiable {
     }
 }
 
-/// The Go or the Back button: whether it does anything now, what it does in full (`title`: "Go to 3rd", "Runner on
-/// 2nd: go to 3rd", "Go to 3rd at the catch"; what VoiceOver says), the short word on the round button
-/// (`word`: "Go 3rd", "Back 2nd", "All go", "Steal!"), and whether it is wanted right now (a tag-up: it pulses).
+/// The Run or the Back button: whether it does anything now, what it does in full (`title`: "Run to 3rd",
+/// "Runner on 2nd: run to 3rd", "All back"; what VoiceOver says), the short word on the round button (`word`:
+/// "Run", "Back", "Steal"), and whether it is wanted right now (a tag-up: it pulses).
 public struct RunnerButton: Sendable, Hashable {
     public var enabled: Bool
     public var title: String
     public var urgent: Bool
     public var word: String
-    /// A Go on a fly before the catch: the runners go the moment it is caught (the button shows an hourglass).
-    public var waits: Bool
 
-    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil, waits: Bool = false) {
+    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil) {
         self.enabled = enabled
         self.title = title
         self.urgent = urgent
         self.word = word ?? title
-        self.waits = waits
     }
 }
 
 extension Baseball {
-    /// How a base is said on the runner buttons.
-    /// A Go or Back button's words for a runner headed to `base`: "Go to 3rd", "Go home", "Back to 2nd".
+    /// A Run or Back button's words for a runner sent to `base`: "Run to 3rd", "Run home", "Back to 2nd".
     static func runTitle(go: Bool, to base: Int) -> String {
         guard go else { return "Back to " + Baseball.runBaseName(base) }
-        return base >= 4 ? "Go home" : "Go to " + Baseball.runBaseName(base)
-    }
-
-    /// The short word on a round Go or Back button for a runner headed to `base`: "Go 3rd", "Go home", "Back 2nd".
-    static func runWord(go: Bool, to base: Int) -> String {
-        guard go else { return "Back " + Baseball.runBaseName(base) }
-        return base >= 4 ? "Go home" : "Go " + Baseball.runBaseName(base)
+        return base >= 4 ? "Run home" : "Run to " + Baseball.runBaseName(base)
     }
 
     /// Who a runner is on the pad: the batter, or the runner from their base ("Runner on 2nd").
@@ -164,121 +161,119 @@ extension BaseballClient {
         return .run(Baseball.RunCall(pitch: view.pitchNumber + 1, seq: 1, runners: runners, go: go, time: 0))
     }
 
-    /// Whether a call made now still counts on the host (nil `closes`: open).
+    /// Whether a call made now still counts on the host: a steal before the pitch gets there, or any moment of a
+    /// live play until it is put on the board.
     public func runCallsOpen(at now: Double) -> Bool {
         guard runsRunners, let view else { return false }
         if view.phase == .pitch {
             guard let pitch = view.pitch, !runDesk.stealSent, view.steal == nil else { return false }
             return pitchTime(at: now) < pitch.plateTime - 0.05
         }
-        guard let run = view.run, view.hit?.relay == nil else { return false }
-        if let closes = run.closes { return playTime(at: now) < closes - 0.02 }
-        return true
+        guard let run = view.run else { return false }
+        return run.done == nil
     }
 
-    /// The race clock this phone draws on: standing still from the release while a throw is picked.
-    var runClock: Baseball.RunClock {
-        guard let view, view.throwChoice != nil, let chance = view.chance else { return Baseball.RunClock() }
-        return Baseball.RunClock(release: chance.time + Baseball.throwRelease)
-    }
-
-    /// The runners as this phone has them now (the host's calls and mine on the way), or nil when the old drawing
-    /// applies.
+    /// The runners as this phone has them now (the host's, with my calls on the way made on them), on the play
+    /// clock (the host's own), or nil when there is no live play.
     func modelRunners(at time: Double) -> [Baseball.RunnerSpot]? {
         guard let view else { return nil }
         return Baseball.runnerSpots(view, extra: runDesk.pending, at: time)
     }
 
-    /// The runners as the controls see them (the old drawing's play too: its plan is the running play's).
+    /// The runners as the controls see them now.
     private func controlRunners(at now: Double) -> [Baseball.RunnerSpot] {
-        guard let view, let run = view.run else { return [] }
-        let t = playTime(at: now)
-        return modelRunners(at: t) ?? Baseball.runTrace(run, extra: runDesk.pending, clock: runClock, at: runClock.race(t))
+        modelRunners(at: playTime(at: now)) ?? []
     }
 
-    /// The runners picked (nil: All).
+    /// The runner picked (by where they started; nil: All).
     public var runSelection: Int? { runDesk.selection }
 
-    /// Pick one runner on the diamond (nil: All). Picking the picked one again goes back to All.
+    /// Pick one runner (by where they started; nil: All). Picking the picked one again goes back to All.
     public func selectRunner(_ start: Int?) {
         runDesk.selection = start == runDesk.selection ? nil : start
+    }
+
+    /// A tap on base `base` of the diamond (0 home): picks the runner shown there (`runnerPicks`), or All again if
+    /// they were picked already. Nobody there who can still run: nothing changes.
+    public func selectBase(_ base: Int, at now: Double) {
+        guard let pick = runnerPicks(at: now).first(where: { $0.base == base }),
+              pick.mark != .out, pick.mark != .scored else { return }
+        selectRunner(pick.start)
     }
 
     /// The `RunCall.runners` mask of the pick.
     var selectionMask: Int { runDesk.selection.map { 1 << $0 } ?? Baseball.RunCall.all }
 
-    /// The diamond picker's buttons: one per runner (the batter at home once the ball is in play), each with how
-    /// they stand. Empty when the controls aren't mine.
+    /// The diamond picker's buttons: one per base with a runner shown on it, each runner at the last base they
+    /// touched (the batter at home until first; a runner out or home faint, shown only where nobody still running
+    /// is). Two at one base (the batter on first and the runner from first on the way to second): the one off the
+    /// bag. Empty when the controls aren't mine.
     public func runnerPicks(at now: Double) -> [RunnerPick] {
         guard runsRunners, let view else { return [] }
+        let picked = runDesk.selection
         if view.phase == .pitch {
             // A stealer waits (leaning) for the pitcher to let go, then runs.
             let waiting = view.steal.map { Baseball.stealWaiting($0, at: pitchTime(at: now)) } ?? false
             return (1...3).filter { view.hasRunner(on: $0) }.map { base in
                 let stealing = view.steal?.has(base) == true
-                return RunnerPick(start: base, selected: runDesk.selection.map { $0 == base } ?? true,
+                return RunnerPick(base: base, start: base, selected: picked.map { $0 == base } ?? true,
                                   mark: stealing ? (waiting ? .waiting : .running) : .safe)
             }
         }
-        return controlRunners(at: now).map { spot in
+        var picks: [Int: (pick: RunnerPick, rank: Int)] = [:]
+        for spot in controlRunners(at: now) {
             let mark: RunnerPick.Mark
             if spot.out { mark = .out }
-            else if spot.target == 4, !spot.moving { mark = .scored }
+            else if spot.scored { mark = .scored }
             else if spot.holding { mark = .waiting }
             else if spot.moving { mark = .running }
             else { mark = .safe }
-            return RunnerPick(start: spot.start, selected: runDesk.selection.map { $0 == spot.start } ?? true, mark: mark)
+            let base = spot.touched % 4
+            // Who the base picks: someone still running the bases, off the bag before on it.
+            let rank = spot.out || spot.scored ? 0 : abs(spot.s - Double(spot.touched)) > 1e-6 ? 2 : 1
+            let pick = RunnerPick(base: base, start: spot.start, selected: picked.map { $0 == spot.start } ?? true,
+                                  mark: mark)
+            if picks[base].map({ rank > $0.rank }) ?? true { picks[base] = (pick, rank) }
         }
+        return picks.values.map { $0.pick }.sorted { $0.base < $1.base }
     }
 
-    /// The Go (`go`) or Back button for the pick, now.
+    /// The Run (`go`) or Back button for the pick, now.
     public func runButton(go: Bool, at now: Double) -> RunnerButton {
-        let off = RunnerButton(enabled: false, title: go ? "Go" : "Back", urgent: false)
+        let off = RunnerButton(enabled: false, title: go ? "Run" : "Back", urgent: false)
         guard runCallsOpen(at: now), let view else { return off }
         if view.phase == .pitch {
             guard go else { return off }
             let going = Baseball.stealable(selectionMask & ~1, bases: view.bases)
             guard going != 0 else { return off }
-            return RunnerButton(enabled: true, title: "Steal!", urgent: false)
+            return RunnerButton(enabled: true, title: "Steal: run on the pitch", urgent: false, word: "Steal")
         }
         guard let run = view.run else { return off }
         pruneRunCalls(at: now)
-        // A call waiting for its slot: only a tap the same way (it joins it); and never past the most a play keeps.
+        // A call waiting for its slot: only a tap the same way (it joins it); and never past the most a play takes.
         if let queued = runDesk.queued, queued.go != go { return off }
-        guard (run.calls?.count ?? 0) + runDesk.pending.count < Baseball.runCallCap else { return off }
+        guard (run.calls ?? 0) + runDesk.pending.count < Baseball.runCallCap else { return off }
         let t = playTime(at: now)
-        let moved = Baseball.runChoices(run, extra: runDesk.pending, clock: runClock, runners: selectionMask, go: go,
-                                        pitch: view.pitchNumber, at: t)
+        let moved = Baseball.liveChoices(run, extra: runDesk.pending, runners: selectionMask, go: go,
+                                         pitch: view.pitchNumber, at: t)
         guard !moved.isEmpty else { return off }
         let spots = controlRunners(at: now)
-        let waiting = run.hold != nil && run.planAt == nil
-        let tagging = run.caught && moved.keys.contains { start in
-            spots.first { $0.start == start }.map { !$0.moving && $0.target == $0.start } ?? false
+        // A tag-up: the fly is caught and someone standing on their bag can go.
+        let tagging = go && run.caught && moved.keys.contains { start in
+            spots.first { $0.start == start }.map { !$0.moving && $0.touched == $0.start } ?? false
         }
         var title: String
-        var word: String
         if moved.count == 1, let (start, base) = moved.first {
             title = Baseball.runTitle(go: go, to: base)
-            word = Baseball.runWord(go: go, to: base)
-            // With All picked and more than one runner on, say whose it is: a Back that only sends the batter back
-            // to first doesn't read as the runner on second's.
-            if runDesk.selection == nil, spots.filter({ !$0.out && $0.target < 4 }).count > 1 {
+            // With All picked and more than one runner on, say whose it is.
+            if runDesk.selection == nil, spots.filter({ !$0.out && !$0.scored }).count > 1 {
                 title = Baseball.runnerName(start) + ": " + title.prefix(1).lowercased() + title.dropFirst()
             }
-            if go, tagging {
-                title = Baseball.runTitle(go: true, to: base) + "!"
-                word += "!"
-            }
         } else {
-            title = go ? (tagging ? "All go!" : "All go") : "All back"
-            word = title
+            title = go ? "All run" : "All back"
         }
-        if go, waiting {
-            // The button sends them at the catch (an hourglass on it); the word still says where to, and the runner
-            // hint says to wait for it.
-            title += " at the catch"
-        }
-        return RunnerButton(enabled: true, title: title, urgent: go && tagging, word: word, waits: go && waiting)
+        if tagging { title = "Caught! " + title }
+        return RunnerButton(enabled: true, title: title, urgent: tagging, word: go ? "Run" : "Back")
     }
 
     /// How far fielder `index` is drawn from where the play has it at `now`, when the ball was hit with stealers
@@ -310,7 +305,8 @@ extension BaseballClient {
         return Baseball.stealSpot(steal, base: start, at: swing.time).s
     }
 
-    /// One line on what is happening to my runners ("Tag up: wait for the catch", "Caught! Tap Go!", ...).
+    /// One line on what is happening to my runners ("Wait at 2nd for the catch", "Caught! Tap Run to tag up",
+    /// "Out at 2nd!" as it is made, "Running to 3rd").
     public func runnerHeadline(at now: Double) -> String? {
         guard runsRunners, let view else { return nil }
         if view.phase == .pitch {
@@ -319,31 +315,42 @@ extension BaseballClient {
                     : "They're stealing!"
             }
             guard runCallsOpen(at: now) else { return nil }
-            // Once the pitcher has let go a Go is a late jump, and a late jump is thrown out.
+            // Once the pitcher has let go a Run is a late jump, and a late jump is thrown out.
             return pitchTime(at: now) < Baseball.windup ? "Tap Steal: they go on the pitch" : "Too late to steal this one"
         }
         guard let run = view.run else { return nil }
+        let t = playTime(at: now)
         let spots = controlRunners(at: now)
+        // An Out or a Safe just now.
+        if let last = run.events?.last, t - last.at < Self.runCallShows, t >= last.at {
+            return "\(last.out ? "Out" : "Safe") at \(Baseball.runBaseName(last.base))!"
+        }
         let holding = spots.filter(\.holding)
-        if run.hold != nil, run.planAt == nil, !holding.isEmpty {
-            // Tag up: on the bag until the ball is caught (or drops).
+        if run.flyUp, !holding.isEmpty {
             if holding.count == 1, let base = holding.first?.start, (1...3).contains(base) {
                 return "Wait at \(Baseball.runBaseName(base)) for the catch"
             }
             return "Wait on your bases for the catch"
         }
+        if spots.contains(where: \.retouch) { return "Caught! Back to the bag" }
         let go = runButton(go: true, at: now)
-        if run.caught, go.urgent { return "Caught! " + (go.title.hasSuffix("!") ? go.title : "Tap Go to run") }
-        if spots.contains(where: { $0.out && $0.start != 0 }) { return "Out!" }
+        if go.urgent { return "Caught! Tap Run to tag up" }
         let moving = spots.filter(\.moving)
-        if moving.count == 1, let target = moving.first?.target {
-            return target == 4 ? "Running home" : "Running to \(Baseball.runBaseName(target))"
+        if moving.count == 1, let one = moving.first {
+            if Double(one.target) < one.s {
+                return "Back to \(Baseball.runBaseName(one.target))"
+            }
+            return one.target >= 4 ? "Running home" : "Running to \(Baseball.runBaseName(one.target))"
         }
         if !moving.isEmpty { return "Running" }
-        return "Safe"
+        return run.done == nil ? "Safe" : nil
     }
 
-    /// Go (`go`) or Back for the picked runners. Drawn here at once; sent now, or as soon as the send rate allows.
+    /// Seconds an Out or a Safe stays the runner hint.
+    static let runCallShows = 1.2
+
+    /// Run (`go`) or Back for the picked runner (or All). Drawn here at once; sent now, or as soon as the send
+    /// rate allows.
     public func sendRun(go: Bool, at now: Double) -> Baseball.Action? {
         guard runCallsOpen(at: now), let view else { return nil }
         if view.phase == .pitch {
@@ -357,22 +364,12 @@ extension BaseballClient {
         pruneRunCalls(at: now)
         if let queued = runDesk.queued, queued.go != go { return nil }
         let t = playTime(at: now)
-        let last = runDesk.pending.last?.time ?? run.calls?.last?.time ?? 0
+        let last = runDesk.pending.last?.time ?? 0
         let mask = selectionMask
-        guard !Baseball.runChoices(run, extra: runDesk.pending, clock: runClock, runners: mask, go: go,
-                                   pitch: view.pitchNumber, at: max(t, last)).isEmpty else { return nil }
-        let count = (run.calls?.count ?? 0) + runDesk.pending.count
-        guard count < Baseball.runCallCap else { return nil }
+        guard !Baseball.liveChoices(run, extra: runDesk.pending, runners: mask, go: go, pitch: view.pitchNumber,
+                                    at: max(t, last)).isEmpty else { return nil }
+        guard (run.calls ?? 0) + runDesk.pending.count < Baseball.runCallCap else { return nil }
         let tooSoon = runDesk.lastSentAt.map { now - $0 < 1 / Baseball.runSendRate - 1e-9 } ?? false
-        if tooSoon, var queued = runDesk.queued, queued.seq == runDesk.pending.last?.seq, queued.runners & mask == 0,
-           let k = runDesk.pending.firstIndex(where: { $0.seq == queued.seq }) {
-            // The call waiting for its slot takes these runners too: one call for both, at this tap's moment.
-            queued.runners |= mask
-            queued.time = max(t, last)
-            runDesk.pending[k] = queued
-            runDesk.queued = queued
-            return nil
-        }
         runDesk.seq += 1
         let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runDesk.seq, runners: mask, go: go, time: max(t, last))
         runDesk.pending.append(call)
@@ -413,10 +410,11 @@ extension BaseballClient {
     }
 
     /// Where to draw each runner (`RunnerSpot.s` along the base path) at local time `now`, or nil when the old
-    /// drawing applies. A runner whose spot jumps (a call of mine the host dropped, the host's moment for a call a
-    /// hair off mine) glides over to it instead.
+    /// drawing applies: on the play clock, the host's own, so a runner is drawn where the host has them (not held
+    /// back with the ball after a catch is called, `motionTime`). A runner whose spot jumps (a call of mine the
+    /// host dropped, or took a moment later than I made it) glides over to it instead.
     public func runnerSpots(at now: Double) -> [Baseball.RunnerSpot]? {
-        let t = motionTime(at: now)
+        let t = playTime(at: now)
         guard var spots = modelRunners(at: t) else {
             runDesk.drawn = [:]
             runDesk.blend = [:]
@@ -501,11 +499,13 @@ extension BaseballClient {
         // The batter is still in the box finishing the swing for a moment before running.
         let batterRuns = playTime >= Baseball.trotStart
         var drawn: [DrawnRunner] = []
-        if let raced = runnerSpots(at: now) {
-            for spot in raced {
+        if let live = runnerSpots(at: now) {
+            // Live runners are on the play clock (the host's), the batter's leg included.
+            let batterOff = self.playTime(at: now) >= Baseball.trotStart
+            for spot in live {
                 let lit = !spot.out && (spot.moving || spot.holding) ? spot.target : nil
                 drawn.append(DrawnRunner(start: spot.start, s: spot.s,
-                                         visible: !spot.out && (spot.start != 0 || batterRuns),
+                                         visible: !spot.out && (spot.start != 0 || batterOff),
                                          holding: spot.holding, lit: lit))
             }
         } else if let hit {

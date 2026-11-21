@@ -578,7 +578,7 @@ public enum SpoonBallFraming {
         var pullTime: Double
         var myCatch: Bool?
         var route: [Baseball.ChaseMark] = []
-        /// The running play (base running), so the camera knows the bases a raced play's throw can go to before
+        /// The running play (base running), so the camera knows the bases a live play's throw can go to before
         /// the pick comes (`throwBases`).
         var run: Baseball.RunPlay?
 
@@ -620,16 +620,11 @@ public enum SpoonBallFraming {
                 SpoonBallFraming.catchPullTime(time, chance: $0, window: $0.window, calledAt: nil, tapped: false)
             } ?? time
             self.myCatch = nil
-            // My side's runners are a person's (a person always comes first, and I bat), so with base running on
-            // the play will be raced: guessed as the host opens it (`Baseball.openRun`), so the throw's bases
-            // (`throwBases`) are the ones the play brings.
+            // With base running on the play will be live: guessed as the host opens it (`Baseball.openRun`), so
+            // the throw's bases (`throwBases`) are the ones the play brings.
             if Baseball.baseRunning, guess.chance != nil || guess.hit.map({ $0.kind != .homeRun }) == true {
                 let hold = guess.chance.flatMap { $0.hang > 0 ? $0.time : nil }
-                var run = Baseball.RunPlay(by: nil, bases: bases, outs: 0, hold: hold,
-                                           plan: Baseball.contactPlan(bases: bases, hold: hold != nil),
-                                           planAt: guess.chance == nil ? 0 : nil)
-                run.calls = []
-                self.run = run
+                self.run = Baseball.contactRun(bases: bases, hold: hold)
             }
         }
     }
@@ -641,17 +636,17 @@ public enum SpoonBallFraming {
         return looseFraming(play, hit)
     }
 
-    /// A ball in play that got away, followed on (`hitFraming`). On a raced play still loose (`RunPlay.raced`, not
-    /// settled, a throw to come), the fielder's pick-up opens the throw pick (`Baseball.advanceRun`): the view then
+    /// A ball in play that got away, followed on (`hitFraming`). On a live play still loose (base running, not
+    /// settled, a throw to come), the fielder's pick-up opens the throw pick (`Baseball.stepLive`): the view then
     /// carries the pick-up as its chance (`pickupChance`) and the camera frames that, so here it eases into that
     /// same framing over the `pullSeconds` before the pick-up and is there as it comes, on every phone however
     /// late the view, and on my own guess at my hit too. None when the pick-up will open no pick (nobody to throw at).
     static func looseFraming(_ play: Play, _ hit: Baseball.HitRecord) -> Shot {
         let followed = hitFraming(hit, at: play.time)
-        guard play.choice == nil, hit.relay == nil, hit.throwTo == nil, hit.kind != .homeRun, hit.fielded != true,
-              let run = play.run, run.raced else { return followed }
+        guard play.choice == nil, hit.throwTo == nil, hit.kind != .homeRun, hit.fielded != true,
+              let run = play.run, run.done == nil else { return followed }
         let spot = pickupChance(hit)
-        guard racedThrowBases(run, spot) != 0 else { return followed }
+        guard liveThrowBases(run, spot) != 0 else { return followed }
         var pickup = play
         pickup.hit = nil
         pickup.chance = spot
@@ -659,7 +654,7 @@ public enum SpoonBallFraming {
         return mix(followed, at, ease((play.time - (spot.time - pullSeconds)) / pullSeconds))
     }
 
-    /// The fielder having a loose raced ball, as the host opens its throw pick on it (`Baseball.advanceRun`).
+    /// The fielder having a loose live ball, as the host opens its throw pick on it (`Baseball.stepLive`).
     static func pickupChance(_ hit: Baseball.HitRecord) -> Baseball.FieldChance {
         Baseball.FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.fieldTime, window: 0,
                              hang: 0, dive: false, flight: hit.flightLaunch)
@@ -677,42 +672,38 @@ public enum SpoonBallFraming {
     /// The bases (bit `base - 1`, 1 first ... 4 home) a throw could be picked to from a catch at `chance` with
     /// `bases` occupied: the choice's own targets once it has come; before that, on every phone, what the host
     /// would offer if the ball is caught (`Baseball.throwTargets`): the forced bases on a ground ball, second and
-    /// home on a fly deep enough to tag up on with a runner on third. On a raced play (a person runs the runners,
-    /// or a call reopened it: `RunPlay.raced`) the race's bases instead (`racedThrowBases`): the ones runners are
-    /// running for, so the camera is already framing what the pick will offer. It never misses one the host
-    /// offers (it may see one the host then doesn't, a line drive or a third out, and only shows the bases a
-    /// little early).
+    /// home on a fly deep enough to tag up on with a runner on third. On a live play (base running) the live
+    /// play's bases instead (`liveThrowBases`): the ones runners are running for, so the camera is already framing
+    /// what the pick will offer.
     static func throwBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
         if let choice = play.choice {
             var targets = 0
             for base in choice.targets { targets |= 1 << (base - 1) }
             return targets
         }
-        // A raced play's own bases, and only those (the old play's are not what it offers), while the chance is
+        // A live play's own bases, and only those (the old play's are not what it offers), while the chance is
         // open: a missed ball's throw comes at the pick-up, with its own choice.
-        if let run = play.run, run.raced { return play.hit == nil ? racedThrowBases(run, chance) : 0 }
+        if let run = play.run { return play.hit == nil ? liveThrowBases(run, chance) : 0 }
         return oldThrowBases(play, chance)
     }
 
-    /// The bases a raced play's throw can be picked to if `chance` is caught (or fielded): the race's targets
-    /// (`Baseball.racedTargets`: the bases runners are running for, as the pick offers them) with the runners
-    /// walked to the release on the plan a person's play takes (`Baseball.ownPlan`) and nobody counted safe, so it
-    /// is never short of what the host offers. None for a fly nobody is running on (its catch waits for a tag-up
-    /// with no throw to pick, `Baseball.holdForTagUp`), nor for a grounder with nobody on, as on the old play
-    /// (`oldThrowBases`): first is in the infield's follow framing.
-    static func racedThrowBases(_ run: Baseball.RunPlay, _ chance: Baseball.FieldChance) -> Int {
+    /// The bases a live play's throw can be picked to if `chance` is caught (or fielded): the bases a throw
+    /// would get someone at as the ball leaves the hand (`Baseball.liveThrowTargets`), with the runners as they are
+    /// heading now and, on a fly, the catch made (the batter out, a runner off the bag heading back to it). None
+    /// for a fly nobody is running on, nor for a grounder with nobody on, as on the old play (`oldThrowBases`):
+    /// first is in the infield's follow framing.
+    static func liveThrowBases(_ run: Baseball.RunPlay, _ chance: Baseball.FieldChance) -> Int {
         if chance.hang == 0, run.bases == 0 { return 0 }
         var after = run
-        after.plan = Baseball.ownPlan(bases: run.bases, caught: chance.hang > 0)
-        after.planAt = Baseball.round(chance.time, 2)
-        after.safe = nil
-        let clock = Baseball.RunClock(release: chance.time + Baseball.throwRelease)
+        if chance.hang > 0 { Baseball.catchFly(&after, at: chance.time) }
         var targets = 0
-        for base in Baseball.racedTargets(after, clock: clock, tagUps: false) { targets |= 1 << (base - 1) }
+        for base in Baseball.liveThrowTargets(after, from: chance.point, leaves: chance.time + Baseball.throwRelease) {
+            targets |= 1 << (base - 1)
+        }
         return targets
     }
 
-    /// The old play's bases (`throwBases` before a raced play's are added).
+    /// The old play's bases (no base running: `throwBases`).
     static func oldThrowBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
         if chance.hang == 0 {
             let forced = forcedMask(play.bases)

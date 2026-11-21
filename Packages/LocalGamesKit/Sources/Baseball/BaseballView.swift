@@ -99,7 +99,7 @@ struct SpoonBallView: View {
             }
 
             if client.runsRunners {
-                // Base running: my side's runners, picked under the left thumb, sent with Go or Back under the
+                // Base running: my side's runners, picked under the left thumb, sent with Run or Back under the
                 // right (each corner moves in on an iPad, `spoonBallThumbReach`).
                 RunnerPad(client: client, clock: clock, tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
                           onAction: { context.send($0) })
@@ -1105,8 +1105,10 @@ private struct CallSlot: View {
         case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:
             guard let hit = view.hit else { return nil }
-            // Base running: a play the runners reopened is decided when the ball gets there.
-            if view.run?.raced == true, hit.relay == nil { return item("In play", "Run!", batting) }
+            // Base running: a live play is called as it goes (the last Out or Safe), and put on the board at the end.
+            if let run = view.run, run.done == nil {
+                return item("In play", Baseball.throwCallText(client.throwCall(for: hit, run: run)) ?? "Run!", batting)
+            }
             var title = hit.kind.title
             var sub: String?
             if let chance = hit.chance {
@@ -1117,8 +1119,7 @@ private struct CallSlot: View {
                     sub = chance.hang > 0 ? "Dropped" : "Through the infield"
                 }
             }
-            // Out or safe where the ball went: the runner racing it there (on a raced play, whoever the race had
-            // going there, `Baseball.throwCall`).
+            // Out or safe where the ball went (on a live play, its last call, `Baseball.throwCall`).
             if let call = Baseball.throwCallText(client.throwCall(for: hit, run: view.run)) { sub = call }
             // The runs that counted (none on a play that makes the third out), as the scoreboard and the home run card say.
             let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs

@@ -390,25 +390,25 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertGreaterThan(checked, 40_000)
     }
 
-    /// A stealer from second starts the play where the steal had them: leaned out to `stealFrom` (a quarter of the
-    /// way, past their eighth of a lead-off) and on from there by their jump, so the play picks up the runner the
-    /// phones were drawing, with no step back.
-    func testAStealerFromSecondStartsThePlayWhereTheStealHadThem() {
+    /// A steal is a Run at the pitch: hit into play, the stealer from second starts the live play where the steal
+    /// had them (leaned out past their eighth of a lead-off, and on by their jump), already running for third, so
+    /// the play picks up the runner the phones were drawing, with no step back.
+    func testAStealerFromSecondStartsThePlayWhereTheStealHadThem() throws {
         XCTAssertGreaterThan(B.stealFrom(base: 2), 2 + B.leadOff(base: 2), "second leans out past the lead-off")
-        for jump in [0.0, 0.2, 0.45] {
-            var run = B.RunPlay(by: nil, bases: 0b010, outs: 0, hold: nil,
-                                plan: B.contactPlan(bases: 0b010, hold: false), planAt: nil)
-            run.steal = 1 << 2
-            run.jump = jump
-            let start = B.runTrace(run, at: 0)
-            let runner = start.first { $0.start == 2 }
-            XCTAssertEqual(runner?.s ?? -1, B.stealFrom(base: 2) + jump * B.runnerSpeed, accuracy: 1e-9, "jump \(jump)")
-            XCTAssertEqual(runner?.target, 3)
-            // And it matches the drawn steal at the swing that put the ball in play.
+        for swing in [B.windup + 0.1, B.windup + 0.5, B.windup + 0.9] {
+            var state = B.initialState(players: .sample(4), seed: 3, chase: true, running: true, stealing: true)
+            state.bases = 0b010
+            state.phase = .play
+            state.run = B.contactRun(bases: 0b010, hold: nil)
             let steal = B.Steal(pitch: 1, runners: 1 << 2, time: 0)
-            var swing = B.windup
-            while B.stealRunDistance(steal, at: swing) / B.runnerSpeed < jump { swing += 0.0005 }
-            XCTAssertEqual(runner?.s ?? -1, B.stealSpot(steal, base: 2, at: swing).s, accuracy: 0.002)
+            state.steal = steal
+            _ = B.stealIntoPlay(&state, swing: B.Swing(pitch: 1, time: swing, height: 0, power: 1))
+            let runner = try XCTUnwrap(state.run?.runners.first { $0.start == 2 })
+            XCTAssertEqual(runner.spot(at: 0), B.stealSpot(steal, base: 2, at: swing).s, accuracy: 1e-3)
+            XCTAssertEqual(runner.target, 3)
+            XCTAssertGreaterThan(runner.spot(at: 0.5), runner.spot(at: 0), "already running")
+            XCTAssertEqual(state.run?.steal, 1 << 2)
+            XCTAssertNil(state.steal)
         }
     }
 
@@ -456,11 +456,9 @@ final class BaseballStealingTests: XCTestCase {
                                 power: Double.random(in: 0.3...1, using: &rng))
             try sim.send(.swing(swing), as: try XCTUnwrap(sim.state.batter))
             guard sim.state.phase == .play, let run = sim.state.run, run.steal != nil else { continue }
-            let short = try XCTUnwrap(run.lean, "still leaning out as the ball is hit")
-            XCTAssertGreaterThan(short, 0)
             let drawn = B.stealSpot(going, base: 2, at: swing.time).s
-            let start = try XCTUnwrap(B.runTrace(run, at: 0).first { $0.start == 2 })
-            XCTAssertEqual(start.s, drawn, accuracy: 0.003, "no step at the crack of the spoon")
+            let start = try XCTUnwrap(run.runners.first { $0.start == 2 })
+            XCTAssertEqual(start.spot(at: 0), drawn, accuracy: 0.003, "no step at the crack of the spoon")
             return
         }
         XCTFail("no ball in play found")
@@ -488,8 +486,8 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertEqual(B.stealable(1 << 1, bases: 0b011), 0)
     }
 
-    /// A steal and then the ball is put in play (real flight on): the stealers start the play on their way, it is
-    /// raced, and when it settles nobody is lost and the runner who stole is at least on second (or out).
+    /// A steal and then the ball is put in play (real flight on): the stealers start the live play on their way,
+    /// and when it settles nobody is lost and the runner who stole is at least on second (or out).
     func testAStealOnAPitchPutInPlay() throws {
         var rng = GameRNG(seed: 31)
         for seed in 1...600 as ClosedRange<UInt64> {
@@ -508,8 +506,7 @@ final class BaseballStealingTests: XCTestCase {
             guard sim.state.phase == .play, let run = sim.state.run, sim.state.hit?.kind != .homeRun,
                   sim.state.chance != nil || sim.state.hit != nil else { continue }
             XCTAssertEqual(run.steal, 1 << 1)
-            XCTAssertTrue(run.raced)
-            XCTAssertGreaterThan(B.runTrace(run, at: 0)[1].s, B.stealFrom(base: 1) + 0.2, "already on the way")
+            XCTAssertGreaterThan(run.runners[1].spot(at: 0), B.stealFrom(base: 1) + 0.2, "already on the way")
             var steps = 0
             while !sim.state.runDone, sim.state.phase == .play, steps < 1200 {
                 try sim.tick(B.dt)
@@ -556,7 +553,7 @@ final class BaseballStealingTests: XCTestCase {
             let run = try XCTUnwrap(sim.state.run)
             XCTAssertEqual(run.steal, 1 << 1, "the stealer starts the play on the way")
             XCTAssertNil(sim.state.steal)
-            XCTAssertTrue(B.runTrace(run, at: 0)[1].left, "off the bag while the ball is up")
+            XCTAssertFalse(run.runners[1].onBag(at: 0), "off the bag while the ball is up")
             if !missed {
                 missed = true
                 var dead = sim

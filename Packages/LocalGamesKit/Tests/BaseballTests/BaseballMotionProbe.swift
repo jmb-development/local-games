@@ -84,7 +84,7 @@ enum MotionProbe {
     static let standing = 0.4
 
     /// Plays one seed's play (nil: the swing made nothing in play). `computerRuns`: the batting side are computers
-    /// that choose nothing, so the play is the old one until a call reopens it (`Baseball.ownsRun`).
+    /// that choose nothing (the live play's own defaults: the batter to first, forced runners a base).
     static func play(seed: UInt64, bases: Int, outs: Int = 0, lag: Double = 0, steal: Bool = false, tap: Bool = true,
                      tapError: Double = 0, computerRuns: Bool = false,
                      calls: [(at: Double, runner: Int, go: Bool)] = [], accept: (B.State) -> Bool = { _ in true },
@@ -176,7 +176,7 @@ enum MotionProbe {
             draw()
             steps += 1
             if let hit = sim.state.hit { settled = hit }
-            if sim.state.run?.raced == true { raced = true }
+            if sim.state.run != nil { raced = true }
         }
         // The last of the play drawn out on the phone.
         for _ in 0..<15 {
@@ -228,7 +228,30 @@ enum MotionProbe {
         var due: [Due] = []
         var dueFor: Int?
         var waiting: [(due: Due, from: Double)] = []
+        var touched: [Int: Int] = [:]
+        var touchedFor: Int?
         _ = try play(seed: seed, bases: bases, lag: lag, computerRuns: true, watch: { phone, now in
+            // A live play (base running): as the host's runner touches a base, how far short of it the scene draws
+            // them.
+            if let view = phone.view, view.phase == .play, view.run != nil,
+               let spots = B.runnerSpots(view, at: phone.playTime(at: now)) {
+                if touchedFor != view.pitchNumber {
+                    touchedFor = view.pitchNumber
+                    touched = [:]
+                }
+                let drawn = phone.followedRunners(at: now)
+                for spot in spots where !spot.out {
+                    let before = touched[spot.start] ?? spot.touched
+                    touched[spot.start] = spot.touched
+                    guard spot.touched > before, spot.touched <= 3,
+                          let at = drawn.first(where: { $0.start == spot.start && $0.visible })?.s else { continue }
+                    let gap = max(0, Double(spot.touched) - at)
+                    out.count += 1
+                    out.gaps.append(gap)
+                    if gap > out.worst.gap { out.worst = (gap, seed, spot.start, spot.touched) }
+                }
+                return
+            }
             guard let view = phone.view, view.phase == .play, let hit = view.hit, phone.runnerSpots(at: now) == nil,
                   hit.kind != .homeRun, B.throwTimeline(hit) == nil else { return }
             if dueFor != view.pitchNumber {

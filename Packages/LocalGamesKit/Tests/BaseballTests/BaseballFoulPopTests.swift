@@ -79,6 +79,8 @@ final class BaseballFoulPopTests: XCTestCase {
         while B.phaseElapsed(state) < chance.time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
         _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)),
                                          from: fielder))
+        // With base running the catch is live a beat (time to tag up), then on the board.
+        try Self.untilSettled(&state)
         let hit = try XCTUnwrap(state.hit, "caught")
         XCTAssertEqual(hit.fielded, true)
         XCTAssertEqual(hit.chance?.foul, true)
@@ -380,18 +382,18 @@ final class BaseballFoulPopTests: XCTestCase {
 
     // MARK: Around the catch
 
-    /// Ticks the play until it waits on nobody (the throw thrown, the play's own clock run out).
+    /// Ticks the play until it is on the board (the throw thrown and called, the play's own clock run out).
     static func untilSettled(_ state: inout B.State) throws {
         var steps = 0
-        while state.phase == .play, state.hit == nil, steps < 900 {
+        while state.phase == .play, state.hit == nil || (state.run != nil && state.run?.done == nil), steps < 1200 {
             _ = try B.reduce(&state, .tick(elapsed: B.dt))
             steps += 1
         }
     }
 
-    /// A foul catch the runner on third tags up on (sent with a Go once it is caught) goes through the tag-up's throw
-    /// choice like a fair one: the fielder who caught it picks (or is given) the throw, the race decides it, and the
-    /// play stays a caught foul. (No foul ball on this field is caught deep enough as a fly to tag,
+    /// A foul catch the runner on third tags up on (sent with a Run once it is caught) goes through the tag-up's
+    /// throw choice like a fair one: the fielder who caught it picks (or is given) the throw, the call is made as it
+    /// gets there, and the play stays a caught foul. (No foul ball on this field is caught deep enough as a fly to tag,
     /// `testACaughtFoulIsTheOutAFairCatchThereWouldBe`, so the caught record here is the deep fly's, made the way
     /// `flightFoulPlay` makes one.)
     func testATagUpThrowAfterAFoulCatch() throws {
@@ -407,10 +409,9 @@ final class BaseballFoulPopTests: XCTestCase {
         while B.phaseElapsed(state) < chance.time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
         _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)),
                                          from: fielder))
-        // A person's runner tags up only when told: the catch waits for it (`Baseball.holdForTagUp`), then the Go
-        // brings the throw pick.
-        XCTAssertNil(state.throwChoice, "nobody running yet")
-        XCTAssertTrue(B.heldForTagUp(state))
+        // A person's runner tags up only when told: the fielder holds the ball with nothing to throw at, then the
+        // Run lights home.
+        XCTAssertEqual(state.throwChoice?.targets, [], "nobody running yet")
         let by = try XCTUnwrap(state.run?.by)
         let go = B.RunCall(pitch: state.pitchNumber, seq: 1, runner: 3, go: true, time: B.phaseElapsed(state))
         _ = try B.reduce(&state, .action(.run(go), from: by))
