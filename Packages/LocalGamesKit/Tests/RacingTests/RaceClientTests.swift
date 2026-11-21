@@ -218,8 +218,10 @@ final class RaceClientTests: XCTestCase {
         XCTAssertNil(client.action(for: held, at: 2.05))
         guard case let .input(_, _, second, _, _)? = client.action(for: held, at: 2.11) else { return XCTFail() }
         XCTAssertEqual(second, first + 1)
-        XCTAssertFalse(client.isOnRoad(car(me, 0, 0)), "the oval's infield is grass")
-        XCTAssertTrue(client.isOnRoad(car(me, 900, 0)))
+        // Track 0's middle is off the road; a point on its centre line is on it.
+        XCTAssertFalse(client.isOnRoad(car(me, 0, 0)), "the infield is off the road")
+        let onRoad = RaceTracks.track(0).centerline.points[0]
+        XCTAssertTrue(client.isOnRoad(car(me, onRoad.x, onRoad.y)))
         XCTAssertTrue(RaceClient(me: me).isOnRoad(car(me, 0, 0)), "no track yet: assume on the road")
     }
 
