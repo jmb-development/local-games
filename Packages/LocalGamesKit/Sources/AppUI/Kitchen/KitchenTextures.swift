@@ -295,8 +295,8 @@ public enum KitchenTextures {
         }
     }
 
-    /// Works out the textures `KitchenMaterial.surface` will ask for (`work`), the pixels off the main thread,
-    /// so a scene built after it finds them cached and doesn't hitch on its first frame (the per-pixel pattern
+    /// Works out the textures `KitchenMaterial.surface` will ask for (`work`), the pixels off the main thread and
+    /// in parallel (a task each), so a scene built after it finds them cached and doesn't hitch on its first frame (the per-pixel pattern
     /// is the slow part, slowest in a Debug build). Only what the graphics tier draws: nothing on the simple
     /// tier, the colour and the normal maps above it. Await it before building the scene (a `RealityView`'s
     /// make closure); calling it again costs nothing.
@@ -308,19 +308,36 @@ public enum KitchenTextures {
             $0.slope > 0 && cache[surfaceNormalKey($0.pattern, slope: $0.slope, size: detail)] == nil
         }
         guard !colours.isEmpty || !normals.isEmpty else { return }
-        let pixels = await Task.detached(priority: .userInitiated) {
-            (colours.map { KitchenTextures.surfaceBytes($0.pattern, base: $0.base, second: $0.second, size: n) },
-             normals.map { KitchenTextures.surfaceNormalBytes($0.pattern, slope: $0.slope, size: detail) })
-        }.value
-        for (w, bytes) in zip(colours, pixels.0) {
+        // Every map at once, one child task each (off the main actor: the byte helpers are nonisolated), then the
+        // textures made here in the order asked for.
+        let pixels = await withTaskGroup(of: (normal: Bool, index: Int, bytes: [UInt8]).self,
+                                         returning: (colour: [[UInt8]?], normal: [[UInt8]?]).self) { group in
+            for (i, w) in colours.enumerated() {
+                group.addTask(priority: .userInitiated) {
+                    (false, i, KitchenTextures.surfaceBytes(w.pattern, base: w.base, second: w.second, size: n))
+                }
+            }
+            for (i, w) in normals.enumerated() {
+                group.addTask(priority: .userInitiated) {
+                    (true, i, KitchenTextures.surfaceNormalBytes(w.pattern, slope: w.slope, size: detail))
+                }
+            }
+            var colour = [[UInt8]?](repeating: nil, count: colours.count)
+            var normal = [[UInt8]?](repeating: nil, count: normals.count)
+            for await done in group {
+                if done.normal { normal[done.index] = done.bytes } else { colour[done.index] = done.bytes }
+            }
+            return (colour, normal)
+        }
+        for (w, bytes) in zip(colours, pixels.colour) {
             let key = surfaceKey(w.pattern, base: w.base, second: w.second)
-            guard cache[key] == nil, let picture = image(rgba: bytes, size: n, linear: false),
+            guard cache[key] == nil, let bytes, let picture = image(rgba: bytes, size: n, linear: false),
                   let tex = texture(picture, name: "kitchen-\(key)") else { continue }
             cache[key] = tex
         }
-        for (w, bytes) in zip(normals, pixels.1) {
+        for (w, bytes) in zip(normals, pixels.normal) {
             let key = surfaceNormalKey(w.pattern, slope: w.slope, size: detail)
-            guard cache[key] == nil else { continue }
+            guard cache[key] == nil, let bytes else { continue }
             _ = normalTexture(bytes, size: detail, key: key)
         }
     }

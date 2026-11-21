@@ -964,8 +964,9 @@ extension Baseball {
             state.ifFielded = fielded
             state.ifMissed = nil
             state.hit = nil
+            // The catch already tapped the fielding side (`resolveCatch`): no second tap for the reopened pick.
             return openRacedThrow(&state, chance: chance, thrower: state.runCatcher ?? chance.by ?? state.pitcher,
-                                  lag: racedThrowLag)
+                                  lag: racedThrowLag, tap: false)
         }
         // The ball is still loose: the board waits for the fielder to have it.
         state.hit = hit
@@ -977,9 +978,10 @@ extension Baseball {
 
     /// A raced play's fielder has the ball: the bases a throw could matter at light up for `thrower`, or with
     /// none (nobody running), the play is settled where everyone is going. `caughtBy`: the player whose own try
-    /// made the catch (their phone gave its own tap, `catchHaptic`).
+    /// made the catch (their phone gave its own tap, `catchHaptic`). `tap` false: the fielding side had its tap
+    /// already (a caught fly reopened by a runner's call, `reopenRun`).
     static func openRacedThrow(_ state: inout State, chance: FieldChance, thrower: PlayerID?, lag: Double,
-                               caughtBy: PlayerID? = nil) -> [GameEffect] {
+                               caughtBy: PlayerID? = nil, tap: Bool = true) -> [GameEffect] {
         guard let run = state.run, let thrower else { return settleRaced(&state) }
         let clock = RunClock(release: chance.time + throwRelease)
         let targets = racedTargets(run, clock: clock)
@@ -991,7 +993,7 @@ extension Baseball {
         state.throwChoice = choice
         state.run?.closes = nil
         state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
-        return catchHaptic(state, by: caughtBy)
+        return tap ? catchHaptic(state, by: caughtBy) : []
     }
 
     /// A raced play's fielding chance is settled: a catch (or a grounder fielded) goes to the throw pick, unless
@@ -1113,6 +1115,9 @@ extension Baseball {
 // MARK: - Who the throw went for
 
 extension Baseball {
+    /// A throw's call (`throwCall`): the bag, the runner it raced there and whether the ball beat them.
+    public typealias ThrowCall = (base: Int, start: Int, out: Bool)
+
     /// The call where a settled play's throw went (`HitRecord.throwTo`): the bag, the runner it raced there
     /// (`RunnerSpot.start`: 0 the batter, 1...3 the base they began on) and whether the ball beat them. On the old
     /// play that is the runner forced there, one base back (the batter for first, the runner on third tagging
@@ -1120,7 +1125,7 @@ extension Baseball {
     /// walked as the host's race walked them (`race`): after a caught fly a runner off first going back, say,
     /// not the batter caught out. Nil when the play has no throw or nobody was going there (no Out or Safe to
     /// call). The same on every phone: it reads only the settled play.
-    public static func throwCall(_ hit: HitRecord, run: RunPlay?) -> (base: Int, start: Int, out: Bool)? {
+    public static func throwCall(_ hit: HitRecord, run: RunPlay?) -> ThrowCall? {
         guard let base = hit.throwTo, (1...4).contains(base), hit.runners.count == 4 else { return nil }
         guard let run, run.raced else {
             let fate = hit.runners[base - 1]
@@ -1134,7 +1139,10 @@ extension Baseball {
         if let beaten = going.first(where: { $0.moving && hit.runners[$0.start] == 0 }) {
             return (base, beaten.start, true)
         }
-        if let made = going.first(where: { hit.runners[$0.start] == base }) {
+        // Safe only for a runner the throw raced: one still going there, or one who got there from another bag
+        // before the release. A runner standing on the bag they began on (holding on third while the runner from
+        // second tags up for it) was never in it.
+        if let made = going.first(where: { ($0.moving || $0.start != base) && hit.runners[$0.start] == base }) {
             return (base, made.start, false)
         }
         return nil
@@ -1142,7 +1150,12 @@ extension Baseball {
 
     /// The words for `throwCall`: "Out at second", "Safe at home".
     public static func throwCallText(_ hit: HitRecord, run: RunPlay?) -> String? {
-        guard let call = throwCall(hit, run: run) else { return nil }
+        throwCallText(throwCall(hit, run: run))
+    }
+
+    /// The words for a call already worked out (`BaseballClient.throwCall(for:run:)`).
+    public static func throwCallText(_ call: ThrowCall?) -> String? {
+        guard let call else { return nil }
         return "\(call.out ? "Out" : "Safe") at \(baseName(call.base))"
     }
 }
