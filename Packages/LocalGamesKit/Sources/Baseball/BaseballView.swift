@@ -1093,7 +1093,7 @@ private struct CallSlot: View {
             }
             // Out or safe where the ball went: the runner racing it there (on a raced play, whoever the race had
             // going there, `Baseball.throwCall`).
-            if let call = Baseball.throwCallText(hit, run: view.run) { sub = call }
+            if let call = Baseball.throwCallText(client.throwCall(for: hit, run: view.run)) { sub = call }
             // The runs that counted (the run limit can cut some), as the scoreboard and the home run card say.
             let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs
             if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }

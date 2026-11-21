@@ -86,12 +86,26 @@ public final class BaseballClient {
     @ObservationIgnored var runDesk = RunnerDesk()
     /// Where the scene last drew each runner and fielder, and how fast they were going (`followedRunners`).
     @ObservationIgnored var follow = SceneFollow()
+    /// The last settled play's throw call (`throwCall(for:run:)`), and the play it was worked out for.
+    @ObservationIgnored private var throwCallMemo: (pitch: Int, hit: Baseball.HitRecord, run: Baseball.RunPlay?,
+                                                    call: Baseball.ThrowCall?)?
 
     public init(me: PlayerID) {
         self.me = me
     }
 
     // MARK: Views
+
+    /// `Baseball.throwCall` for the settled play `hit` on the current pitch, worked out once per settled play
+    /// rather than every frame (on a raced play it walks the race): the field calls, the claimed outs, the
+    /// celebration and the call slot all read this one.
+    public func throwCall(for hit: Baseball.HitRecord, run: Baseball.RunPlay?) -> Baseball.ThrowCall? {
+        let pitch = view?.pitchNumber ?? -1
+        if let memo = throwCallMemo, memo.pitch == pitch, memo.hit == hit, memo.run == run { return memo.call }
+        let call = Baseball.throwCall(hit, run: run)
+        throwCallMemo = (pitch, hit, run, call)
+        return call
+    }
 
     public func receive(_ view: Baseball.PublicView, at now: Double) {
         self.view = view

@@ -44,7 +44,7 @@ final class BaseballFigureMeshTests: XCTestCase {
     /// fielder or runner is twelve, the pitcher, the catcher and the batter eleven.
     func testAFigureIsTenDrawsAndTwoShadows() {
         for look in looks {
-            let models = Fig.models(band: look.band, glove: look.glove)
+            let models = SpoonBallOutfit.models(band: look.band, glove: look.glove)
             XCTAssertEqual(Fig.drawn(models, mitt: true), 10)
             XCTAssertEqual(Fig.drawn(models, mitt: false), 10)
             XCTAssertEqual(models.count, 11, "the glove forearm with and without the mitt")
@@ -60,7 +60,7 @@ final class BaseballFigureMeshTests: XCTestCase {
             XCTAssertEqual(mitts.first?.showing, .mitt)
         }
         // And cheap to draw: a few thousand triangles a figure.
-        let triangles = Fig.models(band: true, glove: .left).filter { $0.showing != .bare }
+        let triangles = SpoonBallOutfit.models(band: true, glove: .left).filter { $0.showing != .bare }
             .reduce(0) { $0 + Fig.mesh($1).triangles }
         XCTAssertLessThan(triangles, 6000)
         let ringed = 10 + 1 + 1
@@ -76,7 +76,7 @@ final class BaseballFigureMeshTests: XCTestCase {
         let standing = Fig.standing
         for look in looks {
             var top: Float = -1, bottom: Float = 99
-            for model in Fig.models(band: look.band, glove: look.glove) where model.showing != .bare {
+            for model in SpoonBallOutfit.models(band: look.band, glove: look.glove) where model.showing != .bare {
                 let mesh = Fig.mesh(model)
                 let j = joint(model.joint, in: standing)
                 for p in mesh.positions {
@@ -103,7 +103,7 @@ final class BaseballFigureMeshTests: XCTestCase {
         let standing = Fig.standing
         var body: Float = 0, head: Float = 0
         for look in looks {
-            for model in Fig.models(band: look.band, glove: look.glove) where model.showing != .bare {
+            for model in SpoonBallOutfit.models(band: look.band, glove: look.glove) where model.showing != .bare {
                 let j = joint(model.joint, in: standing)
                 for p in Fig.mesh(model).positions {
                     let w = j.point(p)
@@ -136,12 +136,12 @@ final class BaseballFigureMeshTests: XCTestCase {
         for team in 0...1 {
             let kind = P.kind(team: team)
             XCTAssertEqual(TeamColor.spoonBall[team].hasCreamBand, kind.hasBand, "team \(team)")
-            let parts = Fig.models(band: kind.hasBand, glove: .left).flatMap(\.parts)
+            let parts = SpoonBallOutfit.models(band: kind.hasBand, glove: .left).flatMap(\.parts)
             XCTAssertEqual(parts.contains { $0.swatch == .cream }, kind == .basils)
         }
         XCTAssertEqual(P.Kind.allCases.filter(\.hasBand), [.basils])
 
-        let chest = Fig.models(band: true, glove: .left).first { $0.joint == "chest" }?.parts ?? []
+        let chest = SpoonBallOutfit.models(band: true, glove: .left).first { $0.joint == "chest" }?.parts ?? []
         guard let band = chest.first(where: { $0.name == "band" }), let torso = chest.first(where: { $0.name == "torso" })
         else { return XCTFail("the Basils' chest has a torso and a band") }
         XCTAssertGreaterThanOrEqual(band.half.y * 2, Fig.height * 0.06)
@@ -164,7 +164,7 @@ final class BaseballFigureMeshTests: XCTestCase {
         var depth = [Float](repeating: -.infinity, count: across * up)
         var colour = [Fig.Swatch?](repeating: nil, count: across * up)
         let standing = Fig.standing
-        for model in Fig.models(band: band, glove: .left) where model.showing != .bare {
+        for model in SpoonBallOutfit.models(band: band, glove: .left) where model.showing != .bare {
             let mesh = Fig.mesh(model)
             let j = joint(model.joint, in: standing)
             let points = mesh.positions.map { j.point($0) }

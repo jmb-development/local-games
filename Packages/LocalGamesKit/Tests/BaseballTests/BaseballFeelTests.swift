@@ -658,6 +658,60 @@ final class BaseballFeelTests: XCTestCase {
         XCTAssertEqual(seen, [true, false], "both an out and a safe runner back at first")
     }
 
+    /// After a caught fly with runners on second and third both holding, third is the tag-up bag for the runner
+    /// on second (`racedTargets`). A throw there races nobody: the runner on third never left the bag, so there
+    /// is no "Safe at third" for them, on the call slot or over the bag.
+    func testAThrowToAHeldBagCallsNobodySafe() throws {
+        let catchAt = 2.0
+        let bases = 0b110
+        var run = B.RunPlay(by: nil, bases: bases, outs: 0, hold: catchAt,
+                            plan: B.contactPlan(bases: bases, hold: true), planAt: nil)
+        run.setPlan(record(.flyOut, hang: catchAt, runners: [0, -1, 2, 3]), caught: true)
+        run.planAt = catchAt
+        run.calls = []
+        let chance = B.FieldChance(fielder: 4, x: 0, y: 40, time: catchAt, window: 0.3, hang: catchAt, dive: false)
+        let release = chance.time + B.throwRelease
+        let clock = B.RunClock(release: release)
+        let spots = B.runTrace(run, clock: clock, at: release)
+        let third = try XCTUnwrap(spots.first { $0.start == 3 })
+        XCTAssertEqual(third.target, 3, "holding on third")
+        XCTAssertFalse(third.moving, "standing on the bag as the ball leaves the hand")
+        XCTAssertTrue(B.racedTargets(run, clock: clock).contains(3), "third: the tag-up bag for the runner on second")
+        let hit = racedThrow(run, chance: chance, to: 3)
+        XCTAssertEqual(hit.runners[3], 3, "the runner on third stays there")
+        XCTAssertNil(B.throwCall(hit, run: run), "nobody raced the throw to third")
+        XCTAssertNil(B.throwCallText(hit, run: run))
+        let client = BaseballClient(me: PlayerID("watcher"))
+        client.receive(playView(hit, run: run), at: 0)
+        XCTAssertTrue(Feel.playCalls(client: client, at: 0, all: true).filter { $0.id.hasSuffix("-throw") }.isEmpty)
+        XCTAssertFalse(Feel.claimedOuts(client: client).contains(3))
+    }
+
+    /// The phone works a play's throw call out once (`BaseballClient.throwCall(for:run:)`) and keeps it for that
+    /// play: the same call as `Baseball.throwCall`, and a new one when the settled play changes, even on the same
+    /// pitch.
+    func testTheThrowCallIsWorkedOutOncePerPlay() throws {
+        let client = BaseballClient(me: PlayerID("watcher"))
+        var seen: [Bool] = []
+        for (jump, catchAt) in [(0.0, 0.5), (0.0, 0.8), (0.3, 1.2), (0.5, 2.0), (1.0, 2.5)] {
+            let (run, chance) = caughtFly(runnerOn: 1, catchAt: catchAt, stealJump: jump)
+            let hit = racedThrow(run, chance: chance, to: 1)
+            client.receive(playView(hit, run: run), at: 0)
+            let expected = try XCTUnwrap(B.throwCall(hit, run: run))
+            for _ in 0..<3 {
+                let call = try XCTUnwrap(client.throwCall(for: hit, run: run))
+                XCTAssertEqual(call.base, expected.base)
+                XCTAssertEqual(call.start, expected.start)
+                XCTAssertEqual(call.out, expected.out)
+            }
+            XCTAssertEqual(B.throwCallText(client.throwCall(for: hit, run: run)), B.throwCallText(hit, run: run))
+            XCTAssertEqual(client.throwCall(for: hit, run: nil)?.start, 0, "the old play's reading: the batter")
+            XCTAssertEqual(client.throwCall(for: hit, run: run)?.start, expected.start)
+            seen.append(expected.out)
+        }
+        XCTAssertEqual(Set(seen), [true, false], "the call follows the play")
+    }
+
     /// A runner tagging up from third and thrown out at home stops on the plate (drawn at 4, so never "left the
     /// field"): the throw's own call says Out over the plate, and the watch doesn't call them again.
     func testARunnerOutAtThePlateIsCalled() throws {
@@ -818,6 +872,34 @@ final class BaseballFeelTests: XCTestCase {
             break search
         }
         XCTAssertTrue(checked, "a catch to check")
+    }
+
+    /// One a side, the fielding side is the catcher alone: the host's catch tap goes to nobody, and never as an
+    /// empty list (which would go to every phone). Whole games with computer players, base running off and on.
+    @MainActor
+    func testTwoPlayersNeverGetAnEmptyCatchTap() async throws {
+        var catches = 0
+        for (seed, flight, running) in [(UInt64(3), false, false), (5, false, true), (9, true, true)] {
+            let arena = BotArena<B>(skills: [.expert, .expert], seed: seed) {
+                $0.realFlightOn = flight
+                $0.runOn = running
+            }
+            var seen: Set<Int> = []
+            while arena.result == nil, arena.step(until: 3600) {
+                let view = arena.publicView()
+                if view.phase == .play, let hit = view.hit, hit.fielded == true, (hit.chance?.hang ?? 0) > 0 {
+                    seen.insert(view.pitchNumber)
+                }
+            }
+            XCTAssertNotNil(arena.result)
+            catches += seen.count
+            let empty = arena.effects.filter { effect in
+                if case let .haptic(.medium, players) = effect { return players.isEmpty }
+                return false
+            }
+            XCTAssertEqual(empty.count, 0, "seed \(seed) flight \(flight) running \(running)")
+        }
+        XCTAssertGreaterThan(catches, 0, "catches to check")
     }
 
     /// The glint sits beside the tomato and never covers it at the moment to swing: its centre more than a

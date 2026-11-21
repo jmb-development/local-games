@@ -586,8 +586,10 @@ extension SpoonBallFeel {
     // MARK: Big moments
 
     /// The big moment on the play in `view`, if any: where (world), when on the drawn clock, and how big (1 a
-    /// home run; `smallSprinkles` a double play). A diving catch is the glove's (`gloveBursts`).
-    public static func celebration(_ view: Baseball.PublicView) -> (at: SIMD3<Float>, time: Double, strength: Float)? {
+    /// home run; `smallSprinkles` a double play). A diving catch is the glove's (`gloveBursts`). With `client`,
+    /// the throw's call is the one it worked out for this play (`BaseballClient.throwCall(for:run:)`).
+    public static func celebration(_ view: Baseball.PublicView,
+                                   client: BaseballClient? = nil) -> (at: SIMD3<Float>, time: Double, strength: Float)? {
         guard view.phase == .play, let hit = view.hit else { return nil }
         if hit.kind == .homeRun {
             let spot = Baseball.landingSpot(hit)
@@ -602,7 +604,10 @@ extension SpoonBallFeel {
                 if let relay = plan.relayArrive {
                     return (fieldPoint(Baseball.basePosition(1), height: Baseball.gloveHeight), relay, smallSprinkles)
                 }
-                guard plan.miss == nil, Baseball.throwCall(hit, run: view.run)?.out == true else { return nil }
+                let call = if let client { client.throwCall(for: hit, run: view.run) } else {
+                    Baseball.throwCall(hit, run: view.run)
+                }
+                guard plan.miss == nil, call?.out == true else { return nil }
                 return (fieldPoint(plan.target, height: Baseball.gloveHeight), plan.arrive, smallSprinkles)
             }
             if let at = autoThrowArrival(hit) {
@@ -614,7 +619,7 @@ extension SpoonBallFeel {
 
     static func celebrationBursts(client: BaseballClient, view: Baseball.PublicView, now: Double, seed: UInt64,
                                   skipped: Double?, into out: inout [Burst]) {
-        guard let moment = celebration(view) else { return }
+        guard let moment = celebration(view, client: client) else { return }
         // A home run lands on the play clock (as the ring and the wall's hop), anything else on the drawn one.
         let clock = view.hit?.kind == .homeRun ? client.playTime(at: now) : client.motionTime(at: now)
         let age = clock - moment.time
@@ -630,7 +635,7 @@ extension SpoonBallFeel {
 
     /// Whether a tap now would skip a celebration (one is showing).
     public static func canSkip(client: BaseballClient, at now: Double) -> Bool {
-        guard let view = client.view, let moment = celebration(view) else { return false }
+        guard let view = client.view, let moment = celebration(view, client: client) else { return false }
         let clock = view.hit?.kind == .homeRun ? client.playTime(at: now) : client.motionTime(at: now)
         let age = clock - moment.time
         return age >= 0 && age < Kind.sprinkles.seconds
