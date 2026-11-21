@@ -25,4 +25,16 @@ final class BaseballMotionFeelSoakTests: XCTestCase {
             XCTAssertLessThan(all.stallSeconds, 0.02 * Double(all.plays), "lag \(lag)")
         }
     }
+
+    /// Over 240 seeds, a runner the rules put on a base is drawn there: within `BaseballFollowerTests.arrivalGap`
+    /// of the bag at that moment (before smooth running's arrival fix, 0.70 bases short on average, 2.1 at worst).
+    func testDrawnRunnersReachTheirBasesWithTheRules() throws {
+        var all = MotionProbe.Arrivals()
+        for seed in UInt64(1)...240 {
+            all.add(try MotionProbe.arrivals(seed: seed, bases: Int(seed % 8)))
+        }
+        print("Spoon Ball runners: \(all.line)")
+        XCTAssertGreaterThan(all.count, 150)
+        XCTAssertLessThanOrEqual(all.worst.gap, BaseballFollowerTests.arrivalGap, all.line)
+    }
 }

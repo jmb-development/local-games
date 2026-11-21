@@ -62,7 +62,12 @@ final class BaseballMotionTests: XCTestCase {
             for hit in endings {
                 kinds[hit.kind, default: 0] += 1
                 XCTAssertEqual(hit.runners.count, 4)
-                XCTAssertTrue(hit.duration > 1 && hit.duration <= 5, "\(hit.kind) \(hit.duration)")
+                // As long as the rules' runners take to get where they are going (`settledRunEnd`: a triple's
+                // batter is on third `batterReaches(3)` after the crack), then a beat; never longer.
+                XCTAssertTrue(hit.duration > 1, "\(hit.kind) \(hit.duration)")
+                XCTAssertLessThanOrEqual(hit.duration, max(5, (B.settledRunEnd(hit) ?? 0) + B.trotSettle) + 1e-9,
+                                         "\(hit.kind)")
+                XCTAssertLessThanOrEqual(hit.duration, B.batterReaches(3) + B.trotSettle + 1e-9, "\(hit.kind)")
                 // Animation stays finite and ends where the record says.
                 let (end, height) = B.ballInPlay(hit, at: hit.duration)
                 XCTAssertTrue(end.x.isFinite && end.y.isFinite && height.isFinite)
@@ -114,7 +119,9 @@ final class BaseballMotionTests: XCTestCase {
         XCTAssertLessThan((B.fielderPosition(4, hit: nil, chance: chance, at: chance.time) - chance.point).length, 1e-6)
         XCTAssertEqual((B.fielderPosition(7, hit: nil, chance: chance, at: 0.5) - B.fielderHomes[7]).length, 0, accuracy: 1e-9)
         XCTAssertLessThan((B.ballToGlove(chance, at: chance.time).position - chance.point).length, 1e-9)
-        XCTAssertLessThan(B.pendingRunner(start: 0, at: 5), 0.5)
+        // The batter runs it out meanwhile, at the rules' pace (`batterRun`), up to a cautious turn past first.
+        XCTAssertEqual(B.pendingRunner(start: 0, at: 2), B.batterRun(at: 2), accuracy: 1e-9)
+        XCTAssertEqual(B.pendingRunner(start: 0, at: 5), B.pendingBatterTop, accuracy: 1e-9)
     }
 
     func testForceAdvance() {

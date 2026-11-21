@@ -262,28 +262,138 @@ extension Baseball {
     /// Returns the base-path parameter and whether they are still on the field (an out fades away). `held`: on a
     /// throw play, how far this phone had drawn the open choice when the settled play arrived
     /// (`BaseballClient.heldUntil`); the runners hold there rather than go back.
+    /// Any other play is run at the rules' own pace (`settledRun`), not fitted to the play's length: the batter is
+    /// on first at `runnerToFirst` and on each base after `baseRunSeconds` later, as `flightBases` counts them.
     public static func runner(start: Int, end: Int, hit: HitRecord, held: Double = 0,
                               at time: Double) -> (s: Double, out: Bool) {
         if let plan = throwTimeline(hit) {
             return thrownRunner(start: start, end: end, hit: hit, plan: plan, held: held, at: time)
         }
         if hit.kind == .homeRun, end == 4 { return (homeRunTrot(start: start, hit: hit, at: time), false) }
-        let run = hit.duration - 0.8
-        let u = Easing.clamp01(time / max(0.5, run))
-        // From where they stood: a runner on base was leading off the bag.
-        let from = Double(start) + leadOff(base: start)
-        if end == 0 {
-            // Out: runs most of the way to the next base, then is tagged.
-            return (from + (Double(start) + 0.8 - from) * Easing.easeOut(u), u >= 1)
-        }
-        return (from + (Double(end) - from) * Easing.easeInOut(u), false)
+        let run = settledRun(start: start, end: end, hit: hit)
+        let s = run.at(time)
+        guard end == 0 else { return (s, false) }
+        // Out: runs most of the way to the next base (or stops where the catch found them), then is tagged.
+        return (s, time >= max(run.knots.last?.t ?? 0, hit.baseDuration - 0.8))
     }
 
-    /// A runner while a fielding chance is still open: everyone breaks for the next base, cautiously, until the
-    /// play is settled (`runner` takes over from about the same spot).
-    public static func pendingRunner(start: Int, at time: Double) -> Double {
-        Double(start) + max(leadOff(base: start), min(0.45, max(0, time) * 0.22))
+    /// A runner's path on a settled play (no throw picked, not a home run's trot), as knots (play-clock second,
+    /// bases) joined by straight runs at a runner's pace.
+    public struct SettledRun: Sendable, Hashable {
+        public var knots: [(t: Double, s: Double)]
+
+        public static func == (a: SettledRun, b: SettledRun) -> Bool {
+            a.knots.count == b.knots.count && zip(a.knots, b.knots).allSatisfy { $0.t == $1.t && $0.s == $1.s }
+        }
+        public func hash(into hasher: inout Hasher) {
+            for k in knots {
+                hasher.combine(k.t)
+                hasher.combine(k.s)
+            }
+        }
+
+        /// Where on the base path at play-clock `time`.
+        public func at(_ time: Double) -> Double {
+            guard let first = knots.first else { return 0 }
+            if time <= first.t { return first.s }
+            for k in 1..<knots.count where time <= knots[k].t {
+                let a = knots[k - 1], b = knots[k]
+                return b.t > a.t ? a.s + (b.s - a.s) * (time - a.t) / (b.t - a.t) : b.s
+            }
+            return knots[knots.count - 1].s
+        }
+
+        /// When the path first reaches `s` (nil: it never does).
+        public func reaches(_ s: Double) -> Double? {
+            guard let first = knots.first else { return nil }
+            if abs(first.s - s) < 1e-9 { return first.t }
+            for k in 1..<max(knots.count, 1) {
+                let a = knots[k - 1], b = knots[k]
+                if (a.s - s) * (b.s - s) <= 0, abs(b.s - a.s) > 1e-12 {
+                    return a.t + (b.t - a.t) * (s - a.s) / (b.s - a.s)
+                }
+            }
+            return nil
+        }
     }
+
+    /// Where the batter is `time` seconds into a play by the rules' clock: off at `trotStart`, on first at
+    /// `runnerToFirst` (the force races, `forceMargin`), then a base every `baseRunSeconds` (`flightBases`).
+    public static func batterRun(at time: Double) -> Double {
+        guard time > trotStart else { return 0 }
+        if time <= runnerToFirst { return (time - trotStart) / (runnerToFirst - trotStart) }
+        return 1 + (time - runnerToFirst) / baseRunSeconds
+    }
+
+    /// When the rules have the batter on `base` (the clock `flightBases` decides extra bases by).
+    public static func batterReaches(_ base: Int) -> Double {
+        runnerToFirst + Double(base - 1) * baseRunSeconds
+    }
+
+    /// A runner's path on a settled play (`runner`): from where they were when the play was settled (the ball at
+    /// the glove on a fielding chance, `pendingRunner`; contact otherwise), the batter on the rules' clock
+    /// (`batterRun`), a runner on base breaking to reach the next base when the forced runners do
+    /// (`runnerToFirst`, as the force races count them, never faster than a sprint) and on at `runnerSpeed`; anyone
+    /// who has to go back (a runner held by a catch, a batter who rounded first) goes back at `runnerSpeed`. An out
+    /// runs most of the way to the next base (or stops where the catch found them).
+    public static func settledRun(start: Int, end: Int, hit: HitRecord) -> SettledRun {
+        let d = hit.chance?.time ?? 0
+        let s0 = pendingRunner(start: start, at: d)
+        let goal = end == 0 ? max(s0, Double(start) + 0.8) : Double(end)
+        var knots: [(t: Double, s: Double)] = [(d, s0)]
+        if goal < s0 - 1e-9 {
+            knots.append((d + (s0 - goal) / runnerSpeed, goal))
+            return SettledRun(knots: knots)
+        }
+        guard goal > s0 + 1e-9 else { return SettledRun(knots: knots) }
+        if start == 0 {
+            // The rules' clock, from where the batter got to (exactly it unless they waited off it on a long fly).
+            var t = d, s = s0
+            if s < 1 {
+                let next = min(goal, 1.0)
+                t = max(t, trotStart) + (next - s) * (runnerToFirst - trotStart)
+                s = next
+                knots.append((t, s))
+            }
+            if goal > s + 1e-9 { knots.append((t + (goal - s) * baseRunSeconds, goal)) }
+            return SettledRun(knots: knots)
+        }
+        let next = Double(start + 1)
+        let breakSpeed = min(runnerSpeed, max(0, next - s0) / max(0.5, runnerToFirst - d))
+        var t = d, s = s0
+        if breakSpeed > 1e-9, s < next {
+            let leg = min(goal, next)
+            t += (leg - s) / breakSpeed
+            s = leg
+            knots.append((t, s))
+        }
+        if goal > s + 1e-9 { knots.append((t + (goal - s) / runnerSpeed, goal)) }
+        return SettledRun(knots: knots)
+    }
+
+    /// The last moment anyone is still running on a settled play (`settledRun`), nil for a throw play or a home
+    /// run (timed their own way).
+    static func settledRunEnd(_ hit: HitRecord) -> Double? {
+        guard hit.kind != .homeRun, throwTimeline(hit) == nil else { return nil }
+        var last: Double?
+        for start in 0..<4 where hit.runners.indices.contains(start) && hit.runners[start] > 0 {
+            let run = settledRun(start: start, end: hit.runners[start], hit: hit)
+            last = max(last ?? 0, run.knots.last?.t ?? 0)
+        }
+        return last
+    }
+
+    /// A runner while a fielding chance is still open. The batter runs it out from the swing on the rules' clock
+    /// (`batterRun`), rounding first (`pendingBatterTop`) on a ball still in the air; while a throw is being picked
+    /// (`holdFrom`, the choice opening) they stand where they had got to, as the race clock stands still. Runners
+    /// on base break for the next base cautiously. `runner` takes over from the same spot.
+    public static func pendingRunner(start: Int, at time: Double, holdFrom: Double? = nil) -> Double {
+        if start == 0 { return min(batterRun(at: min(time, holdFrom ?? time)), pendingBatterTop) }
+        return Double(start) + max(leadOff(base: start), min(0.45, max(0, time) * 0.22))
+    }
+
+    /// How far past first the batter rounds the bag while a ball is still in the air.
+    public static let pendingBatterTop = 1.35
 
     /// How far (in bases along the path) a runner waiting on `base` stands off the bag toward the next one: far
     /// enough that, seen from behind home in every shot, they stand beside the fielder there rather than in front
@@ -525,9 +635,9 @@ extension Baseball {
     /// (`pendingRunner`), then breaks with the throw: a safe runner touches their base just before the ball
     /// arrives (the one racing it there always does); a runner the throw (or the relay) beats is three quarters of
     /// the way there when it does, and is out; a batter out on the catch is out at once. `held`: as in `runner`.
-    public static func throwRunnerEnd(start: Int, end: Int, plan: ThrowTimeline,
-                                      held: Double = 0) -> (spot: Double, at: Double, out: Bool) {
-        let from = pendingRunner(start: start, at: max(plan.start, held))
+    public static func throwRunnerEnd(start: Int, end: Int, plan: ThrowTimeline, held: Double = 0,
+                                      holdFrom: Double? = nil) -> (spot: Double, at: Double, out: Bool) {
+        let from = pendingRunner(start: start, at: max(plan.start, held), holdFrom: holdFrom)
         if end != 0 {
             let racing = start == plan.base - 1
             return (Double(end), max(plan.start + (racing ? 0.15 : throwRunMinimum), plan.arrive - 0.1), false)
@@ -543,9 +653,10 @@ extension Baseball {
     /// got to while the pick was open until the held-back throw leaves, then break from there.
     static func thrownRunner(start: Int, end: Int, hit: HitRecord, plan: ThrowTimeline, held: Double = 0,
                              at time: Double) -> (s: Double, out: Bool) {
-        guard time > plan.start else { return (pendingRunner(start: start, at: max(time, held)), false) }
-        let from = pendingRunner(start: start, at: max(plan.start, held))
-        let (spot, at, out) = throwRunnerEnd(start: start, end: end, plan: plan, held: held)
+        let opens = hit.choice?.opens
+        guard time > plan.start else { return (pendingRunner(start: start, at: max(time, held), holdFrom: opens), false) }
+        let from = pendingRunner(start: start, at: max(plan.start, held), holdFrom: opens)
+        let (spot, at, out) = throwRunnerEnd(start: start, end: end, plan: plan, held: held, holdFrom: opens)
         let u = Easing.clamp01((time - plan.start) / max(0.05, at - plan.start))
         return (from + (spot - from) * Easing.easeInOut(u), out && time >= at)
     }

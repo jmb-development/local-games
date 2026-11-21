@@ -453,6 +453,14 @@ extension Baseball {
         /// a throw lasts until the throw (and any relay) has arrived and the runners are on their bases, plus a
         /// beat for the call.
         public var duration: Double {
+            // Long enough for everyone to get where the play has them at a runner's pace (`settledRun`), and a
+            // beat on the bag.
+            guard let run = Baseball.settledRunEnd(self) else { return baseDuration }
+            return max(baseDuration, run + Baseball.trotSettle)
+        }
+
+        /// The play's length by the ball alone (`duration` before the runners' own pace is counted).
+        public var baseDuration: Double {
             if let plan = Baseball.throwTimeline(self) {
                 return max(plan.end, plan.start + Baseball.throwRunMinimum) + Baseball.throwSettle
             }

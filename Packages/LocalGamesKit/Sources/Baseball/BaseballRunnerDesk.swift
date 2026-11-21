@@ -443,7 +443,9 @@ extension BaseballClient {
                                          staysHome: Baseball.staysOnPlate(start: start, hit: hit), bob: bob))
             }
         } else if chance != nil {
-            drawn.append(DrawnRunner(start: 0, s: Baseball.pendingRunner(start: 0, at: playTime), visible: batterRuns))
+            drawn.append(DrawnRunner(start: 0, s: Baseball.pendingRunner(start: 0, at: playTime,
+                                                                         holdFrom: view.throwChoice?.opens),
+                                     visible: batterRuns))
             for base in 1...3 where view.hasRunner(on: base) {
                 drawn.append(DrawnRunner(start: base, s: Baseball.pendingRunner(start: base, at: playTime), visible: true))
             }

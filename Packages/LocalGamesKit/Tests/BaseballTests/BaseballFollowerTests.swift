@@ -8,6 +8,48 @@ import RealtimeKit
 final class BaseballFollowerTests: XCTestCase {
     typealias B = Baseball
 
+    /// The most a drawn runner may be short of a base at the moment the rules put them on it (bases).
+    static let arrivalGap = 0.15
+
+    /// A runner the rules put on a base is drawn there (within `arrivalGap`) at that moment, on a sample of plays
+    /// (the soak, `BaseballMotionFeelSoakTests`, walks 240): the settled play runs at the rules' pace, and the
+    /// scene's runners keep up with it.
+    func testDrawnRunnersReachTheirBasesWithTheRules() throws {
+        var all = MotionProbe.Arrivals()
+        for seed in UInt64(1)...30 {
+            all.add(try MotionProbe.arrivals(seed: seed, bases: Int(seed % 8)))
+        }
+        XCTAssertGreaterThan(all.count, 15)
+        XCTAssertLessThanOrEqual(all.worst.gap, Self.arrivalGap, all.line)
+    }
+
+    /// The settled play's runners run at the rules' pace: the batter is on first at `runnerToFirst` and on each base
+    /// after `baseRunSeconds` later (`flightBases`), however long the play lasts, and the play lasts until they
+    /// are there.
+    func testTheSettledRunIsTheRulesClock() {
+        typealias B = Baseball
+        for kind in [B.HitKind.single, .double, .triple] {
+            let end = kind == .single ? 1 : kind == .double ? 2 : 3
+            let hit = B.HitRecord(kind: kind, speed: 40, launch: 10, spray: 0, hang: 1, distance: 50, fielder: 7,
+                                  fieldX: 0, fieldY: 60, fieldTime: 2, runners: [end, 2, 3, 4], runs: 1)
+            for base in 1...end {
+                let at = B.batterReaches(base)
+                XCTAssertEqual(B.runner(start: 0, end: end, hit: hit, at: at).s, Double(base), accuracy: 1e-9)
+                XCTAssertEqual(B.settledRun(start: 0, end: end, hit: hit).reaches(Double(base)) ?? -1, at,
+                               accuracy: 1e-9)
+            }
+            XCTAssertGreaterThanOrEqual(hit.duration, B.batterReaches(end) + B.trotSettle - 1e-9)
+            // Never faster than a runner at full stride.
+            var last = 0.0
+            for k in 1...800 {
+                let t = Double(k) / 100
+                let s = B.runner(start: 0, end: end, hit: hit, at: t).s
+                XCTAssertLessThanOrEqual(s - last, B.runnerSpeed / 100 + 1e-9)
+                last = s
+            }
+        }
+    }
+
     func testAFollowerStartsAndStopsLikeAPerson() {
         let limits = Follower.runner
         let dt = 1.0 / 60

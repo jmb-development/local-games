@@ -225,19 +225,34 @@ public final class BaseballClient {
     /// the settled play took to arrive after the ball reached the glove (`settleDelay`), so the ball, the fielders
     /// and the runners carry on from the glove instead of jumping ahead to where they would be by now. It carries
     /// on at the play's own speed, then runs a little fast and eases back, catching the play clock up over
-    /// `settleCatchUp` seconds (the lag closing along a smoothstep: never more than 1.5 × the delay over
-    /// `settleCatchUp` above the play's speed, and no change of speed in a step), so the play still finishes
-    /// (runners reach their bases) before the host moves on to the next pitch, and a ball off a glove never shoots
-    /// away.
+    /// `catchUpSeconds` (the lag closing along a smoothstep: never more than 1.5 × the delay over that above the
+    /// play's speed, and no change of speed in a step), so the play still finishes (runners reach their bases)
+    /// before the host moves on to the next pitch, and a ball off a glove never shoots away.
     public func motionTime(at now: Double) -> Double {
         let t = playTime(at: now)
         guard settleDelay > 0, let view, let anchor = Self.settleAnchor(view), t > anchor else { return t }
         let since = t - anchor - settleDelay
         guard since > 0 else { return anchor }
-        guard since < Self.settleCatchUp else { return t }
-        let u = since / Self.settleCatchUp
+        let span = catchUpSeconds
+        guard since < span else { return t }
+        let u = since / span
         return t - settleDelay * (1 - u * u * (3 - 2 * u))
     }
+    /// Seconds the held-back play takes to catch up (`motionTime`): at least `settleCatchUp`, and long enough that
+    /// the drawn clock never runs more than `catchUpRate` times the play's speed, so a runner at full stride is
+    /// never drawn faster than the scene's runners can follow (`Follower.runner`'s top over `runnerSpeed`) and
+    /// doesn't fall behind where the rules have them; but done a beat before the play ends.
+    public var catchUpSeconds: Double {
+        let needed = 1.5 * settleDelay / (Self.catchUpRate - 1)
+        guard needed > Self.settleCatchUp, let view, let hit = view.hit, let anchor = Self.settleAnchor(view) else {
+            return Self.settleCatchUp
+        }
+        let room = hit.duration - anchor - settleDelay - Baseball.trotSettle
+        return max(Self.settleCatchUp, min(needed, room))
+    }
+    /// The fastest the held-back play's clock runs against the play clock while it catches up: what the scene's
+    /// runners can follow at full stride (`Follower.runner`'s top over `Baseball.runnerSpeed`).
+    public static var catchUpRate: Double { Follower.runner.top / Baseball.runnerSpeed }
     /// The moment a settled play carries on from on a phone that was showing it open: the throw leaving the hand
     /// after a throw choice, otherwise the ball reaching the glove (nil: the play never waited).
     public static func settleAnchor(_ hit: Baseball.HitRecord) -> Double? {

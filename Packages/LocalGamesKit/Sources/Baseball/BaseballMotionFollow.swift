@@ -67,10 +67,12 @@ public struct Follower: Sendable, Hashable {
             jump(to: target)
             return
         }
-        var want = gap * (1 / limits.lead)
-        // Never faster than it can stop in (with a little to spare), so when the spot stops dead (a runner on the
-        // bag) it eases to a stop on it, not past it.
-        let cap = min(limits.top, (2 * 0.85 * limits.accel * distance).squareRoot())
+        // Run with the spot (its own speed, fed forward, so a figure keeping up with a moving spot doesn't trail
+        // it), closing any gap over `lead`.
+        var want = spotSpeed + gap * (1 / limits.lead)
+        // Never faster than it can stop in (with a little to spare) beyond the spot's own speed, so when the spot
+        // stops dead (a runner on the bag) it eases to a stop on it, not past it.
+        let cap = min(limits.top, max(spotSpeed.length, (2 * 0.85 * limits.accel * distance).squareRoot()))
         if want.length > cap { want = want * (cap / want.length) }
         var change = want - velocity
         let most = limits.accel * dt

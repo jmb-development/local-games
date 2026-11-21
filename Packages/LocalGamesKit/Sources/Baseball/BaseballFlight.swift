@@ -629,7 +629,7 @@ extension Baseball {
     public static func flightBases(fieldTime: Double, at point: Vec2) -> Int {
         var bases = 1
         for base in 2...3 {
-            let runner = runnerToFirst + Double(base - 1) * baseRunSeconds
+            let runner = batterReaches(base)
             let ball = fieldTime + throwRelease + (basePosition(base) - point).length / throwSpeed
             guard runner <= ball + throwHandling + (base == 3 ? relaySeconds : 0) else { break }
             bases = base

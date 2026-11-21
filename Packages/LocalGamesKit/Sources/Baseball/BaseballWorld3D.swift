@@ -127,6 +127,9 @@ final class SpoonBallScene {
     /// Whether the catcher is crouched behind the plate (posed with the big mitt) rather than out fielding.
     private var catcherHome = true
     private var runners: [Piece] = []
+    /// Which runner (`DrawnRunner.id`) each of `runners` is drawing (nil: free), so a runner keeps its figure, its
+    /// stride and its facing, however the list of runners reorders.
+    private var runnerIDs: [Int?] = []
     /// Base running: a butter ring on each base a runner is heading for (`RunnerSpot.target`), so the player
     /// running them sees where everyone is going.
     private var runTargets: [Entity] = []
@@ -995,14 +998,27 @@ final class SpoonBallScene {
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
     private func updateRunners(_ drawn: [DrawnRunner], delta: Double) {
-        var used = 0
+        // Each runner keeps the figure it had (by `DrawnRunner.id`); a new one takes a free figure, from a standing
+        // start. Figures whose runner has gone are freed.
+        if runnerIDs.count != runners.count { runnerIDs = Array(repeating: nil, count: runners.count) }
+        let ids = Set(drawn.map(\.id))
+        for k in runnerIDs.indices where runnerIDs[k].map({ !ids.contains($0) }) ?? false { runnerIDs[k] = nil }
+        var used = Set<Int>()
         // A runner who scores steps off the field, except a home run's batter, who waits on the plate. Facing
         // along the base path, legs and arms going with how fast it runs (`BaseballClient.followedRunners`: every
         // runner run to smoothly, leaning toward the next base while the play holds them off the bag).
         for runner in drawn {
-            guard used < runners.count else { break }
-            let k = used
-            used += 1
+            let k: Int
+            if let known = runnerIDs.firstIndex(of: runner.id), !used.contains(known) {
+                k = known
+            } else if let free = runnerIDs.indices.first(where: { runnerIDs[$0] == nil && !used.contains($0) }) {
+                k = free
+                runnerIDs[k] = runner.id
+                runners[k].figure?.stood = nil
+            } else {
+                continue
+            }
+            used.insert(k)
             let s = runner.s
             let shown = runner.visible && (s < 4 || runner.staysHome)
             Self.setEnabled(runners[k].entity, shown)
@@ -1026,9 +1042,10 @@ final class SpoonBallScene {
                                      look: 0))
             runners[k].figure = figure
         }
-        for i in used..<runners.count {
+        for i in runners.indices where !used.contains(i) {
             Self.setEnabled(runners[i].entity, false)
             runners[i].figure?.stood = nil
+            runnerIDs[i] = nil
         }
         let targets = Set(drawn.compactMap(\.lit))
         for (i, ring) in runTargets.enumerated() {

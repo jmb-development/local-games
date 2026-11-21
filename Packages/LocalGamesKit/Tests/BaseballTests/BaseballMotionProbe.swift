@@ -188,6 +188,86 @@ enum MotionProbe {
         return play
     }
 
+    /// How far drawn runners trail the rules on settled plays (no throw picked, no home run, nobody calling the
+    /// runners): at each moment the rules put a runner on a base (`Baseball.settledRun`; the batter on first at
+    /// `runnerToFirst`, a base every `baseRunSeconds` after, as `flightBases` counts), how many bases short of it
+    /// the scene draws them (`followedRunners`), and how many seconds later the drawn runner gets there.
+    struct Arrivals {
+        var count = 0
+        var gaps: [Double] = []
+        var lates: [Double] = []
+        var worst: (gap: Double, seed: UInt64, start: Int, base: Int) = (0, 0, 0, 0)
+
+        mutating func add(_ other: Arrivals) {
+            count += other.count
+            gaps += other.gaps
+            lates += other.lates
+            if other.worst.gap > worst.gap { worst = other.worst }
+        }
+
+        func percentile(_ values: [Double], _ p: Double) -> Double {
+            let sorted = values.sorted()
+            return sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * p))]
+        }
+
+        var line: String {
+            let mean = gaps.isEmpty ? 0 : gaps.reduce(0, +) / Double(gaps.count)
+            let late = lates.isEmpty ? 0 : lates.reduce(0, +) / Double(lates.count)
+            return String(format: "arrivals %d  trail mean %.3f p90 %.3f worst %.3f (seed %llu runner %d base %d)  "
+                          + "late mean %.2f s p90 %.2f s", count, mean, percentile(gaps, 0.9), worst.gap, worst.seed,
+                          worst.start, worst.base, late, percentile(lates, 0.9))
+        }
+    }
+
+    /// Plays one seed's play as `play` does, watching the drawn runners against the rules' arrivals.
+    static func arrivals(seed: UInt64, bases: Int, lag: Double = 0) throws -> Arrivals {
+        var out = Arrivals()
+        struct Due { var start: Int; var base: Int; var at: Double }
+        var due: [Due] = []
+        var dueFor: Int?
+        var waiting: [(due: Due, from: Double)] = []
+        _ = try play(seed: seed, bases: bases, lag: lag, watch: { phone, now in
+            guard let view = phone.view, view.phase == .play, let hit = view.hit, phone.runnerSpots(at: now) == nil,
+                  hit.kind != .homeRun, B.throwTimeline(hit) == nil else { return }
+            if dueFor != view.pitchNumber {
+                dueFor = view.pitchNumber
+                due = []
+                for start in 0..<4 where hit.runners[start] > 0 {
+                    let run = B.settledRun(start: start, end: hit.runners[start], hit: hit)
+                    let from = run.at(0)
+                    for base in (Int(from.rounded(.down)) + 1)...max(Int(from.rounded(.down)) + 1, hit.runners[start])
+                    where base <= hit.runners[start] {
+                        // Only arrivals after the play was settled on this phone (before it, the open chance).
+                        if let at = run.reaches(Double(base)), at >= phone.playTime(at: now) - 1e-9 {
+                            due.append(Due(start: start, base: base, at: at))
+                        }
+                    }
+                }
+            }
+            let t = phone.playTime(at: now)
+            let drawn = phone.followedRunners(at: now)
+            func s(_ start: Int) -> Double? { drawn.first { $0.start == start && $0.visible }?.s }
+            for d in due where d.at <= t {
+                guard let at = s(d.start) else { continue }
+                let gap = max(0, Double(d.base) - at)
+                out.count += 1
+                out.gaps.append(gap)
+                if gap > out.worst.gap { out.worst = (gap, seed, d.start, d.base) }
+                waiting.append((d, d.at))
+            }
+            due.removeAll { $0.at <= t }
+            waiting.removeAll { w in
+                guard let at = s(w.due.start) else { return true }
+                if at >= Double(w.due.base) - 0.02 {
+                    out.lates.append(max(0, t - w.from))
+                    return true
+                }
+                return false
+            }
+        })
+        return out
+    }
+
     /// One frame as the scene draws it (`BaseballWorld3D.update`).
     static func sample(_ client: BaseballClient, view: B.PublicView, now: Double) -> Frame {
         var runners: [Int: (p: Vec2, s: Double, visible: Bool, holding: Bool)] = [:]
