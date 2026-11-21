@@ -198,7 +198,7 @@ final class FootballFigureTests: XCTestCase {
         let pose = FigureAnimator.Pose()   // facing +X (2D heading 0)
         // The ball off to the 2D +y side, which is the scene's +Z: the figure's right (`ToyFigure`).
         for _ in 0..<60 { _ = m.update(input(), animated: pose, ball: Vec2(0, 100), dt: 1 / 60) }
-        XCTAssertLessThan(m.look, -0.5, "a turn toward +Z is a negative turn about +Y")
+        XCTAssertLessThan(m.look, -0.4, "a turn toward +Z is a negative turn about +Y")
         XCTAssertGreaterThanOrEqual(m.look, -ToyFigure.maxLook)
     }
 
@@ -216,5 +216,37 @@ final class FootballFigureTests: XCTestCase {
         let slide = K.shown(run: 0, stride: 0, slide: 1)
         let down = K.world(slide.pose.capTop, feet: .zero, yaw: 0, shown: slide)
         XCTAssertLessThan(down.y, K.height * 0.6, "the stars come down with the head into a slide")
+    }
+
+    func testAPassStrikesAtOnceWithoutWindingBack() {
+        var m = K.Motion()
+        let pose = FigureAnimator.Pose()
+        m.kick()
+        var last = -Float.infinity
+        for k in 0..<8 {
+            let s = m.update(input(), animated: pose, ball: nil, dt: 1 / 60)
+            let x = board(s.pose.soleRight, s).x
+            if k == 0 { XCTAssertGreaterThan(x, 0.1, "the foot is already coming through on the first frame") }
+            if k < 4 { XCTAssertGreaterThanOrEqual(x, last - 0.01, "never pulled back after the ball has gone") }
+            last = x
+        }
+    }
+
+    func testAJumpAcrossTheBoardStartsOver() {
+        var m = K.Motion()
+        let pose = FigureAnimator.Pose()
+        for _ in 0..<30 { _ = m.update(input(sliding: true), animated: pose, ball: nil, dt: 1 / 60) }
+        XCTAssertGreaterThan(m.slide, 0.9)
+        let moved = FigureAnimator.Input(position: Vec2(300, 0), velocity: .zero, facing: 0)
+        let s = m.update(moved, animated: pose, ball: nil, dt: 1 / 60)
+        XCTAssertEqual(m.slide, 0)
+        XCTAssertEqual(s.tip, 0)
+    }
+
+    func testNoGlanceAtABallBehind() {
+        var m = K.Motion()
+        let pose = FigureAnimator.Pose()   // facing +X
+        for _ in 0..<60 { _ = m.update(input(), animated: pose, ball: Vec2(-100, 2), dt: 1 / 60) }
+        XCTAssertEqual(m.look, 0, accuracy: 0.01)
     }
 }

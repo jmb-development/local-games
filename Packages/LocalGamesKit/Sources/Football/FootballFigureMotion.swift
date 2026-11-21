@@ -1,9 +1,10 @@
 import Foundation
 import RealtimeKit
 
-/// How a player is drawn on top of where it is: the body language that gives it some weight (its facing and lean;
-/// `KickaboutFigure.Motion` turns this into the toy figure's pose). Purely visual and per phone (nothing here goes
-/// on the wire or changes play).
+/// How a player is drawn on top of where it is: the body language that gives it some weight. The toy players use
+/// its facing (`yaw`), lean (`pitch`) and roll; `KickaboutFigure.Motion` turns those into the figure's pose and
+/// draws the stride and the kick itself, so `bob` and `squash` (from the salt and pepper pieces) are no longer
+/// drawn. Purely visual and per phone (nothing here goes on the wire or changes play).
 ///
 /// - **Facing** follows the snapshots at the figurine's real turning speed; anything faster (the host turning a
 ///   figurine at once for a lunge, a pass or a shot, or a hand-over between prediction and interpolation) becomes

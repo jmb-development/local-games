@@ -76,6 +76,10 @@ public enum KickaboutFigure {
     public static let diveTip: Float = 1.2
     public static let diveLift: Float = 0.7
 
+    /// How much of the turn toward the ball the head takes, and past what angle off its facing it stops looking.
+    public static let lookShare: Float = 0.5
+    public static let lookBehind: Float = 2.2
+
     /// What to draw this frame.
     public struct Shown: Sendable, Equatable {
         /// The whole figure: its forward tip and its sideways roll (radians, about its feet), its lift and how far
@@ -101,19 +105,34 @@ public enum KickaboutFigure {
         public private(set) var look: Float = 0
         private var kickAge: Float?
         private var time: Float = 0
+        private var lastPosition: Vec2?
 
         public init() {}
 
-        /// The ball just left this figurine's feet (a pass or a shot).
-        public mutating func kick() { kickAge = 0 }
+        /// The ball just left this figurine's feet (a pass or a shot). The ball is already away, so the foot
+        /// strikes at once from where it is; only a charged shot, its foot already drawn back, swings through
+        /// from behind.
+        public mutating func kick() {
+            kickAge = aim > 0.5 ? 0 : kickSwing * kickSeconds * 0.4
+        }
 
-        /// Advances `dt` seconds (`timeScale` 1 normal, less in slow motion) to `input`, drawn with the lean,
-        /// roll and facing `animated` (`FigureAnimator`), the head turned toward `ball`.
+        /// Advances `dt` seconds (`timeScale` 1 normal, less in slow motion: every action plays slowed too) to
+        /// `input`, drawn with the lean, roll and facing `animated` (`FigureAnimator`), the head turned toward
+        /// `ball`. Under Reduce Motion the dizzy wobble is kept small.
         public mutating func update(_ input: FigureAnimator.Input, animated: FigureAnimator.Pose, ball: Vec2?,
-                                    dt rawDt: Double, timeScale: Double = 1) -> Shown {
-            let dt = Float(min(max(rawDt.isFinite ? rawDt : 0, 0), 0.05))
-            let game = dt * Float(min(max(timeScale.isFinite ? timeScale : 1, 0.05), 1))
-            time += game
+                                    dt rawDt: Double, timeScale: Double = 1, reduceMotion: Bool = false) -> Shown {
+            guard input.position.isFinite, input.velocity.isFinite else { return Shown() }
+            // A jump across the board (a kickoff line-up, a hand-over) starts over, as `FigureAnimator` does: no
+            // slide or kick carried to the new spot.
+            if let last = lastPosition, last.distance(to: input.position) > FootballInterpolation.teleportDistance {
+                self = Motion()
+            }
+            lastPosition = input.position
+            let real = Float(min(max(rawDt.isFinite ? rawDt : 0, 0), 0.05))
+            let dt = real * Float(min(max(timeScale.isFinite ? timeScale : 1, 0.05), 1))
+            let game = dt
+            // Every clock here runs at a whole number of turns per 2 pi, so wrapping keeps it small and exact.
+            time = (time + game).truncatingRemainder(dividingBy: 2 * .pi)
 
             func ease(_ w: inout Float, _ on: Bool, rateIn: Float = easeIn) {
                 let rate = on ? rateIn : easeOut
@@ -149,14 +168,17 @@ public enum KickaboutFigure {
             var lookTarget: Float = 0
             if let ball, input.position.isFinite {
                 let d = ball - input.position
-                if let toward = ToyFigure.yaw(facing: SIMD3(Float(d.x), 0, Float(d.y))) {
-                    lookTarget = ToyFigure.look(from: yaw, toward: toward) * 0.8
+                // A glance only (the cap's brim is the facing cue), and none at a ball behind it, where the turn
+                // would flip from side to side.
+                if let toward = ToyFigure.yaw(facing: SIMD3(Float(d.x), 0, Float(d.y))),
+                   abs(ToyFigure.wrapped(toward - yaw)) < lookBehind {
+                    lookTarget = ToyFigure.look(from: yaw, toward: toward) * lookShare
                 }
             }
             look += (lookTarget * (1 - max(slide, dive)) - look) * (1 - exp(-8 * dt))
 
             return KickaboutFigure.shown(run: run, stride: stride, slide: slide, lunge: lunge, dive: dive, aim: aim,
-                                         dizzy: dizzy, kick: kick, look: look, time: time,
+                                         dizzy: reduceMotion ? dizzy * 0.3 : dizzy, kick: kick, look: look, time: time,
                                          lean: Float(animated.pitch), roll: Float(animated.roll))
         }
     }
@@ -210,11 +232,12 @@ public enum KickaboutFigure {
         reach([0.2, 3.0 + 0.35 * sin(time * 9), -1.9], [0.2, 3.0 - 0.35 * sin(time * 9), 1.9], dizzy)
         reach([0.4, 5.6, -0.75], [0.4, 5.6, 0.75], dive)
         reach(body([-2.5, 0.35, -1.45]), body([-0.6, 2.9, 1.7]), slide)
+        var pose = base
         if left != base.handLeft || right != base.handRight {
             drive.glove = left
             drive.hand = right
+            pose = ToyFigure.pose(drive)
         }
-        var pose = ToyFigure.pose(drive)
 
         // Legs: blend each ankle from where the run or the stand put it toward each action's.
         let ankleL = pose.shinLeft.point([0, -ToyFigure.shin, 0])
@@ -257,21 +280,19 @@ public enum KickaboutFigure {
         let turn = Quat(angle: -s.tip, axis: [0, 0, 1]) * Quat(angle: s.roll, axis: [1, 0, 0])
         func y(_ local: SIMD3<Float>) -> Float { turn.act(local).y + s.lift }
         let p = s.pose
-        var low = Float.infinity
+        // Unrolled (no arrays): this runs for every figure every frame.
         let sole = -ToyFigure.shin - 0.12 - ToyFigure.shoe.y / 2
         let w = ToyFigure.shoe.z / 2
-        for shin in [p.shinLeft, p.shinRight] {
-            low = min(low, y(shin.position) - ToyFigure.legRadius)
-            for x in [ToyFigure.shoeAhead - ToyFigure.shoe.x / 2, ToyFigure.shoeAhead + ToyFigure.shoe.x / 2] {
-                for z in [-w, w] { low = min(low, y(shin.point([x, sole, z]))) }
-            }
+        let heel = ToyFigure.shoeAhead - ToyFigure.shoe.x / 2, toe = ToyFigure.shoeAhead + ToyFigure.shoe.x / 2
+        func shoe(_ shin: ToyFigure.Joint) -> Float {
+            min(y(shin.position) - ToyFigure.legRadius,
+                y(shin.point([heel, sole, -w])), y(shin.point([heel, sole, w])),
+                y(shin.point([toe, sole, -w])), y(shin.point([toe, sole, w])))
         }
-        let d = ToyFigure.torsoDepth / 2, half = ToyFigure.torsoWidth / 2
-        for x in [-d, d] {
-            for z in [-half, half] { low = min(low, y(p.chest.point([x, ToyFigure.torsoBottom, z]))) }
-        }
-        low = min(low, y(p.headCentre) - ToyFigure.headRadius)
-        return low
+        let d = ToyFigure.torsoDepth / 2, half = ToyFigure.torsoWidth / 2, b = ToyFigure.torsoBottom
+        let torso = min(y(p.chest.point([-d, b, -half])), y(p.chest.point([-d, b, half])),
+                        y(p.chest.point([d, b, -half])), y(p.chest.point([d, b, half])))
+        return min(shoe(p.shinLeft), shoe(p.shinRight), torso, y(p.headCentre) - ToyFigure.headRadius)
     }
 
     /// How much of the kick shows at `u` (0...1): straight in, held through the swing and follow-through, then

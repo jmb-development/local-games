@@ -119,7 +119,7 @@ final class Football3DScene {
     /// plus its bob) and the dizzy stars over it (50 + 2.2).
     static let badgeHeight: Float = 21
     static let badgeY: Float = 72
-    /// A piece's soft contact shadow: about 1.42 x its foot radius, so the visible pool sits just round the foot.
+    /// A player's soft contact shadow: about 1.42 x its foot radius, so the visible pool sits just round the foot.
     static let shadowScale: Float = 1.42
     /// The controlling player's cue on the board: a ring in their deep colour just outside the foot (this much past
     /// it, this wide) laid on a wider chalk ring (`ringEdge` showing each side), and a token carrying their shape
@@ -129,13 +129,13 @@ final class Football3DScene {
     /// is seen 35 degrees down, so across the view it is foreshortened to sin 35 = 0.57): the deep band is 3.6
     /// units, 3.9 pt wide side to side (2.2 pt front and back), with 1.2 pt of chalk either side, where the old
     /// band was 2.6 units of the light player colour straight on the green (faint). The chalk edge is what keeps
-    /// two pieces apart when they stand together: their rings (radius 18.4 against 15 + 15 between centres at the
+    /// two players apart when they stand together: their rings (radius 18.4 against 15 + 15 between centres at the
     /// closest) cross, and each crossing shows chalk-deep-chalk rather than one colour running into the other.
     /// Each figurine's cue sits a little higher than the last (`markerLift`), so where two cross, one is cleanly on
     /// top instead of flickering.
     ///
     /// The token is `tokenRadius` round (19 across: about 20 x 12 pt at centre court), so the shape (circle,
-    /// square, triangle...) reads as well as the colour: the controlled piece is told apart by its shape token
+    /// square, triangle...) reads as well as the colour: the controlled player is told apart by its shape token
     /// and by my pointer over mine, not by colour alone.
     static let ringGap: Float = 4
     static let ringWidth: Float = 3.6
@@ -248,7 +248,7 @@ final class Football3DScene {
         let footRadius: Float
         let pointerTip: Float
         /// The controlling player's ring and shape mark on the board, in their colour. Kept square to the world
-        /// (not turned with the piece), so the mark stays upright and on the camera's side.
+        /// (not turned with the player), so the mark stays upright and on the camera's side.
         let marker: Entity
         /// The "this is you" pointer floating over my figurine.
         let pointer: ModelEntity
@@ -435,7 +435,7 @@ final class Football3DScene {
             let pose = figures[f].animator.update(FigureAnimator.Input(fig), dt: delta, scale: view.scale,
                                                   reduceMotion: reduceMotion)
             let shown = figures[f].motion.update(FigureAnimator.Input(fig), animated: pose, ball: view.ball.position,
-                                                 dt: delta, timeScale: view.scale)
+                                                 dt: delta, timeScale: view.scale, reduceMotion: reduceMotion)
             let rig = figures[f]
             rig.root.position = Self.world(fig.position, y: 0)
             rig.root.orientation = Self.rotation(heading: pose.yaw)
@@ -444,8 +444,8 @@ final class Football3DScene {
             let k = KickaboutFigure.scale
             let at = SIMD3<Float>(shown.ahead, shown.lift, 0) * k
             if simd_distance(rig.body.position, at) > 0.001 { rig.body.position = at }
-            rig.body.orientation = simd_quatf(angle: -shown.tip, axis: [0, 0, 1])
-                * simd_quatf(angle: shown.roll, axis: [1, 0, 0])
+            let turn = simd_quatf(angle: -shown.tip, axis: [0, 0, 1]) * simd_quatf(angle: shown.roll, axis: [1, 0, 0])
+            if abs(simd_dot(rig.body.orientation.vector, turn.vector)) < 1 - 1e-7 { rig.body.orientation = turn }
             if figures[f].posed != shown.pose {
                 rig.joints.apply(shown.pose)
                 figures[f].posed = shown.pose
@@ -458,7 +458,7 @@ final class Football3DScene {
             Self.setEnabled(rig.stars, fig.isStunned)
             if fig.isStunned { rig.stars.orientation = simd_quatf(angle: Float(time * 5), axis: [0, 1, 0]) }
             dressController(f, controller: fig.controller)
-            // The ring and mark stay square to the world (undoing the piece's turn), the mark on the camera side.
+            // The ring and mark stay square to the world (undoing the player's turn), the mark on the camera side.
             if rig.marker.isEnabled { rig.marker.orientation = simd_quatf(angle: Float(pose.yaw), axis: [0, 1, 0]) }
         }
         // A steal: the ball went straight from one team's feet to the other's.
@@ -909,7 +909,7 @@ final class Football3DScene {
                          pointer: pointer, stars: stars, badge: badge, shadow: shadow)
     }
 
-    /// The controller's cue under a piece with a foot of `foot`: a ring in the player's deep colour just outside
+    /// The controller's cue under a player with a foot of `foot`: a ring in the player's deep colour just outside
     /// the foot on a wider chalk ring, and on its camera side (+Z) a token with their shape mark (a deep-colour rim,
     /// a chalk face, the shape in their deep colour). Opaque, unlit and flat on the board like the chalk lines;
     /// casts no shadow. See `ringWidth` for the sizes.
