@@ -762,6 +762,8 @@ final class BaseballGameTests: XCTestCase {
 struct Table {
     var state: Baseball.State
     let players: [PlayerInfo]
+    /// Every effect the reducer has given, in order (haptics and the like).
+    private(set) var effects: [GameEffect] = []
 
     init(playerCount: Int, seed: UInt64) {
         players = .sample(playerCount)
@@ -774,10 +776,10 @@ struct Table {
     func publicView() -> Baseball.PublicView { Baseball.publicView(state) }
 
     mutating func send(_ action: Baseball.Action, as player: PlayerID) throws {
-        _ = try Baseball.reduce(&state, .action(action, from: player))
+        effects += try Baseball.reduce(&state, .action(action, from: player))
     }
-    mutating func tick(_ elapsed: Double) throws { _ = try Baseball.reduce(&state, .tick(elapsed: elapsed)) }
-    mutating func playerLeft(_ player: PlayerID) throws { _ = try Baseball.reduce(&state, .playerLeft(player)) }
+    mutating func tick(_ elapsed: Double) throws { effects += try Baseball.reduce(&state, .tick(elapsed: elapsed)) }
+    mutating func playerLeft(_ player: PlayerID) throws { effects += try Baseball.reduce(&state, .playerLeft(player)) }
     mutating func overrideState(_ new: Baseball.State) { state = new }
     func codableRoundTrip() throws -> Baseball.State {
         try GameCoding.decode(Baseball.State.self, from: GameCoding.encode(state))
