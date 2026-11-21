@@ -288,7 +288,7 @@ public enum CookoutCup {
             [Vec2(-1000, -500), Vec2(200, -500), Vec2(200, -100), Vec2(1000, -100), Vec2(1000, 520), Vec2(-200, 520),
              Vec2(-200, 150), Vec2(-1000, 150)],
             radii: [260, 190, 190, 240, 240, 180, 180, 210], start: 0.5)
-        // Lap fractions (about 5,290 long: 0.01 is about 53).
+        // Lap fractions (about 5,310 long: 0.01 is about 53).
         let bed = 55.0
         typealias G = GardenGames
         let theme = RaceTheme(
@@ -320,9 +320,9 @@ public enum CookoutCup {
                 RaceScene.Section(from: G.trowel.from - 0.002, to: G.trowel.to, surface: .steel, left: .open,
                                   right: .wall),
                 // Along the bed's wooden edge: herbs on the right, the drop on the left.
-                RaceScene.Section(from: G.trowel.to, to: 0.264, surface: .board, left: .open, right: .wall),
-                // Round the bed's corner (a watering can and the corner post on the outside).
-                RaceScene.Section(from: 0.264, to: 0.433, surface: .board),
+                RaceScene.Section(from: G.trowel.to, to: 0.2625, surface: .board, left: .open, right: .wall),
+                // Round the bed's corner (a watering can on the outside).
+                RaceScene.Section(from: 0.2625, to: 0.433, surface: .board),
                 // The end of the bed: no sides, then the jump over the paddling pool.
                 .ledge(from: 0.433, to: G.pool.from, surface: .board),
                 .gap(from: G.pool.from, to: G.pool.to, surface: .plastic),
@@ -362,8 +362,6 @@ public enum CookoutCup {
         static let ramp = 0.4600
         /// The jump over the paddling pool.
         static let pool = (from: 0.4649, to: 0.4749)
-        /// The herb bed's top (from the trowel to the pool), as lap fractions.
-        static let bed = (from: 0.214, to: 0.4649)
         /// The sprinkler and the beach ball.
         static let sprinkler = 0.040
         static let ball = 0.520

@@ -1376,7 +1376,7 @@ final class GardenGamesArt: RaceSceneArt {
         let rail = Float(RaceTrackShape.railInner(halfWidth: kit.course.track.halfWidth))
         let sleeperFrom = SIMD3<Float>(westSouth + (westNorth - westSouth) * (rail - inner) / max(1, northZ - southZ),
                                        0, southZ + rail - inner)
-        CookoutKit.panel(kit, from: sleeperFrom, to: [westNorth, 0, northZ], top: bedTop + 6,
+        CookoutKit.panel(kit, from: sleeperFrom, to: [westNorth, 0, northZ - 8], top: bedTop + 6,
                          thickness: 16, material: sleeper, in: props)
         // Clear of the rails all round (and the corners' arcs).
         func clear(_ x: Float, _ z: Float, by margin: Float) -> Bool {
@@ -1473,6 +1473,8 @@ final class GardenGamesArt: RaceSceneArt {
             let local = SIMD3<Float>(cos(a) * (half.x + 14), 16, sin(a) * (half.y + 14))
             // Not where the road crosses over (on the landing side, its verges run out to the rails).
             if abs(local.z) < (local.x > 0 ? rail + 18 : inner + 18) { continue }
+            // Nor into the bed's sleeper, on the take-off side to the right.
+            if local.x < 0 && local.z > 0 { continue }
             kit.part(kit.sphere, k % 2 == 0 ? ringBlue : ringWhite, size: [18, 17, 18],
                      at: [poolMid.x, 0, poolMid.z] + poolTurn.act(local), in: props)
         }
@@ -1498,7 +1500,7 @@ final class GardenGamesArt: RaceSceneArt {
                  in: post)
         post.position = onLawn(0.6, 200)
         props.addChild(post)
-        for (k, spot) in [(0.50, 200.0), (0.515, 230.0), (0.585, -205.0)].enumerated() {
+        for (k, spot) in [(0.50, 200.0), (0.508, 230.0), (0.585, -205.0)].enumerated() {
             let ball = ModelEntity(mesh: kit.sphere, materials: [KitchenMaterial.toyPaint(stripes[k])])
             ball.scale = [27, 27, 27]
             ball.position = onLawn(spot.0, spot.1) + [0, 27, 0]
@@ -1583,7 +1585,7 @@ final class GardenGamesArt: RaceSceneArt {
         }
         // Across the road and its verges, pressed flat, with the join in the middle.
         let across = Entity()
-        kit.part(kit.box, hoseMaterial, size: [10, 1.2, 2 * rail + 4], at: [0, 0.6, 0], in: across)
+        kit.part(kit.box, hoseMaterial, size: [10, 1.2, 2 * 168 + 4], at: [0, 0.6, 0], in: across)
         kit.part(kit.cylinder, brass, size: [7, 16, 7], at: [0, 2, 0], in: across,
                  turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
         kit.place(across, at: leakFraction, lateral: 0)
