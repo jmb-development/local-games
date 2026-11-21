@@ -95,7 +95,8 @@ final class BaseballFramingToyScaleTests: BaseballFramingTests {
     }
     override func testLeavingThePlateForTheFieldShotEases() { super.testLeavingThePlateForTheFieldShotEases() }
     override func testOnlyThePitcherLooksInFromTheMound() throws { try super.testOnlyThePitcherLooksInFromTheMound() }
-    override func testAPadTouchAimsAtTheSameSideOfTheScreen() throws { try super.testAPadTouchAimsAtTheSameSideOfTheScreen() }
+    override func testThePitchingStickPushesTheTargetTheWayItIsPushed() throws { try super.testThePitchingStickPushesTheTargetTheWayItIsPushed() }
+    override func testThePitchingControlsSitInTheKeepClearCorners() { super.testThePitchingControlsSitInTheKeepClearCorners() }
     override func testABallCallKeepsTheCloseShot() throws { try super.testABallCallKeepsTheCloseShot() }
     override func testTheCameraGlidesAndSettles() { super.testTheCameraGlidesAndSettles() }
 }

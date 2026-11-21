@@ -26,7 +26,9 @@ import SwiftUI
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
 /// zone. My controls: the aim stick under my left thumb moves the spoon ring (it rests bottom-left, and floats to
 /// wherever the thumb lands on the left half), and pressing and holding the Swing disc
-/// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
+/// bottom-right loads the swing (let go to swing), when I bat; when I pitch, the same floating stick moves the
+/// target, with the pitch chips beside it, and the right thumb holds the Throw disc or draws the pitch, as this
+/// phone's pitching mode says (`PitchingControls`, `SpoonBallPitchMode`); tap
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
 /// when I run the fielder, the left thumb is a stick that runs them and the right has Catch and Dive,
 /// `StickFieldingControls`; a teammate's phone cheers them on); after my catch, when a throw can get
@@ -113,6 +115,12 @@ struct SpoonBallView: View {
                 }
                 // The left thumb's aim stick moves the spoon ring on.
                 client.stepAimStick(at: clock.now())
+                // Pitching: the target starts down the middle (so its dotted preview shows) and the pitching
+                // stick moves it on.
+                if client.isPitching {
+                    client.startAiming()
+                    client.stepPitchAim(at: clock.now())
+                }
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
@@ -154,12 +162,13 @@ struct SpoonBallView: View {
                             onRelease: releaseSwing, onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         } else if client.isPitching && view.phase == .aim {
-            // Mirrored like the pitcher's camera behind the mound, so a touch on the board's left aims at the
-            // left of the zone as the pitcher sees it.
-            PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
-                             onRelease: throwPitch, onAccessibleThrow: accessibleThrow,
-                             mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()))
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            // Mirrored like the pitcher's camera behind the mound, so a push right on the stick moves the target
+            // right as the pitcher sees it.
+            PitchingControls(client: client, clock: clock, view: view, tint: tint,
+                             mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()),
+                             onWindUp: windUp, onLetGo: throwPitch, onDrawn: throwDrawn,
+                             onAccessibleThrow: accessibleThrow)
+                .transition(.opacity)
         } else if view.phase == .play, let choice = view.throwChoice {
             // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
             // the thrower picks on the throw pad under the right thumb (`ThrowPad`).
@@ -243,9 +252,25 @@ struct SpoonBallView: View {
         thrown += 1
     }
 
+    /// Hold mode: the right thumb went down, start the wind-up (at the target, down the middle if none moved yet).
+    private func windUp() {
+        guard !clock.isPaused else { return }
+        client.startAiming()
+        client.beginWindUp(at: clock.now())
+    }
+
     private func throwPitch() {
         guard !clock.isPaused, let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
+        thrown += 1
+    }
+
+    /// Draw mode: a finished stroke, scored and thrown (nothing for a tap or a smudge).
+    private func throwDrawn(_ stroke: [SpoonBallDrawPitch.Sample]) {
+        guard !clock.isPaused,
+              let drawn = client.throwDrawn(stroke, mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()),
+                                            at: clock.now()) else { return }
+        context.send(drawn.action)
         thrown += 1
     }
 

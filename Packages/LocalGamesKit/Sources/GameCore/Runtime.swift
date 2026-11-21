@@ -214,9 +214,14 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     public let habitLearner: HabitLearner?
     /// The choices the host makes in the lobby for this game (`GameDefinition.settings`); empty for most games.
     public let settings: [GameSetting]
+    private let _phoneSettings: (GameSettingValues) -> [PhoneSetting]
     #if os(iOS)
     private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
     #endif
+
+    /// The choices each player makes for their own phone (`GameDefinition.phoneSettings(lobby:)`) under the
+    /// host's lobby picks `lobby` (resolved); empty for most games.
+    public func phoneSettings(lobby: GameSettingValues) -> [PhoneSetting] { _phoneSettings(lobby) }
 
     /// Wraps a game. If `G` also conforms to `BotPlayable` its computer players are picked up automatically
     /// (`supportsBots`, `info.botSupport`, `makeBotRuntime`).
@@ -232,6 +237,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
         self.info = info
         habitLearner = HabitLearner.make(for: G.self)
         settings = G.settings
+        _phoneSettings = { G.phoneSettings(lobby: $0) }
         _makeHost = { players, seed, settings in HostRuntime<G>(players: players, seed: seed, settings: settings) }
         _makeClient = { me, players, isHost, pub, priv in
             GameViewContext<G>(me: me, players: players, isHost: isHost,

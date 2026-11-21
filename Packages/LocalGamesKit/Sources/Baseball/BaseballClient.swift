@@ -1079,7 +1079,70 @@ public final class BaseballClient {
             aimKey = key
             aimTarget = nil
             windStart = nil
+            pitchStick = nil
+            pitchAimVelocity = .zero
         }
+    }
+
+    /// The pitcher's aim stick while a thumb is on it, in the zone's directions (x toward the zone's +x, y up, at
+    /// most 1 long: the view flips x for the mirrored camera); nil when no thumb is on it.
+    public private(set) var pitchStick: Vec2?
+    /// How fast the target is moving under the stick (zone units a second), and when it was last moved on.
+    @ObservationIgnored private var pitchAimVelocity: Vec2 = .zero
+    @ObservationIgnored private var pitchStepAt: Double?
+
+    /// Puts the target down the middle when this aim has none yet, so the target and the pitch's dotted preview
+    /// show from the start and the stick moves it from there (both pitching modes). Only while I am aiming.
+    public func startAiming() {
+        guard isPitching, view?.phase == .aim, aimTarget == nil else { return }
+        aimTarget = .zero
+    }
+
+    /// The pitching aim stick moved (or the thumb landed on it): the target moves on to now at the old push, then
+    /// takes the new one (`SpoonBallAimStick`, the batting stick's feel, over the pitch's aim range).
+    public func pitchStickMoved(_ stick: Vec2, at now: Double) {
+        guard isPitching, view?.phase == .aim else { return }
+        startAiming()
+        stepPitchAim(at: now)
+        pitchStick = stick.isFinite ? stick.clamped(length: 1) : .zero
+    }
+
+    /// The thumb left the pitching aim stick: the target stops where it is.
+    public func pitchStickReleased(at now: Double) {
+        stepPitchAim(at: now)
+        pitchStick = nil
+    }
+
+    /// Moves the target on under the pitching aim stick to `now`, inside `Baseball.aimLimit`. Call often (the
+    /// view's 20 ms loop); with no thumb on the stick and the target at rest it changes nothing.
+    public func stepPitchAim(at now: Double) {
+        defer { pitchStepAt = now }
+        guard let last = pitchStepAt, let target = aimTarget, pitchStick != nil || pitchAimVelocity != .zero else {
+            return
+        }
+        let next = SpoonBallAimStick.step(aim: target, velocity: pitchAimVelocity, stick: pitchStick ?? .zero,
+                                          dt: now - last, limit: Baseball.aimLimit)
+        pitchAimVelocity = next.velocity
+        if next.aim != target { aimTarget = next.aim }
+    }
+
+    /// Moves the target by `step` (zone units) at once: VoiceOver's nudges.
+    public func nudgeTarget(_ step: Vec2, at now: Double) {
+        guard isPitching, view?.phase == .aim else { return }
+        placeTarget((aimTarget ?? .zero) + step, at: now)
+    }
+
+    /// The pitch for a drawn stroke (`SpoonBallDrawPitch`), at the target (down the middle if none was placed):
+    /// nil for a tap or a stroke too short to count, while winding up, or when it isn't my pitch. `mirrored`: the
+    /// pitcher's camera is behind the mound (`SpoonBallFraming.isMirrored`).
+    public func throwDrawn(_ stroke: [SpoonBallDrawPitch.Sample], mirrored: Bool,
+                           at now: Double) -> (action: Baseball.Action, score: SpoonBallDrawPitch.Score)? {
+        guard isPitching, let view, view.phase == .aim, windStart == nil,
+              let score = SpoonBallDrawPitch.score(stroke, kind: pitchKind, level: view.level) else { return nil }
+        let aim = SpoonBallDrawPitch.aim(kind: pitchKind, target: aimTarget ?? .zero, score: score, mirrored: mirrored)
+        pitchStick = nil
+        pitchAimVelocity = .zero
+        return (.pitch(aim), score)
     }
 
     /// Places the target (clamped to where a pitch may be aimed). It may move while winding up.
@@ -1180,6 +1243,9 @@ extension BaseballClient {
     public func releaseHeldInputs(at now: Double) {
         chargeStart = nil
         windStart = nil
+        // The pitching aim stick lets go too: the target stays where it is.
+        pitchStick = nil
+        pitchAimVelocity = .zero
         // The aim stick lets go where it is, at once (nothing moves while paused).
         aimStick = nil
         aimVelocity = .zero

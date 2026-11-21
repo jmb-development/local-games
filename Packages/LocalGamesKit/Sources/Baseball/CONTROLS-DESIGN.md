@@ -21,7 +21,7 @@ runner buttons.
 | `ActionButton` | Round disc with a symbol and one word. Primary is painted, secondary sits on the plate. Fires on tap, or on press and release (a hold always gets its release, even on a system cancel). Optional `TimingRing`: neutral ink progress, gold window | 108 / 76 pt |
 | `HoldMeter` | Hold-and-release meter: `.arc` (240 degrees, with a caption in the middle), `.bar` or `.column`. `Zones.pitch(kind)` uses the host's bands | 168 x 112 arc |
 | `BasePicker` | Four round bases on a round plate, joined by chalk base paths, with an optional "All" in the middle (the bases move out to keep the halo clear of it). Each base is `empty`, `live`, `best` (butter halo + star), `selected` (check) or `done` | 72 pt bases (58 for runners) |
-| `PitchChip` | Pill with a badge, a name and a blurb. When picked it's painted with an outline ring | 54 pt tall |
+| `PitchChip` | Pill with a badge, a name and a blurb, or (`compact:`) a round disc with just the badge. When picked it's painted with an outline ring | 54 pt tall; 52 pt disc |
 | `GestureTrail` | Fading stroke with a chalk edge, a fingertip, an optional dashed guide, and a target that shows waiting, hit or missed | caller's frame |
 | `HintPill` | A short instruction on the plate, in headline type | 40 pt tall |
 
@@ -36,11 +36,11 @@ Reduce Transparency.
 |---|---|---|
 | Batting aim pad (zone square) + left-half drag + "Drag to aim" | `ThumbStick` (aim) + `HintPill` "Aim" on the first pitch | left thumb |
 | Swing disc and its power ring | `ActionButton` primary, press/release, `progress` = load | right thumb |
-| Pitch chips (Sizzler, Swirl, Simmer) | `PitchChip` x 3, in a column | left thumb |
-| Pitching hint row ("Press where to pitch"...) | `HintPill` | above the right thumb |
-| Aim clock (kitchen timer) | unchanged; a `TimingRing` round the number fits later | top of right cluster |
-| Zone bread board (press, hold, let go) | hold mode: `ThumbStick` (aim; holding winds up). draw mode: `GestureTrail` over the field | right thumb |
-| Heat gauge (thermometer) | `HoldMeter(value:zones:style:)` with `zones: .pitch(kind), style: .arc` | over the right thumb |
+| Pitch chips (Sizzler, Swirl, Simmer) | `PitchChip(compact: 52)` x 3, a column of discs beside the aim stick | left thumb |
+| Zone bread board (where to pitch) | a floating `ThumbStickFace` anywhere on the left half, pushed like the batting stick; the target and its dotted pitch preview move that way. "Aim" `HintPill` until it moves | left thumb |
+| Pitching hint row | `HintPill`: the pitch and what to do ("Hold the Swirl", "Let go on the gold!", "Swirl: draw a curl"); "Throw it! 5" when time runs short (replaces the aim clock) | above the right thumb |
+| Bread board's press, hold, let go + heat gauge | hold mode: `ActionButton` "Throw" inside a `HoldMeter(.arc, zones: .pitch(kind))`; the whole right half is the button | right thumb |
+| (new) draw the pitch | draw mode: a plate showing the pitch's shape; the dashed guide is laid under the thumb where it lands, with a `GestureTrail` and target ring | right thumb |
 | Catch disc (tap anywhere) | `ActionButton` "Catch" + timing ring; the tap-anywhere layer can stay under it | right thumb |
 | Chase Run / Catch / Dive disc | `ThumbStickFace` (floating, moves the fielder) + `ActionButton` Catch (primary) + Dive (secondary) | left / right |
 | Throw pad (1st, 2nd, 3rd, Home) | `BasePicker`, the best throw as `.best` | right thumb |
@@ -67,26 +67,31 @@ BATTING
 +------------------------------------------------------------------+
   left thumb: move the spoon ring        right thumb: hold, let go
 
-PITCHING: hold and release
+PITCHING: hold and let go (Easy's default)
 +------------------------------------------------------------------+
 | (x)(...)                                             [  score  ] |
-|                                                       .-~~~~~-.  |
-| ( Sizzler )                                          / Let go! \ |
-| ( Swirl   )                                             .---.    |
-| ( Simmer  )                                            (  o  )   |
-|                                                         '---'    |
+|                      zone + target + dotted preview              |
+|                                         ( Let go on the gold! )  |
+|           (Siz)                                .-~gold~-.        |
+| ( Aim )                                       /  .---.   \       |
+|  .---.    (Swi)                                 ( THROW )        |
+| (  o  )                                          '---'           |
+|  '---'    (Sim)                                                  |
 +------------------------------------------------------------------+
-  left thumb: pick a pitch         right thumb: aim, hold, let go
+  left thumb: push to aim, tap a pitch     right thumb: hold, let go
 
-PITCHING: draw it
+PITCHING: draw it (Pro's default)
 +------------------------------------------------------------------+
-| (x)(...)       ( Draw to the target )                [  score  ] |
-|                                            (  o  ) target        |
-| ( Sizzler )                                 .'                   |
-| ( Swirl   )                               .'  trail              |
-| ( Simmer  )                             *  fingertip             |
+| (x)(...)                                             [  score  ] |
+|                      zone + target + dotted preview              |
+|                                          ( Swirl: draw a curl )  |
+|           (Siz)                    .-- .                         |
+| ( Aim )                           (     )  guide under the thumb |
+|  .---.    (Swi)                    '-. *  <- trail, fingertip    |
+| (  o  )                              (o) target ring             |
+|  '---'    (Sim)                                     [ plate ]    |
 +------------------------------------------------------------------+
-  left thumb: pick a pitch         right thumb: draw on the field
+  left thumb: push to aim, tap a pitch    right thumb: draw the shape
 
 FIELDING
 +------------------------------------------------------------------+
@@ -132,9 +137,15 @@ RUNNING
 - Batting aim stick: `ThumbStick(value: $aim, tint: team, label: "Aim")`. Swing:
   `ActionButton("Swing", systemImage: "hand.tap.fill", tint: team, progress: load, window: sweet,
   onPress: startLoad, onRelease: swing)`.
-- Hold-and-release pitching: `HoldMeter(value: needle, zones: .pitch(kind), style: .arc, isHolding: winding,
-  caption: "Let go!")`, with the needle from the client on each frame. Draw-the-pitch: record the drag points
-  with times and feed `GestureTrail` from a `TimelineView`.
+- Pitching (`PitchingControls`, built): two modes, picked per phone in the lobby under "How I pitch · on this
+  phone" (`SpoonBallPitchMode`, a GameCore `PhoneSetting`; stored per level, so Easy defaults to hold and Pro to
+  draw until the player picks). Both throw the same `.pitch(Aim)`; the host and the bots don't know which.
+  - Hold: `HoldMeter(value: needle, zones: .pitch(kind), style: .arc)` round a hold `ActionButton`, the needle
+    from the client each frame. Let go in the gold for Perfect, the blue for Good; early hangs, late goes wild.
+  - Draw (`SpoonBallDrawPitch`): Sizzler a quick flick up, Swirl a curl, Simmer a rainbow. The stroke is scored
+    on shape, pace and finish into a release the host grades like a held one; finishing off the ring nudges the
+    pitch that way (at most 0.3).
+  - Places: `SpoonBallPitchingLayout`, checked in `BaseballFramingTests` on the 667, 852 and 844 phones.
 - Ends are covered: `ThumbStick` calls `onRelease` and a hold `ActionButton` calls its release whether the thumb
   lifts, the system cancels the touch, the control is disabled under the thumb, or it leaves the screen. A tap
   that was cancelled or disabled before the lift does not fire.
