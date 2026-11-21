@@ -58,7 +58,9 @@ final class BaseballClientTests: XCTestCase {
         pitcher.placeTarget(Vec2(-0.6, -0.5), at: 1.1)
         XCTAssertEqual(pitcher.windStart, 1, "sliding doesn't restart the wind-up")
         let kind = B.PitchKind.simmer
-        let action = try XCTUnwrap(pitcher.throwPitch(at: 1 + kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5)))
+        // The gold comes round in real seconds: on the match clock, at the game's pace.
+        let rate = B.clockRate(sim.publicView())
+        let action = try XCTUnwrap(pitcher.throwPitch(at: 1 + kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5) * rate))
         guard case let .pitch(aim) = action else { return XCTFail() }
         XCTAssertEqual(aim.x, -0.6, accuracy: 1e-9)
         XCTAssertEqual(aim.y, -0.5, accuracy: 1e-9)
@@ -83,7 +85,8 @@ final class BaseballClientTests: XCTestCase {
         pitcher.pitchKind = .simmer
         pitcher.pressAim(Vec2(0.2, 0.1), at: clock.now())
         let kind = B.PitchKind.simmer
-        _ = clock.advance(by: kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5))
+        // Held for the gold in real seconds, which on the match clock is that at the game's pace.
+        _ = clock.advance(by: kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5) * B.clockRate(sim.publicView()))
         let throwAction = try XCTUnwrap(pitcher.throwPitch(at: clock.now()))
         guard case let .pitch(aim) = throwAction else { return XCTFail() }
         XCTAssertEqual(aim.release ?? 0, kind.sweetSpot, accuracy: 0.01)

@@ -46,6 +46,17 @@ struct LobbyView: View {
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
+            // The selected game's choices for this phone (Spoon Ball's pitching): every player picks their own,
+            // host or not, kept on this phone only.
+            if let game = session.selectedGame {
+                let phoneSettings = game.phoneSettings(lobby: lobby.settings(for: game))
+                if !phoneSettings.isEmpty {
+                    Section {
+                        PhoneSettingsCard(settings: phoneSettings)
+                            .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                    }
+                }
+            }
             if help == .denied {
                 Section {
                     LocalNetworkDeniedCard()

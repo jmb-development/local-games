@@ -1939,37 +1939,111 @@ class BaseballFramingTests: XCTestCase {
         XCTAssertTrue(F.isMirrored(for: pitcher, at: 1.5))
     }
 
-    /// The pitcher's aim board is mirrored as the pitcher's camera is (`isMirrored`, what `BaseballView` hands the
-    /// board): a touch left of the board's middle puts the target dot (`client.aimTarget`, drawn on the zone's
-    /// plane) left of the zone's middle on screen in the shot the pitcher is aiming in, a touch right of it right,
-    /// and a higher touch higher, on every phone. Unmirrored, the board would aim the other way across this shot.
-    func testAPadTouchAimsAtTheSameSideOfTheScreen() throws {
+    /// The pitching aim stick moves the target the way it is pushed on screen in the pitcher's own (mirrored)
+    /// shot, through the very call `PitchingControls` makes (`BaseballClient.pitchStickMoved(_:mirrored:at:)`,
+    /// which flips x for the mirrored camera): right, left, up, down and diagonally, and held, it reaches the
+    /// corner of the aim range and stops there.
+    func testThePitchingStickPushesTheTargetTheWayItIsPushed() throws {
         let sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let pitcher = BaseballClient(me: try XCTUnwrap(sim.publicView().pitcher))
         pitcher.receive(sim.publicView(), at: 0)
-        XCTAssertEqual(sim.publicView().phase, .aim)
         let mirrored = F.isMirrored(for: pitcher, at: 0)
-        XCTAssertTrue(mirrored)
+        XCTAssertTrue(mirrored, "the pitcher aims from behind the mound")
         let shot = F.shotKind(for: pitcher, at: 0).shot
-        let side: CGFloat = 130   // `PitchingControls.pad`
-        func dot(_ touch: CGPoint, mirrored: Bool, on size: SIMD2<Float>) throws -> SIMD2<Float> {
-            pitcher.placeTarget(SpoonBallAimBoard.zonePoint(touch, side: side, mirrored: mirrored), at: 0)
-            let aim = try XCTUnwrap(pitcher.aimTarget)
+        var now = 0.0
+        func push(_ push: Vec2, mirrored: Bool, steps: Int) -> Vec2? {
+            pitcher.placeTarget(.zero, at: now)
+            pitcher.pitchStickMoved(push, mirrored: mirrored, at: now)
+            for k in 1...steps { pitcher.stepPitchAim(at: now + Double(k) * 0.02) }
+            pitcher.pitchStickReleased(at: now + Double(steps) * 0.02)
+            // Let it stop, and start the next push later.
+            for k in 1...20 { pitcher.stepPitchAim(at: now + Double(steps + k) * 0.02) }
+            now += Double(steps + 30) * 0.02
+            return pitcher.aimTarget
+        }
+        func seen(after p: Vec2, on size: SIMD2<Float>, mirrored: Bool = mirrored,
+                  steps: Int = 10) throws -> SIMD2<Float> {
+            let aim = try XCTUnwrap(push(p, mirrored: mirrored, steps: steps))
             let world = SIMD3<Float>(Float(aim.x) * F.zoneScale, F.zoneY + Float(aim.y) * F.zoneScale, 0.13)
             return try XCTUnwrap(shot.project(world, width: size.x, height: size.y))
         }
         for size in screens {
             let middle = try XCTUnwrap(shot.project([0, F.zoneY, 0.13], width: size.x, height: size.y))
-            for (x, y) in [(10, 10), (30, 100), (60, 64), (70, 64), (100, 30), (120, 120), (5, 125), (125, 5)] {
-                let touch = CGPoint(x: x, y: y)
-                let seen = try dot(touch, mirrored: mirrored, on: size)
-                let right = touch.x > side / 2
-                XCTAssertEqual(seen.x > middle.x, right, "\(touch) lands on the \(right ? "right" : "left") on \(size): \(seen)")
-                let wrong = try dot(touch, mirrored: !mirrored, on: size)
-                XCTAssertEqual(wrong.x > middle.x, !right, "unmirrored, \(touch) would land across on \(size)")
-                let higher = try dot(CGPoint(x: touch.x, y: touch.y - 4), mirrored: mirrored, on: size)
-                XCTAssertLessThan(higher.y, try dot(touch, mirrored: mirrored, on: size).y, "higher touch, higher dot")
+            XCTAssertGreaterThan(try seen(after: Vec2(1, 0), on: size).x, middle.x + 1, "pushed right on \(size)")
+            XCTAssertLessThan(try seen(after: Vec2(-1, 0), on: size).x, middle.x - 1, "pushed left on \(size)")
+            XCTAssertLessThan(try seen(after: Vec2(0, 1), on: size).y, middle.y - 1, "pushed up on \(size)")
+            XCTAssertGreaterThan(try seen(after: Vec2(0, -1), on: size).y, middle.y + 1, "pushed down on \(size)")
+            let upRight = try seen(after: Vec2(0.7, 0.7), on: size)
+            XCTAssertGreaterThan(upRight.x, middle.x + 1, "up and right goes right on \(size)")
+            XCTAssertLessThan(upRight.y, middle.y - 1, "up and right goes up on \(size)")
+            let downLeft = try seen(after: Vec2(-0.7, -0.7), on: size)
+            XCTAssertLessThan(downLeft.x, middle.x - 1, "down and left goes left on \(size)")
+            XCTAssertGreaterThan(downLeft.y, middle.y + 1, "down and left goes down on \(size)")
+            XCTAssertLessThan(try seen(after: Vec2(1, 0), on: size, mirrored: false).x, middle.x - 1,
+                              "unflipped, a push right would go across on \(size)")
+        }
+        // Held into a corner for three seconds: it reaches the corner of the aim range, as the pad's corners did,
+        // and no further. Mirrored, the screen's top right is the zone's -x, +y.
+        let corner = try XCTUnwrap(push(Vec2(1, 1), mirrored: true, steps: 150))
+        XCTAssertEqual(corner.x, -B.aimLimit, accuracy: 1e-9)
+        XCTAssertEqual(corner.y, B.aimLimit, accuracy: 1e-9)
+        let other = try XCTUnwrap(push(Vec2(1, -1), mirrored: false, steps: 150))
+        XCTAssertEqual(other.x, B.aimLimit, accuracy: 1e-9)
+        XCTAssertEqual(other.y, -B.aimLimit, accuracy: 1e-9)
+    }
+
+    /// The pitching controls (`SpoonBallPitchingLayout`, both modes) sit inside the safe area and inside the
+    /// pitching shot's keep-clear rectangles: the stick and the chips in the chips' bottom-left, the hint, the
+    /// meter, the Throw disc and the picture plate in the pad's bottom-right, on the SE and the 852 x 393 phone
+    /// (the rectangles above) and on the 844 x 390 phone (the 852's, held to its own safe area: as far in from the
+    /// safe edges and no higher). The touch targets are thumb sized, and nothing overlaps but the Throw disc in
+    /// its meter.
+    func testThePitchingControlsSitInTheKeepClearCorners() {
+        typealias L = SpoonBallPitchingLayout
+        var phonesToCheck: [(layout: L, chips: CGRect, pad: CGRect, safe: CGRect)] = phones.map { phone in
+            let size = CGSize(width: CGFloat(phone.size.x), height: CGFloat(phone.size.y))
+            let inset = CGFloat(phone.inset)
+            let bottom = CGFloat(phone.size.y) - CGFloat(phone.safeBottom)
+            return (L(size: size, leading: inset, trailing: inset, bottom: bottom), phone.chips, phone.pad,
+                    CGRect(x: inset, y: 0, width: size.width - 2 * inset, height: size.height - bottom))
+        }
+        // The 844 x 390 phone: 47 pt insets, 21 at the bottom.
+        let wide = phones[1]
+        let size844 = CGSize(width: 844, height: 390)
+        let safe844 = CGRect(x: 47, y: 0, width: 750, height: 369)
+        let wideSafeRight = CGFloat(wide.size.x - wide.inset)
+        let chips844 = CGRect(x: 0, y: wide.chips.minY, width: 47 + (wide.chips.maxX - CGFloat(wide.inset)),
+                              height: 390 - wide.chips.minY)
+        let padLeft = safe844.maxX - (wideSafeRight - wide.pad.minX)
+        let pad844 = CGRect(x: padLeft, y: wide.pad.minY, width: 844 - padLeft, height: 390 - wide.pad.minY)
+        phonesToCheck.append((L(size: size844, leading: 47, trailing: 47, bottom: 21), chips844, pad844, safe844))
+
+        for (layout, chips, pad, safe) in phonesToCheck {
+            let at = "\(layout.size)"
+            for (rect, name) in layout.pieces {
+                XCTAssertTrue(safe.contains(rect), "\(name) in the safe area on \(at): \(rect)")
             }
+            XCTAssertFalse(layout.aimHint.intersects(layout.chips), "on \(at)")
+            for rect in [layout.stick, layout.aimHint, layout.chips] {
+                XCTAssertTrue(chips.contains(rect), "\(rect) in the chips' corner \(chips) on \(at)")
+            }
+            for (rect, name) in [(layout.hint, "hint"), (layout.meter, "meter"), (layout.throwButton, "Throw"),
+                                 (layout.plate, "plate")] {
+                XCTAssertTrue(pad.contains(rect), "\(name) \(rect) in the pad's corner \(pad) on \(at)")
+            }
+            XCTAssertGreaterThanOrEqual(L.chipSide, 44, "a chip is a whole touch target")
+            XCTAssertGreaterThanOrEqual(layout.plate.width, 110, "the picture reads on \(at)")
+            XCTAssertFalse(layout.hint.intersects(layout.meter.insetBy(dx: 0, dy: L.meterPad)), "on \(at)")
+            XCTAssertFalse(layout.hint.intersects(layout.plate), "on \(at)")
+            XCTAssertFalse(layout.stick.intersects(layout.chips), "on \(at)")
+            XCTAssertTrue(layout.meter.contains(layout.throwButton.insetBy(dx: 0, dy: 6)), "on \(at)")
+            // The views stack the pieces from these sizes (`PitchingControls`): the same places.
+            XCTAssertEqual(layout.meter.width, L.meterWidth)
+            XCTAssertEqual(layout.meter.height, L.meterHeight)
+            XCTAssertEqual(layout.throwButton.minY - layout.meter.minY, L.throwTop, accuracy: 1e-9)
+            XCTAssertEqual(layout.throwButton.maxY - layout.meter.minY, L.clusterHeight, accuracy: 1e-9)
+            XCTAssertEqual(layout.plate.height, L.clusterHeight - L.meterPad, accuracy: 1e-9)
+            XCTAssertEqual(layout.meter.minY - layout.hint.maxY, L.hintGap - L.meterPad, accuracy: 1e-9)
         }
     }
 

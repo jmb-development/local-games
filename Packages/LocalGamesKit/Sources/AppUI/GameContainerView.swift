@@ -175,7 +175,8 @@ struct GameContainerView: View {
             .overlay(alignment: .topLeading) {
                 if isLandscape {
                     LandscapeControls(onRules: { showingRules = true },
-                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil) {
+                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil,
+                                      phoneSettings: game.phoneSettings(lobby: session.lobby.settings(for: game))) {
                         ChromeLeaveButton(title: leaveTitle, isPresented: leaveBinding(landscape: true)) {
                             leaveActions
                         } message: {
@@ -293,12 +294,15 @@ struct GameContainerView: View {
     }
 }
 
-/// The game container's controls in landscape: Leave, and a menu with How to play and (host) End this round, as two
-/// quiet 32 pt chrome circles (`ChromeCircleLabel`), each in a 44 pt hit target. Fits inside
-/// `GameChrome.landscapeCorner`; the same circles as the portrait toolbar.
+/// The game container's controls in landscape: Leave, and a menu with How to play, (host) End this round and the
+/// game's choices for this phone (`PhoneSetting`, such as Spoon Ball's "How I pitch", each a submenu picker that
+/// changes it mid-match), as two quiet 32 pt chrome circles (`ChromeCircleLabel`), each in a 44 pt hit target. Fits
+/// inside `GameChrome.landscapeCorner`; the same circles as the portrait toolbar.
 private struct LandscapeControls<Leave: View>: View {
     let onRules: () -> Void
     let onEndRound: (() -> Void)?
+    /// The selected game's choices for this phone (none for most games).
+    let phoneSettings: [PhoneSetting]
     /// The Leave circle, with its confirmation attached (`ChromeLeaveButton`).
     @ViewBuilder let leave: () -> Leave
 
@@ -312,6 +316,9 @@ private struct LandscapeControls<Leave: View>: View {
                     Button("How to play", systemImage: "questionmark.circle", action: onRules)
                     if let onEndRound {
                         Button("End this round", systemImage: "arrow.uturn.backward", action: onEndRound)
+                    }
+                    ForEach(phoneSettings) { setting in
+                        PhoneSettingMenuPicker(setting: setting)
                     }
                 }
                 .accessibilityLabel("Game options")

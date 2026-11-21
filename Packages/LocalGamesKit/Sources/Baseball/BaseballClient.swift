@@ -1065,6 +1065,13 @@ public final class BaseballClient {
     public var pitchKind: Baseball.PitchKind = .swirl
     public var aimTarget: Vec2?
     public private(set) var windStart: Double?
+    /// A pitch already went out for this aim (let go, boiled over, drawn or VoiceOver's Throw): nothing more can
+    /// wind up or be thrown until the next aim, so a thumb still down after a boil-over can't send a second one.
+    /// A pause clears it (`releaseHeldInputs`), since the host may never have had that pitch.
+    public private(set) var pitchSent = false
+    /// Counts the pauses that let go of what thumbs held (`releaseHeldInputs`), so a view can drop what only it
+    /// holds (a stroke being drawn) when one comes.
+    public private(set) var heldInputsReleased = 0
     /// The aim phase the pitching controls were set up for (they reset for each new pitch).
     private var aimKey: String?
 
@@ -1079,7 +1086,91 @@ public final class BaseballClient {
             aimKey = key
             aimTarget = nil
             windStart = nil
+            pitchSent = false
+            pitchStick = nil
+            pitchAimVelocity = .zero
         }
+    }
+
+    /// The pitcher's aim stick while a thumb is on it, in the zone's directions (x toward the zone's +x, y up, at
+    /// most 1 long, already flipped for the mirrored camera by `pitchStickMoved`); nil when no thumb is on it.
+    public private(set) var pitchStick: Vec2?
+    /// How fast the target is moving under the stick (zone units a second), and when it was last moved on.
+    @ObservationIgnored private var pitchAimVelocity: Vec2 = .zero
+    @ObservationIgnored private var pitchStepAt: Double?
+
+    /// Puts the target down the middle when this aim has none yet, so the target and the pitch's dotted preview
+    /// show from the start and the stick moves it from there (both pitching modes). Only while I am aiming.
+    public func startAiming() {
+        guard isPitching, view?.phase == .aim, aimTarget == nil else { return }
+        aimTarget = .zero
+    }
+
+    /// The pitching aim stick moved (or the thumb landed on it): the target moves on to now at the old push, then
+    /// takes the new one (`SpoonBallAimStick`, the batting stick's feel, over the pitch's aim range). `stick` is the
+    /// push as the screen shows it (x right, y up); `mirrored`: the pitcher's camera is behind the mound
+    /// (`SpoonBallFraming.isMirrored`), where the screen's right is the zone's -x, so x is flipped and a push right
+    /// still moves the target right on screen.
+    public func pitchStickMoved(_ stick: Vec2, mirrored: Bool, at now: Double) {
+        guard isPitching, view?.phase == .aim, !pitchSent else { return }
+        startAiming()
+        stepPitchAim(at: now)
+        let push = stick.isFinite ? stick.clamped(length: 1) : .zero
+        pitchStick = Vec2(mirrored ? -push.x : push.x, push.y)
+    }
+
+    /// The thumb left the pitching aim stick: the target stops where it is.
+    public func pitchStickReleased(at now: Double) {
+        stepPitchAim(at: now)
+        pitchStick = nil
+    }
+
+    /// Moves the target on under the pitching aim stick to `now`, inside `Baseball.aimLimit`. Call often (the
+    /// view's 20 ms loop); with no thumb on the stick and the target at rest it changes nothing.
+    public func stepPitchAim(at now: Double) {
+        defer { pitchStepAt = now }
+        guard let last = pitchStepAt, let target = aimTarget, pitchStick != nil || pitchAimVelocity != .zero else {
+            return
+        }
+        let next = SpoonBallAimStick.step(aim: target, velocity: pitchAimVelocity, stick: pitchStick ?? .zero,
+                                          dt: now - last, limit: Baseball.aimLimit)
+        pitchAimVelocity = next.velocity
+        if next.aim != target { aimTarget = next.aim }
+    }
+
+    /// Moves the target by `step` (zone units, x as the screen shows it, flipped when `mirrored` as for the stick)
+    /// at once: VoiceOver's nudges.
+    public func nudgeTarget(_ step: Vec2, mirrored: Bool, at now: Double) {
+        guard isPitching, view?.phase == .aim, !pitchSent else { return }
+        placeTarget((aimTarget ?? .zero) + Vec2(mirrored ? -step.x : step.x, step.y), at: now)
+    }
+
+    /// The pitch for a drawn stroke (`SpoonBallDrawPitch`), at the target (down the middle if none was placed):
+    /// nil for a tap or a stroke too short to count, while winding up, or when it isn't my pitch. `mirrored`: the
+    /// pitcher's camera is behind the mound (`SpoonBallFraming.isMirrored`).
+    public func throwDrawn(_ stroke: [SpoonBallDrawPitch.Sample], mirrored: Bool,
+                           at now: Double) -> (action: Baseball.Action, score: SpoonBallDrawPitch.Score)? {
+        guard isPitching, let view, view.phase == .aim, windStart == nil, !pitchSent,
+              let score = SpoonBallDrawPitch.score(stroke, kind: pitchKind, level: view.level,
+                                                   clockRate: Baseball.clockRate(view)) else { return nil }
+        let aim = SpoonBallDrawPitch.aim(kind: pitchKind, target: aimTarget ?? .zero, score: score, mirrored: mirrored)
+        pitchStick = nil
+        pitchAimVelocity = .zero
+        pitchSent = true
+        return (.pitch(aim), score)
+    }
+
+    /// VoiceOver's Throw: a Good release (between the gold and the blue's edge) at the target, or down the
+    /// middle; nil when it isn't my pitch or one already went out.
+    public func accessiblePitch() -> Baseball.Action? {
+        guard isPitching, view?.phase == .aim, !pitchSent else { return nil }
+        let kind = pitchKind
+        windStart = nil
+        pitchStick = nil
+        pitchAimVelocity = .zero
+        pitchSent = true
+        return .pitch(Self.aim(kind: kind, target: aimTarget ?? .zero,
+                               release: kind.sweetSpot + (kind.perfectBand + kind.goodBand) / 2))
     }
 
     /// Places the target (clamped to where a pitch may be aimed). It may move while winding up.
@@ -1088,9 +1179,9 @@ public final class BaseballClient {
         aimTarget = Vec2(min(max(point.x, -limit), limit), min(max(point.y, -limit), limit))
     }
 
-    /// The pitcher pressed the wind-up (only once a target is placed).
+    /// The pitcher pressed the wind-up (only once a target is placed, and not once this aim's pitch went out).
     public func beginWindUp(at now: Double) {
-        guard isPitching, view?.phase == .aim, aimTarget != nil, windStart == nil else { return }
+        guard isPitching, view?.phase == .aim, aimTarget != nil, windStart == nil, !pitchSent else { return }
         windStart = now
     }
 
@@ -1101,23 +1192,42 @@ public final class BaseballClient {
         beginWindUp(at: now)
     }
 
+    /// How long the wind-up has been held at `now`, in a person's own seconds: the match clock's seconds over the
+    /// game's pace (`Baseball.clockRate`), so the gauge fills, and its gold comes round, in the same real time
+    /// whatever the pace (a hold is a person's timing, like the aim clock, not part of the slowed play).
+    public func heldSeconds(at now: Double) -> Double? {
+        windStart.map { (now - $0) / Baseball.clockRate(view) }
+    }
+
     /// The gauge's needle now (nil when not winding up).
     public func needle(at now: Double) -> Double? {
-        windStart.map { Baseball.gaugeNeedle(held: now - $0, kind: pitchKind) }
+        heldSeconds(at: now).map { Baseball.gaugeNeedle(held: $0, kind: pitchKind) }
     }
 
     /// Let go of the wind-up: the pitch to send, or nil when not winding up or it isn't my pitch.
     public func throwPitch(at now: Double) -> Baseball.Action? {
-        guard let start = windStart else { return nil }
+        guard let held = heldSeconds(at: now) else { return nil }
         windStart = nil
-        guard isPitching, view?.phase == .aim, let target = aimTarget else { return nil }
-        let release = Baseball.gaugeNeedle(held: now - start, kind: pitchKind)
+        guard isPitching, view?.phase == .aim, !pitchSent, let target = aimTarget else { return nil }
+        let release = Baseball.gaugeNeedle(held: held, kind: pitchKind)
+        pitchSent = true
         return .pitch(Self.aim(kind: pitchKind, target: target, release: release))
+    }
+
+    /// Lets go of a wind-up without throwing (the pitching mode changed under the thumb): nothing is sent, it can't
+    /// boil over, and a fresh press winds up anew. True when there was one.
+    @discardableResult
+    public func cancelWindUp() -> Bool {
+        guard windStart != nil else { return false }
+        windStart = nil
+        return true
     }
 
     /// Held to the top of the gauge: it boils over and throws by itself (a wild one).
     public func throwIfBoiledOver(at now: Double) -> Baseball.Action? {
-        guard let start = windStart, now - start >= pitchKind.chargeSeconds + 0.12 else { return nil }
+        guard let held = heldSeconds(at: now), held >= SpoonBallHoldPitch.boilsOverAfter(pitchKind) else {
+            return nil
+        }
         return throwPitch(at: now)
     }
 
@@ -1177,9 +1287,19 @@ extension BaseballClient {
     ///
     /// An action already on its way when the pause began may still reach the host before it holds; that is
     /// inherent and left alone.
+    ///
+    /// This aim's pitch counts as not sent again (`pitchSent`): a pitch let go just as the pause began may never
+    /// have reached the host (it takes no input while paused), and play resumes in the same aim. One that did reach
+    /// it moves it on to `.pitch`, so this phone's controls stand down, and the host refuses a second
+    /// (`validatePitch` wants `.aim`).
     public func releaseHeldInputs(at now: Double) {
+        heldInputsReleased += 1
+        pitchSent = false
         chargeStart = nil
         windStart = nil
+        // The pitching aim stick lets go too: the target stays where it is.
+        pitchStick = nil
+        pitchAimVelocity = .zero
         // The aim stick lets go where it is, at once (nothing moves while paused).
         aimStick = nil
         aimVelocity = .zero
