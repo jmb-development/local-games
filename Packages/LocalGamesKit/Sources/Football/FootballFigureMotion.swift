@@ -1,9 +1,9 @@
 import Foundation
 import RealtimeKit
 
-/// How a table piece (a salt shaker or a pepper mill, `FootballPieces`) is drawn on top of where it is: the body
-/// language that gives it some weight. Purely visual and per phone (nothing here goes on the wire or changes play).
-/// The scene tips each piece on the edge of its foot (`tipOffset`), so a lean reads as a real shaker rocking.
+/// How a player is drawn on top of where it is: the body language that gives it some weight (its facing and lean;
+/// `KickaboutFigure.Motion` turns this into the toy figure's pose). Purely visual and per phone (nothing here goes
+/// on the wire or changes play).
 ///
 /// - **Facing** follows the snapshots at the figurine's real turning speed; anything faster (the host turning a
 ///   figurine at once for a lunge, a pass or a shot, or a hand-over between prediction and interpolation) becomes
@@ -235,26 +235,6 @@ public struct FigureAnimator: Sendable {
         pose.bob = hop
         pose.squash = squash
         return pose
-    }
-
-    /// Where to move a piece with a round foot of `radius` so that, leaned by `pitch` and `roll` (as drawn: the
-    /// body turned by `pitch` about local -Z, after `roll` about local +X), it rests on the lowest point of its
-    /// rim instead of turning about the foot's centre (which would sink the leading edge into the board). A
-    /// shaker or a mill tips on its edge like a real one; the offset is (forward, up, left) in the piece's own
-    /// frame, `up` is never negative, and it is zero when the piece stands straight.
-    public static func tipOffset(pitch: Double, roll: Double, radius: Double) -> (forward: Double, up: Double, left: Double) {
-        guard pitch.isFinite, roll.isFinite, radius.isFinite, radius > 0 else { return (0, 0, 0) }
-        let sp = sin(pitch), cp = cos(pitch), sr = sin(roll), cr = cos(roll)
-        // The turned body's matrix R = Rz(-pitch) * Rx(roll). A rim point r(cos a, 0, sin a) ends at height
-        // -r(sp cos a + cp sr sin a), lowest along (sp, cp sr).
-        let n = (sp * sp + cp * cp * sr * sr).squareRoot()
-        guard n > 1e-9 else { return (0, 0, 0) }
-        let px = radius * sp / n, pz = radius * cp * sr / n
-        // Keep that rim point where it was: offset = pivot - R * pivot.
-        let rx = cp * px - sp * sr * pz
-        let ry = -sp * px - cp * sr * pz
-        let rz = cr * pz
-        return (px - rx, -ry, pz - rz)
     }
 
     /// One step of a damped spring (semi-implicit Euler, stable at frame-sized steps for these frequencies).
