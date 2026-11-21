@@ -10,6 +10,7 @@ enum WireShapeScripts {
     static let plays: [String: () throws -> [(Data, String)]] = [
         "baseball": {
             try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() + spoonBallStick()
+                + spoonBallStickBobble()
         },
         "splat-pack": { try splatPackFourAtTheTable() },
     ]
@@ -65,6 +66,46 @@ enum WireShapeScripts {
             out.append((try GameCoding.encoder.encode(B.Action.field(dive)), "action"))
             out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
             return out
+        }
+        return []
+    }
+
+    /// Spoon Ball's bobble on the stick (`FieldChance.misplayX`, `misplayY`, `misplayTouch`): on Pro, the player
+    /// running the fielder presses Catch a beat before the window, the glove gets there and doesn't hold it, and the
+    /// settled play carries where and how firmly, for every phone to draw the ball off the glove.
+    static func spoonBallStickBobble() throws -> [(Data, String)] {
+        typealias B = Baseball
+        let players = [PlayerInfo].sample(4)
+        for seed in 1...400 as ClosedRange<UInt64> {
+            var rng = GameRNG(seed: seed &* 37 &+ 11)
+            var state = B.initialState(players: players, seed: seed, chase: true, flight: true)
+            state.difficulty = .pro
+            func send(_ action: B.Action, _ player: PlayerID) throws {
+                _ = try B.reduce(&state, .action(action, from: player))
+            }
+            func tick(to time: Double) throws {
+                while B.phaseElapsed(state) < time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            }
+            guard let pitcher = state.pitcher, let batter = state.batter else { continue }
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), pitcher)
+            guard let pitch = state.pitch else { continue }
+            try tick(to: pitch.plateTime + 0.02)
+            try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime, height: pitch.y,
+                                    power: Double.random(in: 0.3...1, using: &rng))), batter)
+            guard let chance = state.chance, let by = chance.by, chance.foul != true, !chance.dive,
+                  B.chaseBandOpens(chance) > 1 else { continue }
+            let at = chance.time - chance.window - 0.05
+            try tick(to: at + 0.02)
+            let tryIt = B.CatchAttempt(pitch: state.pitchNumber, time: at)
+            try send(.field(tryIt), by)
+            var steps = 0
+            while state.hit == nil, steps < 600 {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                steps += 1
+            }
+            guard state.hit?.chance?.misplayTouch != nil else { continue }
+            return [(try GameCoding.encoder.encode(B.publicView(state)), "public")]
         }
         return []
     }

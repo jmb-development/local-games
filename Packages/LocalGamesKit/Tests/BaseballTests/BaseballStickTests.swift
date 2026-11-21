@@ -597,6 +597,47 @@ final class BaseballStickTests: XCTestCase {
         }
     }
 
+    /// A stick layer that comes up while the match is paused still opens the run, as of the pause: the let-go mark
+    /// is queued (nothing goes to a host that takes no input) and the first frame after play resumes sends it with
+    /// its own moment. The run is the stick's from there, so the fielder doesn't run on by themselves and then snap
+    /// back to where the stick's run has them when the first push lands later.
+    func testAStickThatComesUpPausedOpensTheRunOnResume() throws {
+        var (sim, chance) = try chanceTable(difficulty: .pro) {
+            B.chaseBandOpens($0) > 1.2 && (B.fielderHomes[$0.fielder] - $0.point).length > B.fielderReach + 4
+        }
+        let by = try XCTUnwrap(chance.by)
+        let c = phone(sim, me: by)
+        // Paused at play time 0.3: nothing is sent, the open mark waits (and the phone draws the stick's run).
+        XCTAssertNil(c.stickOpened(now: 0.3, paused: true))
+        XCTAssertEqual(c.drawnRoute.last?.stick, .zero)
+        XCTAssertNil(c.stickOpened(now: 0.3, paused: true), "queued once")
+        // Play resumes (the match clock picks up where it stood): the first frame sends it, from the pause.
+        guard case let .chase(open)? = c.chaseTick(now: 0.31) else { return XCTFail("opened on resume") }
+        XCTAssertEqual(open.stick, .zero)
+        XCTAssertEqual(open.time, 0.3, accuracy: 1e-9)
+        XCTAssertNil(c.stickOpened(now: 0.32), "once")
+        XCTAssertNil(c.chaseTick(now: 0.33), "sent once")
+        try tick(&sim, to: 0.32)
+        try sim.send(.chase(open), as: by)
+        // The fielder runs the stick's run from the start; a push later carries on from there, not from a run
+        // the fielder made by themselves (which would snap them back).
+        let home = B.fielderHomes[chance.fielder]
+        let opened = sim.state.route
+        XCTAssertEqual(B.steeredPosition(route: opened, fielder: chance.fielder, chance: chance, at: 1.0), home,
+                       "Pro: stands until the stick is pushed")
+        let push = (chance.point - home) * (1 / (chance.point - home).length)
+        let pushed = opened + [stick(sim, open.seq + 1, 1.0, B.stickRounded(push))]
+        for t in stride(from: 0.0, through: 1.0, by: 0.1) {
+            XCTAssertEqual(B.steeredPosition(route: pushed, fielder: chance.fielder, chance: chance, at: t),
+                           B.steeredPosition(route: opened, fielder: chance.fielder, chance: chance, at: t),
+                           "a later push leaves the run before it alone (\(t))")
+        }
+        // Not paused, the layer opens the run at once, as before.
+        let d = phone(sim, me: by)
+        d.receive(sim.publicView(), at: 0)
+        XCTAssertNil(d.stickOpened(now: 0.4), "this play's run is open already")
+    }
+
     /// A dive only ever comes from the stick: with the gate off (or from anyone but the player running the
     /// fielder) the host turns a dive away; the plain tap is taken as ever.
     func testTheHostTakesADiveOnlyOnTheStick() throws {

@@ -258,24 +258,38 @@ extension Baseball {
         }
 
         public init(_ launch: BallLaunch) {
-            typealias B = Baseball
-            self.launch = launch
             let a = launch.launch * .pi / 180, s = launch.spray * .pi / 180
             let dx = sin(s), dy = cos(s)
-            let speed = B.flightSpeed(launch.speed)
+            let speed = Baseball.flightSpeed(launch.speed)
             let flat = speed * cos(a)
-            var p = SIMD3<Double>(0, 0, B.flightStartHeight)
-            var v = SIMD3<Double>(flat * dx, flat * dy, speed * sin(a))
+            self.init(launch: launch, from: SIMD3<Double>(0, 0, Baseball.flightStartHeight),
+                      velocity: SIMD3<Double>(flat * dx, flat * dy, speed * sin(a)), at: 0)
+        }
+
+        /// The ball flying on from `start` (`p`, with velocity `v`, `time` seconds after it left the spoon) by the
+        /// same physics, on the same fixed steps: the batted ball from the spoon (`init(_:)`), or a ball knocked off
+        /// a glove (`Baseball.misplay`). A ball on the ground (`p.z` 0) not rising faster than `rollStartSpeed`
+        /// rolls from there. `launch` is the batted ball's (what the flight is known by).
+        public init(launch: BallLaunch, from start: SIMD3<Double>, velocity: SIMD3<Double>, at time: Double) {
+            typealias B = Baseball
+            self.launch = launch
+            var p = start
+            var v = velocity
             let face = B.fenceDistance - B.flightBallRadius
             let back = B.fenceDistance + B.wallThickness + B.flightBallRadius
             let top = B.wallTop
-            var t = 0.0
-            var rolling = false, stopped = false, reachedWall = false
+            var t = time
+            var rolling = false, stopped = false, reachedWall = B.wallReach(p) >= face
+            if p.z <= 0, v.z < B.rollStartSpeed {
+                p.z = 0
+                v.z = 0
+                rolling = true
+            }
             var fair: Bool?
-            knots.append(Knot(t: 0, p: p, vIn: v, vOut: v))
-            end = Event(kind: .ground, time: 0, point: p)
-            var step = 0
-            while !stopped, t < B.flightMaxTime - 1e-9 {
+            knots.append(Knot(t: t, p: p, vIn: v, vOut: v))
+            end = Event(kind: .ground, time: t, point: p)
+            var step = Int((time / B.flightStep + 1e-9).rounded(.down))
+            while !stopped, t < time + B.flightMaxTime - 1e-9 {
                 step += 1
                 let stepEnd = Double(step) * B.flightStep
                 var hits = 0
@@ -418,6 +432,24 @@ extension Baseball {
                 + b.vIn * (d * (u3 - u2))
             q.z = max(q.z, 0)
             return q
+        }
+
+        /// The ball's velocity `time` seconds after it left the spoon (the slope of the curve `position(at:)` draws;
+        /// at a bounce or carom, the velocity going in). Zero before the first knot and after the last.
+        public func velocity(at time: Double) -> SIMD3<Double> {
+            guard time > knots[0].t, time < knots[knots.count - 1].t else { return .zero }
+            var lo = 0, hi = knots.count - 1
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2
+                if knots[mid].t < time { lo = mid } else { hi = mid }
+            }
+            let a = knots[lo], b = knots[hi]
+            let d = b.t - a.t
+            guard d > 1e-12 else { return b.vIn }
+            let u = (time - a.t) / d
+            let u2 = u * u
+            return (a.p * (6 * u2 - 6 * u) + b.p * (6 * u - 6 * u2)) / d + a.vOut * (3 * u2 - 4 * u + 1)
+                + b.vIn * (3 * u2 - 2 * u)
         }
 
         /// Where the ball is over the field (its shadow) at `time`.
@@ -581,7 +613,7 @@ extension Baseball {
         // At rest: whoever gets there first.
         let ball = flight.end.ground
         var best: Reach?
-        for start in starts where mayPlay(start.fielder, ball: ball) {
+        for start in starts where mayPlay(start.fielder, ball: ball, foulGround: foulGround) {
             let run = max(0, wallGap(ball, from: start.from) - fielderReach)
             let arrive = max(stop, from, start.at + run / fielderSpeed)
             let t = (arrive * 100 - gridSlack).rounded(.up) / 100
@@ -597,7 +629,7 @@ extension Baseball {
     public static func flightBases(fieldTime: Double, at point: Vec2) -> Int {
         var bases = 1
         for base in 2...3 {
-            let runner = runnerToFirst + Double(base - 1) * baseRunSeconds
+            let runner = batterReaches(base)
             let ball = fieldTime + throwRelease + (basePosition(base) - point).length / throwSpeed
             guard runner <= ball + throwHandling + (base == 3 ? relaySeconds : 0) else { break }
             bases = base
@@ -651,6 +683,34 @@ extension Baseball {
         return airKind == .lineOut && point.length > tagUpDepth ? .flyOut : airKind
     }
 
+    /// The record of a missed try at `chance` (real flight) after `base` (the batted ball's record, with `bases` the
+    /// bases full at the pitch): the ball glances off the glove or body (`misplayFlight`, a steered fielder's own
+    /// misplay when the chance carries one), and the first to get to it (that fielder once they have recovered,
+    /// the others from where they stood, who start as the try is made) fields it for a hit.
+    static func flightMissed(_ chance: FieldChance, from base: HitRecord, bases: Int, rng: inout GameRNG) -> HitRecord {
+        let recover = chance.time + (chance.dive ? diveRecover : missRecover)
+        let starts = fielderHomes.enumerated().map {
+            $0.offset == chance.fielder ? FieldStart(fielder: $0.offset, from: chance.point, at: recover)
+                : FieldStart(fielder: $0.offset, from: $0.element, at: chance.time)
+        }
+        let loose = misplayFlight(chance) ?? chance.flight.map { ballFlight($0) }
+        guard let loose else { return base }
+        // A fair ball once a fielder has touched it: in play wherever it goes, foul ground short of the bases too.
+        let pick = firstReach(loose, starts: starts, from: chance.time + 0.01, until: .infinity, ground: true,
+                              stillAfter: true, foulGround: true)
+            ?? Reach(fielder: chance.fielder, time: max(chance.time + 1, round(loose.end.time, 2)),
+                     point: loose.end.ground, height: 0)
+        let kind = hitKind(bases: flightBases(fieldTime: pick.time, at: pick.point))
+        var r = base
+        r.kind = kind
+        r.fielder = pick.fielder
+        r.fieldX = round(pick.point.x, 1)
+        r.fieldY = round(pick.point.y, 1)
+        r.fieldTime = round(pick.time, 2)
+        settle(&r, runners: advance(kind, onFirst: bases & 1 != 0, rng: &rng), bases: bases)
+        return r
+    }
+
     /// The play real flight makes of `ball` (a `flightBattedBall`, fair): the record if nobody touches anything
     /// but the fielders' legs (`auto`), and, when it hangs on the fielding side's tap, the chance and how it ends
     /// either way (as `fieldingChance` gives them for the rules table).
@@ -690,21 +750,11 @@ extension Baseball {
             settle(&r, runners: runners, bases: bases)
             return r
         }
-        /// After a missed try at `chance`: the ball goes on along its flight, and the first to get to it (that
-        /// fielder once they have recovered, the others from where they stood, who start as the try is made)
-        /// fields it for a hit.
+        /// After a missed try at `chance`: the ball glances off the glove or body (`misplayFlight`), and the first
+        /// to get to it (that fielder once they have recovered, the others from where they stood, who start as the
+        /// try is made) fields it for a hit.
         func missed(_ chance: FieldChance, from base: HitRecord) -> HitRecord {
-            let recover = chance.time + (chance.dive ? diveRecover : missRecover)
-            let starts = fielderHomes.enumerated().map {
-                $0.offset == chance.fielder ? FieldStart(fielder: $0.offset, from: chance.point, at: recover)
-                    : FieldStart(fielder: $0.offset, from: $0.element, at: chance.time)
-            }
-            let pick = firstReach(flight, starts: starts, from: chance.time + 0.01, until: .infinity, ground: true,
-                                  stillAfter: true)
-                ?? Reach(fielder: chance.fielder, time: chance.time + 1, point: flight.end.ground, height: 0)
-            let kind = hitKind(bases: flightBases(fieldTime: pick.time, at: pick.point))
-            return finish(base, kind, fielder: pick.fielder, at: pick.point, time: pick.time,
-                          runners: advance(kind, onFirst: onFirst, rng: &rng))
+            flightMissed(chance, from: base, bases: bases, rng: &rng)
         }
 
         if flight.homeRun {
