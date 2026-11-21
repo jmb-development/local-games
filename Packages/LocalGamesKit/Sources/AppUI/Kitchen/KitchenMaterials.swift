@@ -15,8 +15,11 @@ import UIKit
 ///
 /// Material richness follows the app-wide graphics tier (`GraphicsSettings.profile.materials`): `simple` on low
 /// phones (the old `lite` switch), physically based on standard ones, and physically based with generated normal
-/// and roughness detail (cloth weave, wood grain, plaster, stone, glaze ripple) on high ones. Without
-/// transparency (low tier) glass and translucent food render opaque.
+/// and roughness detail (cloth weave, wood grain, plaster, stone, glaze ripple) on high ones. One exception: the
+/// surfaces with depth (`surface`: a scene's few biggest surfaces, such as Spoon Ball's cloth, bread board,
+/// chocolate wall and cookie mound) get their normal maps on the standard tier too, a handful of textures in all
+/// (`KitchenTextures.prewarmSurfaces` works them out ahead, off the main thread). Without transparency (low tier)
+/// glass and translucent food render opaque.
 @MainActor
 public enum KitchenMaterial {
     /// Forces a material quality for scenes built from now on (nil: follow the graphics tier). For testing.
@@ -274,6 +277,45 @@ public enum KitchenMaterial {
         m.faceCulling = .front
         cache["outline"] = m
         return m
+    }
+
+    /// A surface with depth drawn in (`KitchenSurfaces`, docs/ART_DIRECTION.md 8c): `base` toward `second` in the
+    /// pattern, its light and shade baked into the colour on every tier above simple, tiled `repeats` times. A
+    /// normal map from the pattern's relief (steepest slope `slope`) is added on the standard tier too, not only
+    /// the detailed one: these are a scene's few biggest surfaces, so it is a handful of textures, not one per
+    /// prop. Simple quality: a flat colour at the pattern's average mix. `key` names it in the cache.
+    public static func surface(_ pattern: KitchenSurfaces.Pattern, base: HexColor, second: HexColor, roughness: Float,
+                               repeats: Float = 1, clearcoat: (Float, Float)? = nil, sheen: Float? = nil,
+                               slope: Float = 0.3, key: String) -> any RealityKit.Material {
+        let quality = self.quality
+        let fullKey = "q\(quality.rawValue)-surface-\(pattern.rawValue)-\(key)-\(repeats)"
+        if let hit = cache[fullKey] { return hit }
+        let flat = base.mixed(with: second, amount: Double(KitchenSurfaces.meanMix(pattern)))
+        let material: any RealityKit.Material
+        if quality == .simple {
+            material = SimpleMaterial(color: flat.uiColor, roughness: .float(roughness), isMetallic: false)
+        } else {
+            var m = PhysicallyBasedMaterial()
+            if let texture = KitchenTextures.surface(pattern, base: base, second: second) {
+                m.baseColor = .init(tint: .white, texture: KitchenTextures.repeating(texture))
+            } else {
+                m.baseColor = .init(tint: flat.uiColor)
+            }
+            m.roughness = .init(floatLiteral: roughness)
+            m.metallic = .init(floatLiteral: 0)
+            if let clearcoat {
+                m.clearcoat = .init(floatLiteral: clearcoat.0)
+                m.clearcoatRoughness = .init(floatLiteral: clearcoat.1)
+            }
+            if let sheen { m.sheen = .init(tint: UIColor(white: CGFloat(sheen), alpha: 1)) }
+            if slope > 0, let normal = KitchenTextures.surfaceNormal(pattern, slope: slope) {
+                m.normal = .init(texture: KitchenTextures.repeating(normal))
+            }
+            m.textureCoordinateTransform = .init(scale: [repeats, repeats])
+            material = m
+        }
+        cache[fullKey] = material
+        return material
     }
 
     /// Forgets every cached material (e.g. after changing `lite` or `ceramicRoughness`).
