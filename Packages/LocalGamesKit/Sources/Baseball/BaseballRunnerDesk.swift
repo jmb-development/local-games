@@ -50,14 +50,47 @@ public struct RunnerPick: Sendable, Hashable, Identifiable {
     public var selected: Bool
     public var mark: Mark
     public var id: Int { start }
+
+    /// The state badge on the runner's base on the picker (an SF Symbol), so running and waiting are never told by
+    /// colour alone: a runner running, or waiting (a tag-up on the bag, a stealer leaning for the pitch).
+    public var badge: String? {
+        switch mark {
+        case .running: return "figure.run"
+        case .waiting: return "hourglass"
+        case .safe, .scored, .out: return nil
+        }
+    }
+
+    /// What VoiceOver hears after the runner's name ("Runner from 2nd, running").
+    public var stateWords: String {
+        switch mark {
+        case .running: return "running"
+        case .waiting: return "waiting"
+        case .safe: return "safe"
+        case .scored: return "scored"
+        case .out: return "out"
+        }
+    }
 }
 
-/// The Go or the Back button: whether it does anything now, its words ("Go 3rd", "Go!", "Back 2nd"), and whether it
-/// is wanted right now (a tag-up: it pulses).
+/// The Go or the Back button: whether it does anything now, what it does in full (`title`: "Go to 3rd", "Runner on
+/// 2nd: go to 3rd", "Go at the catch"; what VoiceOver says), the short word on the round button (`word`: "Go 3rd",
+/// "Back 2nd", "All go", "Steal!"), and whether it is wanted right now (a tag-up: it pulses).
 public struct RunnerButton: Sendable, Hashable {
     public var enabled: Bool
     public var title: String
     public var urgent: Bool
+    public var word: String
+    /// A Go on a fly before the catch: the runners go the moment it is caught (the button shows an hourglass).
+    public var waits: Bool
+
+    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil, waits: Bool = false) {
+        self.enabled = enabled
+        self.title = title
+        self.urgent = urgent
+        self.word = word ?? title
+        self.waits = waits
+    }
 }
 
 extension Baseball {
@@ -66,6 +99,12 @@ extension Baseball {
     static func runTitle(go: Bool, to base: Int) -> String {
         guard go else { return "Back to " + Baseball.runBaseName(base) }
         return base >= 4 ? "Go home" : "Go to " + Baseball.runBaseName(base)
+    }
+
+    /// The short word on a round Go or Back button for a runner headed to `base`: "Go 3rd", "Go home", "Back 2nd".
+    static func runWord(go: Bool, to base: Int) -> String {
+        guard go else { return "Back " + Baseball.runBaseName(base) }
+        return base >= 4 ? "Go home" : "Go " + Baseball.runBaseName(base)
     }
 
     /// Who a runner is on the pad: the batter, or the runner from their base ("Runner on 2nd").
@@ -185,19 +224,29 @@ extension BaseballClient {
             spots.first { $0.start == start }.map { !$0.moving && $0.target == $0.start } ?? false
         }
         var title: String
+        var word: String
         if moved.count == 1, let (start, base) = moved.first {
             title = Baseball.runTitle(go: go, to: base)
+            word = Baseball.runWord(go: go, to: base)
             // With All picked and more than one runner on, say whose it is: a Back that only sends the batter back
             // to first doesn't read as the runner on second's.
             if runDesk.selection == nil, spots.filter({ !$0.out && $0.target < 4 }).count > 1 {
                 title = Baseball.runnerName(start) + ": " + title.prefix(1).lowercased() + title.dropFirst()
             }
-            if go, tagging { title = Baseball.runTitle(go: true, to: base) + "!" }
+            if go, tagging {
+                title = Baseball.runTitle(go: true, to: base) + "!"
+                word += "!"
+            }
         } else {
             title = go ? (tagging ? "All go!" : "All go") : "All back"
+            word = title
         }
-        if go, waiting { title = "Go at the catch" }
-        return RunnerButton(enabled: true, title: title, urgent: go && tagging)
+        if go, waiting {
+            // The button sends them at the catch; the runner hint says to wait for it.
+            title = "Go at the catch"
+            word = "Go"
+        }
+        return RunnerButton(enabled: true, title: title, urgent: go && tagging, word: word, waits: go && waiting)
     }
 
     /// How far fielder `index` is drawn from where the play has it at `now`, when the ball was hit with stealers
