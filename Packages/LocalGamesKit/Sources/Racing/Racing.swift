@@ -117,6 +117,9 @@ public enum Racing: GameDefinition {
         public var wantsItem = false
         /// Steps until a bump may buzz this player's phone again.
         public var bumpCooldown: Int = 0
+        /// Steps before a stove burner (or another timed hazard) can catch this kart again: one flame, one hit,
+        /// even when a Jelly Shield took it.
+        public var hazardCooldown: Int = 0
         /// A computer player (it doesn't vote and is never waited for).
         public var isBot = false
         /// This player's pick in the setup phase.

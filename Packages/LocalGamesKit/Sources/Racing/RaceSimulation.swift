@@ -154,10 +154,16 @@ enum RaceSimulation {
         let burners = course.obstacles.filter { $0.kind == .burner }
         guard !burners.isEmpty else { return }
         for i in s.racers.indices {
+            if s.racers[i].hazardCooldown > 0 { s.racers[i].hazardCooldown -= 1 }
             let r = s.racers[i]
-            guard !r.hasLeft, r.finishTime == nil, r.kart.air == 0, r.kart.spin == 0 else { continue }
+            guard !r.hasLeft, r.finishTime == nil, r.kart.air == 0, r.kart.spin == 0, r.hazardCooldown == 0 else {
+                continue
+            }
             if burners.contains(where: { RaceBurner.burns($0, at: r.car.position, step: s.raceSteps) }) {
                 RaceItems.hit(i, in: &s, effects: &effects)
+                // One flame, one hit: a shield that took it isn't popped again (and a spin-out isn't repeated)
+                // while the same flame is still up.
+                s.racers[i].hazardCooldown = RaceBurner.litSteps
             }
         }
     }
