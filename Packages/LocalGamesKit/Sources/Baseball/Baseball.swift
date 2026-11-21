@@ -1200,8 +1200,11 @@ public enum Baseball: GameDefinition {
     }
 
     /// Puts a settled ball in play on the board. `continuing`: the play phase already began (a fielding chance
-    /// was waiting), so its clock carries on and only its length changes.
-    static func applyHit(_ state: inout State, _ hit: HitRecord, continuing: Bool = false) -> [GameEffect] {
+    /// was waiting), so its clock carries on and only its length changes. `length`: how long the play lasts, when
+    /// not `hit.duration` (a raced play, timed by its race: `settleRacedRecord`).
+    static func applyHit(_ state: inout State, _ hit: HitRecord, continuing: Bool = false,
+                         length: Double? = nil) -> [GameEffect] {
+        let length = length ?? hit.duration
         state.call = .inPlay
         state.hit = hit
         state.atBatOver = true
@@ -1227,9 +1230,9 @@ public enum Baseball: GameDefinition {
         }
         if continuing {
             let elapsed = state.step - state.phaseStep
-            state.phaseSteps = max(Int((hit.duration * stepRate).rounded()), elapsed + Int((0.9 * stepRate).rounded()))
+            state.phaseSteps = max(Int((length * stepRate).rounded()), elapsed + Int((0.9 * stepRate).rounded()))
         } else {
-            beginPhase(&state, .play, seconds: hit.duration)
+            beginPhase(&state, .play, seconds: length)
         }
         return effects
     }
