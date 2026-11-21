@@ -231,7 +231,7 @@ extension CookoutCupTests {
         let edge = 0.24 * lap
         XCTAssertEqual(rules.edge(atDistance: edge, lateral: -1), .open)
         XCTAssertEqual(rules.edge(atDistance: edge, lateral: 1), .wall)
-        XCTAssertEqual(rules.edge(atDistance: 0.3 * lap, lateral: -1), .wall)
+        XCTAssertEqual(rules.edge(atDistance: 0.3 * lap, lateral: 1), .wall)
         XCTAssertEqual(rules.edge(atDistance: 0.55 * lap, lateral: -1), .wall)
         XCTAssertEqual(rules.edge(atDistance: 0.55 * lap, lateral: 1), .wall)
     }
@@ -254,5 +254,79 @@ extension CookoutCupTests {
         XCTAssertEqual(height(0.05), 0, accuracy: 0.5, "on the lawn")
         XCTAssertEqual(height(0.3), 55, accuracy: 0.5, "on the herb bed")
         XCTAssertEqual(height(0.5), 0, accuracy: 0.5, "back on the lawn")
+    }
+}
+
+extension CookoutCupTests {
+    // MARK: Dessert
+
+    private var dessert: RaceCourse { RaceCourse(scene: CookoutCup.dessert) }
+
+    /// Up the watermelon slices at full tilt, across any of the road's width, you land on the log.
+    func testTheWatermelonJumpLandsOnTheLog() {
+        assertJumpClears(CookoutCup.dessert, course: dessert, ramp: CookoutCup.Dessert.ramp,
+                         gapTo: CookoutCup.Dessert.gap.to)
+    }
+
+    /// The table drops away on the right; the log has no sides; the fire pit's stones wall the bend.
+    func testTheTableAndTheLogAreOpen() throws {
+        let course = dessert
+        let rules = try XCTUnwrap(course.scene)
+        let lap = course.track.length
+        XCTAssertEqual(rules.edge(atDistance: 0.05 * lap, lateral: -1), .wall)
+        XCTAssertEqual(rules.edge(atDistance: 0.05 * lap, lateral: 1), .open)
+        let log = (CookoutCup.Dessert.log.from + CookoutCup.Dessert.log.to) / 2 * lap
+        XCTAssertEqual(rules.edge(atDistance: log, lateral: -1), .open)
+        XCTAssertEqual(rules.edge(atDistance: log, lateral: 1), .open)
+        XCTAssertEqual(rules.edge(atDistance: 0.3 * lap, lateral: 1), .wall)
+    }
+
+    /// The fire pit is inside the bend (on the right), and every marshmallow stick knocks you toward it.
+    func testTheMarshmallowSticksKnockTowardTheFire() {
+        let course = dessert
+        let sticks = CookoutCup.dessert.hazards.filter { $0.look == CookoutCup.Look.marshmallow }
+        XCTAssertEqual(sticks.count, 3)
+        for h in sticks {
+            XCTAssertTrue(h.at > CookoutCup.Dessert.firePit.from && h.at < CookoutCup.Dessert.firePit.to)
+            guard case .knock(let side) = h.effect else { return XCTFail("a stick knocks") }
+            XCTAssertGreaterThan(side, 0, "toward the right, where the fire is")
+            let pose = course.track.pose(atDistance: h.at * course.track.length, lateralOffset: 100)
+            let road = course.track.pose(atDistance: h.at * course.track.length, lateralOffset: 0)
+            XCTAssertLessThan((pose.position - CookoutCup.Dessert.pit).length,
+                              (road.position - CookoutCup.Dessert.pit).length, "the right is toward the fire")
+        }
+    }
+
+    /// The melted ice cream through the S gets slipperier every lap.
+    func testTheIceCreamGetsSlipperierEveryLap() throws {
+        let course = dessert
+        let rules = try XCTUnwrap(course.scene)
+        let d = (CookoutCup.Dessert.melt.from + CookoutCup.Dessert.melt.to) / 2 * course.track.length
+        let melt = rules.surface(atDistance: d, events: RaceSceneMoment(on: [nil], step: 0))
+        XCTAssertLessThan(melt.grip(lap: 0), 1)
+        XCTAssertLessThan(melt.grip(lap: 2), melt.grip(lap: 1))
+    }
+
+    /// Once the scoop falls, that stretch of the table is slick; not before.
+    func testTheScoopMakesTheTableSlickOnceItFalls() throws {
+        let course = dessert
+        let rules = try XCTUnwrap(course.scene)
+        let d = (CookoutCup.Dessert.scoop.from + CookoutCup.Dessert.scoop.to) / 2 * course.track.length
+        let before = rules.surface(atDistance: d, events: RaceSceneMoment(on: [nil], step: 500))
+        let after = rules.surface(atDistance: d, events: RaceSceneMoment(on: [600], step: 650))
+        XCTAssertEqual(before.grip(lap: 1), 1)
+        XCTAssertLessThan(after.grip(lap: 1), 1)
+        XCTAssertEqual(rules.edge(atDistance: d, lateral: 1), .open, "still the table's edge")
+    }
+
+    func testDessertHeightsClimbAndDropWhereTheStorySays() {
+        let course = dessert
+        let lap = course.track.length
+        func height(_ f: Double) -> Double { course.roadHeight(atDistance: f * lap) }
+        XCTAssertEqual(height(0.05), 90, accuracy: 0.5, "on the table")
+        XCTAssertEqual(height(CookoutCup.Dessert.gap.from - 0.002), 90, accuracy: 1, "the watermelon slices' tops")
+        XCTAssertEqual(height(0.145), 50, accuracy: 0.5, "the log")
+        XCTAssertEqual(height(0.3), 0, accuracy: 0.5, "round the fire pit")
+        XCTAssertEqual(height(0.9), 90, accuracy: 0.5, "back on the table")
     }
 }

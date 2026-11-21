@@ -11,6 +11,7 @@ enum CookoutCupArt {
         CookoutCup.PatioPicnic.art: PatioPicnicArt.self,
         CookoutCup.GrillsOn.art: GrillsOnArt.self,
         CookoutCup.GardenGames.art: GardenGamesArt.self,
+        CookoutCup.Dessert.art: DessertArt.self,
     ]
 }
 
@@ -34,6 +35,8 @@ enum CookoutKit {
     static let lawn = HexColor(0x6FA84A)
     static let skyHorizon = HexColor(0xD4EAF7)
     static let skyZenith = HexColor(0x6FAEE6)
+    static let duskHorizon = HexColor(0xFFB98A)
+    static let duskZenith = HexColor(0x5B5FA8)
     static let hedge = HexColor(0x4E8A3A)
     static let hedgeLight = HexColor(0x7DB356)
     static let ketchup = HexColor(0xC8261B)
@@ -57,8 +60,8 @@ enum CookoutKit {
 
     /// The sky, the lawn, the decking under the circuit, and the fence and shrubs round the edge, sized from the
     /// circuit's room plan. Switches off the kitchen room and its haze, which would only show as a warm band.
-    /// Without `decking` the circuit runs over the lawn itself, mown in stripes.
-    static func yard(_ kit: RaceSceneKit, decking: Bool = true) -> Entity {
+    /// Without `decking` the circuit runs over the lawn itself, mown in stripes; at `dusk` the sky is sunset.
+    static func yard(_ kit: RaceSceneKit, decking: Bool = true, dusk: Bool = false) -> Entity {
         if let world = kit.root.parent {
             for child in world.children where child.name == "kitchenRoom" || child.name == "hazeCurtain" {
                 Race3DScene.setEnabled(child, false)
@@ -79,7 +82,8 @@ enum CookoutKit {
         let bands = 6
         for b in 0..<bands {
             let from = Float(b) / Float(bands) * .pi / 2, to = Float(b + 1) / Float(bands) * .pi / 2
-            let colour = skyHorizon.mixed(with: skyZenith, amount: (Double(b) + 0.5) / Double(bands))
+            let colour = dusk ? duskHorizon.mixed(with: duskZenith, amount: (Double(b) + 0.5) / Double(bands))
+                : skyHorizon.mixed(with: skyZenith, amount: (Double(b) + 0.5) / Double(bands))
             sky.addChild(domeBand(from: from, to: to, colour: colour))
         }
         sky.addChild(domeBand(from: -.pi / 2, to: 0, colour: hedge))
@@ -1779,6 +1783,493 @@ final class GardenGamesArt: RaceSceneArt {
             let spread: Float = on ? 34 : 6, height: Float = on ? 70 : 8
             drop.position = leakAt + [cos(a) * spread * c, height * 4 * c * (1 - c), sin(a) * spread * c]
         }
+    }
+}
+
+// MARK: - Marshmallows
+
+/// A marshmallow on a long stick (a hazard's model), held by a giant hand from outside the bend: it's toasting
+/// over the fire; through the warning it catches light, gets pulled back over the road and lowered, flaming, so
+/// it's down at the left edge when the hazard starts acting; then it's swiped across the road toward the fire
+/// (to blow it out), and goes back over the fire.
+@MainActor
+final class MarshmallowRig {
+    let root: Entity
+    private let stick: Entity
+    private let hand: Entity
+    private let mallow: ModelEntity
+    private let flames: [Entity]
+    private let length: Float = 650
+    /// How far the fire is across the road (to the right) from the hazard's middle.
+    private let fire: Float
+    /// The marshmallow's last look, so its material only changes when it does.
+    private var charred: Bool?
+
+    init(_ kit: RaceSceneKit, trap: RaceSceneCourse.Trap) {
+        let made = Entity()
+        // The stick along +z from the hand (its origin) to the tip, the marshmallow on the tip.
+        kit.part(kit.cylinder, KitchenMaterial.wood(.raw), size: [3.5, length, 3.5], at: [0, 0, length / 2], in: made,
+                 turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+        let puff = ModelEntity(mesh: kit.roundBox, materials: [KitchenMaterial.matteFood(KitchenPalette.chalk)])
+        puff.scale = [26, 26, 30]
+        puff.position = [0, 0, length - 12]
+        made.addChild(puff)
+        var list: [Entity] = []
+        let orange = KitchenMaterial.unlit(CookoutKit.flameOrange, opacity: 0.9)
+        let yellow = KitchenMaterial.unlit(CookoutKit.flameYellow, opacity: 0.85)
+        for k in 0..<4 {
+            let flame: Entity = ModelEntity(mesh: kit.sphere, materials: [k % 2 == 0 ? orange : yellow])
+            made.addChild(flame)
+            list.append(flame)
+        }
+        let grip = CookoutKit.hand(kit)
+        grip.scale = [0.7, 0.7, 0.7]
+        // Fingers wrapped round the stick's end, the arm going up and back out of the picture.
+        grip.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0]) * simd_quatf(angle: -0.9, axis: [0, 0, 1])
+        grip.position = [0, -4, 10]
+        made.addChild(grip)
+        root = Entity()
+        stick = made
+        hand = grip
+        mallow = puff
+        flames = list
+        // How far the fire is across the road from here (to the right, inside the bend).
+        fire = Float((CookoutCup.Dessert.pit - trap.center).rotated(by: -trap.heading).y)
+        root.addChild(stick)
+        KitchenProps.castsShadows(root, false)
+        pose(phase: .idle, through: 0, time: 0)
+    }
+
+    func pose(phase: RaceSceneCourse.Phase, through: Double, time: Double) {
+        let t = Float(through)
+        func ease(_ x: Float) -> Float { let c = min(1, max(0, x)); return c * c * (3 - 2 * c) }
+        // Where the tip is (across the road, height), and how steeply the stick slopes down to it.
+        let over = SIMD2<Float>(fire - 50, 170), back = SIMD2<Float>(-90, 170), low = SIMD2<Float>(-80, 22),
+            swept = SIMD2<Float>(90, 22)
+        var tip = over, slope: Float = -0.25, burning: Float = 0
+        switch phase {
+        case .idle:
+            break
+        case .warning:
+            // It catches light, is pulled back across the road, then lowered to the road's left edge, flaming.
+            burning = min(1, t * 2.5)
+            if t < 0.55 {
+                let e = ease(t / 0.55)
+                tip = over + (back - over) * e
+                slope = -0.25 + 0.2 * e
+            } else {
+                let e = ease((t - 0.55) / 0.45)
+                tip = back + (low - back) * e
+                slope = -0.05 - 0.3 * e
+            }
+        case .acting:
+            // Swept quickly across the road and held low across it while it can knock you, then lifted back.
+            burning = 1
+            if t < 0.35 {
+                tip = low + (swept - low) * ease(t / 0.35)
+                slope = -0.35
+            } else if t < 0.9 {
+                tip = swept
+                slope = -0.35
+            } else {
+                let e = ease((t - 0.9) / 0.1)
+                tip = swept + (over - swept) * e
+                slope = -0.35 + 0.1 * e
+            }
+        }
+        // The stick points along +z, sloping down by `slope`; the hand is a stick's length back from the tip.
+        let turn = simd_quatf(angle: -slope, axis: [1, 0, 0])
+        let direction = turn.act([0, 0, 1])
+        stick.orientation = turn
+        stick.position = SIMD3<Float>(0, tip.y, tip.x) - direction * length
+        // Toasting brown over the fire, black and flaming once it's caught.
+        let isCharred = burning > 0.5
+        if charred != isCharred {
+            charred = isCharred
+            let toasted = KitchenPalette.chalk.mixed(with: HexColor(0xC8873E), amount: 0.6)
+            mallow.model?.materials = [KitchenMaterial.matteFood(isCharred ? HexColor(0x3A2618) : toasted)]
+        }
+        for (k, flame) in flames.enumerated() {
+            Race3DScene.setEnabled(flame, burning > 0)
+            guard burning > 0 else { continue }
+            let flicker = 0.7 + 0.3 * sin(Float(time) * 19 + Float(k) * 1.9)
+            let size = (k < 2 ? 16 : 10) * burning * flicker
+            flame.scale = [size, size * 1.8, size]
+            flame.position = [Float(k - 2) * 5, 18 + size * 1.2, length - 12 + Float(k % 2) * 6]
+        }
+    }
+}
+
+// MARK: - 4. Dessert
+
+/// Dessert on the patio at sunset: the dessert table laid with cakes and an ice cream cone stand, the watermelon
+/// slices and the half watermelon at its end, the log bench, the fire pit lit with marshmallows toasting, the tub
+/// of ice cream tipped over on the lawn (its puddle spreading every lap) and a baking tray leant against the table.
+/// On lap 2 or 3 a scoop slides off a cone and lands on the table.
+@MainActor
+final class DessertArt: RaceSceneArt {
+    private typealias D = CookoutCup.Dessert
+    static let melt = HexColor(0xF6C9D6)
+    static let rind = HexColor(0x3E8E3A)
+    static let flesh = HexColor(0xE8445A)
+    private var squirts: [ObjectIdentifier: SquirtRig] = [:]
+    private var mallows: [ObjectIdentifier: MarshmallowRig] = [:]
+    private var fireFlames: [(entity: Entity, base: SIMD3<Float>, size: Float, phase: Float)] = []
+    /// The melted ice cream's puddle, wider each lap.
+    private var puddles: [Entity] = []
+    // The cone the scoop slides off, the scoop and the slick it leaves.
+    private var cone: Entity?
+    private var coneBase = SIMD3<Float>()
+    private var coneTurn = simd_quatf(angle: 0, axis: [0, 1, 0])
+    private var scoop: Entity?
+    private var scoopTo = SIMD3<Float>()
+    private var slick: Entity?
+
+    override func build(in kit: RaceSceneKit) {
+        let u = CookoutKit.unit
+        kit.root.addChild(CookoutKit.yard(kit, decking: false, dusk: true))
+        let props = Entity()
+        props.name = "dessert"
+        kit.root.addChild(props)
+        let f = kit.frame
+        let lawnY: Float = 0.6
+        func onLawn(_ at: Double, _ lateral: Double) -> SIMD3<Float> {
+            var p = kit.roadPoint(at: at, lateral: lateral)
+            p.y = lawnY
+            return p
+        }
+        let rail = RaceTrackShape.railInner(halfWidth: kit.course.track.halfWidth)
+
+        // The table: a wooden top out to the left of the road from the tray round to the watermelon slices, its
+        // far side down to the lawn, and its end.
+        let top = KitchenMaterial.wood(.light, grain: true, grainRepeats: 2)
+        let side = KitchenMaterial.wood(.dark)
+        let tableSegments = CookoutKit.segments(kit, in: [(from: D.tray.to, to: D.gap.from)])
+        props.addChild(CookoutKit.slab(kit, segments: tableSegments, inner: -rail, outer: -420, top: top, side: side,
+                                       uvScale: 1 / 300))
+        CookoutKit.panel(kit, from: kit.roadPoint(at: D.gap.from, lateral: 70), to: kit.roadPoint(at: D.gap.from,
+                                                                                                  lateral: -420),
+                         top: Race3DScene.deckTop + CookoutKit.roadHeight(kit, at: D.gap.from) - 0.3, material: side,
+                         in: props)
+
+        // Cakes and bowls laid out on it.
+        let spread: [(at: Double, lateral: Double, make: () -> Entity)] = [
+            (0.905, -300, { Self.cake(kit) }),
+            (0.950, -260, { KitchenProps.plate(unit: u, tint: KitchenPalette.glazes[2]) }),
+            (0.985, -320, { KitchenProps.bowl(unit: u, tint: KitchenPalette.glazes[1]) }),
+            (0.012, -240, { Self.cupcake(kit, icing: HexColor(0xF4A3B8)) }),
+            (0.018, -275, { Self.cupcake(kit, icing: HexColor(0xFFF4E0)) }),
+            (0.092, -300, { KitchenProps.plate(unit: u) }),
+            (0.103, -250, { Self.cupcake(kit, icing: HexColor(0x8A5A36)) }),
+        ]
+        for item in spread {
+            kit.place(item.make(), at: item.at, lateral: item.lateral, up: -0.3,
+                      turn: Float(item.at * 41).truncatingRemainder(dividingBy: 6.28))
+        }
+        // Strawberries in the blue bowl, watermelon slices on the plate at the far end.
+        let bowlCentre = kit.roadPoint(at: 0.985, lateral: -320, up: 3 * u)
+        for k in 0..<5 {
+            let a = Float(k) / 5 * 2 * .pi
+            let berry = KitchenProps.cherryTomato(unit: u)
+            berry.position = bowlCentre + [cos(a) * 3 * u, 0, sin(a) * 3 * u]
+            props.addChild(berry)
+        }
+        for k in 0..<3 {
+            kit.place(Self.watermelonSlice(kit, size: 0.5), at: 0.092, lateral: -300 + Double(k - 1) * 40,
+                      up: 1 * u + Float(k) * 2, turn: Float(k) * 0.5)
+        }
+
+        // The ice cream cone stand by the stretch the scoop falls on, one cone leaning out over the road.
+        let stand = Entity()
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0xF2E6D8)), size: [70, 8, 70], at: [0, 4, 0],
+                 in: stand)
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0xF2E6D8)), size: [6, 120, 6], at: [0, 60, 0],
+                 in: stand)
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0xF4A3B8)), size: [80, 6, 80], at: [0, 120, 0],
+                 in: stand)
+        for k in 0..<3 {
+            let a = Float(k) / 3 * 2 * .pi + 0.8
+            let other = Self.cone(kit, scoop: [HexColor(0xFFF4E0), HexColor(0x8A5A36), HexColor(0xB7E0B0)][k])
+            other.position = [cos(a) * 50, 108, sin(a) * 50]
+            stand.addChild(other)
+        }
+        let standAt = (D.scoop.from + D.scoop.to) / 2
+        kit.place(stand, at: standAt, lateral: -215, up: -0.3)
+        let leaning = Self.cone(kit, scoop: nil)
+        coneBase = kit.roadPoint(at: standAt, lateral: -165, up: 124)
+        coneTurn = kit.roadTurn(at: standAt)
+        leaning.position = coneBase
+        leaning.orientation = coneTurn * simd_quatf(angle: 0.35, axis: [1, 0, 0])
+        props.addChild(leaning)
+        cone = leaning
+        let falling = ModelEntity(mesh: kit.sphere, materials: [KitchenMaterial.glazedFood(Self.melt)])
+        falling.scale = [20, 18, 20]
+        props.addChild(falling)
+        scoop = falling
+        scoopTo = kit.roadPoint(at: standAt, lateral: -20, up: 6)
+        let slickSegments = CookoutKit.segments(kit, in: [D.scoop])
+        if let mesh = Race3DScene.strip(f.points, f.rights, from: -66, to: 66, y: Race3DScene.deckTop + 0.5,
+                                        heights: f.heights, segments: { slickSegments.contains($0) }) {
+            let puddle = ModelEntity(mesh: mesh, materials: [KitchenMaterial.glazedFood(Self.melt, opacity: 0.85)])
+            props.addChild(puddle)
+            Race3DScene.setEnabled(puddle, false)
+            slick = puddle
+        }
+
+        // The half watermelon under the jump, cut face up.
+        let gapMid = (D.gap.from + D.gap.to) / 2
+        var melonAt = kit.roadPoint(at: gapMid, lateral: 0)
+        // Sunk a little, so its cut face stays under the log's end.
+        melonAt.y = lawnY - 24
+        let melon = Entity()
+        let r: Float = 70
+        let shell: [SIMD2<Float>] = (0...8).map { k in
+            let a = Float(8 - k) / 8 * .pi / 2
+            return SIMD2<Float>(cos(a) * r, (1 - sin(a)) * r)
+        }
+        melon.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: [[0, 0]] + shell, segments: 32),
+                                          KitchenMaterial.glazedFood(Self.rind), name: "rind"))
+        let face = ModelEntity(mesh: .generateCylinder(height: 1, radius: r * 0.92),
+                               materials: [KitchenMaterial.glazedFood(Self.flesh)])
+        face.position = [0, r + 0.4, 0]
+        melon.addChild(face)
+        let seed = KitchenMaterial.glazedFood(HexColor(0x1E1A18))
+        for k in 0..<10 {
+            let a = Float(k) * 2.4, d = r * (0.3 + 0.05 * Float(k % 6))
+            kit.part(kit.sphere, seed, size: [3, 1.2, 5], at: [cos(a) * d, r + 1, sin(a) * d], in: melon,
+                     turn: simd_quatf(angle: a, axis: [0, 1, 0]))
+        }
+        melon.position = melonAt
+        props.addChild(melon)
+        // Watermelon slices by the ramps: one at the end of the tabletop, one standing on the lawn below.
+        kit.place(Self.watermelonSlice(kit, size: 1.6), at: D.gap.from - 0.011, lateral: -170, up: -0.3, turn: 0)
+        let tallSlice = Self.watermelonSlice(kit, size: 2.2)
+        tallSlice.position = onLawn(D.ramp, 100)
+        tallSlice.orientation = kit.roadTurn(at: D.ramp) * simd_quatf(angle: .pi, axis: [0, 1, 0])
+        props.addChild(tallSlice)
+
+        // The log bench: bark under the road, its pale sawn end, and the stump it rests on.
+        let bark = KitchenMaterial.matteFood(HexColor(0x5C4030))
+        let logFrom = kit.roadPoint(at: D.log.from, lateral: 0), logTo = kit.roadPoint(at: D.log.to, lateral: 0)
+        let logMid = (logFrom + logTo) * 0.5
+        let logTop = Race3DScene.deckTop + CookoutKit.roadHeight(kit, at: D.log.from) - 1
+        let logR = logTop / 2
+        let logLength = simd_length(SIMD2<Float>(logTo.x - logFrom.x, logTo.z - logFrom.z))
+        let logTurn = kit.roadTurn(at: (D.log.from + D.log.to) / 2)
+        // (Round in section: wider than the road, so flattened.)
+        kit.part(kit.cylinder, bark, size: [logR, logLength, 105], at: [logMid.x, logR, logMid.z], in: props,
+                 turn: logTurn * simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        let end = ModelEntity(mesh: .generateCylinder(height: 2, radius: 1), materials: [KitchenMaterial.wood(.raw)])
+        end.scale = [logR, 1, 105]
+        end.position = SIMD3<Float>(logTo.x, logR, logTo.z)
+        end.orientation = logTurn * simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        props.addChild(end)
+
+        // The fire pit: a ring of stones inside the bend, logs and flames, and a warm glow on the ground.
+        let pit = Race3DScene.world(D.pit, y: lawnY)
+        let ringR = Float(350 - rail) - 30
+        let stone = KitchenMaterial.matteFood(HexColor(0x8C8780))
+        let stoneDark = KitchenMaterial.matteFood(HexColor(0x6E6A64))
+        let stones = 22
+        for k in 0..<stones {
+            let a = Float(k) / Float(stones) * 2 * .pi
+            kit.part(kit.roundBox, k % 3 == 0 ? stoneDark : stone, size: [52, 40 + Float(k % 4) * 6, 40],
+                     at: pit + [cos(a) * ringR, 20, sin(a) * ringR], in: props,
+                     turn: simd_quatf(angle: -a, axis: [0, 1, 0]))
+        }
+        let ash = ModelEntity(mesh: .generateCylinder(height: 1, radius: ringR - 18),
+                              materials: [KitchenMaterial.matteFood(HexColor(0x3A3430))])
+        ash.position = pit + [0, 1, 0]
+        props.addChild(ash)
+        let glow = ModelEntity(mesh: .generateCylinder(height: 1, radius: ringR * 0.6),
+                               materials: [KitchenMaterial.unlit(CookoutKit.coals, opacity: 0.8)])
+        glow.position = pit + [0, 2, 0]
+        props.addChild(glow)
+        for k in 0..<4 {
+            let a = Float(k) / 4 * .pi
+            kit.part(kit.cylinder, bark, size: [10, 130, 10], at: pit + [0, 14 + Float(k) * 3, 0], in: props,
+                     turn: simd_quatf(angle: a, axis: [0, 1, 0]) * simd_quatf(angle: .pi / 2 - 0.25, axis: [0, 0, 1]))
+        }
+        let orange = KitchenMaterial.unlit(CookoutKit.flameOrange, opacity: 0.9)
+        let yellow = KitchenMaterial.unlit(CookoutKit.flameYellow, opacity: 0.85)
+        for k in 0..<9 {
+            let a = Float(k) / 9 * 2 * .pi
+            let flame: Entity = ModelEntity(mesh: kit.sphere, materials: [k % 2 == 0 ? orange : yellow])
+            props.addChild(flame)
+            let d: Float = k == 0 ? 0 : 26
+            fireFlames.append((flame, pit + [cos(a) * d, 0, sin(a) * d], k == 0 ? 30 : 18, Float(k) * 1.3))
+        }
+        // Logs to sit on round the outside of the bend.
+        for at in [0.24, 0.33] {
+            let seat = Entity()
+            kit.part(kit.cylinder, bark, size: [40, 300, 40], at: [0, 40, 0], in: seat,
+                     turn: simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+            seat.position = onLawn(at, -(rail + 120))
+            seat.orientation = kit.roadTurn(at: at)
+            props.addChild(seat)
+        }
+
+        // The tub of ice cream tipped over on the lawn at the start of the S, and its puddle across the road.
+        let tub = Entity()
+        let tubProfile: [SIMD2<Float>] = [[0, 0], [62, 0], [72, 110], [0, 110]]
+        tub.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: tubProfile, segments: 28),
+                                        KitchenMaterial.toyPaint(HexColor(0xFFF4E0)), name: "tub"))
+        let label: [SIMD2<Float>] = [[66, 30], [68.5, 30], [70.5, 80], [68, 80]]
+        tub.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: label, segments: 28),
+                                        KitchenMaterial.toyPaint(HexColor(0xE8445A)), name: "label"))
+        kit.part(kit.sphere, KitchenMaterial.glazedFood(Self.melt), size: [64, 30, 64], at: [0, 108, 0], in: tub)
+        tub.position = onLawn(D.melt.from - 0.004, -(rail + 125)) + [0, 61, 0]
+        tub.orientation = kit.roadTurn(at: D.melt.from) * simd_quatf(angle: .pi / 2 - 0.1, axis: [1, 0, 0])
+        props.addChild(tub)
+        let meltSegments = CookoutKit.segments(kit, in: [D.melt])
+        for (k, width) in [(0, rail), (1, rail + 40), (2, rail + 80)] {
+            if let mesh = Race3DScene.strip(f.points, f.rights, from: -width, to: width,
+                                            y: Race3DScene.deckTop + 0.3 + Float(k) * 0.1, heights: f.heights,
+                                            segments: { meltSegments.contains($0) }) {
+                let puddle = ModelEntity(mesh: mesh, materials: [KitchenMaterial.glazedFood(Self.melt,
+                                                                                            opacity: 0.8)])
+                props.addChild(puddle)
+                Race3DScene.setEnabled(puddle, k == 0)
+                puddles.append(puddle)
+            }
+        }
+        for k in 0..<4 {
+            let at = D.melt.from + (D.melt.to - D.melt.from) * (Double(k) + 0.5) / 4
+            kit.part(kit.sphere, KitchenMaterial.glazedFood([HexColor(0x8A5A36), HexColor(0xFFF4E0)][k % 2]),
+                     size: [30, 10, 24], at: onLawn(at, Double(k % 2 == 0 ? -1 : 1) * (rail + 30)) + [0, 4, 0],
+                     in: props)
+        }
+
+        // The baking tray leant against the table: its rolled rims along the climb.
+        let tray = CookoutKit.segments(kit, in: [D.tray])
+        for s in [-1.0, 1.0] {
+            if let mesh = Race3DScene.wallMesh(f.points, f.rights, offset: s * (rail + 3), height: 13,
+                                               heights: f.heights, only: { tray.contains($0) }) {
+                props.addChild(ModelEntity(mesh: mesh, materials: [KitchenMaterial.steelBrushed]))
+            }
+        }
+        KitchenProps.castsShadows(props, false)
+    }
+
+    // MARK: Props
+
+    /// A round layer cake about 22 cm across: sponge, cream between the layers, pink icing and cherries on top.
+    static func cake(_ kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let sponge = KitchenMaterial.matteFood(HexColor(0xE9C38A))
+        let cream = KitchenMaterial.matteFood(HexColor(0xFFF4E0))
+        kit.part(kit.cylinder, KitchenMaterial.ceramic(), size: [80, 4, 80], at: [0, 2, 0], in: root)
+        kit.part(kit.cylinder, sponge, size: [66, 30, 66], at: [0, 19, 0], in: root)
+        kit.part(kit.cylinder, cream, size: [66.5, 6, 66.5], at: [0, 37, 0], in: root)
+        kit.part(kit.cylinder, sponge, size: [66, 30, 66], at: [0, 55, 0], in: root)
+        kit.part(kit.cylinder, KitchenMaterial.glazedFood(HexColor(0xF4A3B8)), size: [67, 6, 67], at: [0, 72, 0],
+                 in: root)
+        for k in 0..<6 {
+            let a = Float(k) / 6 * 2 * .pi
+            kit.part(kit.sphere, KitchenMaterial.glazedFood(HexColor(0xC8261B)), size: [7, 7, 7],
+                     at: [cos(a) * 46, 80, sin(a) * 46], in: root)
+        }
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// A cupcake about 7 cm tall: a paper case and a swirl of `icing`.
+    static func cupcake(_ kit: RaceSceneKit, icing: HexColor) -> Entity {
+        let root = Entity()
+        let case_: [SIMD2<Float>] = [[0, 0], [17, 0], [22, 22], [0, 22]]
+        root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: case_, segments: 18),
+                                         KitchenMaterial.toyPaint(HexColor(0x7FB2E8)), name: "case"))
+        let swirl: [SIMD2<Float>] = [[0, 22], [23, 22], [21, 30], [14, 36], [9, 42], [3, 47], [0, 48]]
+        root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: swirl, segments: 18),
+                                         KitchenMaterial.glazedFood(icing), name: "icing"))
+        return root
+    }
+
+    /// An ice cream cone about 12 cm tall (pointing down, its origin at its tip), with a scoop of `scoop` if given.
+    static func cone(_ kit: RaceSceneKit, scoop: HexColor?) -> Entity {
+        let root = Entity()
+        let wafer: [SIMD2<Float>] = [[0, 0], [16, 60], [18, 64], [0, 64]]
+        root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: wafer, segments: 16),
+                                         KitchenMaterial.matteFood(HexColor(0xD9A55B)), name: "wafer"))
+        if let scoop {
+            kit.part(kit.sphere, KitchenMaterial.glazedFood(scoop), size: [20, 18, 20], at: [0, 72, 0], in: root)
+        }
+        return root
+    }
+
+    /// A slice of watermelon standing on its rind (`size` 1 is about 12 cm long), its point up.
+    static func watermelonSlice(_ kit: RaceSceneKit, size: Float) -> Entity {
+        let root = Entity()
+        let s = size * 6
+        kit.part(kit.box, KitchenMaterial.glazedFood(rind), size: [12 * s, 1.2 * s, 2.6 * s], at: [0, 0.6 * s, 0],
+                 in: root)
+        // The red flesh as a wedge of three steps up to the point.
+        for k in 0..<3 {
+            let w = 11 * s * (1 - Float(k) * 0.3)
+            kit.part(kit.box, KitchenMaterial.glazedFood(flesh), size: [w, 1.9 * s, 2.4 * s],
+                     at: [0, (1.2 + 1.9 * (Float(k) + 0.5)) * s, 0], in: root)
+        }
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    // MARK: Hazards
+
+    override func hazard(_ trap: RaceSceneCourse.Trap, kit: RaceSceneKit) -> Entity? {
+        switch trap.hazard.look {
+        case CookoutCup.Look.chocolate:
+            let rig = SquirtRig(kit, trap: trap, colour: KitchenPalette.chocolate, cap: KitchenPalette.chalk,
+                                bottleLateral: D.chocolateBottle.lateral)
+            squirts[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        case CookoutCup.Look.marshmallow:
+            let rig = MarshmallowRig(kit, trap: trap)
+            mallows[ObjectIdentifier(rig.root)] = rig
+            return rig.root
+        default:
+            return nil
+        }
+    }
+
+    override func animate(_ object: Entity, trap: RaceSceneCourse.Trap, phase: RaceSceneCourse.Phase,
+                          through: Double, time: Double) -> Bool {
+        let key = ObjectIdentifier(object)
+        if let rig = squirts[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        if let rig = mallows[key] { rig.pose(phase: phase, through: through, time: time); return true }
+        return false
+    }
+
+    override func update(time: Double, displayTime: Double, events: RaceSceneMoment, kit: RaceSceneKit) {
+        // The fire.
+        for flame in fireFlames {
+            let flicker = 0.7 + 0.3 * sin(Float(displayTime) * 13 + flame.phase)
+            let tall = 90 * flicker * (flame.size / 20)
+            flame.entity.scale = [flame.size, tall, flame.size]
+            flame.entity.position = flame.base + [sin(Float(displayTime) * 7 + flame.phase) * 3, tall * 0.7, 0]
+        }
+        // The melted ice cream spreads wider every lap.
+        for (k, puddle) in puddles.enumerated() { Race3DScene.setEnabled(puddle, events.lap >= k) }
+
+        // The scoop: through the event's warning the cone tips further out and the scoop slides off it, falling
+        // onto the road as the warning ends; then the slick is there for the rest of the race.
+        guard let cone, let scoop else { return }
+        let step = time / Racing.dt
+        let warn = Double(max(1, CookoutCup.dessert.events[D.drop].warn))
+        var fallen = 0.0
+        if let on = events.onStep(D.drop) { fallen = min(1, max(0, 1 - (Double(on) - step) / warn)) }
+        let k = Float(fallen)
+        let tip = min(1, k / 0.6)
+        let wobble: Float = k > 0 && k < 0.6 ? sin(Float(displayTime) * 20) * 0.04 : 0
+        // Leaning out toward the road (+z in the road's frame), further and further.
+        let lean = 0.35 + 0.5 * tip + wobble
+        cone.orientation = coneTurn * simd_quatf(angle: lean, axis: [1, 0, 0])
+        // On the cone's top until it's tipped right over, then falling to the road.
+        let onCone = coneBase + coneTurn.act([0, 72 * cos(min(lean, 0.85)), 72 * sin(min(lean, 0.85))])
+        let drop = max(0, (k - 0.6) / 0.4)
+        let bounce: Float = k < 0.6 ? 0 : 60 * sin(drop * .pi) * (1 - drop)
+        scoop.position = onCone + (scoopTo - onCone) * drop + SIMD3<Float>(0, bounce, 0)
+        scoop.scale = fallen >= 1 ? [30, 8, 30] : [20, 18, 20]
+        if let slick { Race3DScene.setEnabled(slick, fallen >= 1) }
     }
 }
 #endif
