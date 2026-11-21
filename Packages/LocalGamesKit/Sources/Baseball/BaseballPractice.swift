@@ -222,11 +222,12 @@ extension Baseball {
 
     /// The contact a scripted ball is hit with: solid, on time, in the middle of the ring.
     static func practiceContact(_ swing: Swing) -> Contact {
-        Contact(quality: 0.8, timing: 0, grade: .good, spot: 0, under: 0, side: 0, power: swing.power, height: 0)
+        Contact(quality: 0.8, timing: 0, grade: .good, spot: 0, under: 0, side: 0, power: swing.power, height: 0,
+                kind: swing.kind)
     }
 
     /// The swing made for a batter who let a scripted ball's pitch go: right on time, at the ball.
     static func practiceSwing(for pitch: PitchRecord) -> Swing {
-        Swing(pitch: pitch.number, time: pitch.plateTime, height: pitch.y, power: 0.6, x: pitch.x)
+        Swing(pitch: pitch.number, time: pitch.plateTime, height: pitch.y, x: pitch.x, kind: .swing)
     }
 }

@@ -759,7 +759,7 @@ class BaseballFramingTests: XCTestCase {
             XCTAssertLessThanOrEqual(r, last)
             last = r
         }
-        XCTAssertEqual(F.closingRingOpacity(depth: F.closingRingFrom), 0.35, accuracy: 1e-6)
+        XCTAssertEqual(F.closingRingOpacity(depth: F.closingRingFrom), 0.75, accuracy: 1e-6)
         XCTAssertEqual(F.closingRingOpacity(depth: 1), 1, accuracy: 1e-6)
         XCTAssertEqual(F.ringRadius(closure: 0, base: 2.6), 2.6 * (1 + F.ringSpread), accuracy: 1e-5, "the glove ring")
         let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0, y: 0, aimX: 0, aimY: 0)

@@ -1,12 +1,22 @@
 import Foundation
 import RealtimeKit
 
-/// The batter's aim stick: a floating stick under the left thumb that moves the spoon ring (`BaseballClient.batAim`)
-/// over the zone in the batting shot. It appears where the thumb lands on the left half; pushing it moves the ring
-/// that way, as fast as it is pushed. Only the input is new: the ring, its range (`Baseball.batLimit`) and the swing
-/// the host judges are as they were, so nothing on the wire changes.
+/// The aim sticks: a floating stick under the left thumb. It appears where the thumb lands on the left half.
 ///
-/// **Velocity, not position.** The stick's push sets how fast the ring moves, not where it is:
+/// **The batter's stick is a position stick** (`spot`, `follow`): where the thumb is on the stick is where the spoon
+/// is on the zone. The stick's middle is the zone's middle and a full push its edge and a little more
+/// (`spotReach`), so the spoon never leaves the zone and a small correction is a small move. It eases there lightly
+/// (`followSeconds`) so it never jitters. Let go, the spoon stays put until the next pitch, which starts it in the
+/// middle again (`BaseballClient`); from the swing to the next pitch it is frozen where it swung. (It was a speed
+/// stick, below: John's playtest video showed the spoon overshooting small corrections, wandering off the zone and
+/// over the pitcher, and starting the next pitch on the plate where the last swing left it; and lining up felt "a
+/// tad slow".)
+///
+/// **The pitcher's target stays a speed stick** (`step`): the target has to reach well past the zone (a pitch
+/// wasted off the plate) and keeps its spot from pitch to pitch as the pitcher works a corner, which a position
+/// stick, snapping back to the middle on each touch, would undo.
+///
+/// The speed stick: the push sets how fast the target moves, not where it is:
 /// - The ring stays where it was left. The rules keep the aim from pitch to pitch, and a thumb that lifts (or
 ///   lands again somewhere else) leaves the ring still. A position stick would snap the ring back to the middle
 ///   whenever the thumb landed or let go.
@@ -66,6 +76,31 @@ public enum SpoonBallAimStick {
         seconds / Baseball.clockRate(view)
     }
 
+    // MARK: The batter's position stick
+
+    /// How far from the zone's middle (zone units; the zone's edge is 1) a full push puts the spoon: the edge
+    /// and a little more, so a ball just off the corner can still be reached.
+    public static let spotReach = 1.15
+    /// Real seconds for the spoon to get about two thirds of the way to where the stick points: light enough to
+    /// feel direct, enough to smooth a jittery thumb.
+    public static let followSeconds = 0.045
+
+    /// Where the spoon goes for `stick` (zone units, +y up): straight out from the middle, `spotReach` at full push.
+    public static func spot(for stick: Vec2) -> Vec2 {
+        guard stick.isFinite else { return .zero }
+        return stick.clamped(length: 1) * spotReach
+    }
+
+    /// The spoon eased `dt` real seconds from `aim` toward `target`.
+    public static func follow(aim: Vec2, toward target: Vec2, dt: Double) -> Vec2 {
+        guard dt > 0, dt.isFinite, aim.isFinite else { return aim.isFinite ? aim : target }
+        let u = 1 - exp(-min(dt, longestStep * 4) / followSeconds)
+        let next = aim + (target - aim) * u
+        return (next - target).length < 1e-4 ? target : next
+    }
+
+    // MARK: The pitcher's speed stick
+
     /// The ring's speed (zone units a second, +y up) for `stick`.
     public static func speed(for stick: Vec2) -> Vec2 {
         let length = stick.length
@@ -94,18 +129,11 @@ public enum SpoonBallAimStick {
         return (a, v)
     }
 
-    /// The push the first-pitch teaching ghost shows on the resting stick at `t` seconds into it: the way its
-    /// fingertip is moving the ring (`SpoonBallAimDemo.ghostAim`), as far as a thumb would push to move it that
-    /// fast. Zero outside the ghost's slide or while it pauses.
+    /// The push the first-pitch teaching ghost shows on the resting stick at `t` seconds into it: where its
+    /// fingertip has the spoon (`SpoonBallAimDemo.ghostAim`), as the position stick maps it (`spot`). Zero outside
+    /// the ghost's slide.
     public static func ghostPush(at t: Double) -> Vec2 {
-        let h = 0.02
-        guard let before = SpoonBallAimDemo.ghostAim(at: max(0, t - h)),
-              let after = SpoonBallAimDemo.ghostAim(at: min(t + h, SpoonBallAimDemo.ghostAimSeconds - 1e-6)),
-              SpoonBallAimDemo.ghostAim(at: t) != nil else { return .zero }
-        let velocity = (after - before) / (2 * h)
-        let speed = velocity.length
-        guard speed > 1e-6 else { return .zero }
-        let push = pow(min(speed / topSpeed, 1), 1 / curve)
-        return velocity * (push / speed)
+        guard let aim = SpoonBallAimDemo.ghostAim(at: t) else { return .zero }
+        return (aim * (1 / spotReach)).clamped(length: 1)
     }
 }

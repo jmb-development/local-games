@@ -1611,10 +1611,11 @@ public enum SpoonBallFraming {
         return ballRadius * plateBallScale * (1 + 2.2 * (1 - u))
     }
 
-    /// The closing ring's opacity at flight `depth`: 0.35 as it appears, full as the ball crosses.
+    /// The closing ring's opacity at flight `depth`: 0.75 as it appears (it was 0.35: too faint on the cream in
+    /// John's video), full as the ball crosses.
     public static func closingRingOpacity(depth: Double) -> Float {
         let u = Float(min(max((depth - closingRingFrom) / (1 - closingRingFrom), 0), 1))
-        return 0.35 + 0.65 * u
+        return 0.75 + 0.25 * u
     }
 
     /// The ring of light that spreads from the point of contact: its starting radius.
@@ -1646,8 +1647,13 @@ public enum SpoonBallFraming {
     /// The spoon ring's half-width and half-height in the world for a swing of `power` at the match's `difficulty` (the
     /// rules' reach oval, `SpoonBallDifficulty.Tuning.reach`).
     public static func aimRadii(power: Double, difficulty: SpoonBallDifficulty) -> SIMD2<Float> {
-        let s = Float(Baseball.reachScale(power: power) * difficulty.tuning.reach) * zoneScale
-        return SIMD2(Float(Baseball.reachWidth) * s, Float(Baseball.reachHeight) * s)
+        aimRadii(Baseball.swingShape(kind: nil, power: power), difficulty: difficulty)
+    }
+
+    /// The spoon's bowl in the world for a swing of `shape` (Swing, Power or Bunt: `Baseball.swingShape`).
+    public static func aimRadii(_ shape: Baseball.SwingShape, difficulty: SpoonBallDifficulty) -> SIMD2<Float> {
+        let r = Baseball.reachRadii(shape, difficulty: difficulty)
+        return SIMD2(Float(r.x), Float(r.y)) * zoneScale
     }
 
     /// The radius of the chalk Perfect oval inside the spoon ring, in the ring's own radii (the ring is drawn at
@@ -1904,7 +1910,8 @@ public struct SpoonBallCamera: Sendable {
 ///     "Aim" hint         x 12 to 104, y 217 to 257     x 71 to 163, y 214 to 254
 ///     call slot          x 475 to 655, y 197 to 257    x 601 to 781, y 194 to 254
 ///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
-///     power meter        the turn strip's place, over it (while a thumb holds)
+///     Power button       x 482 to 532, y 261 to 311    x 608 to 658, y 258 to 308
+///     Bunt button        x 482 to 532, y 317 to 367    x 608 to 658, y 314 to 364
 public struct SpoonBallLayout: Sendable, Hashable {
     public var size: CGSize
     public var leading: CGFloat
@@ -1944,7 +1951,8 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// the disc's edge hid under the thumb (and a ring outside would reach into the call slot just above).
     public static let discSize: CGFloat = 108
     public static let discMargin: CGFloat = 8
-    /// The call slot in the batting shot, just over the Swing disc.
+    /// The call slot in the batting shot, just over the Swing disc. (Moved up under the scoreboard it covered the
+    /// first baseman, the right fielder, a runner on first and the high outside pitch in the batting shot.)
     public static let callSlotSize = CGSize(width: 180, height: 60)
     public static var callSlotBottom: CGFloat { discMargin + discSize + 2 }
     /// The gap from the scoreboard down to the pitch's timing meter (`SpoonBallPitchingLayout.timingMeter`), and
@@ -1999,19 +2007,31 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.sideMargin - Self.stealSide, y: floor - Self.stealBottom - Self.stealSide,
                width: Self.stealSide, height: Self.stealSide)
     }
-    /// The swing's power meter, while the Swing half is held (and a moment after the swing, `SpoonBallSwingMeter`):
-    /// a long bar on a solid capsule laid exactly over the turn strip (330 x 30, beside the scoreboard), which it
-    /// covers for that second. It was a 96 x 60 card under the scoreboard (a word over a 57 pt bar), too small to
-    /// read mid-swing (John's playtest), and it could not grow there: as wide as the scoreboard it covered the
-    /// first baseman, the right fielder and a runner on first in today's look (`BaseballFramingTests`), and the
-    /// Steal button stands below it. The strip's place is kept clear of the whole field already, so the bar is
-    /// about 260 pt long, nearly five times the old one, and nothing new is covered.
-    public var meterCard: CGRect { turnStrip }
-    /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base;
-    /// the power meter is the turn strip's place).
+    /// The two other swings (`Baseball.SwingKind`): two small round kit buttons (`typeSide`, over the 44 pt touch
+    /// target), one over the other just left of the Swing disc, Power on top and Bunt on the disc's bottom line,
+    /// so the right thumb rolls onto either without the hand moving. They fill the one free pocket there: the call
+    /// slot is above them, and anything further left (tried: Bunt beyond Power, at 72 and 56 pt) stood over the
+    /// spoon's far-corner reach and the low outside pitch in the batting shot (`BaseballFramingTests`,
+    /// `BaseballSwingTests`, `BaseballPitchFlightTests`); anything over Power, over the call slot.
+    /// SE: Power x 482 to 532, y 261 to 311; Bunt x 482 to 532, y 317 to 367. (The swing's old power meter, a bar
+    /// over the turn strip, is gone with the hold.)
+    public static let typeSide: CGFloat = 50
+    public static let typeGap: CGFloat = 6
+    /// The pocket's width left of the disc (the kit's Back-sized column), the buttons centred in it.
+    public static let typePocket: CGFloat = 72
+    public static let typePocketGap: CGFloat = 8
+    public var buntButton: CGRect {
+        CGRect(x: swingDisc.minX - Self.typePocketGap - (Self.typePocket + Self.typeSide) / 2,
+               y: swingDisc.maxY - Self.typeSide, width: Self.typeSide, height: Self.typeSide)
+    }
+    public var powerButton: CGRect {
+        buntButton.offsetBy(dx: 0, dy: -(Self.typeSide + Self.typeGap))
+    }
+    /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base).
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
-         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (stealButton, "Steal button")]
+         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (powerButton, "Power button"),
+         (buntButton, "Bunt button"), (stealButton, "Steal button")]
     }
 
     /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone

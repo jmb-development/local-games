@@ -412,23 +412,23 @@ private struct KitScreen<Content: View>: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 18) {
                 SpoonBallKit.HintPill(text: "Strike 1", systemImage: "circle.fill")
-                // As `BattingControls` draws it: the whole Swing disc (108 pt), pressed while loading; its power is
-                // the meter card top-right, not a ring under the thumb.
-                SpoonBallKit.ActionButton("Let go", systemImage: "hand.tap.fill", tint: KitTint.tomatoes,
-                                          size: SpoonBallLayout.discSize, showsPressed: true, onPress: {}, onRelease: {})
+                // As `BattingControls` draws it: Power over Bunt just left of the Swing disc (108 pt); Power
+                // picked (painted), so the disc says Power. No power meter: one tap swings.
+                HStack(alignment: .bottom, spacing: SpoonBallLayout.typePocketGap) {
+                    VStack(spacing: SpoonBallLayout.typeGap) {
+                        SpoonBallKit.ActionButton("Power", systemImage: Baseball.SwingKind.power.symbol,
+                                                  tint: KitTint.tomatoes, size: SpoonBallLayout.typeSide, action: {})
+                        SpoonBallKit.ActionButton("Bunt", systemImage: Baseball.SwingKind.bunt.symbol,
+                                                  emphasis: .secondary, tint: KitTint.tomatoes,
+                                                  size: SpoonBallLayout.typeSide, action: {})
+                    }
+                    .frame(width: SpoonBallLayout.typePocket)
+                    SpoonBallKit.ActionButton("Power", systemImage: Baseball.SwingKind.power.symbol,
+                                              tint: KitTint.tomatoes, size: SpoonBallLayout.discSize, action: {})
+                }
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
-        // The power meter, over the turn strip (`SpoonBallLayout.meterCard`; the app draws it on a solid capsule).
-        .overlay(alignment: .topTrailing) {
-            SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(0.6), systemImage: "hand.tap.fill",
-                                   size: SpoonBallLayout.turnStripSize) {
-                SpoonBallKit.PowerBar(value: 0.6, marks: SpoonBallSwingMeter.barMarks)
-            }
-            // `KitScreen` pads its content 60 down.
-            .offset(x: -(SpoonBallLayout.scoreboardSize.width + SpoonBallLayout.turnStripGap),
-                    y: SpoonBallLayout.topMargin - 60)
-        }
     }
 }
 
@@ -436,18 +436,6 @@ private struct KitScreen<Content: View>: View {
     let zones = SpoonBallKit.HoldMeter.Zones.pitch(.sizzler)
     return KitPage {
         HStack(alignment: .top, spacing: 28) {
-            Specimen(title: "Swing, easy") {
-                SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(0.15), systemImage: "hand.tap.fill",
-                                       size: SpoonBallLayout.turnStripSize) {
-                    SpoonBallKit.PowerBar(value: 0.15, marks: SpoonBallSwingMeter.barMarks)
-                }
-            }
-            Specimen(title: "Swing, full") {
-                SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(1), systemImage: "hand.tap.fill",
-                                       size: SpoonBallLayout.turnStripSize) {
-                    SpoonBallKit.PowerBar(value: 1, marks: SpoonBallSwingMeter.barMarks)
-                }
-            }
             Specimen(title: "Pitch, building") {
                 SpoonBallKit.MeterCard(caption: "Hold", systemImage: Baseball.PitchKind.sizzler.symbol,
                                        size: SpoonBallPitchingLayout.timingMeterSize) {

@@ -39,22 +39,25 @@ private struct TapAnywhere: View {
 /// pushed; let go, the ring stays where it is. At rest the kit's stick face is drawn bottom-left, where the thumb
 /// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the kit's "Aim" hint over it while I am
 /// learning. Bottom-right is the kit's Swing button (`SwingButton`): the thumb going down anywhere on the right
-/// half starts loading the swing (the power meter fills top-right under the scoreboard, `SwingPowerCard`, where
-/// the thumb doesn't hide it, and the spoon's bowl on the zone shrinks as the power grows),
-/// and the thumb lifting swings, timed by the release, with the power loaded so far. A quick tap still swings,
-/// lightly, with the biggest ring. The controls stay up through a ball, strike or foul call, so nothing comes and
-/// goes between pitches. Places and sizes: `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
+/// half swings, there and then (one tap, timed by the touch: no hold, no power meter), with the swing picked.
+/// Power and Bunt (`SwingKindButton`, `SpoonBallLayout.powerButton` and `.buntButton`) arc round it and take their
+/// own touch: a tap picks that swing (the spoon on the zone changes at once), a tap on the one picked puts it back
+/// to Swing (for a bunt, pulling the spoon back). Squared to bunt, the bunt goes by itself as the ball arrives. The
+/// controls stay up through a ball, strike or foul call, so nothing comes and goes between pitches. Places and
+/// sizes: `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
 struct BattingControls: View {
     let client: BaseballClient
     let clock: SystemClock
     let view: Baseball.PublicView
     let tint: HexColor
-    /// The right thumb went down (start loading) and lifted (swing).
-    let onPress: () -> Void
-    let onRelease: () -> Void
-    /// VoiceOver: swing now at half power, with no hold.
-    let onAccessibleSwing: () -> Void
+    /// The right thumb went down on the Swing half: swing now.
+    let onSwing: () -> Void
+    /// A tap on Power or Bunt.
+    let onChoose: (Baseball.SwingKind) -> Void
+    /// VoiceOver: swing now (`kind`; the named actions pick Power or Bunt).
+    let onAccessibleSwing: (Baseball.SwingKind) -> Void
     @State private var pressed = false
+    @GestureState private var touching = false
     /// Where the left thumb landed on the stick's half and where it is now (points in that half), while it is down.
     @State private var stickOrigin: CGPoint?
     @State private var stickPoint: CGPoint?
@@ -86,26 +89,26 @@ struct BattingControls: View {
             .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            SwingButton(client: client, clock: clock, tint: tint)
+            SwingButton(client: client, clock: clock, tint: tint, pressed: pressed)
                 .frame(width: SpoonBallLayout.discSize, height: SpoonBallLayout.discSize)
                 .padding(SpoonBallLayout.discMargin)
                 .spoonBallThumbReach(.bottomTrailing)
                 .allowsHitTesting(false)
         }
-        // The power meter where the thumb isn't: over the turn strip, beside the scoreboard (`SpoonBallLayout.meterCard`).
-        .overlay(alignment: .topTrailing) {
-            SwingPowerCard(client: client, clock: clock)
-                .frame(width: SpoonBallLayout.turnStripSize.width, height: SpoonBallLayout.turnStripSize.height)
-                .padding(.top, SpoonBallLayout.topMargin)
-                .padding(.trailing, SpoonBallLayout.sideMargin + SpoonBallLayout.scoreboardSize.width
-                         + SpoonBallLayout.turnStripGap)
+        // Power over Bunt, just left of the Swing disc (`SpoonBallLayout.powerButton`, `.buntButton`): their own
+        // touch, so a tap on them never swings.
+        .overlay(alignment: .bottomTrailing) {
+            VStack(spacing: SpoonBallLayout.typeGap) {
+                typeButton(.power)
+                typeButton(.bunt)
+            }
+            .padding(.trailing, SpoonBallLayout.discMargin + SpoonBallLayout.discSize + SpoonBallLayout.typePocketGap
+                     + (SpoonBallLayout.typePocket - SpoonBallLayout.typeSide) / 2)
+            .padding(.bottom, SpoonBallLayout.discMargin)
+            .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
-        // The load ended without the thumb's release reaching us (the pitch went by, a cancelled touch): the next
-        // press starts a new load instead of being ignored.
-        .onChange(of: client.chargeStart == nil) { _, idle in
-            if idle { pressed = false }
-        }
+        .sensoryFeedback(.selection, trigger: client.swingChoice)
         // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
         .onChange(of: client.aimStick == nil) { _, up in
             if up {
@@ -113,7 +116,10 @@ struct BattingControls: View {
                 stickPoint = nil
             }
         }
-        .sensoryFeedback(.selection, trigger: client.chargeStart != nil)
+        // A touch the system cancelled (no `onEnded`): the next one swings.
+        .onChange(of: touching) { _, down in
+            if !down { pressed = false }
+        }
         .onDisappear {
             // The controls went under a held thumb: the stick lets go and the ring stays where it is.
             stickOrigin = nil
@@ -122,30 +128,37 @@ struct BattingControls: View {
         }
     }
 
-    /// The right half: thumb down loads, thumb up swings.
+    /// Power or Bunt: the kit's round button, painted while it is the swing picked.
+    private func typeButton(_ kind: Baseball.SwingKind) -> some View {
+        SwingKindButton(client: client, kind: kind, tint: tint, side: SpoonBallLayout.typeSide) { onChoose(kind) }
+            .frame(width: SpoonBallLayout.typeSide, height: SpoonBallLayout.typeSide)
+    }
+
+    /// The right half: the thumb going down swings (one tap; the timing is that moment).
     private var swingSurface: some View {
         Rectangle()
             .fill(.clear)
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, state, _ in state = true }
                     .onChanged { _ in
                         guard !pressed else { return }
                         pressed = true
-                        onPress()
+                        onSwing()
                     }
-                    .onEnded { _ in
-                        guard pressed else { return }
-                        pressed = false
-                        onRelease()
-                    }
+                    .onEnded { _ in pressed = false }
             )
             .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
             .accessibilityElement()
-            .accessibilityLabel(Text("Swing"))
-            .accessibilityHint(Text("Press and hold to load the swing, let go as the ring closes on the ball. Double tap swings at half power."))
+            .accessibilityLabel(Text(client.swingChoice.title))
+            .accessibilityHint(Text(client.swingChoice == .bunt
+                ? "Squared to bunt: move the spoon onto the ball and it bunts as the ball arrives."
+                : "Double tap as the ring closes on the ball."))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onAccessibleSwing() }
+            .accessibilityAction { onAccessibleSwing(client.swingChoice) }
+            .accessibilityAction(named: Text("Power swing")) { onAccessibleSwing(.power) }
+            .accessibilityAction(named: Text("Bunt")) { onChoose(.bunt) }
     }
 
     /// The left half: the floating aim stick. It appears where the thumb lands and moves the spoon ring the way it
@@ -252,77 +265,51 @@ private struct RestingAimStick: View {
 }
 
 /// The Swing button: the kit's primary action button in my team's colour, the whole Swing disc
-/// (`SpoonBallLayout.swingDisc`, 108 across). The power meter is not on it (it hid under the thumb): it is the
-/// meter card top-right (`SwingPowerCard`). The disc's own cue is its word and its press: "Let go" and pressed
-/// while loading; an oat disc when a swing can't be made. It redraws per frame only during the first-pitch ghost
-/// hold (which shows a ghost press and swells it a little). Drawn only: the right half takes the touch.
+/// (`SpoonBallLayout.swingDisc`, 108 across). It says the swing my tap makes, with its symbol: "Swing", "Power"
+/// (picked on the button beside it), or "Bunt", drawn pressed while I am squared round (the bunt goes by itself,
+/// so a tap on it does nothing then). Pressed under the thumb; an oat disc when a swing can't be made. It redraws
+/// per frame only during the first-pitch ghost press (which swells it a little). Greyed until the pitch is on its
+/// way (a tap before it does nothing; there is no load to half-charge). Drawn only: the right half takes the touch.
 private struct SwingButton: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
+    let pressed: Bool
 
     var body: some View {
-        let loading = client.chargeStart != nil
+        let kind = client.shownSwing
         let ghost = client.ghostStart != nil && !client.ghostDone
         TimelineView(.animation(minimumInterval: 1 / 60, paused: !ghost)) { _ in
             let ghostFill = client.ghostTime(at: clock.now()).flatMap { SpoonBallAimDemo.ghostHold(at: $0) }
-            SpoonBallKit.ActionButton(loading ? "Let go" : "Swing", systemImage: "hand.tap.fill", tint: tint.color,
-                                      size: SpoonBallLayout.discSize, showsPressed: loading || ghostFill != nil,
-                                      onPress: {}, onRelease: {})
-                .disabled(!(client.canSwing || loading))
+            SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, tint: tint.color,
+                                      size: SpoonBallLayout.discSize,
+                                      showsPressed: pressed || client.isSquared || ghostFill != nil,
+                                      action: {})
+                // Quiet until the pitch is on its way: a tap before then does nothing, and looks it.
+                .disabled(!(client.canSwing || client.isSquared))
                 .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
         }
         .accessibilityHidden(true)
     }
 }
 
-/// The swing's power meter, laid over the turn strip beside the scoreboard (`SpoonBallLayout.meterCard`), where the
-/// right thumb doesn't cover it: a long power bar on a solid capsule (`SpoonBallSwingMeter`: filling left to right
-/// while the thumb is down, ink ticks at a tap, half and full power, then holding at the power swung and draining)
-/// and the size of the swing in one word beside it ("Easy", "Big", "Full!"). Up only while the swing loads and for a
-/// moment after (`SpoonBallSwingMeter.showsCard`), and during the first-pitch ghost hold so the lesson shows where
-/// to look. Redraws per frame only then. Drawn only.
-private struct SwingPowerCard: View {
+/// Power or Bunt beside the Swing disc: the kit's round button (secondary, on the plate), painted in my team's
+/// colour while it is the swing picked. A tap picks it; a tap on the one picked goes back to Swing (for a bunt,
+/// pulls the spoon back). It takes its own touch. VoiceOver reads it as a button with whether it is picked.
+private struct SwingKindButton: View {
     let client: BaseballClient
-    let clock: SystemClock
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let kind: Baseball.SwingKind
+    let tint: HexColor
+    let side: CGFloat
+    let action: () -> Void
 
     var body: some View {
-        let loading = client.chargeStart != nil
-        let ghost = client.ghostStart != nil && !client.ghostDone
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !(loading || ghost || client.mySwing != nil))) { _ in
-            let now = clock.now()
-            let ghostFill = client.ghostTime(at: now).flatMap { SpoonBallAimDemo.ghostHold(at: $0) }
-            let fill = ghostFill ?? SpoonBallSwingMeter.fill(loading: client.chargePower(at: now),
-                                                             swung: client.mySwing?.power, swungAt: client.mySwingAt,
-                                                             now: now)
-            let shown = ghostFill != nil
-                || SpoonBallSwingMeter.showsCard(loading: loading, swungAt: client.mySwingAt, now: now)
-            // On a solid capsule (not the kit's see-through plate), so the turn strip under it doesn't show through.
-            HStack(spacing: 6) {
-                Image(systemName: "hand.tap.fill")
-                    .font(.system(size: 15, weight: .bold))
-                Text(SpoonBallSwingMeter.caption(fill))
-                    .font(.headline.weight(.heavy))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .frame(width: 48, alignment: .leading)
-                SpoonBallKit.PowerBar(value: fill, marks: SpoonBallSwingMeter.barMarks)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .fontDesign(.rounded)
-            .foregroundStyle(AppTheme.Ink.primary)
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .padding(.leading, 12)
-            .padding(.trailing, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .hudSolid(in: Capsule())
-            .opacity(shown ? 1 : 0)
-            .scaleEffect(shown || reduceMotion ? 1 : 0.96, anchor: .center)
-            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: shown)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        let picked = client.swingChoice == kind
+        SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, emphasis: picked ? .primary : .secondary,
+                                  tint: tint.color, size: side,
+                                  spoken: picked ? "\(kind.title), picked. Tap to go back to Swing" : kind.title,
+                                  action: action)
+            .disabled(!client.canChooseSwing)
     }
 }
 

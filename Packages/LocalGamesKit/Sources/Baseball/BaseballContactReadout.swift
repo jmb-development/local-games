@@ -88,11 +88,53 @@ extension Baseball {
         public var quality: ContactQuality
         /// Exit speed in miles an hour.
         public var exitSpeed: Int
+        /// Where on the spoon the ball met it, when that is what made the ball do what it did (nil: the middle of
+        /// the bowl, or a bunt; the quality says it then).
+        public var part: SpoonPart? = nil
 
-        /// The line under the timing, e.g. "Sweet spot, 92 mph".
-        public var detail: String { "\(quality.title), \(exitSpeed) mph" }
+        /// What the ball did off the spoon in a child's words: where it met the spoon when that explains it
+        /// ("Top of the spoon: pop-up", "Off the handle"), else how it came off ("Sweet spot", "Solid").
+        public var what: String { part?.words(quality) ?? quality.title }
+        /// The line under the timing, e.g. "Sweet spot, 92 mph", "Top of the spoon: pop-up, 58 mph".
+        public var detail: String { "\(what), \(exitSpeed) mph" }
         /// `detail` for VoiceOver: "Sweet spot, 92 miles an hour".
-        public var spokenDetail: String { "\(quality.title), \(exitSpeed) miles an hour" }
+        public var spokenDetail: String { "\(what), \(exitSpeed) miles an hour" }
+    }
+
+    /// Where on the spoon a ball met it, off its middle (John's playtest: two balls met the bowl's top rim and
+    /// popped up weakly with nothing to say why).
+    public enum SpoonPart: String, Sendable, Hashable {
+        /// The bowl's top: the spoon was under the ball, so it went up.
+        case top
+        /// The bowl's bottom: the spoon was over it, so it went down.
+        case bottom
+        /// The neck or the bowl's end by the hands: jammed.
+        case handle
+        /// The bowl's far end.
+        case tip
+
+        func words(_ quality: ContactQuality) -> String {
+            switch self {
+            case .top: return quality == .under ? "Top of the spoon: pop-up" : "Top of the spoon"
+            case .bottom: return quality == .topped ? "Bottom of the spoon: grounder" : "Bottom of the spoon"
+            case .handle: return "Off the handle"
+            case .tip: return "Off the tip"
+            }
+        }
+
+        /// The part for contact `c` (nil: the middle of the bowl, or a bunt). Up and down beats side to side
+        /// unless the ball was out toward an end (`SpoonBallSpoonMark.endShare`).
+        static func of(_ c: Contact) -> SpoonPart? {
+            guard c.kind != .bunt else { return nil }
+            let across = (max(c.spot * c.spot - c.under * c.under, 0)).squareRoot()
+            if c.spot > SpoonBallSpoonMark.endShare, across > abs(c.under) { return c.side > 0 ? .handle : .tip }
+            if c.under <= -topShare { return .top }
+            if c.under >= topShare { return .bottom }
+            return nil
+        }
+
+        /// How far up or down the bowl (in its half-heights) counts as its top or bottom.
+        static let topShare = 0.5
     }
 
     /// The readout for contact `c` with `pitch` at the match's `difficulty`.
@@ -100,9 +142,10 @@ extension Baseball {
                                       difficulty: SpoonBallDifficulty) -> ContactReadout {
         let ball = ballPreview(c, pitch: pitch, difficulty: difficulty)
         let mph = milesPerHour(ball.speed)
-        return ContactReadout(timing: c.grade,
-                              quality: contactQuality(exitSpeed: mph, launch: ball.launch, carry: furthestCarry(ball)),
-                              exitSpeed: mph)
+        let quality = contactQuality(exitSpeed: mph, launch: ball.launch, carry: furthestCarry(ball))
+        // The sweet spot says itself; anything else off the bowl's middle names the part.
+        return ContactReadout(timing: c.grade, quality: quality, exitSpeed: mph,
+                              part: quality == .sweetSpot ? nil : SpoonPart.of(c))
     }
 
     /// The readout for `swing` at `pitch`, or nil for a miss: from the pitch and swing every view carries, so no

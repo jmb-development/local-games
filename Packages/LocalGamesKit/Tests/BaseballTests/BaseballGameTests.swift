@@ -268,29 +268,6 @@ final class BaseballGameTests: XCTestCase {
         }
     }
 
-    /// Hold and release: the power rises quickly while the thumb is down and is full after `swingChargeSeconds`;
-    /// a quick tap still swings, at the least power; and `swingHold` is the hold that loads a given power.
-    func testHoldingLoadsTheSwing() {
-        XCTAssertEqual(B.swingPower(held: 0), B.minimumSwingPower)
-        XCTAssertEqual(B.swingPower(held: -1), B.minimumSwingPower)
-        XCTAssertEqual(B.swingPower(held: 0.05), 0.285, accuracy: 0.01, "a quick tap: a light swing")
-        XCTAssertEqual(B.swingPower(held: B.swingChargeSeconds), 1)
-        XCTAssertEqual(B.swingPower(held: 5), 1, "held as long as you like, it stays full")
-        XCTAssertGreaterThan(B.swingPower(held: B.swingChargeSeconds / 2), 0.75, "it rises quickly, then levels off")
-        var last = 0.0
-        for k in 0...12 {
-            let power = B.swingPower(held: Double(k) * 0.05)
-            XCTAssertGreaterThan(power, last)
-            XCTAssertTrue((0...1).contains(power))
-            last = power
-        }
-        for power in [B.minimumSwingPower, 0.25, 0.5, 0.8, 0.95, 1] {
-            XCTAssertEqual(B.swingPower(held: B.swingHold(power: power)), power, accuracy: 0.002)
-        }
-        XCTAssertEqual(B.swingHold(power: 0), 0, "nothing lighter than a tap")
-        XCTAssertEqual(B.swingHold(power: 1), B.swingChargeSeconds, accuracy: 1e-9)
-    }
-
     /// A swing without a ring (a phone that only tapped) counts as aimed right at the ball, at its power.
     func testATapWithoutARingIsAimedAtTheBall() {
         let p = B.PitchRecord(number: 1, kind: .simmer, x: -0.7, y: 0.6, aimX: 0, aimY: 0)

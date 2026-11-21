@@ -397,7 +397,7 @@ final class BaseballControlLayoutTests: XCTestCase {
         for screen in Self.screens {
             let l = SpoonBallLayout(size: screen.size, leading: screen.leading + screen.reachX,
                                     trailing: screen.trailing + screen.reachX, bottom: screen.bottom + screen.reachY)
-            for rect in [l.aimPad, l.aimLabel, l.swingDisc] {
+            for rect in [l.aimPad, l.aimLabel, l.swingDisc, l.powerButton, l.buntButton] {
                 XCTAssertTrue(screen.safe.contains(rect), "\(rect) on \(screen.name)")
             }
             XCTAssertFalse(l.aimLabel.intersects(l.aimPad))
@@ -407,31 +407,37 @@ final class BaseballControlLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(inside, 72, "room inside the ring for the symbol and \"Let go\"")
     }
 
-    // MARK: The rings
-
-    /// The Swing ring: empty for a tap, full at full power, the power swung held and then drained, and its ticks
-    /// in order along the track; full power reaches the end of the track (the track runs only as far as the sweep),
-    /// and the track stops short of the top, so its end never meets its start.
-    func testTheSwingRing() {
-        typealias M = SpoonBallSwingMeter
-        XCTAssertEqual(M.fill(loading: B.minimumSwingPower, swung: nil, swungAt: nil, now: 0), 0)
-        XCTAssertEqual(M.fill(loading: 1, swung: nil, swungAt: nil, now: 0), 1)
-        XCTAssertEqual(M.fill(loading: nil, swung: nil, swungAt: nil, now: 5), 0)
-        XCTAssertEqual(M.fill(loading: nil, swung: 1, swungAt: 2, now: 2 + M.freeze - 0.01), 1, "held at the power swung")
-        XCTAssertEqual(M.fill(loading: nil, swung: 1, swungAt: 2, now: 2 + M.freeze + M.drain / 2), 0.5, accuracy: 1e-9)
-        XCTAssertEqual(M.fill(loading: nil, swung: 1, swungAt: 2, now: 2 + M.freeze + M.drain + 1), 0, "drained")
-        XCTAssertEqual(M.fill(loading: 0.9, swung: 1, swungAt: 2, now: 2.1), M.share(0.9), "a new load wins")
-        XCTAssertEqual(M.progress(1), M.sweep, "full power fills the whole track")
-        XCTAssertEqual(M.progress(2), M.sweep, "never past full")
-        let marks = M.marks
-        XCTAssertEqual(marks.count, 3)
-        XCTAssertEqual(marks, marks.sorted())
-        XCTAssertEqual(marks.first, 0)
-        XCTAssertEqual(marks.last, M.progress(1), "the full tick at the end of the track")
-        XCTAssertLessThan(M.sweep, 0.95, "the track's end is not its start")
-        XCTAssertGreaterThan(marks[1], 0)
-        XCTAssertLessThan(marks[1], M.sweep)
+    /// Power over Bunt just left of the Swing disc: touch targets over 44 pt, in the safe area
+    /// (and the iPad's thumb reach), clear of each other, the disc, the call slot, the Steal button, the aim stick
+    /// and the top row, each a short roll of the thumb from the disc (centre to centre under 200 pt). On every
+    /// screen the batting controls are checked on.
+    func testTheSwingButtonsSitBesideTheSwingDisc() {
+        for screen in Self.screens {
+            let l = SpoonBallLayout(size: screen.size, leading: screen.leading + screen.reachX,
+                                    trailing: screen.trailing + screen.reachX, bottom: screen.bottom + screen.reachY)
+            let disc = l.swingDisc, power = l.powerButton, bunt = l.buntButton
+            for (rect, name) in [(power, "Power"), (bunt, "Bunt")] {
+                XCTAssertGreaterThanOrEqual(min(rect.width, rect.height), 44, name)
+                XCTAssertTrue(screen.safe.contains(rect), "\(name) on \(screen.name)")
+                for (other, what) in l.battingHUD where what != "\(name) button" {
+                    XCTAssertFalse(rect.intersects(other), "\(name) clear of the \(what) on \(screen.name)")
+                }
+                let reach = hypot(rect.midX - disc.midX, rect.midY - disc.midY)
+                XCTAssertLessThan(reach, 200, "\(name) a short roll from the disc on \(screen.name)")
+            }
+            XCTAssertLessThan(power.maxX, disc.minX, "Power left of the disc")
+            XCTAssertLessThan(bunt.maxX, disc.minX, "Bunt left of the disc")
+            XCTAssertEqual(bunt.maxY, disc.maxY, accuracy: 0.5, "down on the disc's bottom line")
+            XCTAssertLessThan(power.maxY, bunt.minY, "Power over it")
+            XCTAssertEqual(power.midX, bunt.midX, accuracy: 0.5)
+        }
+        // The SE's numbers (the layout's comment).
+        let se = SpoonBallLayout(size: CGSize(width: 667, height: 375))
+        XCTAssertEqual(se.powerButton, CGRect(x: 482, y: 261, width: 50, height: 50))
+        XCTAssertEqual(se.buntButton, CGRect(x: 482, y: 317, width: 50, height: 50))
     }
+
+    // MARK: The rings
 
     /// The Catch ring: runs round to the top as the ball comes in, and its head is in the gold exactly while a
     /// press is in time (`Baseball.CatchCue.live`), before and after the ball arrives.

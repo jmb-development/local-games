@@ -7,8 +7,8 @@ import simd
 #endif
 
 /// The phone side of Spoon Ball, platform-free so it is tested: remembers when each pitch and play view arrived
-/// (every animation is timed from that, on this phone's own clock), holds my spoon ring's spot on the zone, loads
-/// my swing while the right thumb is down and turns its release into a `Swing` judged right here (so contact feels
+/// (every animation is timed from that, on this phone's own clock), holds my spoon's spot on the zone and the swing
+/// I picked, and turns my tap (or a squared bunt meeting the ball) into a `Swing` judged right here (so contact feels
 /// instant even over a FaceTime call), judges my catch tap the same way, and runs the pitcher's wind-up gauge.
 @Observable
 public final class BaseballClient {
@@ -136,9 +136,20 @@ public final class BaseballClient {
             myContact = nil
             myGuess = nil
         }
-        // A load only lasts while I am at bat with a pitch to come or on its way.
-        if view.batter != me || view.finished || (view.phase != .aim && view.phase != .pitch) {
-            chargeStart = nil
+        // The swing I picked (Power, Bunt) lasts the at-bat: a new batter, or a new at-bat (the count back to 0 and
+        // 0 while the next pitch is aimed), starts on Swing again, so nobody is left on Power or squared to bunt
+        // without knowing it.
+        if view.batter != me || view.finished {
+            swingChoice = .swing
+        } else if view.phase == .aim, view.balls == 0, view.strikes == 0, choiceResetFor != view.pitchNumber {
+            choiceResetFor = view.pitchNumber
+            swingChoice = .swing
+        }
+        // Every pitch starts with the spoon in the middle of the zone (or where a thumb already on the stick
+        // points), so it never begins the next pitch where the last swing left it, off the zone.
+        if view.batter == me, !view.finished, view.phase == .aim, aimResetFor != view.pitchNumber {
+            aimResetFor = view.pitchNumber
+            batAim = aimStick.map(SpoonBallAimStick.spot(for:)) ?? .zero
         }
         if view.batter == me, !view.finished, view.phase == .aim, pitchesFaced == 0, !ghostDone, ghostStart == nil {
             ghostStart = now
@@ -317,8 +328,13 @@ public final class BaseballClient {
     /// Where my spoon ring is on the zone (zone units, +y up; the middle by default), moved by the left thumb. It
     /// stays where I left it from pitch to pitch.
     public var batAim: Vec2 = .zero
-    /// When the right thumb went down to load the swing (nil: not loading).
-    public private(set) var chargeStart: Double?
+    /// The swing my next tap makes (`chooseSwing`): Swing, Power, or Bunt (squared round, the spoon held level in
+    /// the zone, bunting by itself as the ball arrives). Back to Swing at each new at-bat.
+    public private(set) var swingChoice: Baseball.SwingKind = .swing
+    /// The aim phase (by pitch number) the choice was last put back to Swing for.
+    @ObservationIgnored private var choiceResetFor: Int?
+    /// The aim phase (by pitch number) the spoon was last put back in the middle for.
+    @ObservationIgnored private var aimResetFor: Int?
 
     /// Moves my spoon ring by a drag (`dx` right, `dy` down, points) that started with the ring at `start`, where
     /// `span` points of thumb travel cover the whole range across.
@@ -335,12 +351,11 @@ public final class BaseballClient {
     /// The left thumb's aim stick while it is down (x right, y up, at most 1 long, `SpoonBallAimStick`); nil when
     /// no thumb is on it.
     public private(set) var aimStick: Vec2?
-    /// How fast the spoon ring is moving under the stick (zone units a second), and when it was last moved on.
-    @ObservationIgnored private var aimVelocity: Vec2 = .zero
+    /// When the spoon was last moved on under the stick.
     @ObservationIgnored private var aimStepAt: Double?
 
-    /// The aim stick moved (or the thumb landed on it): the ring moves on to now at the old push, then takes the
-    /// new one. The first touch ends the teaching ghost and counts as using the aim (`aimTouching`).
+    /// The aim stick moved (or the thumb landed on it): the spoon follows on to now, then heads for the new spot.
+    /// The first touch ends the teaching ghost and counts as using the aim (`aimTouching`).
     public func aimStickMoved(_ stick: Vec2, at now: Double) {
         if aimStick == nil {
             cancelGhost()
@@ -350,24 +365,26 @@ public final class BaseballClient {
         aimStick = stick.isFinite ? stick.clamped(length: 1) : .zero
     }
 
-    /// The thumb left the aim stick: the ring stops where it is (it stays there for the next pitch).
+    /// The thumb left the aim stick: the spoon stays where it is (until the next pitch, which starts it in the
+    /// middle again).
     public func aimStickReleased(at now: Double) {
         stepAimStick(at: now)
         aimStick = nil
         aimTouching = false
     }
 
-    /// Moves the spoon ring on under the aim stick to `now` (`SpoonBallAimStick.step`). Call often (the view's
-    /// 20 ms loop, and each time the thumb moves); with no thumb on the stick and the ring at rest it changes
-    /// nothing. `now` is the match clock (game seconds); the stick runs in real seconds
+    /// Moves the spoon on under the aim stick to `now`: toward the spot the stick points at
+    /// (`SpoonBallAimStick.spot`: the stick's middle is the zone's middle, a full push its edge and a little
+    /// more), with a light ease (`SpoonBallAimStick.follow`). Call often (the view's 20 ms loop, and each time the
+    /// thumb moves); with no thumb on the stick it changes nothing. Once I have swung at this pitch the spoon is
+    /// frozen where I swung until the next one. `now` is the match clock; the ease runs in real seconds
     /// (`SpoonBallAimStick.realSeconds`), so the game's pace never slows a thumb.
     public func stepAimStick(at now: Double) {
         defer { aimStepAt = now }
-        guard let last = aimStepAt, aimStick != nil || aimVelocity != .zero else { return }
-        let next = SpoonBallAimStick.step(aim: batAim, velocity: aimVelocity, stick: aimStick ?? .zero,
-                                          dt: SpoonBallAimStick.realSeconds(now - last, view: view))
-        aimVelocity = next.velocity
-        if next.aim != batAim { batAim = next.aim }
+        guard let last = aimStepAt, let stick = aimStick, mySwing == nil else { return }
+        let next = SpoonBallAimStick.follow(aim: batAim, toward: SpoonBallAimStick.spot(for: stick),
+                                            dt: SpoonBallAimStick.realSeconds(now - last, view: view))
+        if next != batAim { batAim = next }
     }
 
     /// The spoon ring's spot for a touch at (`x`, `y`) points from the top-left of a square `side` across spanning
@@ -455,46 +472,59 @@ public final class BaseballClient {
         return Vec2(min(max(p.x, -limit), limit), min(max(p.y, -limit), limit))
     }
 
-    /// The right thumb went down: start loading the swing. Allowed any time I am at bat with a pitch to come or
-    /// on its way, so it can be loaded during the wind-up.
-    public func beginCharge(at now: Double) {
-        guard isBatting, let view, view.phase == .aim || canSwing, chargeStart == nil else { return }
-        chargeStart = now
+    /// Whether a swing can be picked now: I am at bat with a pitch to come, or on its way and not yet swung at.
+    public var canChooseSwing: Bool {
+        guard isBatting, let view, !view.finished else { return false }
+        return view.phase == .aim || canSwing
     }
 
-    /// Holds a load at this power however long the thumb stays down (nil: no cap). Only the DEBUG screenshot
-    /// demo sets it, so the meter can sit part-filled while the pitcher takes their time.
-    public var powerCap: Double?
-
-    /// Power of the swing being loaded, or nil when not loading.
-    public func chargePower(at now: Double) -> Double? {
-        chargeStart.map { start in
-            let power = Baseball.swingPower(held: now - start)
-            return powerCap.map { min($0, power) } ?? power
-        }
+    /// A tap on Power or Bunt: picks that swing for my next tap (the spoon on the zone changes at once: Power's
+    /// smaller bowl, the bunt's level spoon). A tap on the one already picked puts it back to Swing: for a bunt,
+    /// that pulls the spoon back (a take, unless I then swing). Swing itself is never "picked off".
+    public func chooseSwing(_ kind: Baseball.SwingKind) {
+        guard canChooseSwing else { return }
+        swingChoice = swingChoice == kind ? .swing : kind
     }
 
-    /// The power a swing let go now would have: the load so far, or a tap's when the thumb is up. The spoon ring
-    /// on the zone is drawn at this size.
-    public func livePower(at now: Double) -> Double {
-        chargePower(at: now) ?? Baseball.minimumSwingPower
+    /// Picks `kind` outright (no toggling): the screenshot demo, and VoiceOver's named actions.
+    public func pickSwing(_ kind: Baseball.SwingKind) {
+        guard canChooseSwing else { return }
+        swingChoice = kind
     }
 
-    /// The right thumb lifted: swing now with the loaded power (a quick tap swings lightly). Returns the action to
-    /// send (once per pitch), or nil when there is nothing to swing at (the load is dropped).
-    public func releaseSwing(at now: Double) -> Baseball.Action? {
-        guard let power = chargePower(at: now) else { return nil }
-        chargeStart = nil
-        return swing(power: power, at: now)
+    /// The swing the spoon on the zone is drawn for: the one I swung, or the one I have picked.
+    public var shownSwing: Baseball.SwingKind { mySwing?.kind ?? swingChoice }
+
+    /// Whether I am squared round to bunt (picked Bunt, the pitch still to come or on its way, not yet bunted).
+    public var isSquared: Bool { swingChoice == .bunt && canChooseSwing && mySwing == nil }
+
+    /// A tap on Swing: swings now with the swing I picked (Swing or Power; one tap, timed by the moment the
+    /// thumb went down). Squared to bunt, a tap on Swing does nothing: the bunt goes by itself as the ball
+    /// arrives (`takeIfPassed`). Returns the action to send (once per pitch), or nil when there is nothing to
+    /// swing at.
+    public func swing(at now: Double) -> Baseball.Action? {
+        guard swingChoice != .bunt else { return nil }
+        return swing(kind: swingChoice, at: now)
     }
 
-    /// Swings now at `power` (VoiceOver's action, and what `releaseSwing` ends in). Returns the action to send
-    /// (once per pitch), or nil when there is nothing to swing at.
-    public func swing(power: Double = Baseball.mediumSwingPower, at now: Double) -> Baseball.Action? {
+    /// Swings now with `kind` (VoiceOver's actions and the tests). Returns the action to send (once per pitch).
+    public func swing(kind: Baseball.SwingKind, at now: Double) -> Baseball.Action? {
         guard canSwing, let pitch = view?.pitch else { return nil }
-        chargeStart = nil
-        let swing = Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y,
-                                   power: min(max(power, 0), 1), x: batAim.x)
+        return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y, x: batAim.x,
+                                     kind: kind), at: now)
+    }
+
+    /// Swings now as a phone from before the swing buttons did, by `power` alone (no kind): the sweeps that walk
+    /// the old powers, and an older phone's swing in the tests.
+    public func swing(power: Double, at now: Double) -> Baseball.Action? {
+        guard canSwing, let pitch = view?.pitch else { return nil }
+        return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y,
+                                     power: min(max(power, 0), 1), x: batAim.x), at: now)
+    }
+
+    /// Judges `swing` here (made at `now` on this phone), keeps it as mine and returns it to send.
+    private func commit(_ swing: Baseball.Swing, at now: Double) -> Baseball.Action? {
+        guard let pitch = view?.pitch else { return nil }
         mySwing = swing
         mySwingAt = now
         myContact = Baseball.contact(pitch: pitch, swing: swing, difficulty: level)
@@ -554,10 +584,24 @@ public final class BaseballClient {
     public var realFlightEnabled: Bool { view?.realFlight == true }
 
     /// Once the pitch has gone by on this screen without a swing, tell the host (it would also time out).
+    /// Squared to bunt, the moment the ball reaches the spoon: the bunt (`SwingKind.bunt`, timed at the plate,
+    /// the spoon where it is now) when the ball's middle is in the level spoon's bowl; otherwise the spoon is
+    /// pulled back and it is a take, there and then. Call often (the view's 20 ms loop).
     public func takeIfPassed(at now: Double) -> Baseball.Action? {
-        guard canSwing, let pitch = view?.pitch, pitchTime(at: now) >= pitch.plateTime + 0.3 else { return nil }
+        guard canSwing, let pitch = view?.pitch else { return nil }
+        let t = pitchTime(at: now)
+        if swingChoice == .bunt, t >= pitch.plateTime {
+            let bunt = Baseball.Swing(pitch: pitch.number, time: pitch.plateTime, height: batAim.y, x: batAim.x,
+                                      kind: .bunt)
+            if Baseball.contact(pitch: pitch, swing: bunt, difficulty: level) != nil {
+                // The ball left the spoon at the plate, a moment before this check.
+                return commit(bunt, at: now - max(0, t - pitch.plateTime))
+            }
+            tookPitch = pitch.number
+            return .take(pitch.number)
+        }
+        guard t >= pitch.plateTime + 0.3 else { return nil }
         tookPitch = pitch.number
-        chargeStart = nil
         return .take(pitch.number)
     }
 
@@ -1338,14 +1382,12 @@ extension BaseballClient {
     public func releaseHeldInputs(at now: Double) {
         heldInputsReleased += 1
         pitchSent = false
-        chargeStart = nil
         windStart = nil
         // The pitching aim stick lets go too: the target stays where it is.
         pitchStick = nil
         pitchAimVelocity = .zero
         // The aim stick lets go where it is, at once (nothing moves while paused).
         aimStick = nil
-        aimVelocity = .zero
         aimTouching = false
         if chaseHeld, steersChance, view?.chance != nil, !chaseBandIsOpen(at: now) {
             queuedMark = (target: nil, stick: nil, time: playTime(at: now))

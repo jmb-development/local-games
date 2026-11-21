@@ -3,14 +3,13 @@ import GameCore
 import RealtimeKit
 
 /// Scripted hands for the batter: the first-pitch teaching ghost (a fingertip that pushes the resting aim stick
-/// as it slides the ring, `SpoonBallAimStick.ghostPush`, then a hold on the Swing disc), and a four-step loop for
-/// screenshot sessions (`-LGDebugSpoonBallDemo`, DEBUG builds only) that aims, holds and lets go through the same
-/// client calls the stick and the disc make. Pure and
-/// platform-free, so it is unit-tested.
+/// as it slides the ring, `SpoonBallAimStick.ghostPush`, then a tap on the Swing disc), and a four-step loop for
+/// screenshot sessions (`-LGDebugSpoonBallDemo`, DEBUG builds only) that aims, picks a swing and taps through the
+/// same client calls the stick and the buttons make. Pure and platform-free, so it is unit-tested.
 public enum SpoonBallAimDemo {
     // MARK: The teaching ghost
 
-    /// How long the ghost fingertip slides over the pad, and how long the ghost hold on the Swing disc lasts
+    /// How long the ghost fingertip slides over the pad, and how long the ghost press on the Swing disc lasts
     /// straight after it.
     public static let ghostAimSeconds: Double = 1.6
     public static let ghostHoldSeconds: Double = 0.8
@@ -33,8 +32,8 @@ public enum SpoonBallAimDemo {
         return .zero
     }
 
-    /// The ghost hold: how full the Swing disc's meter is drawn (0 ... 0.6 and back) at `t` seconds after the
-    /// ghost began, nil outside the hold.
+    /// The ghost press on the Swing disc: how far it is drawn pressed in (0 ... 0.6 and back) at `t` seconds after
+    /// the ghost began, nil outside the press.
     public static func ghostHold(at t: Double) -> Double? {
         let u = (t - ghostAimSeconds) / ghostHoldSeconds
         guard u >= 0, u < 1 else { return nil }
@@ -43,32 +42,30 @@ public enum SpoonBallAimDemo {
 
     // MARK: The scripted at-bats
 
-    /// One scripted pitch: where the ring is put while the pitcher aims, the power held, when the thumb lets go
-    /// against the ball crossing the plate (seconds, + late), and how much of the way the ring then follows the
-    /// pitch to where it crosses (1: fully, 0: not at all).
+    /// One scripted pitch: where the ring is put while the pitcher aims, which swing is picked (`kind`), when the
+    /// thumb taps Swing against the ball crossing the plate (seconds, + late; a bunt taps nothing, it goes by
+    /// itself), and how much of the way the ring then follows the pitch to where it crosses (1: fully, 0: not at
+    /// all).
     public struct Step: Sendable, Hashable {
         public var spot: Vec2
-        public var power: Double
-        public var releaseOffset: Double
+        public var kind: Baseball.SwingKind
+        public var tapOffset: Double
         public var track: Double
 
-        public init(spot: Vec2, power: Double, releaseOffset: Double, track: Double) {
+        public init(spot: Vec2, kind: Baseball.SwingKind, tapOffset: Double, track: Double) {
             self.spot = spot
-            self.power = power
-            self.releaseOffset = releaseOffset
+            self.kind = kind
+            self.tapOffset = tapOffset
             self.track = track
         }
-
-        /// A tap: no hold to show, the thumb goes down just before it lifts.
-        public var isTap: Bool { power <= Baseball.minimumSwingPower + 1e-9 }
     }
 
-    /// Clean contact at 0.6 power; an early small load; full power off-centre; a tap left off-centre (a miss).
+    /// A clean Swing; an early Power swing; a bunt on the ball; a Swing left off-centre (a miss).
     public static let steps: [Step] = [
-        Step(spot: Vec2(0.55, 0.45), power: 0.60, releaseOffset: 0, track: 1),
-        Step(spot: Vec2(-0.60, -0.30), power: 0.35, releaseOffset: -0.04, track: 1),
-        Step(spot: Vec2(0.30, -0.65), power: 1.00, releaseOffset: 0.02, track: 0.55),
-        Step(spot: Vec2(-0.45, 0.60), power: Baseball.minimumSwingPower, releaseOffset: 0.05, track: 0),
+        Step(spot: Vec2(0.55, 0.45), kind: .swing, tapOffset: 0, track: 1),
+        Step(spot: Vec2(-0.60, -0.30), kind: .power, tapOffset: -0.02, track: 1),
+        Step(spot: Vec2(0.30, -0.65), kind: .bunt, tapOffset: 0, track: 1),
+        Step(spot: Vec2(-0.45, 0.60), kind: .swing, tapOffset: 0.05, track: 0),
     ]
 
     /// The scripted at-bat for pitch number `n` (cycles through `steps`).
@@ -82,25 +79,21 @@ public enum SpoonBallAimDemo {
         public var aim: Vec2
         /// The left thumb is on the pad.
         public var touching: Bool
-        /// The right thumb is down on the Swing disc.
-        public var holding: Bool
-        /// The load is held at this power (the meter sits part-filled).
-        public var powerCap: Double?
-        /// The right thumb lifts now.
-        public var release: Bool
+        /// The swing picked now (nil: leave the pick as it is).
+        public var choose: Baseball.SwingKind?
+        /// The right thumb taps Swing now.
+        public var tap: Bool
     }
 
-    /// When, in the aim phase, the ring starts and stops gliding to the step's spot, and when the hold starts.
+    /// When, in the aim phase, the ring starts and stops gliding to the step's spot, and when the swing is picked.
     public static let aimGlide: ClosedRange<Double> = 0.5...1.5
-    public static let holdFrom: Double = 1.8
+    public static let chooseFrom: Double = 1.8
     /// The part of the flight over which the ring follows the pitch.
     public static let trackDepth: ClosedRange<Double> = 0.55...0.92
-    /// A tap's thumb goes down this long before it lifts.
-    public static let tapLead: Double = 0.05
 
     /// Where the ring ends up for `step` against a pitch crossing at `crossing`: `track` of the way from the
     /// step's spot. A step that does not follow at all is there to show a miss, so it stands on whichever of its
-    /// spot and the mirror of it is further from the ball (always outside a tap's ring).
+    /// spot and the mirror of it is further from the ball (always outside the bowl).
     public static func finalAim(step: Step, crossing: Vec2) -> Vec2 {
         if step.track <= 0 {
             let mirror = Vec2(-step.spot.x, -step.spot.y)
@@ -118,12 +111,9 @@ public enum SpoonBallAimDemo {
             let u = (phaseTime - aimGlide.lowerBound) / (aimGlide.upperBound - aimGlide.lowerBound)
             let gliding = u > 0 && u < 1
             let aim = glide(last, step.spot, u)
-            return Pose(aim: aim, touching: gliding, holding: !step.isTap && phaseTime >= holdFrom,
-                        powerCap: step.power, release: false)
+            return Pose(aim: aim, touching: gliding, choose: phaseTime >= chooseFrom ? step.kind : nil, tap: false)
         case .pitch:
-            guard let pitch else {
-                return Pose(aim: last, touching: false, holding: false, powerCap: step.power, release: false)
-            }
+            guard let pitch else { return Pose(aim: last, touching: false, choose: step.kind, tap: false) }
             // Finish getting to the spot during the wind-up if the pitch came early, then follow the ball in.
             let settle = pitchTime / Baseball.windup
             let start = glide(last, step.spot, settle)
@@ -131,13 +121,11 @@ public enum SpoonBallAimDemo {
             let t = (depth - trackDepth.lowerBound) / (trackDepth.upperBound - trackDepth.lowerBound)
             let target = finalAim(step: step, crossing: Vec2(pitch.x, pitch.y))
             let aim = glide(start, target, t)
-            let releaseAt = pitch.plateTime + step.releaseOffset
-            let release = pitchTime >= releaseAt
-            let holding = !release && (step.isTap ? pitchTime >= releaseAt - tapLead : true)
-            return Pose(aim: aim, touching: (settle < 1 && last != step.spot) || (t > 0 && t < 1), holding: holding,
-                        powerCap: step.power, release: release)
+            let tap = step.kind != .bunt && pitchTime >= pitch.plateTime + step.tapOffset
+            return Pose(aim: aim, touching: (settle < 1 && last != step.spot) || (t > 0 && t < 1), choose: step.kind,
+                        tap: tap)
         case .play, .switchSides, .over:
-            return Pose(aim: last, touching: false, holding: false, powerCap: nil, release: false)
+            return Pose(aim: last, touching: false, choose: nil, tap: false)
         }
     }
 

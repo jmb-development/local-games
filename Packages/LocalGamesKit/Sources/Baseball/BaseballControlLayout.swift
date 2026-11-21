@@ -285,60 +285,6 @@ public enum SpoonBallControlSet: Sendable, Hashable {
 
 // MARK: - The timing rings' numbers
 
-/// The swing's power meter (`BattingControls`): a bar in the meter card top-right under the scoreboard
-/// (`SpoonBallLayout.meterCard`, the kit's `MeterCard` and `PowerBar`), where the right thumb doesn't cover it.
-/// It fills left to right while the thumb is down (full after `Baseball.swingChargeSeconds`), with ink ticks at a
-/// tap, half power and full power; on release it holds for `freeze` seconds at the power swung, then drains over
-/// `drain`, and the card goes once it is empty (`showsCard`). No gold: the power is not timed against anything
-/// (the swing's timing is the release, judged on the ball). The ring helpers (`progress`, `marks`, `sweep`) are
-/// kept for a ring-style meter (the kit previews); the Swing disc itself no longer carries one.
-public enum SpoonBallSwingMeter {
-    public static let sweep = 0.86
-    public static let freeze = 0.4
-    public static let drain = 0.2
-
-    /// A swing power's share of the meter: 0 a tap (`Baseball.minimumSwingPower`) ... 1 full power.
-    public static func share(_ power: Double) -> Double {
-        min(max((power - Baseball.minimumSwingPower) / (1 - Baseball.minimumSwingPower), 0), 1)
-    }
-
-    /// The meter's fill now, 0 ... 1: the load so far (`loading`, the power a release now would swing), or the
-    /// power just swung (`swung`, at `swungAt`), held, then draining.
-    public static func fill(loading: Double?, swung: Double?, swungAt: Double?, now: Double) -> Double {
-        if let loading { return share(loading) }
-        guard let swung, let swungAt else { return 0 }
-        let age = now - swungAt
-        if age < freeze { return share(swung) }
-        return share(swung) * max(0, 1 - (age - freeze) / drain)
-    }
-
-    /// The ring's progress for a fill.
-    public static func progress(_ fill: Double) -> Double { min(max(fill, 0), 1) * sweep }
-
-    /// The ticks on the ring: a tap, half power (`Baseball.mediumSwingPower`) and full power.
-    public static var marks: [Double] { [0, share(Baseball.mediumSwingPower) * sweep, sweep] }
-
-    /// The ticks on the card's bar (shares of the bar): a tap, half power and full power.
-    public static var barMarks: [Double] { [0, share(Baseball.mediumSwingPower), 1] }
-
-    /// Whether the meter card is up: while the swing loads (`loading`), and after a swing (`swungAt`) until the
-    /// bar has drained.
-    public static func showsCard(loading: Bool, swungAt: Double?, now: Double) -> Bool {
-        if loading { return true }
-        guard let swungAt else { return false }
-        let age = now - swungAt
-        return age >= 0 && age < freeze + drain
-    }
-
-    /// The card's caption for a fill: the size of the swing in one short word (the card is narrow), so the bar is
-    /// never read by its length alone.
-    public static func caption(_ fill: Double) -> String {
-        if fill >= 0.995 { return "Full!" }
-        if fill >= share(Baseball.mediumSwingPower) { return "Big" }
-        return "Easy"
-    }
-}
-
 /// The Catch button's timing ring (`StickFieldingControls`) from the catch cue (`Baseball.catchCue`): the ring
 /// runs round to the top as the ball comes in (it is full the moment the ball arrives), and the gold window is the
 /// catch window before that moment. Once the window has gone by, the gold goes too, so a late press is never shown

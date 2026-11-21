@@ -62,9 +62,8 @@ public enum SpoonBallSpoonMark {
     public static func result(pitch: Baseball.PitchRecord, swing: Baseball.Swing,
                               difficulty: SpoonBallDifficulty) -> Result {
         let (under, side, spot) = Baseball.spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
-        let scale = Baseball.reachScale(power: swing.power) * difficulty.tuning.reach
         // + : the spoon's middle right of the ball, so the ball was toward the handle (the batter is on the left).
-        let across = side / (Baseball.reachWidth * scale)
+        let across = side / Baseball.reachRadii(swing.shape, difficulty: difficulty).x
         if Baseball.contact(pitch: pitch, swing: swing, difficulty: difficulty) != nil {
             if spot <= difficulty.tuning.perfectSpot { return .sweetSpot }
             if spot > endShare, abs(across) > abs(under) { return across > 0 ? .handle : .tip }
@@ -80,14 +79,20 @@ public enum SpoonBallSpoonMark {
     /// The bowl's half-width and half-height (zone units): the rules' reach oval for a swing of `power` at
     /// `difficulty`, exactly (`SpoonBallFraming.aimRadii` over the zone's scale).
     public static func bowlRadii(power: Double, difficulty: SpoonBallDifficulty) -> Vec2 {
-        let s = Baseball.reachScale(power: power) * difficulty.tuning.reach
-        return Vec2(Baseball.reachWidth * s, Baseball.reachHeight * s)
+        bowlRadii(Baseball.swingShape(kind: nil, power: power), difficulty: difficulty)
+    }
+
+    /// The bowl for a swing of `shape` (`Baseball.swingShape`): Swing's, Power's smaller one, or the bunt's wide,
+    /// flat one (the spoon held level across the zone).
+    public static func bowlRadii(_ shape: Baseball.SwingShape, difficulty: SpoonBallDifficulty) -> Vec2 {
+        Baseball.reachRadii(shape, difficulty: difficulty)
     }
 
     /// The neck out of the bowl's side toward the batter, in the bowl's own radii (the bowl is drawn at unit
     /// radius and scaled to `bowlRadii`): how long it is past the bowl's edge, and its half-thickness.
-    public static let neckLength: Float = 0.75
-    public static let neckHalf: Float = 0.16
+    /// Exactly the rules' neck (`Baseball.neckLength`, `Baseball.neckHalf`): what is drawn is what is hit.
+    public static let neckLength = Float(Baseball.neckLength)
+    public static let neckHalf = Float(Baseball.neckHalf)
     /// The pip on the ball's middle, as a share of the ball's drawn radius: small enough to read as a point, at
     /// the toy scale about 3 pt across in the batting shot on the smallest phone.
     public static let ballPipShare: Float = 0.24
@@ -117,7 +122,7 @@ public enum SpoonBallSpoonMark {
 
 extension Baseball.SwingReport {
     /// The timing on its own, in a child's words: "On time", "A bit early", "Way late" (`Timing.title`).
-    public var timingWord: String { timing.title }
+    public var timingWord: String { bunt ? "Bunt" : timing.title }
 
     /// Where the spoon was against the ball's middle, in a child's words: "Spoon right on it" (on the ball, or
     /// near enough that the aim was not the problem), "Spoon a bit high" (on the ball but toward its edge),

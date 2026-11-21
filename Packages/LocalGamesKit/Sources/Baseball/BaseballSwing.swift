@@ -286,13 +286,13 @@ public enum SpoonBallSwing {
     }
 
     /// The batter and the spoon for a ring at `aim`: `load` (0 ... 1) cocks the spoon back before the swing (the
-    /// count-in as the pitch comes, or my own hold); `progress` is how far through the swing (nil before it; past
+    /// count-in as the pitch comes, or Power picked); `progress` is how far through the swing (nil before it; past
     /// 1 it holds the follow-through). At `progress == contact` the spoon lies along `contactLine` exactly.
     ///
     /// Before the swing the batter stands ready (`readyCock`): the hands up by the rear shoulder (`readyHandsUp`,
     /// or the ring's height if that is higher), the spoon angled up and back over that shoulder, clear of the
     /// zone, never lying across it. Loading draws it on back to fully cocked, so from the ready stance through the
-    /// count-in or my hold to the swing the spoon only ever moves one way; the swing (from the tap) brings it
+    /// count-in to the swing the spoon only ever moves one way; the swing (from the tap) brings it
     /// round to the ring as it always did.
     public static func pose(aim: Vec2, kind: SpoonBallPieces.Kind, difficulty: SpoonBallDifficulty, load: Float,
                             progress: Double?) -> Pose {
@@ -366,11 +366,11 @@ public enum SpoonBallSwing {
     }
 
     /// The load the waiting batter is posed with, from the last frame's (`previous`) toward this frame's `target`
-    /// (the count-in, or my own hold) over `delta` seconds. As designed (`SpoonBallProportions.zoneFit` 0) it is
+    /// (the count-in, or Power picked) over `delta` seconds. As designed (`SpoonBallProportions.zoneFit` 0) it is
     /// the target at once, exactly as it always was. Fitted, the load also moves the hands (forward to the swing's
     /// depth) and the spoon's tilt (flatter over the shoulder), so it is never let jump: at most a whole load in
     /// `loadEaseSeconds`, so a take (the pitch goes by unswung and the next aim begins with no load) eases the
-    /// spoon back off instead of snapping it, and my hold starting brings it on over a few frames. The count-in
+    /// spoon back off instead of snapping it, and picking Power brings it on over a few frames. The count-in
     /// itself loads more slowly than that (a whole load over half the fastest pitch's flight, 0.36 s for a Perfect Sizzler), so it is never
     /// held back.
     public static func easedLoad(_ previous: Float?, toward target: Float, delta: Double) -> Float {

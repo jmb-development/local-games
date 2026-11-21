@@ -25,8 +25,8 @@ import SwiftUI
 /// sits on the right above the Swing disc.
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
 /// zone. My controls: the aim stick under my left thumb moves the spoon ring (it rests bottom-left, and floats to
-/// wherever the thumb lands on the left half), and pressing and holding the Swing disc
-/// bottom-right loads the swing (let go to swing), when I bat; when I pitch, the same floating stick moves the
+/// wherever the thumb lands on the left half), and a tap on the Swing disc bottom-right swings (Power and Bunt
+/// beside it pick the swing), when I bat; when I pitch, the same floating stick moves the
 /// target, with the pitch chips beside it, and the right thumb holds the Throw disc or draws the pitch, as this
 /// phone's pitching mode says (`PitchingControls`, `SpoonBallPitchMode`); tap
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
@@ -146,11 +146,14 @@ struct SpoonBallView: View {
                 }
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
-                    demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
+                    demo.step(client: client, view: context.publicView, now: clock.now(), release: tapSwing,
                               throwPitch: accessibleThrow, field: field, throwBall: { throwBall($0) })
                 }
                 #endif
-                if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
+                // A pitch gone by, or a squared bunt meeting the ball (with its contact haptic).
+                if let take = client.takeIfPassed(at: clock.now()) {
+                    if case .swing = take { sendSwing(take) } else { context.send(take) }
+                }
                 // A thumb still holding a throw on the meter as the pick closes: it throws for them.
                 if Baseball.throwMeter, let held = throwMeter.releaseIfDue(client: client, at: clock.now()) {
                     sendThrow(held)
@@ -186,8 +189,8 @@ struct SpoonBallView: View {
         switch SpoonBallControlSet.current(client, view: view) {
         case .batting:
             // Up through the call too, so the pad and the disc do not come and go between pitches.
-            BattingControls(client: client, clock: clock, view: view, tint: tint, onPress: loadSwing,
-                            onRelease: releaseSwing, onAccessibleSwing: accessibleSwing)
+            BattingControls(client: client, clock: clock, view: view, tint: tint, onSwing: tapSwing,
+                            onChoose: chooseSwing, onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         case .pitching:
             // Mirrored like the pitcher's camera behind the mound, so a push right on the stick moves the target
@@ -226,23 +229,24 @@ struct SpoonBallView: View {
         }
     }
 
-    /// The right thumb went down: start loading the swing.
-    private func loadSwing() {
+    /// The right thumb went down: swing now with the swing picked (the timing is this moment).
+    private func tapSwing() {
         guard !clock.isPaused else { return }
         client.cancelGhost()
-        client.beginCharge(at: clock.now())
-    }
-
-    /// The right thumb lifted: swing with what has loaded (the timing is this moment).
-    private func releaseSwing() {
-        guard !clock.isPaused else { return }
-        sendSwing(client.releaseSwing(at: clock.now()))
-    }
-
-    /// VoiceOver: swing now at half power, no hold needed.
-    private func accessibleSwing() {
-        guard !clock.isPaused else { return }
         sendSwing(client.swing(at: clock.now()))
+    }
+
+    /// A tap on Power or Bunt: pick it (or back to Swing).
+    private func chooseSwing(_ kind: Baseball.SwingKind) {
+        guard !clock.isPaused else { return }
+        client.cancelGhost()
+        client.chooseSwing(kind)
+    }
+
+    /// VoiceOver: swing now (`kind`).
+    private func accessibleSwing(_ kind: Baseball.SwingKind) {
+        guard !clock.isPaused else { return }
+        sendSwing(client.swing(kind: kind, at: clock.now()))
     }
 
     private func sendSwing(_ action: Baseball.Action?) {
@@ -411,19 +415,16 @@ final class SpoonBallDemoDriver {
             let pose = SpoonBallAimDemo.pose(step: SpoonBallAimDemo.step(forPitch: index), from: last, phase: view.phase,
                                              phaseTime: max(0, client.phaseTime(at: now) - ghostOffset),
                                              pitch: view.pitch, pitchTime: client.pitchTime(at: now))
-            client.powerCap = pose.powerCap
             if client.aimTouching != pose.touching { client.aimTouching = pose.touching }
             guard client.mySwing == nil else { return }
             if client.batAim != pose.aim { client.setAim(pose.aim) }
             // Every fifth pitch is let go by, so a session also shows a take landing in the mitt.
-            if index % 5 == 4 { return }
-            if pose.release {
-                guard client.canSwing else { return }
-                if client.chargeStart == nil { client.beginCharge(at: now) }
-                release()
-            } else if pose.holding, client.chargeStart == nil {
-                client.beginCharge(at: now)
+            if index % 5 == 4 {
+                if client.swingChoice != .swing { client.pickSwing(.swing) }
+                return
             }
+            if let kind = pose.choose, client.swingChoice != kind { client.pickSwing(kind) }
+            if pose.tap, client.canSwing { release() }
         } else {
             if client.aimTouching { client.aimTouching = false }
             if client.isPitching, view.phase == .aim, client.phaseTime(at: now) >= 1.2 {
@@ -531,7 +532,7 @@ struct SpoonBallHUD: View {
                                                                                                 paused: clock.isPaused))
                         }
                         if strip {
-                            TurnPill(view: view, me: me, players: players, singleRow: true)
+                            TurnPill(view: view, me: me, players: players, singleRow: true, swing: client.swingChoice)
                                 .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
                                 .transition(.opacity)
                         }
@@ -640,13 +641,17 @@ private struct TurnPill: View {
     let me: PlayerID
     let players: [PlayerInfo]
     let singleRow: Bool
+    /// The swing I have picked, when I bat (said up here too, where no thumb covers it: "Power swing", "Bunting").
+    var swing: Baseball.SwingKind = .swing
 
     var body: some View {
         let layout = singleRow ? AnyLayout(HStackLayout(spacing: AppTheme.Spacing.s))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         layout {
             if let batter = view.batter, let player = players.first(where: { $0.id == batter }) {
-                role(player, label: batter == me ? "Your swing" : "Batting", team: view.battingTeam)
+                let mine = swing == .power ? "Power swing" : swing == .bunt ? "Bunting" : "Your swing"
+                role(player, label: batter == me ? mine : "Batting", team: view.battingTeam,
+                     loud: batter == me && swing != .swing)
             }
             if let pitcher = view.pitcher, let player = players.first(where: { $0.id == pitcher }) {
                 role(player, label: pitchWords ?? (pitcher == me ? "Your pitch" : "Pitching"), team: view.pitchingTeam)
@@ -672,7 +677,7 @@ private struct TurnPill: View {
         return "\(pitch.kind.title), \(grade.title)"
     }
 
-    private func role(_ player: PlayerInfo, label: String, team: Int) -> some View {
+    private func role(_ player: PlayerInfo, label: String, team: Int, loud: Bool = false) -> some View {
         HStack(spacing: 5) {
             PlayerAvatarView(player: player, size: 20, isHighlighted: player.id == me)
                 .playerMark(colorIndex: player.colorIndex, avatarSize: 20)
@@ -683,9 +688,9 @@ private struct TurnPill: View {
                 .minimumScaleFactor(0.75)
             TeamMark(team: team, size: 10)
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(loud ? .footnote.weight(.heavy) : .caption2.weight(.semibold))
                 .fontDesign(.rounded)
-                .foregroundStyle(AppTheme.Ink.secondary)
+                .foregroundStyle(loud ? AppTheme.Ink.primary : AppTheme.Ink.secondary)
                 .lineLimit(1)
         }
         .frame(height: 22)
@@ -1080,7 +1085,7 @@ private struct CallSlot: View {
                      spoken: readout.map { "\(title). \($0.spokenDetail)" })
             }
             switch report.grade {
-            case .perfect?: return contact("Perfect", "star.fill", DesignTokens.Accent.butter.light)
+            case .perfect?: return contact(report.perfectTitle, "star.fill", DesignTokens.Accent.butter.light)
             case .good?: return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
             case .early?, .late?: return contact(report.line, "circle.lefthalf.filled", nil)
             case nil:
@@ -1093,8 +1098,9 @@ private struct CallSlot: View {
         }
         // What to do now.
         if view.batter == me, view.phase == .aim {
-            return Item(title: "Hold Swing, let go as the ball arrives", symbol: "hand.tap.fill", fill: nil, isCall: false,
-                        big: false)
+            return Item(title: client.swingChoice == .bunt ? "Bunt: put the spoon on the ball"
+                            : "Tap \(client.swingChoice.title) as the ball arrives",
+                        symbol: client.swingChoice.symbol, fill: nil, isCall: false, big: false)
         }
         if view.phase == .play, let chance = view.chance, view.isFielding(me) {
             // A teammate runs this one: my phone has nothing to press, and says whose ball it is.

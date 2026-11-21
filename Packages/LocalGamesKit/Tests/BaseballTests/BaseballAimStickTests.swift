@@ -102,106 +102,134 @@ final class BaseballAimStickTests: XCTestCase {
         XCTAssertEqual(S.speed(for: Vec2(.infinity, 0)), .zero)
     }
 
-    /// The teaching ghost pushes the resting stick the way its fingertip slides the ring (up-right first, then
-    /// down-left, then back), never past full, and not at all once it has slid.
-    func testTheGhostPushesTheRestingStickTheWayTheRingGoes() {
-        let first = S.ghostPush(at: 0.25)
-        XCTAssertGreaterThan(first.x, 0)
-        XCTAssertGreaterThan(first.y, 0, "up-right to the first stop")
-        let second = S.ghostPush(at: 0.8)
-        XCTAssertLessThan(second.x, 0)
-        XCTAssertLessThan(second.y, 0, "down-left to the second")
-        let back = S.ghostPush(at: 1.35)
-        XCTAssertGreaterThan(back.x, 0, "back to the middle")
-        for k in 0...160 {
-            XCTAssertLessThanOrEqual(S.ghostPush(at: Double(k) / 100).length, 1 + 1e-9)
+    /// The batter's stick is a position stick: the stick's middle is the zone's middle, a full push the zone's
+    /// edge and a little more, whichever way, never further; the spoon eases there quickly (two thirds of the way
+    /// in `followSeconds`, all but there in a fifth of a second), never overshooting, so a small correction is a
+    /// small move (John's video: the speed stick overshot and wandered off the zone).
+    func testTheBatterStickPointsAtASpotInTheZone() {
+        XCTAssertEqual(S.spot(for: .zero), .zero, "a centred stick is the zone's middle")
+        XCTAssertEqual(S.spot(for: Vec2(1, 0)).x, S.spotReach, accuracy: 1e-12)
+        XCTAssertGreaterThan(S.spotReach, 1, "a full push reaches just past the zone's edge")
+        XCTAssertLessThan(S.spotReach, 1.25, "but never far off it")
+        XCTAssertEqual(S.spot(for: Vec2(3, 4)).length, S.spotReach, accuracy: 1e-12, "never past a full push")
+        XCTAssertEqual(S.spot(for: Vec2(0, -0.5)).y, -0.5 * S.spotReach, accuracy: 1e-12, "a half push, half way")
+        XCTAssertEqual(S.spot(for: Vec2(.nan, 0)), .zero)
+        // Eased: most of the way quickly, and never past the target.
+        var aim = Vec2.zero
+        let target = Vec2(0.3, -0.2)
+        var t = 0.0
+        while t < 0.2 {
+            aim = S.follow(aim: aim, toward: target, dt: 1.0 / 60)
+            XCTAssertLessThanOrEqual(aim.x, target.x + 1e-12, "no overshoot")
+            t += 1.0 / 60
         }
-        XCTAssertEqual(S.ghostPush(at: SpoonBallAimDemo.ghostAimSeconds + 0.1), .zero, "the hold: no push")
-        XCTAssertEqual(S.ghostPush(at: -1), .zero)
-        // Its push would move the ring about as fast as the ghost does.
-        let speed = S.speed(for: first).length
-        let h = 0.01
-        let ghost = (SpoonBallAimDemo.ghostAim(at: 0.25 + h)! - SpoonBallAimDemo.ghostAim(at: 0.25 - h)!) / (2 * h)
-        XCTAssertEqual(speed, ghost.length, accuracy: 0.05)
+        XCTAssertLessThan((aim - target).length, 0.01, "all but there within a fifth of a second")
+        let first = S.follow(aim: .zero, toward: Vec2(1, 0), dt: S.followSeconds)
+        XCTAssertEqual(first.x, 1 - exp(-1), accuracy: 1e-9)
+        XCTAssertEqual(S.follow(aim: aim, toward: Vec2(1, 1), dt: 0), aim)
+        XCTAssertEqual(S.follow(aim: aim, toward: Vec2(1, 1), dt: .nan), aim)
     }
 
-    /// The client: a thumb landing on the stick ends the ghost and counts toward the "Push to aim" hint once a
-    /// pitch; stepping moves the ring the way it is pushed; let go, the ring stays where it was left for the next
-    /// pitch; idle steps change nothing; a pause lets the stick go at once. The swing then carries the ring.
-    func testTheClientMovesTheRingOnTheStick() throws {
+    /// The teaching ghost leans the resting stick where its fingertip has the spoon (up-right first, then
+    /// down-left, then back to the middle), never past full, and not at all once it has slid.
+    func testTheGhostPushesTheRestingStickWhereTheRingIs() {
+        let first = S.ghostPush(at: 0.5)
+        XCTAssertGreaterThan(first.x, 0)
+        XCTAssertGreaterThan(first.y, 0, "up-right at the first stop")
+        let second = S.ghostPush(at: 1.1)
+        XCTAssertLessThan(second.x, 0)
+        XCTAssertLessThan(second.y, 0, "down-left at the second")
+        for k in 0...160 {
+            XCTAssertLessThanOrEqual(S.ghostPush(at: Double(k) / 100).length, 1 + 1e-9)
+            // The stick drawn is the spot the ghost has the spoon at.
+            if let aim = SpoonBallAimDemo.ghostAim(at: Double(k) / 100), aim.length < S.spotReach {
+                XCTAssertEqual((S.spot(for: S.ghostPush(at: Double(k) / 100)) - aim).length, 0, accuracy: 1e-9)
+            }
+        }
+        XCTAssertEqual(S.ghostPush(at: SpoonBallAimDemo.ghostAimSeconds + 0.1), .zero, "the press: no push")
+        XCTAssertEqual(S.ghostPush(at: -1), .zero)
+    }
+
+    /// The client: a thumb landing on the stick ends the ghost and counts toward the "Aim" hint once a pitch; the
+    /// spoon goes where the stick points; let go, it stays put; a pause lets the stick go at once. The swing
+    /// carries the spoon where it was, and from the swing it is frozen. Each new pitch starts it in the middle
+    /// again (John's video: the next pitch began with the spoon on the plate, where the last swing left it).
+    func testTheClientMovesTheSpoonWhereTheStickPoints() throws {
         var sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let batter = BaseballClient(me: sim[0])
         batter.receive(sim.publicView(), at: 0)
         XCTAssertTrue(batter.isBatting)
         XCTAssertNotNil(batter.ghostStart, "the teaching ghost is waiting to play")
-        XCTAssertFalse(batter.ghostDone)
 
         // Idle: nothing moves.
         batter.stepAimStick(at: 0.1)
         batter.stepAimStick(at: 0.5)
         XCTAssertEqual(batter.batAim, .zero)
-        XCTAssertNil(batter.aimStick)
 
-        // The thumb lands and pushes right and up.
+        // The thumb lands and pushes right: the spoon goes to the zone's right edge and a little past, no further.
         batter.aimStickMoved(Vec2(1, 0), at: 1)
         XCTAssertTrue(batter.ghostDone, "a touch ends the ghost")
         XCTAssertTrue(batter.aimTouching)
         XCTAssertEqual(batter.padPitches, 1, "counts toward the hint")
-        XCTAssertEqual(batter.aimStick, Vec2(1, 0))
         var t = 1.0
-        while t < 1.3 {
+        while t < 1.5 {
             t += 1.0 / 60
             batter.stepAimStick(at: t)
         }
-        XCTAssertGreaterThan(batter.batAim.x, 0.5)
+        XCTAssertEqual(batter.batAim.x, S.spotReach, accuracy: 1e-9)
         XCTAssertEqual(batter.batAim.y, 0, accuracy: 1e-12)
-        batter.aimStickMoved(Vec2(0, 0.9), at: t)
-        while t < 1.6 {
+        // A small move back is a small move.
+        batter.aimStickMoved(Vec2(0.8, 0.2), at: t)
+        while t < 2 {
             t += 1.0 / 60
             batter.stepAimStick(at: t)
         }
-        XCTAssertGreaterThan(batter.batAim.y, 0.4, "and up")
+        XCTAssertEqual(batter.batAim.x, 0.8 * S.spotReach, accuracy: 1e-9)
+        XCTAssertEqual(batter.batAim.y, 0.2 * S.spotReach, accuracy: 1e-9)
 
-        // Let go: it stops where it is and stays.
+        // Let go: it stays put.
         batter.aimStickReleased(at: t)
         XCTAssertNil(batter.aimStick)
         XCTAssertFalse(batter.aimTouching)
-        batter.stepAimStick(at: t + 0.1)
         let left = batter.batAim
         batter.stepAimStick(at: t + 2)
         XCTAssertEqual(batter.batAim, left, "stays where it was left")
-        XCTAssertLessThanOrEqual(abs(left.x), B.batLimit)
-        XCTAssertLessThanOrEqual(abs(left.y), B.batLimit)
 
-        // A long gap between steps never throws the ring (a stalled frame is at most one short step).
-        batter.aimStickMoved(Vec2(-1, 0), at: t + 10)
-        batter.stepAimStick(at: t + 20)
-        XCTAssertGreaterThan(batter.batAim.x, left.x - S.topSpeed * S.longestStep - 1e-9)
-
-        // A pause lets it go at once: nothing moves on.
-        batter.releaseHeldInputs(at: t + 20)
+        // A pause lets it go at once.
+        batter.aimStickMoved(Vec2(-1, 0), at: t + 3)
+        batter.releaseHeldInputs(at: t + 3)
         XCTAssertNil(batter.aimStick)
-        XCTAssertFalse(batter.aimTouching)
         let paused = batter.batAim
-        batter.stepAimStick(at: t + 21)
+        batter.stepAimStick(at: t + 4)
         XCTAssertEqual(batter.batAim, paused)
 
-        // The swing carries the ring where the stick left it (the host's swing is unchanged: only the input is new).
+        // The swing carries the spoon where it is; from then on it is frozen, whatever the thumb does.
         try sim.send(.pitch(B.Aim(kind: .simmer, x: 0.4, y: -0.3, accuracy: 1)), as: sim[1])
         batter.receive(sim.publicView(), at: 30)
         let pitch = try XCTUnwrap(sim.state.pitch)
         let release = 30 + pitch.plateTime
-        batter.beginCharge(at: release - 0.2)
-        let action = try XCTUnwrap(batter.releaseSwing(at: release))
-        guard case let .swing(swing) = action else { return XCTFail("a swing: \(action)") }
+        guard case let .swing(swing)? = batter.swing(at: release) else { return XCTFail("a swing") }
         XCTAssertEqual(try XCTUnwrap(swing.x), paused.x, accuracy: 1e-3)
         XCTAssertEqual(swing.height, paused.y, accuracy: 1e-3)
+        batter.aimStickMoved(Vec2(0, -1), at: release + 0.1)
+        batter.stepAimStick(at: release + 0.2)
+        batter.stepAimStick(at: release + 0.5)
+        XCTAssertEqual(batter.batAim, paused, "frozen from the swing")
+        batter.aimStickReleased(at: release + 0.5)
+
+        // Play on to the next pitch (the host takes it for a silent batter): the spoon starts it in the middle again.
+        for _ in 0..<(60 * 20) where sim.state.phase != .aim {
+            try sim.tick(1.0 / 30)
+        }
+        XCTAssertEqual(sim.state.phase, .aim)
+        batter.receive(sim.publicView(), at: release + 30)
+        XCTAssertEqual(batter.batAim, .zero, "back in the middle for the next pitch")
     }
 
     /// The stick is the thumb's: it runs in real seconds whatever the game's pace. The client steps on the match
-    /// clock, which runs at the host's pace (`Baseball.clockRate`, 0.75), so 0.3 s of it is 0.4 real seconds of
-    /// push, and the ring moves exactly as `SpoonBallAimStick.step` moves it over those real seconds. The pitcher's
-    /// aim stick does the same.
+    /// clock, which runs at the host's pace (`Baseball.clockRate`, 0.75), so 0.3 s of it is 0.4 real seconds, and
+    /// the spoon eases exactly as `SpoonBallAimStick.follow` eases it over those real seconds. The pitcher's aim
+    /// stick does the same with its speed (`step`).
     func testTheStickRunsInRealSecondsWhateverThePace() throws {
         let sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let view = sim.publicView()
@@ -211,19 +239,19 @@ final class BaseballAimStickTests: XCTestCase {
         let batter = BaseballClient(me: sim[0])
         batter.receive(view, at: 0)
         batter.aimStickMoved(Vec2(1, 0), at: 1)
-        var expected = (aim: Vec2.zero, velocity: Vec2.zero)
+        var expected = Vec2.zero
         var t = 1.0
-        for _ in 0..<15 {
+        for _ in 0..<3 {
             t += 0.02
             batter.stepAimStick(at: t)
-            expected = S.step(aim: expected.aim, velocity: expected.velocity, stick: Vec2(1, 0), dt: 0.02 / rate)
+            expected = S.follow(aim: expected, toward: S.spot(for: Vec2(1, 0)), dt: 0.02 / rate)
         }
-        XCTAssertEqual(batter.batAim.x, expected.aim.x, accuracy: 1e-12)
+        XCTAssertEqual(batter.batAim.x, expected.x, accuracy: 1e-12)
         XCTAssertEqual(S.realSeconds(0.3, view: view), 0.4, accuracy: 1e-9)
         // Further than the paced clock alone would take it.
-        var paced = (aim: Vec2.zero, velocity: Vec2.zero)
-        for _ in 0..<15 { paced = S.step(aim: paced.aim, velocity: paced.velocity, stick: Vec2(1, 0), dt: 0.02) }
-        XCTAssertGreaterThan(batter.batAim.x, paced.aim.x * 1.2)
+        var paced = Vec2.zero
+        for _ in 0..<3 { paced = S.follow(aim: paced, toward: S.spot(for: Vec2(1, 0)), dt: 0.02) }
+        XCTAssertGreaterThan(batter.batAim.x, paced.x * 1.05)
 
         // The pitcher's stick too.
         let pitcher = BaseballClient(me: try XCTUnwrap(view.pitcher))

@@ -13,12 +13,13 @@ import RealtimeKit
 ///    (its RNG) and releases.
 /// 2. **Pitch** (`Phase.pitch`): every phone animates the same deterministic flight (`PitchRecord`) from when the
 ///    view arrived, with a frame closing on the strike zone as the ball comes in. Before and during the pitch the
-///    batter moves the spoon ring over the strike zone (the left thumb); the right thumb goes down to load the
-///    swing (`swingPower(held:)`, a quick tap is the lightest) and lifts to swing: the **batter's phone judges
-///    contact** against the moment of release (latency-free on a call) and sends `.swing(Swing)` with the seconds
-///    since the pitch arrived, the ring's spot and the loaded power. The ball has to cross inside the ring
-///    (smaller for more power) and the swing has to be in time (a narrower window for more power); timing grades
-///    it (Perfect, Good, Early, Late), the ring's spot lifts it or tops it, and power sends it further. The host
+///    batter moves the spoon over the strike zone (the left thumb) and picks a swing (`SwingKind`: Swing, Power,
+///    or Bunt); one tap swings (a squared bunt goes by itself as the ball arrives): the **batter's phone judges
+///    contact** against the moment of the tap (latency-free on a call) and sends `.swing(Swing)` with the seconds
+///    since the pitch arrived, the spoon's spot and the kind. The ball's middle has to meet the spoon (its bowl,
+///    or its neck for a jammed hit; Power's bowl is smaller, the bunt's wide and flat) and the swing has to be in
+///    time (Power's window is tighter); timing grades it (Perfect, Good, Early, Late), the spoon's spot lifts it
+///    or tops it, and a squared-up Power swing sends it further. The host
 ///    checks the timing is possible (not ahead of what it
 ///    has simulated, not stale), recomputes the same contact with `contact(pitch:swing:)` and resolves the play.
 ///    A batter who lets it go sends `.take`; the host also times out a silent batter.
@@ -334,24 +335,36 @@ public enum Baseball: GameDefinition {
     }
 
     /// The batter's swing, measured on their phone: `time` seconds after the pitch view arrived (the moment the
-    /// thumb lifted), where the spoon ring was aimed (`x` across and `height` up, zone units) and how hard
-    /// (`power`, 0...1, loaded by holding: `swingPower(held:)`). A swing without `x` came from a phone that only
-    /// tapped (no ring): it counts as aimed right at the ball, at its `power` (half on those phones).
+    /// thumb went down on Swing; a bunt's, the moment the ball reached the squared spoon), where the spoon was
+    /// aimed (`x` across and `height` up, zone units) and which swing it was (`kind`: Swing, Power or Bunt,
+    /// `SwingKind`, which sets the spoon's size, the timing window and how the ball comes off). A swing with no
+    /// `kind` (a phone from before the swing buttons) is judged by its `power` (0...1), as the old hold-to-load
+    /// swing was; a phone with them still sends the power its kind stands for (`SwingKind.power`), so an older
+    /// host judges it sensibly. A swing without `x` came from a phone that only tapped (no ring): it counts as
+    /// aimed right at the ball.
     public struct Swing: Codable, Sendable, Hashable {
         public var pitch: Int
         public var time: Double
         public var height: Double
         public var power: Double
         public var x: Double?
-        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p", x }
+        /// Swing, Power or Bunt (nil: an older phone's swing, judged by `power`).
+        public var kind: SwingKind?
+
+        /// How this swing meets the ball (`Baseball.swingShape`).
+        public var shape: SwingShape { Baseball.swingShape(kind: kind, power: power) }
+        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p", x, kind = "k" }
 
         /// Values are rounded (ms / thousandths) so the batter's preview and the host compute the same contact.
-        public init(pitch: Int, time: Double, height: Double = 0, power: Double = 0.5, x: Double? = nil) {
+        /// With a `kind`, the power sent is the kind's (`SwingKind.power`).
+        public init(pitch: Int, time: Double, height: Double = 0, power: Double = 0.5, x: Double? = nil,
+                    kind: SwingKind? = nil) {
             self.pitch = pitch
             self.time = Baseball.round(time, 3)
             self.height = Baseball.round(height, 3)
-            self.power = Baseball.round(power, 3)
+            self.power = Baseball.round(kind?.power ?? power, 3)
             self.x = x.map { Baseball.round($0, 3) }
+            self.kind = kind
         }
     }
 
@@ -613,7 +626,7 @@ public enum Baseball: GameDefinition {
                      stealing: baseRunning && baseStealing),
         quickStart: [
             QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
-            QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
+            QuickStep(symbol: "hand.tap.fill", text: "Put the spoon on the ball and tap Swing as it arrives"),
             QuickStep(symbol: "trophy.fill", text: "Three outs switch sides. Most runs after 3 innings wins"),
         ],
         symbol: "baseball.fill",
@@ -665,16 +678,18 @@ public enum Baseball: GameDefinition {
         Two teams take turns at bat for 3 innings. Players alternate seats: with 2 players it is one on one, with \
         3 or 4 it is two teams. Computer players can fill in.
 
-        Batting: you look out at the pitcher through the strike box. Drag on the left side of the screen to move \
-        the spoon ring over the box. Press and hold on the right side to load your swing, and let go to swing. A \
-        frame closes on the strike box as the tomato comes in: let go when it meets the box. The tomato has to \
-        pass inside your spoon ring. The longer you hold, the harder the swing: it hits the ball further, but the \
-        ring shrinks and the timing is tighter. A quick tap is a light swing with the biggest ring and the most \
-        time. Right on time with the ball in the middle of the ring is Perfect. A big swing only hits hard when \
-        it is on time and the ball is near the middle of the ring, so a home run takes a really good swing. A \
-        little early pulls the ball to the left, a little late pushes it to the right. Spoon under the ball lifts \
-        it into the air (too far under and it pops up softly), spoon over it hits it along the ground. To start out, watch where the tomato is heading, slide the ring there and tap. Leave a pitch outside \
-        the box alone for a ball.
+        Batting: you look out at the pitcher through the strike box. Push the stick on the left side of the \
+        screen to move the spoon over the box: the middle of the stick is the middle of the box. A ring closes on \
+        the tomato as it comes in: tap the right side of the screen to swing as it reaches the box. The middle \
+        of the tomato has to meet the spoon: the bowl, or the handle end, which only bloops it. There are three \
+        swings. Swing is the normal one: line drives and grounders, and a home run only when it is just right. \
+        Tap Power first for a big swing: the spoon is smaller and the timing tighter, so it misses more, but \
+        when you hit it, it goes a long way. Tap Bunt to hold the spoon flat in the box: it pushes the tomato \
+        softly in front of the plate by itself when the tomato meets the spoon, to move your runners up (tap Bunt \
+        again to pull it back). Right on time with the ball in the middle of the spoon is Perfect. A little early \
+        pulls the ball to the left, a little late pushes it to the right. The top of the spoon lifts it into the \
+        air (too high and it pops up), the bottom hits it along the ground. Leave a pitch outside the box alone \
+        for a ball.
 
         Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, rises then \
         drops). Press the zone where you want it to go and hold: the needle climbs the gauge. Let go in the green \

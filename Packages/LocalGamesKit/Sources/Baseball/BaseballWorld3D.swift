@@ -655,11 +655,11 @@ final class SpoonBallScene {
         root.addChild(zoneGlow)
 
         // The closing ring (unit radius, scaled to `closingRingRadius` every frame): a chalk line on a dark edge,
-        // with a butter line to swap in at the moment. At the ball's size (0.55) the chalk is over 2 pt wide.
-        closingRing.addChild(Self.flatRing(radius: 1, width: 0.36, colour: KitchenPalette.rubber, opacity: 0.7,
+        // with a butter line to swap in at the moment: thick and dark-edged so it reads on the cream (John's video).
+        closingRing.addChild(Self.flatRing(radius: 1, width: 0.5, colour: KitchenPalette.rubber, opacity: 0.9,
                                            upright: true, lift: 0))
-        closingChalk = Self.flatRing(radius: 1, width: 0.22, colour: KitchenPalette.chalk, opacity: 1, upright: true, lift: 0.01)
-        closingButter = Self.flatRing(radius: 1, width: 0.22, colour: KitchenPalette.butter, opacity: 1, upright: true, lift: 0.01)
+        closingChalk = Self.flatRing(radius: 1, width: 0.3, colour: KitchenPalette.chalk, opacity: 1, upright: true, lift: 0.01)
+        closingButter = Self.flatRing(radius: 1, width: 0.3, colour: KitchenPalette.butter, opacity: 1, upright: true, lift: 0.01)
         closingButter.isEnabled = false
         closingRing.addChild(closingChalk)
         closingRing.addChild(closingButter)
@@ -734,7 +734,8 @@ final class SpoonBallScene {
         // The spoon (`SpoonBallSpoonMark`), built at unit radius and scaled to the rules' reach oval: the bowl's
         // soft butter face, its butter rim on a dark edge (it reads on the chalk pane and on the board behind; the
         // rim is drawn in unit radius, about 2 pt on the phone), the sweet spot filled deeper, and a short neck out
-        // of its left side toward the batter's hands, thinner and fainter than the bowl (only the bowl counts).
+        // of its left side toward the batter's hands, thinner and fainter than the bowl: exactly the rules' neck
+        // (`Baseball.neckHit`), where a ball is ticked foul off the handle.
         let neck = SpoonBallSpoonMark.neckLength, neckHalf = SpoonBallSpoonMark.neckHalf
         for (colour, opacity, grow, lift) in [(KitchenPalette.rubber, Float(0.5), Float(0.07), Float(-0.004)),
                                               (KitchenPalette.butter, Float(0.6), Float(0), Float(-0.002))] {
@@ -1157,22 +1158,25 @@ final class SpoonBallScene {
         }
     }
 
-    /// The batter's spoon ring as this phone knows it: my own live aim and the power loaded so far (or the swing
-    /// I sent), anyone's swing once the call is in, or nil when it isn't known here (someone else's aim before they
-    /// swing). A swing from a phone that only tapped (no `x`) was aimed right at the ball.
-    private func spoonAim(client: BaseballClient, view: Baseball.PublicView, now: Double) -> (aim: Vec2, power: Double)? {
+    /// The batter's spoon as this phone knows it: my own live aim and the swing I have picked (Swing, Power's
+    /// smaller bowl, the bunt's level spoon: it changes the moment I pick), or the swing I sent; anyone's swing
+    /// once the call is in; or nil when it isn't known here (someone else's aim before they swing). A swing from a
+    /// phone that only tapped (no `x`) was aimed right at the ball.
+    private func spoonAim(client: BaseballClient, view: Baseball.PublicView,
+                          now: Double) -> (aim: Vec2, shape: Baseball.SwingShape)? {
         // (Not a pure read: it remembers the ring of a pitch I took, once, for the call.)
-        func aim(of swing: Baseball.Swing) -> (Vec2, Double) {
-            guard let x = swing.x else { return (Vec2(view.pitch?.x ?? 0, view.pitch?.y ?? 0), swing.power) }
-            return (Vec2(x, swing.height), swing.power)
+        func aim(of swing: Baseball.Swing) -> (Vec2, Baseball.SwingShape) {
+            guard let x = swing.x else { return (Vec2(view.pitch?.x ?? 0, view.pitch?.y ?? 0), swing.shape) }
+            return (Vec2(x, swing.height), swing.shape)
         }
+        let picked = Baseball.swingShape(kind: client.swingChoice, power: client.swingChoice.power)
         if view.batter == client.me, view.phase == .aim || view.phase == .pitch || view.phase == .play {
             if let mine = client.mySwing { return aim(of: mine) }
-            if view.phase != .play { return (client.batAim, client.livePower(at: now)) }
+            if view.phase != .play { return (client.batAim, picked) }
             // A pitch I took: the ring stays where I left it through the call.
             if view.swing == nil, view.hit == nil, view.chance == nil {
                 if takenAim?.pitch != view.pitchNumber { takenAim = (view.pitchNumber, client.batAim) }
-                return (takenAim?.aim ?? client.batAim, Baseball.minimumSwingPower)
+                return (takenAim?.aim ?? client.batAim, picked)
             }
         }
         if view.phase == .play, let swing = view.swing { return aim(of: swing) }
@@ -1182,7 +1186,7 @@ final class SpoonBallScene {
     /// The batter in the box, side-on to the plate beside the zone, and their rigid wooden spoon held in both hands
     /// (`SpoonBallSwing.pose`): the figure shuffles a little with the aim (and steps in for a far ring), the hands
     /// ride to the ring's height and the spoon lies level across the plate through the ring (lining the swing
-    /// up); it cocks back over the shoulder as the swing loads (my own hold, or as the pitch comes in, so the
+    /// up); it cocks back over the shoulder as the swing loads (Power picked, or as the pitch comes in, so the
     /// spoon is out of the ball's way by the time it arrives), then swings round through that line. The spoon is
     /// only turned and moved, never scaled. Hidden once the ball is in play (they are a runner then).
     private func updateBatter(client: BaseballClient, view: Baseball.PublicView, now: Double, playTime: Double,
@@ -1206,7 +1210,13 @@ final class SpoonBallScene {
         var progress: Double?
         var load: Float = 0
         let mine = view.batter == client.me
-        if mine, let at = client.mySwingAt {
+        // A bunt is no swing: squared round, the spoon is held level through the ring (the pose at the moment of
+        // contact), and stays there as the ball meets it.
+        let bunting = mine ? (client.mySwing?.kind == .bunt || client.isSquared)
+            : view.phase == .play && view.swing?.kind == .bunt
+        if bunting {
+            progress = Double(SpoonBallSwing.contact)
+        } else if mine, let at = client.mySwingAt {
             progress = Self.swingAtTap + (now - at) / Self.swingSeconds
         } else if view.phase == .play, view.swing != nil {
             progress = Self.swingAtTap + playTime / Self.swingSeconds
@@ -1216,9 +1226,9 @@ final class SpoonBallScene {
                 let c = Baseball.ringClosure(pitch, at: pitchTime)
                 load = Float(min(max((c - 0.2) / 0.5, 0), 1))
             }
-            if mine, let power = client.chargePower(at: now) {
-                // My own hold: back at once, further the more it has loaded.
-                load = max(load, 0.45 + 0.55 * Float(power))
+            if mine, client.swingChoice == .power {
+                // Power picked: cocked further back while waiting.
+                load = max(load, 0.6)
             }
         }
         // Waiting, the load is eased (fitted, it moves the hands and the spoon's tilt, so a take never snaps them
@@ -1615,16 +1625,17 @@ final class SpoonBallScene {
             if abs(crossMark.scale.x - ballSize) > 0.001 { crossMark.scale = [ballSize, ballSize, 1] }
         }
 
-        // The spoon: mine while I bat (it follows my thumb and its bowl shrinks as my swing loads), everyone's once
-        // the call is in. Through a call it is frozen where the swing (or the take) left it.
+        // The spoon: mine while I bat (it follows my thumb, its bowl Power's smaller one or the bunt's wide level one
+        // the moment I pick), everyone's once the call is in. Through a call it is frozen where the swing (or the
+        // take) left it.
         let ring = zoneFrame.isEnabled ? spoonAim(client: client, view: view, now: now) : nil
         Self.setEnabled(spoonRing, ring != nil)
         if let ring {
             let p = F.aimWorld(ring.aim)
             if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
-            // The bowl is the rules' reach oval at the match's level (`SpoonBallDifficulty.Tuning.reach`), exactly:
-            // the ball's middle inside it is a hit in time. Inside it, that level's sweet spot.
-            let r = F.aimRadii(power: ring.power, difficulty: view.level)
+            // The bowl and its neck are the rules' hit area at the match's level (`Baseball.reachRadii`,
+            // `Baseball.neckHit`), exactly: the ball's middle on them is a hit in time. Inside it, the sweet spot.
+            let r = F.aimRadii(ring.shape, difficulty: view.level)
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
             let s = F.perfectOvalRadius(view.level)
@@ -1655,7 +1666,7 @@ final class SpoonBallScene {
         // (not while a swing of mine that met the ball is on its way out).
         var missed: (from: SIMD3<Float>, to: SIMD3<Float>)?
         if let ring, let crossed, callShowing || (passed && client.mySwing != nil) {
-            let radii = SpoonBallSpoonMark.bowlRadii(power: ring.power, difficulty: view.level)
+            let radii = SpoonBallSpoonMark.bowlRadii(ring.shape, difficulty: view.level)
             let edge = SpoonBallSpoonMark.edge(of: ring.aim, radii: radii, toward: crossed)
             let from = onPlane(edge, lift: 0.13), to = onPlane(crossed, lift: 0.13, floor: true)
             if edge != crossed, simd_distance(from, to) > 0.05 { missed = (from, to) }
@@ -1682,7 +1693,18 @@ final class SpoonBallScene {
         if let closing {
             // Past the plate the ring stays where the ball crossed, and fades.
             let at = closing.depth >= 1 ? crossed ?? Vec2(closing.point.x, closing.point.y) : Vec2(closing.point.x, closing.point.y)
-            closingRing.position = onPlane(at, lift: 0.14, floor: true)
+            var ringAt = onPlane(at, lift: 0.14, floor: true)
+            // On its way, the ring sits round the ball as this camera sees it: where the line from the eye through
+            // the ball meets the zone's plane. (At the ball's zone position it sat well above or beside the ball for
+            // most of the flight, under the HUD at times, and only met it in the last quarter-second: John's video.)
+            if closing.depth < 1, let pitch = view.pitch, let ball = pitchPosition(pitch, at: pitchTime, now: true) {
+                let d = ball - rig.eye
+                if abs(d.z) > 1e-4 {
+                    let t = (ringAt.z - rig.eye.z) / d.z
+                    if t > 0 { ringAt = rig.eye + d * t }
+                }
+            }
+            closingRing.position = ringAt
             let r = F.closingRingRadius(depth: closing.depth)
             closingRing.scale = [r, r, 1]
             let opacity = closing.depth <= 1 ? F.closingRingOpacity(depth: closing.depth)

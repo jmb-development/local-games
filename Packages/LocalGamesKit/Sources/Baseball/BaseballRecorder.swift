@@ -412,6 +412,7 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             line.add("x", swing.x)
             line.add("h", swing.height)
             line.add("power", swing.power)
+            line.add("kind", swing.kind?.title)
         case .take:
             line.add("a", "take")
         case let .field(attempt):
@@ -478,6 +479,7 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             line.add("x", swing.x)
             line.add("h", swing.height)
             line.add("power", swing.power)
+            line.add("kind", swing.kind?.title)
             if b.practiceBall != nil {
                 line.add("scripted", true)
             } else if let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: a.difficulty) {
@@ -485,6 +487,10 @@ public final class SpoonBallRecorder: @unchecked Sendable {
                 line.add("quality", c.quality)
                 line.add("spot", c.spot)
                 line.add("under", c.under)
+                line.add("side", c.side)
+                // Where on the spoon it met (the card's words: top, bottom, handle, tip; none: the bowl's middle).
+                line.add("part", Baseball.SpoonPart.of(c)?.rawValue ?? "middle")
+                line.add("neck", Baseball.neckHit(pitch: pitch, swing: swing, difficulty: a.difficulty))
             } else {
                 line.add("grade", "miss")
             }

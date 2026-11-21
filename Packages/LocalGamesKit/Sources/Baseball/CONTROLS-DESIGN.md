@@ -21,7 +21,7 @@ below), with no dev flag: it is what the App Store build shows.
 | `ThumbStickFace` / `ThumbStick` | Base ring with chevrons and a glazed knob. At rest: cream knob. Held: knob in the team colour, plus an arc on the rim showing the lean. Disabled: faded. `Face` only draws (use it for a floating stick); `ThumbStick` handles its own touches through a `Binding<CGPoint>`, and always ends with `onRelease` (lifted, cancelled by the system, or disabled under the thumb) | 148 pt base |
 | `ActionButton` | Round disc with a symbol and one word. Primary is painted, secondary sits on the plate. Fires on tap, or on press and release (a hold always gets its release, even on a system cancel). Optional `TimingRing`: neutral ink progress, gold window, ink tick `marks`; `ringSpan` draws the track only as far round as a meter goes, `ringInside` puts the ring just inside the disc's edge (a button with no room round it). `spoken:` gives VoiceOver the whole of a short word ("Run" says "Runner on 2nd: run to 3rd"). VoiceOver meets it as a real button (`accessibilityRepresentation`), so a disabled one reads "dimmed". Draw-only use: `showsPressed`, `.disabled` for the quiet look and `.allowsHitTesting(false)` over the caller's own touch surface | 108 / 76 pt |
 | `HoldMeter` | Hold-and-release meter: `.arc` (240 degrees, with a caption in the middle), `.bar` or `.column`. `Zones.pitch(kind)` uses the host's bands | 168 x 112 arc |
-| `MeterCard` / `PowerBar` | A meter where the thumb isn't: a plate with the button's symbol and one short word ("Now!") over the meter, shown while a thumb holds. The pitch's is big (`SpoonBallPitchingLayout.timingMeter`: a `HoldMeter` bar with a 30 pt track, `pointer: true` for a gold arrow at the window and a tall needle instead of the knob). `PowerBar` is the swing's load as a bar: neutral ink fill, ink ticks, chalk knob, no zones (power isn't timed); `trackWidth` thickens either | 176 x 128 |
+| `MeterCard` | A meter where the thumb isn't: a plate with the button's symbol and one short word ("Now!") over the meter, shown while a thumb holds. The pitch's is big (`SpoonBallPitchingLayout.timingMeter`: a `HoldMeter` bar with a 30 pt track, `pointer: true` for a gold arrow at the window and a tall needle instead of the knob). (The swing's `PowerBar` is gone with the hold-to-load swing) | 176 x 128 |
 | `BasePicker` / `BaseFace` | Four round bases on a round plate, joined by chalk base paths, with an optional "All" in the middle (the bases move out to keep the halo clear of it). Each base is `empty`, `waiting` (full ink, no ring, no touch yet), `live`, `best` (butter halo + star), `selected` (check) or `done`, and may carry a state `badge` (a symbol at its lower left: a runner running or waiting). `showsBest: false` packs the bases closer (no room kept for a halo). `BaseFace` draws one base only, for a caller with its own touch rules (the throw pad, which paints its live bases: `paintsLive`) | 72 pt bases (52 for runners) |
 | `PitchChip` | Pill with a badge, a name and a blurb, or (`compact:`) a round disc with just the badge. When picked it's painted with an outline ring | 54 pt tall; 52 pt disc |
 | `GestureTrail` | Fading stroke with a chalk edge, a fingertip, an optional dashed guide, and a target that shows waiting, hit or missed | caller's frame |
@@ -40,8 +40,9 @@ the kit's own numbers.
 
 | Before | Kit piece | Where |
 |---|---|---|
-| Batting aim pad (zone square) + left-half drag + "Push to aim" | `ThumbStickFace` at rest in the aim spot (104 pt), and floating under the thumb anywhere on the left half (the push is `SpoonBallAimStick`'s maths: a full push crosses the zone in about 0.8 s, a half push moves two fifths as fast) + `HintPill` "Aim" for the first pitches | left thumb |
-| Swing disc and its power ring | `ActionButton` primary, drawn over the whole right half (which still takes the touch): the full 108 pt Swing disc, "Let go" and pressed while loading. The power is a long `PowerBar` on a solid capsule laid over the turn strip beside the scoreboard (`SpoonBallLayout.meterCard`, 330 x 30; `SpoonBallSwingMeter`: ink ticks at a tap, half and full power, "Easy" / "Big" / "Full!"; no gold, since the power isn't timed), up while the swing loads and until it has drained after the swing. It used to be a ring just inside the disc's edge, which the thumb covered, then a 96 x 60 card under the scoreboard (a 57 pt bar), too small (John's playtests); it can't grow there without covering the first baseman, the right fielder and a runner on first | right thumb (meter top) |
+| Batting aim pad (zone square) + left-half drag + "Push to aim" | `ThumbStickFace` at rest in the aim spot (104 pt), and floating under the thumb anywhere on the left half. A position stick (`SpoonBallAimStick.spot`): the stick's middle is the zone's middle, a full push its edge and a little more (1.15 zone units), eased over 0.045 s; let go, the spoon stays; each pitch starts it in the middle; from the swing it is frozen until the next pitch. (It was a speed stick: in John's video it overshot small corrections, left the zone and started the next pitch on the plate.) + `HintPill` "Aim" for the first pitches | left thumb |
+| Swing disc (was: and its power meter) | `ActionButton` primary, drawn over the whole right half (which still takes the touch): the full 108 pt disc. One tap swings, timed by the thumb going down: no hold, no power meter (John: "the swing meter feels a bit slow ... focus on the timing"). It says the swing picked, with its symbol: Swing (a tap), Power (a bolt), Bunt (the spoon pushed down level; drawn pressed while squared, and a tap does nothing then: the bunt goes by itself). Greyed until the pitch is on its way, so a press before it visibly does nothing | right thumb |
+| Power and Bunt (new) | `ActionButton` x 2, 50 pt (over the 44 pt touch target), Power over Bunt just left of the disc (`SpoonBallLayout.powerButton`, `.buntButton`; SE: Power x 482 to 532, y 261 to 311; Bunt the same x, y 317 to 367, Bunt on the disc's bottom line). The one free pocket by the thumb: the call slot is above them, and further left (tried at 72 and 56 pt, in an arc) they stood over the spoon's far-corner reach and the low outside pitch in the batting shot; the call slot moved up under the scoreboard covered the first baseman, the right fielder and a runner on first. Secondary on the plate; painted when picked. A tap picks it, a tap on the one picked goes back to Swing (for a bunt, pulls the spoon back). Their own touch, so a tap on them never swings. The pick lasts the at-bat and is also said up top in the turn strip ("Power swing", "Bunting"), where no thumb covers it, and on the zone by the spoon's shape | right thumb |
 | Pitch chips (Sizzler, Swirl, Simmer) | `PitchChip(compact: 52)` x 3, a column of discs beside the aim stick | left thumb |
 | Zone bread board (where to pitch) | a floating `ThumbStickFace` anywhere on the left half, pushed like the batting stick; the target and its dotted pitch preview move that way. "Aim" `HintPill` until it moves | left thumb |
 | Pitching hint row | `HintPill`: the pitch and what to do ("Hold the Swirl", "Let go on the gold!", "Swirl: draw a curl"); "Throw it! 5" when time runs short (replaces the aim clock) | above the right thumb |
@@ -62,17 +63,17 @@ the kit's own numbers.
 ```
 BATTING
 +------------------------------------------------------------------+
-| (x)(...)   ( Big [=========|----:----] )             [  score  ] |
+| (x)(...)   ( You  Power swing | Sam  Pitching )        [  score  ] |
 |                                                                  |
-|                     the pitch comes in                           |
-|              zone + the spoon's bowl ( )==                       |
+|                     the pitch comes in (a ring round the ball)   |
+|              zone + the spoon: bowl ( )== neck                   |
 |                                                     [ Strike 1 ] |
-| ( Aim )                                                .-----.   |
-|  .---.                                                (  SWING  ) |
+| ( Aim )                                        (Pow)   .-----.   |
+|  .---.                                         (Bnt) ( POWER ) |
 | (  o  )  aim stick                                     '-----'   |
 |  '---'                                                           |
 +------------------------------------------------------------------+
-  left thumb: move the spoon     right thumb: hold, let go (the power bar lies over the turn strip while held)
+  left thumb: where the spoon is    right thumb: tap to swing; Power or Bunt first to pick (tap again: Swing)
 
 PITCHING: hold and let go (Easy's default)
 +------------------------------------------------------------------+
@@ -190,21 +191,28 @@ BATTING with my own runner on (one on one: steal before the pitch)
 Not controls, but what the controls are read against; drawn in `SpoonBallScene` from `SpoonBallSpoonMark`
 (`BaseballSpoonMark.swift`, tested in `BaseballSwingTests`).
 
-- **The spoon, not a ring.** The batting stick moves the spoon's bowl: a soft butter face with a butter rim on a
-  dark edge, its sweet spot filled deeper inside it, and a short, fainter neck out of its left side toward the
-  batter's hands. The bowl is exactly the rules' reach oval for the power loaded and the level, so it shrinks as
-  the swing loads. What has to be in it is the ball's *middle*: the closing ring carries a chalk pip on the ball's
-  middle, and the pip in the bowl as the ring closes is a hit. (The ball is big against the bowl at the toy scale,
-  about 0.24 zone units against 0.4 x 0.36 at full power, so the old two rings overlapped on many misses; John:
-  "it feels like your bat should be making contact when the circles were overlapping".)
+- **The spoon, not a ring.** The batting stick moves the spoon: a soft butter bowl with a butter rim on a dark
+  edge, its sweet spot filled deeper inside it, and a short, fainter neck out of its left side toward the
+  batter's hands. Bowl and neck are exactly the rules' hit area (`Baseball.reachRadii`, `Baseball.neckHit`) for
+  the swing picked and the level: Swing's bowl (0.5 x 0.45 zone units on Easy), Power's smaller one (0.8 of it),
+  the bunt's wide, flat one (1.5 x 1.05 of it: the spoon held level), changing the moment the swing is picked.
+  The bowl is a clean hit (the sweet spot Perfect); the neck (0.75 of the bowl's half-width long, 0.3 of its
+  half-height either way) is ticked foul, Off the handle (never a miss); past the tip is a miss. What has to be on it is the
+  ball's *middle*: a thick, dark-edged chalk ring sits round the ball as this camera sees it all the way in
+  (projected along the eye's line onto the zone's plane; it used to sit at the ball's zone position, well above or
+  beside the ball until the last quarter-second) and closes to the ball's size as it crosses, carrying a chalk pip
+  on its middle; the pip on the spoon as the ring closes is a hit. (John: "it feels like your bat should be making
+  contact when the circles were overlapping"; "the spoon probably needs some sort of bat-like hit box".)
 - **After the swing.** A hit lights the part of the spoon it met for half a second: the sweet spot butter, the
   bowl chalk, or the bowl's tip or handle end. A miss dims the bowl where it was swung and leaves a soft tomato
   print of the ball with the same pip where its middle crossed; if the middle was outside the bowl, a chalk line
   runs from the bowl's edge to it (never across the bowl). No ring of light spreads over the zone any more.
 - **The words.** The call slot's swing card says both parts: a miss is the timing over where the spoon was
   ("A bit early" / "Spoon too low"; "Good timing" when only the aim was off), a hit the timing over how it came
-  off ("A bit early" / "Topped, 64 mph"); the call that follows keeps the timing beside the count ("Swing and a
-  miss", "A bit early · 0 and 1"). One card at a time: the old one goes at once as the next sets down, so the
+  off, naming where on the spoon it met when that is what made it ("Good timing" / "Top of the spoon: pop-up,
+  58 mph", "Off the handle", "Bottom of the spoon: grounder"; else "Sweet spot" or "Solid"), and the swing ("Perfect
+  power", "Good bunt"); the call that follows keeps the timing beside the count ("Swing and a miss", "A bit
+  early · 0 and 1"). One card at a time: the old one goes at once as the next sets down, so the
   call is never drawn over the swing card.
 - **Pitching.** The target is a butter sight (an open ring with four ticks pointing in), and the dotted preview
   runs into its open middle, where the ball crosses the plate. The cone that hung over my own piece in my colour
@@ -309,9 +317,28 @@ must touch it again first, and can be doubled off).
 **The meters** (John: the pitch meter "is a little hard to gauge since it's so small"). The pitch's timing meter
 is a 176 x 128 card top-right under the scoreboard: the word in large title type over a 30 pt track, a gold arrow
 over the gold window and a tall needle (the round knob hid the window it was passing). It covers nothing the
-pitcher watches: on the SE the batter's right edge is x 456 against the card's 479. The swing's power bar lies
-over the turn strip (330 x 30, nearly five times the old bar's length); the old card under the scoreboard could
-not grow without covering the first baseman, the right fielder and a runner on first.
+pitcher watches: on the SE the batter's right edge is x 456 against the card's 479. The swing has no meter any
+more (one tap; see "The three swings" below), so the turn strip's place is the turn strip's again.
+
+## The three swings (one tap each; timing is the skill)
+
+John: "The swing meter feels a bit slow when you start holding it down ... maybe we'd rather have just 2-3
+different swing buttons, like normal swing, power swing, bunt maybe? And focus on the timing." Then, after a
+playtest video: "we probably need some differentiator with power/normal/bunt for how far hits go".
+`Baseball.SwingKind`, its numbers in `BaseballSwingKinds.swift`, judged on the batter's phone and recomputed by the
+host as every swing is. On the wire inside the swing (`k`: `s`, `p`, `b`), with the power it stands for (0.5, 1,
+0.15) so an older host judges it sensibly; a swing without `k` (an older phone) is judged by its power as before.
+
+| | Bowl (against Swing's) | Timing window (against Swing's) | Off the spoon |
+|---|---|---|---|
+| Swing | 1 (0.5 x 0.45 zone units, Easy) | 1 (0.17 s x pitch and level) | the old half-power swing exactly: no boost, no lift; liners, grounders, gap hits |
+| Power | 0.8 | 0.72 | 1.25 times as hard (the old full load was 1.2), only as far as the contact is squared up (`powerTransfer`), and 7 degrees more lift: a good one carries, a mistimed one pops up |
+| Bunt | 1.5 wide x 1.05 tall | none to speak of (sent at the plate) | 19 to 26 field units a second (about 27 to 36 mph), on the ground in front of the plate, steered toward a line by where it met the spoon; popped up if the spoon was well under it; foul at the bowl's very edge |
+
+A squared bunt goes by itself the moment the ball reaches the spoon if the ball's middle is on it; off it, the spoon
+comes back and it is a take (`BaseballClient.takeIfPassed`). Computer batters pick too (`BaseballBot`): Power when
+ahead in the count (never with two strikes) and now and then on a whim, a sacrifice bunt now and then with a runner
+on first or second and fewer than two outs.
 
 ## Notes for the branches adopting it
 
@@ -320,12 +347,11 @@ not grow without covering the first baseman, the right fielder and a runner on f
   arrangement against `BaseballFramingTests`.
 - Fielding joystick (built): `ThumbStickFace` at the touch-down point for a floating stick, its value the
   knob's offset over the stick's reach. Use `ThumbStick` for a fixed one. Value is in the unit disc, y down.
-- Batting (built): the aim stick is a floating `ThumbStickFace` like the fielding one (a fixed `ThumbStick` would
-  have changed the feel: the spoon moves as fast as it is pushed, from wherever the thumb lands). Swing is
-  `ActionButton("Swing", ..., size: 108, showsPressed: loading, ...)` drawn over the right half, and its power
-  `MeterCard { PowerBar(value: fill, marks: SpoonBallSwingMeter.barMarks) }` top-right
-  (`SpoonBallLayout.meterCard`, in `battingHUD` as "power meter", so the batting shot's framing tests keep the
-  field, the runners and the cards clear of it).
+- Batting (built): the aim stick is a floating `ThumbStickFace` like the fielding one, a position stick
+  (`SpoonBallAimStick.spot`). Swing is `ActionButton(kind.title, ..., size: 108)` drawn over the right half (the
+  half takes the touch and swings as the thumb goes down), with Power and Bunt (`SwingKindButton`, 50) in
+  `SpoonBallLayout.powerButton` and `.buntButton`, both in `battingHUD`, so the batting shot's framing tests keep
+  the field, the runners and the cards clear of them.
 - Pitching (`PitchingControls`, built): two modes, picked per phone in the lobby under "How I pitch · on this
   phone" (`SpoonBallPitchMode`, a GameCore `PhoneSetting`; stored per level, so Easy defaults to hold and Pro to
   draw until the player picks; it can also be switched mid-match from the "..." game options menu). Both throw

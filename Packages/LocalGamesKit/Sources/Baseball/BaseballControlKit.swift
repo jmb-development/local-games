@@ -1026,48 +1026,6 @@ extension SpoonBallKit {
             .accessibilityHidden(true)
         }
     }
-
-    /// A power bar (the swing's load): an oat track with a chalk edge, filled from the left in neutral ink (never
-    /// a team colour, and no gold: power isn't timed), ink ticks across it at `marks`, and a chalk knob at the
-    /// fill's end. The `HoldMeter` bar's look, without its zones.
-    struct PowerBar: View {
-        /// The fill, 0 ... 1.
-        let value: Double
-        /// Ticks along the track (shares, 0 ... 1, from the left).
-        var marks: [Double] = []
-        /// The track's thickness (nil: the kit's `Metrics.meterTrack`), at most the frame's height less 16.
-        var trackWidth: CGFloat? = nil
-
-        var body: some View {
-            Canvas { ctx, size in
-                let lw = max(6, min(trackWidth ?? Metrics.meterTrack, size.height - 16))
-                // The knob: as before on the kit's track, no bigger than 12 on a fat one (so the bar stays long).
-                let r = min(lw * 0.85, 12)
-                let inset = r + 3
-                let track = CGRect(x: inset, y: (size.height - lw) / 2, width: max(1, size.width - 2 * inset), height: lw)
-                let v = CGFloat(min(max(value, 0), 1))
-                func x(_ share: CGFloat) -> CGFloat { track.minX + share * track.width }
-                let shape = Path(roundedRect: track, cornerRadius: lw / 2, style: .continuous)
-                ctx.stroke(shape, with: .color(Palette.chalk.opacity(0.92)), lineWidth: 5)
-                ctx.fill(shape, with: .color(Palette.track))
-                var inside = ctx
-                inside.clip(to: shape)
-                inside.fill(Path(CGRect(x: track.minX, y: track.minY, width: x(v) - track.minX, height: track.height)),
-                            with: .color(Palette.progress))
-                for mark in marks {
-                    let at = x(CGFloat(min(max(mark, 0), 1)))
-                    var tick = Path()
-                    tick.move(to: CGPoint(x: at, y: track.minY - 4))
-                    tick.addLine(to: CGPoint(x: at, y: track.maxY + 4))
-                    ctx.stroke(tick, with: .color(Palette.ink.opacity(0.8)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                }
-                let knob = Path(ellipseIn: CGRect(x: x(v) - r, y: track.midY - r, width: 2 * r, height: 2 * r))
-                ctx.fill(knob, with: .color(Palette.chalk))
-                ctx.stroke(knob, with: .color(Palette.ink.opacity(0.85)), lineWidth: 2)
-            }
-            .accessibilityHidden(true)
-        }
-    }
 }
 
 // MARK: - 4. Base picker

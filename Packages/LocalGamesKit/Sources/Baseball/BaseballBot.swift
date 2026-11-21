@@ -9,11 +9,12 @@ import RealtimeKit
 ///   the count) and lets go of the wind-up gauge near the pitch's Perfect band, with a spread that shrinks with
 ///   skill (so weaker bots hang some and throw some wild).
 /// - **Batting:** when a pitch arrives it notes the time (its own clock, just like a phone), decides whether to
-///   swing (stronger bots chase fewer balls) and how hard: it picks a power to aim for (a full load when ahead in
-///   the count, a light swing to protect the plate with two strikes, about half otherwise; weaker bots mostly
-///   stay near half), "presses" early enough to load it (`Baseball.swingHold`, with a spread in when its thumb
-///   goes down, so the power it actually gets varies like a person's) and "lets go" at the plate time plus a
-///   timing error, with the spoon ring on the ball's crossing point plus an error; the errors shrink with skill.
+///   swing (stronger bots chase fewer balls) and which swing (`Baseball.SwingKind`): Power when a thinking bot is
+///   ahead in the count, never with two strikes, now and then on a whim (more often the weaker it is); a
+///   sacrifice bunt now and then with a runner on first or second and fewer than two outs (a good bunter pulls
+///   back from a ball); Swing otherwise. It taps at the plate time plus a timing error (a bunt goes at the plate,
+///   or is pulled back if the spoon misses the ball, as a phone does), with the spoon on the ball's crossing point
+///   plus an error; the errors shrink with skill.
 ///   Fast and well-thrown pitches are harder for it too. The swing goes through the same validation as a
 ///   person's. A pitch it lets go is taken once it has passed.
 /// - **Fielding:** when it runs the fielder (`FieldChance.by`, or with nobody named, while it is the pitcher) it
@@ -45,8 +46,8 @@ public struct BaseballBot: GameBot {
     private var pitchArrived: TimeInterval = 0
     private var swingAt: TimeInterval?
     private var swingAim = Vec2.zero
-    /// The power its hold will have loaded by the release.
-    private var swingPower = Baseball.mediumSwingPower
+    /// The swing it picked for this pitch (`chooseSwing`).
+    private var swingKind = Baseball.SwingKind.swing
     private var done = false
 
     /// The fielding chance being played: when it arrived and when to tap.
@@ -101,8 +102,12 @@ public struct BaseballBot: GameBot {
     /// Spread (zone units) of where it puts its spoon ring against the ball, up and down and side to side.
     var heightSpread: Double { skill.scaled(weakest: 0.26, strongest: 0.077) }
     var sideSpread: Double { skill.scaled(weakest: 0.25, strongest: 0.075) }
-    /// Spread (seconds) of when its thumb goes down to load the swing: the power it gets wanders with it.
-    var holdSpread: Double { skill.scaled(weakest: 0.09, strongest: 0.03) }
+    /// Its swing pick (`Baseball.SwingKind`): the chance of a Power swing on a whim (not from the count), the
+    /// chance per pitch it squares to bunt in a sacrifice spot (a runner on first or second, fewer than two outs,
+    /// fewer than two strikes), and the chance it then pulls the spoon back from a ball.
+    var powerWhim: Double { skill.scaled(weakest: 0.15, strongest: 0.05) }
+    var buntRate: Double { skill.scaled(weakest: 0.06, strongest: 0.1) }
+    var buntTake: Double { skill.scaled(weakest: 0.3, strongest: 0.9) }
     /// Chance to swing at a strike, and to chase a ball.
     var swingAtStrikes: Double { skill.scaled(weakest: 0.7, strongest: 0.9) }
     var chaseRate: Double { skill.scaled(weakest: 0.45, strongest: 0.12) }
@@ -174,11 +179,23 @@ public struct BaseballBot: GameBot {
             }
             guard !done else { return .wait }
             let t = ctx.now - pitchArrived
+            if swingKind == .bunt {
+                // Squared round: the bunt meets the ball as it arrives if it is in the level spoon's bowl;
+                // otherwise the spoon comes back and it is a take (as a phone does, `BaseballClient.takeIfPassed`).
+                guard t >= pitch.plateTime else { return .wait }
+                done = true
+                let bunt = Baseball.Swing(pitch: pitch.number, time: pitch.plateTime, height: swingAim.y,
+                                          x: swingAim.x, kind: .bunt)
+                guard Baseball.contact(pitch: pitch, swing: bunt, difficulty: view.level) != nil else {
+                    return .play(.take(pitch.number))
+                }
+                return .play(.swing(bunt))
+            }
             if let at = swingAt {
                 guard t >= at else { return .wait }
                 done = true
-                return .play(.swing(Baseball.Swing(pitch: pitch.number, time: t, height: swingAim.y,
-                                                   power: swingPower, x: swingAim.x)))
+                return .play(.swing(Baseball.Swing(pitch: pitch.number, time: t, height: swingAim.y, x: swingAim.x,
+                                                   kind: swingKind)))
             }
             guard t >= pitch.plateTime + 0.25 else { return .wait }
             done = true
@@ -457,6 +474,21 @@ public struct BaseballBot: GameBot {
     }
 
     private mutating func planSwing(_ pitch: Baseball.PitchRecord, view: Baseball.PublicView) {
+        swingKind = .swing
+        // A quicker pitch gives less time to read, and a big break is harder to follow.
+        let read = (1.45 - 0.45 * pitch.flight) * (pitch.breakScale > 1 ? 1.15 : 1)
+        let limit = Baseball.batLimit
+        // A sacrifice bunt: a runner on first or second, fewer than two outs and not two strikes (a foul bunt then
+        // would waste the at-bat). It squares round; a better bunter pulls back from a ball.
+        let sacrifice = view.bases & 3 != 0 && view.outs < 2 && view.strikes < Baseball.strikesForOut - 1
+        if sacrifice, Double.random(in: 0..<1, using: &rng) < buntRate {
+            swingAt = nil
+            if !pitch.isStrike, Double.random(in: 0..<1, using: &rng) < buntTake { return }
+            swingKind = .bunt
+            swingAim = Vec2(min(max(pitch.x + gaussian() * sideSpread * read, -limit), limit),
+                            min(max(pitch.y + gaussian() * heightSpread * read, -limit), limit))
+            return
+        }
         let swings = pitch.isStrike
             ? Double.random(in: 0..<1, using: &rng) < swingAtStrikes
                 || view.strikes == Baseball.strikesForOut - 1 && skill.level > 0.5
@@ -465,28 +497,21 @@ public struct BaseballBot: GameBot {
             swingAt = nil
             return
         }
-        // A quicker pitch gives less time to read, and a big break is harder to follow.
-        let read = (1.45 - 0.45 * pitch.flight) * (pitch.breakScale > 1 ? 1.15 : 1)
         swingAt = max(Baseball.windup + 0.1, pitch.plateTime + gaussian() * timingSpread * read)
-        let limit = Baseball.batLimit
         swingAim = Vec2(min(max(pitch.x + gaussian() * sideSpread * read, -limit), limit),
                         min(max(pitch.y + gaussian() * heightSpread * read, -limit), limit))
-        // Power from the count: load right up when ahead, a light swing to protect the plate with two strikes.
-        // Weaker bots mostly aim for about half.
+        // Power from the count: a thinking bot goes for it when ahead (a hitter's count), and never with two
+        // strikes, where a whiff is the out; otherwise Swing, with now and then a Power swing just because (more
+        // often the weaker it is, as a child presses the big one).
         let thinks = Double.random(in: 0..<1, using: &rng) < skill.scaled(weakest: 0.25, strongest: 0.85)
-        let wanted: Double
+        let whim = Double.random(in: 0..<1, using: &rng) < powerWhim
         if thinks && view.strikes == Baseball.strikesForOut - 1 {
-            wanted = 0.25
+            swingKind = .swing
         } else if thinks && view.balls > view.strikes {
-            wanted = 0.95
+            swingKind = .power
         } else {
-            wanted = 0.5
+            swingKind = whim ? .power : .swing
         }
-        // The thumb goes down the hold before the planned release (give or take), never before the pitch view;
-        // the swing carries whatever that hold has loaded by the time it lets go.
-        let release = swingAt ?? pitch.plateTime
-        let press = max(0, release - Baseball.swingHold(power: wanted) + gaussian() * holdSpread)
-        swingPower = Baseball.swingPower(held: release - press)
     }
 
     /// Roughly normal noise with unit spread (sum of uniforms).

@@ -862,10 +862,11 @@ final class BaseballFeelTests: XCTestCase {
         // Base running off (the old play: a late pick gives the runner time) and on (live: the runners run on while
         // it is picked, and the call is made when the ball gets there).
         // Seeds with tag-ups home among their throw picks (a runner scoring is Safe at home), with base running off
-        // and on. (Re-found when the mercy rule and harder home runs changed whole games: seeds 1, 7, 17 and 12
-        // before.)
+        // and on. (Re-found when the mercy rule, harder home runs and the swing buttons changed whole games: seeds
+        // 1, 7, 17, 12 and 24 before; a late pick that turns an out Safe, and an out at home, are rare: 9 seeds of the
+        // first 300 with base running off: 77, 136, 179, 203, 204, 244 (two of each), 247, 248, 270.)
         for (skills, seed, flight, running) in [([BotSkill.medium, .medium, .medium, .medium], UInt64(24), false, true),
-                                                ([.medium, .medium, .medium, .medium], 24, false, false),
+                                                ([.medium, .medium, .medium, .medium], 244, false, false),
                                                 ([.hard, .easy, .medium], 12, false, true),
                                                 ([.expert, .expert, .expert, .expert], 21, true, true)] {
             let game = lateThrowCalls(skills: skills, seed: seed, flight: flight, running: running)

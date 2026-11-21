@@ -21,29 +21,14 @@ extension Baseball {
         }
     }
 
-    // MARK: Swing power (hold and release)
+    // MARK: Swing power (an older phone's hold-to-load swing)
 
-    /// Seconds of holding the Swing control for a full-power swing.
-    public static let swingChargeSeconds = 0.6
-    /// The least power: a quick tap still swings, gently (the biggest ring and the widest timing window).
+    /// The swing is picked with a tap now (`SwingKind`: Swing, Power, Bunt), not loaded by holding. A swing with
+    /// no kind is an older phone's, judged by the power it loaded (0...1): the least power (a quick tap: the
+    /// biggest ring and the widest window; a bunt also sends it), and half (Swing's, and what a phone that sent
+    /// none swung at).
     public static let minimumSwingPower = 0.15
-    /// The power of a swing from a phone that sends none (an older build), and of VoiceOver's swing action.
     public static let mediumSwingPower = 0.5
-
-    /// Swing power (0...1) after holding for `held` seconds: it rises quickly, then levels off at full after
-    /// `swingChargeSeconds`. The batter holds to load and lets go to swing; the timing is judged at the release.
-    /// More power sends the ball further, but the spoon ring is smaller and the timing window narrower.
-    public static func swingPower(held: Double) -> Double {
-        let u = min(max(held / swingChargeSeconds, 0), 1)
-        return round(minimumSwingPower + (1 - minimumSwingPower) * (1 - (1 - u) * (1 - u)), 3)
-    }
-
-    /// Seconds to hold for a swing of `power` (the inverse of `swingPower(held:)`).
-    public static func swingHold(power: Double) -> Double {
-        let p = min(max(power, minimumSwingPower), 1)
-        let u = 1 - (1 - (p - minimumSwingPower) / (1 - minimumSwingPower)).squareRoot()
-        return u * swingChargeSeconds
-    }
 
     /// How the spoon met the tomato.
     public struct Contact: Sendable, Hashable {
@@ -63,6 +48,11 @@ extension Baseball {
         public var power: Double
         /// The pitch's height at the plate (zone units): high pitches carry, low ones stay down.
         public var height: Double
+        /// Swing, Power or Bunt (nil: an older phone's swing, judged by `power`).
+        public var kind: SwingKind? = nil
+
+        /// How this swing meets the ball (`Baseball.swingShape`).
+        public var shape: SwingShape { Baseball.swingShape(kind: kind, power: power) }
     }
 
     /// Half-width of the timing window (seconds) for a half-power swing at a 1 second pitch. Slower pitches get a
@@ -93,7 +83,7 @@ extension Baseball {
 
     /// How much harder a swing of `power` sends the ball: 1 at half power.
     public static func powerBoost(_ power: Double) -> Double {
-        0.8 + 0.4 * min(max(power, 0), 1)
+        0.8 + 0.4 * min(max(power, 0), 1.25)
     }
 
     // MARK: Exit speed (what makes a home run)
@@ -145,7 +135,8 @@ extension Baseball {
     /// near the middle of the spoon to reach the fence at a good angle, and a Perfect one clears it on a line.
     /// Contact up to half power, grounders (`liftedFrom`) and the middle of the spoon come off exactly as before.
     public static func exitSpeed(_ c: Contact, kind: PitchKind, launch: Double) -> Double {
-        let full = powerBoost(c.power), squared = powerBoost(c.power, quality: c.quality)
+        let power = c.shape.power
+        let full = powerBoost(power), squared = powerBoost(power, quality: c.quality)
         let lifted = smoothstep((launch - liftedFrom) / (liftedFull - liftedFrom))
         let boost = full + (squared - full) * lifted
         return maxExitSpeed * (0.42 + 0.58 * c.quality) * boost * glancing(under: c.under) * kind.exitScale
@@ -163,10 +154,10 @@ extension Baseball {
     static func spoonOffset(pitch: PitchRecord, swing: Swing,
                             difficulty: SpoonBallDifficulty) -> (under: Double, side: Double, spot: Double) {
         guard let x = swing.x else { return (0, 0, 0) }
-        let scale = reachScale(power: swing.power) * difficulty.tuning.reach
-        let under = (swing.height - pitch.y) / (reachHeight * scale)
+        let radii = reachRadii(swing.shape, difficulty: difficulty)
+        let under = (swing.height - pitch.y) / radii.y
         let side = x - pitch.x
-        let across = side / (reachWidth * scale)
+        let across = side / radii.x
         return (under, side, (under * under + across * across).squareRoot())
     }
 
@@ -177,11 +168,22 @@ extension Baseball {
     /// the same one.
     public static func contact(pitch: PitchRecord, swing: Swing, difficulty: SpoonBallDifficulty) -> Contact? {
         let power = min(max(swing.power, 0), 1)
-        let window = timingWindow(flight: pitch.flight, power: power, difficulty: difficulty)
+        let window = timingWindow(flight: pitch.flight, shape: swing.shape, difficulty: difficulty)
         let late = swing.time - pitch.plateTime
         let off = abs(late) / window
-        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
+        var (under, side, spot) = spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
+        // Past the bowl toward the batter's hands, on the spoon's neck: met, but jammed (`neckHit`).
+        let neck = spot > 1 ? neckHit(pitch: pitch, swing: swing, difficulty: difficulty) : nil
+        if neck != nil { spot = 1 }
         guard off <= 1, spot <= 1 else { return nil }
+        if swing.kind == .bunt {
+            // Nothing to time: the ball met the squared spoon. Off the middle of the bowl it is a poorer bunt, and
+            // at the very edge only ticked (`buntQuality`).
+            let q = buntQuality(spot: spot)
+            return Contact(quality: neck.map { neckQuality($0, q) } ?? q, timing: late,
+                           grade: spot <= difficulty.tuning.perfectSpot ? .perfect : .good, spot: spot, under: under,
+                           side: side, power: power, height: pitch.y, kind: .bunt)
+        }
         var grade: ContactGrade
         var quality: Double
         if off <= perfectFraction {
@@ -196,9 +198,10 @@ extension Baseball {
         }
         // Off the middle of the spoon: weaker, and never Perfect.
         quality *= 1 - 0.55 * spot * spot
+        if let neck { quality = neckQuality(neck, quality) }
         if spot > difficulty.tuning.perfectSpot && grade == .perfect { grade = .good }
         return Contact(quality: quality, timing: late, grade: grade, spot: spot, under: under, side: side,
-                       power: power, height: pitch.y)
+                       power: power, height: pitch.y, kind: swing.kind)
     }
 
     /// What the batter is told after a swing: how it was timed, where the spoon was, and, if it connected, how
@@ -244,12 +247,34 @@ extension Baseball {
         public var aim: Aim?
         /// The ball crossed outside the spoon ring (a miss however good the timing).
         public var outsideRing: Bool
+        /// The swing (nil: an older phone's). A bunt was not timed, so its words are about the bunt ("Good bunt").
+        public var kind: SwingKind? = nil
+        public var bunt: Bool { kind == .bunt }
 
         /// Contact made at all.
         public var hit: Bool { grade != nil }
 
+        /// The card's title for a Perfect, saying the swing so the three read apart: "Perfect", "Perfect power",
+        /// "Perfect bunt".
+        public var perfectTitle: String {
+            switch kind {
+            case .power?: return "Perfect power"
+            case .bunt?: return "Perfect bunt"
+            default: return "Perfect"
+            }
+        }
+
         /// One short line, e.g. "Perfect timing", "Good, aim lower", "Missed: way early", "Missed: aim higher".
         public var line: String {
+            if bunt, let grade { return grade == .perfect ? "Perfect bunt" : aim.map { "Bunt, \($0.title)" } ?? "Good bunt" }
+            if kind == .power, let grade {
+                switch grade {
+                case .perfect: return "Perfect power"
+                case .good: return aim.map { "Power, \($0.title)" } ?? "Good power"
+                case .early: return "Power, a bit early"
+                case .late: return "Power, a bit late"
+                }
+            }
             switch grade {
             case .perfect?: return "Perfect timing"
             case .good?:
@@ -268,7 +293,7 @@ extension Baseball {
 
     public static func swingReport(pitch: PitchRecord, swing: Swing,
                                    difficulty: SpoonBallDifficulty) -> SwingReport {
-        let window = timingWindow(flight: pitch.flight, power: swing.power, difficulty: difficulty)
+        let window = timingWindow(flight: pitch.flight, shape: swing.shape, difficulty: difficulty)
         let late = (swing.time - pitch.plateTime) / window
         let timing: SwingReport.Timing
         switch late {
@@ -284,10 +309,10 @@ extension Baseball {
         let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
         var aim: SwingReport.Aim?
         if spot > 0.5 {
-            let across = side / (reachWidth * reachScale(power: swing.power) * difficulty.tuning.reach)
+            let across = side / reachRadii(swing.shape, difficulty: difficulty).x
             aim = abs(under) >= abs(across) ? (under > 0 ? .lower : .higher) : (across > 0 ? .left : .right)
         }
-        return SwingReport(timing: timing, grade: c?.grade, aim: aim, outsideRing: spot > 1)
+        return SwingReport(timing: timing, grade: c?.grade, aim: aim, outsideRing: spot > 1, kind: swing.kind)
     }
 }
 
@@ -319,10 +344,14 @@ extension Baseball {
     /// air; over it: on the ground), and so does the pitch's height; quality and power drive it (a big swing goes
     /// further, weak contact tops it into the ground or pops it up).
     public static func ballPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty) -> BattedBall {
-        let window = timingWindow(flight: pitch.flight, power: c.power, difficulty: difficulty)
+        // A bunt is pushed, not swung (`buntBall`).
+        if c.kind == .bunt { return buntBall(c, pitch: pitch) }
+        let shape = c.shape
+        let window = timingWindow(flight: pitch.flight, shape: shape, difficulty: difficulty)
         let spray = c.timing / window * 50
         let weak = max(0, 0.6 - c.quality) / 0.45
-        var launch = 12 + 11 * c.height - 26 * c.under
+        // A Power swing lifts the ball (`powerLift`): squared up it carries, mistimed it pops up.
+        var launch = 12 + 11 * c.height - 26 * c.under + shape.lift
         // Weak contact: topped when the spoon was over the ball (or on a low pitch), popped up when under it.
         let topped = c.under > 0.15 || (abs(c.under) <= 0.15 && c.height < 0)
         launch += topped ? -22 * weak : 34 * weak

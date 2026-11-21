@@ -23,6 +23,7 @@ action.run._0.r:num
 action.run._0.s:num
 action.run._0.t:num
 action.swing._0.h:num
+action.swing._0.k:str
 action.swing._0.n:num
 action.swing._0.p:num
 action.swing._0.t:num
@@ -175,6 +176,7 @@ public.rt[].x:num
 public.rt[].y:num
 public.s:num
 public.sw.h:num
+public.sw.k:str
 public.sw.n:num
 public.sw.p:num
 public.sw.t:num

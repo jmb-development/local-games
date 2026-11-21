@@ -139,36 +139,6 @@ class BaseballSwingTests: XCTestCase {
         XCTAssertEqual(report(0, 0, late: 2).timingWord, "Way late")
     }
 
-    /// The swing's power meter card (top-right): up while loading and until the bar has drained after a swing,
-    /// its ticks at a tap, half and full power along the bar, and its words for the size of the swing.
-    func testThePowerMeterCard() {
-        typealias W = SpoonBallSwingMeter
-        XCTAssertTrue(W.showsCard(loading: true, swungAt: nil, now: 0))
-        XCTAssertFalse(W.showsCard(loading: false, swungAt: nil, now: 0))
-        XCTAssertTrue(W.showsCard(loading: false, swungAt: 1, now: 1.3))
-        XCTAssertFalse(W.showsCard(loading: false, swungAt: 1, now: 1 + W.freeze + W.drain + 0.01), "gone once drained")
-        XCTAssertEqual(W.barMarks.first, 0)
-        XCTAssertEqual(W.barMarks.last, 1)
-        XCTAssertEqual(W.barMarks[1], W.share(B.mediumSwingPower), accuracy: 1e-9)
-        XCTAssertEqual(W.caption(0), "Easy")
-        XCTAssertEqual(W.caption(W.share(B.mediumSwingPower)), "Big")
-        XCTAssertEqual(W.caption(1), "Full!")
-        // The bar lies over the turn strip, exactly in its place (which the batting shot keeps clear of the whole
-        // field), clear of every other batting piece, on the SE, the notched and Dynamic Island phones and a
-        // 12.9-inch iPad; far longer than the old 96 pt card.
-        for layout in [SpoonBallLayout(size: CGSize(width: 667, height: 375)),
-                       SpoonBallLayout(size: CGSize(width: 852, height: 393), leading: 59, trailing: 59, bottom: 21),
-                       SpoonBallLayout(size: CGSize(width: 844, height: 390), leading: 47, trailing: 47, bottom: 21),
-                       SpoonBallLayout(size: CGSize(width: 1366, height: 1024), leading: 0, trailing: 0, bottom: 20)] {
-            let card = layout.meterCard
-            XCTAssertEqual(card, layout.turnStrip, "in the turn strip's place on \(layout.size)")
-            XCTAssertGreaterThanOrEqual(card.width, 3 * 96)
-            for (rect, name) in layout.battingHUD where name != "turn strip" {
-                XCTAssertFalse(card.intersects(rect), "the power meter clear of the \(name) on \(layout.size)")
-            }
-        }
-    }
-
     /// Aims over the ring's whole range (zone units), a grid with the corners.
     private var aims: [Vec2] {
         let limit = B.batLimit
