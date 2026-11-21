@@ -448,8 +448,9 @@ struct StickFieldingControls: View {
         }
         .defersSystemGestures(on: .bottom)
         .onAppear {
-            // The run is the stick's from now (on Pro the fielder stands until it is pushed).
-            if !voiceOverEnabled, !clock.isPaused { send(client.stickOpened(now: clock.now())) }
+            // The run is the stick's from now (on Pro the fielder stands until it is pushed); paused, the open
+            // mark waits for play to resume (`chaseTick` sends it).
+            if !voiceOverEnabled { send(client.stickOpened(now: clock.now(), paused: clock.isPaused)) }
         }
         .onDisappear {
             // The layer went (the try, or the play ended under a held thumb): nothing is held any more.

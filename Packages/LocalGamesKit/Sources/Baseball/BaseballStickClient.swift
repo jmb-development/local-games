@@ -16,11 +16,21 @@ extension BaseballClient {
     /// let-go mark (on Easy the fielder jogs toward the ball at half speed until the stick is pushed, on Pro they
     /// stand). Sent once, as the play's first mark; nil once the run has a mark, or with nothing to run. VoiceOver
     /// doesn't open it: its plain Catch (`field`) keeps the fielder running to the ball by themselves.
-    public func stickOpened(now: Double) -> Baseball.Action? {
+    ///
+    /// A layer that comes up while the match is `paused` (the host takes no input) opens the run as of the pause
+    /// all the same: the mark is queued, as `releaseHeldInputs` queues a lift, and `chaseTick` sends it once play
+    /// resumes. Otherwise the run's first mark would be the first push after the pause, and the host, rewriting
+    /// the run from the start as let go until then, would snap the fielder back.
+    public func stickOpened(now: Double, paused: Bool = false) -> Baseball.Action? {
         guard usesStick, steersChance, let chance = view?.chance, sentRoute.isEmpty, queuedMark == nil,
               lastSentStick == nil else { return nil }
         let time = playTime(at: now)
         guard time < chance.time else { return nil }
+        guard !paused else {
+            queuedMark = (target: nil, stick: .zero, time: time)
+            refreshDrawnRoute()
+            return nil
+        }
         return emitMark(target: nil, stick: .zero, time: time, now: now)
     }
 
