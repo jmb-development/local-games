@@ -1,6 +1,9 @@
 #if os(iOS) && DEBUG
+import Foundation
 import SwiftUI
 import AppUI
+import GameCore
+import RealtimeKit
 
 // Xcode previews for the Spoon Ball control kit (`BaseballControlKit.swift`): every piece in its states over a
 // grass backdrop, a few you can touch ("Try it"), and the four screens laid out as CONTROLS-DESIGN.md sketches
@@ -416,44 +419,47 @@ private struct KitScreen<Content: View>: View {
     }
 }
 
-#Preview("Screen: Pitching, hold and release", traits: .landscapeLeft) {
-    KitScreen {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Baseball.PitchKind.allCases, id: \.self) { kind in
-                    SpoonBallKit.PitchChip(kind.title, systemImage: kind.symbol, isSelected: kind == .sizzler,
-                                           tint: KitTint.basils) {}
-                }
-            }
-            Spacer()
-            VStack(spacing: 4) {
-                SpoonBallKit.HoldMeter(value: 0.74, zones: .pitch(.sizzler), isHolding: true, caption: "Let go!")
-                    .frame(width: 168, height: 112)
-                SpoonBallKit.ThumbStickFace(value: CGPoint(x: 0.35, y: 0.2), isActive: true, tint: KitTint.basils)
-            }
+/// The real pitching controls (`PitchingControls`) over grass on an 852 x 393 phone, in the mode `level`
+/// defaults to (this phone's "How I pitch" pick is cleared first, so each preview shows its level's default).
+/// Touch them: the stick aims, the right half winds up or takes the drawn shape (nothing is sent anywhere).
+private struct KitPitchingScreen: View {
+    @State private var client: BaseballClient
+    private let view: Baseball.PublicView
+
+    init(level: SpoonBallDifficulty, kind: Baseball.PitchKind) {
+        UserDefaults.standard.removeObject(forKey: SpoonBallPitchMode.storageKey(for: level))
+        let state = Baseball.initialState(players: .sample(2), seed: 7,
+                                          settings: [SpoonBallDifficulty.setting.id: level.rawValue])
+        let view = Baseball.publicView(state)
+        let client = BaseballClient(me: view.pitcher ?? PlayerID("p2"))
+        client.receive(view, at: 0)
+        client.resetAimIfNeeded()
+        client.startAiming()
+        client.placeTarget(Vec2(0.4, 0.3), at: 0)
+        client.pitchKind = kind
+        self.view = view
+        _client = State(initialValue: client)
+    }
+
+    var body: some View {
+        ZStack {
+            KitGrass()
+            PitchingControls(client: client, clock: SystemClock(), view: view,
+                             tint: SpoonBallColors.style(1).control, mirrored: true,
+                             onWindUp: { client.beginWindUp(at: SystemClock().now()) },
+                             onLetGo: { _ = client.throwPitch(at: SystemClock().now()) },
+                             onDrawn: { _ in }, onAccessibleThrow: {})
         }
-        .frame(maxHeight: .infinity, alignment: .bottom)
+        .frame(width: 852, height: 393)
     }
 }
 
-#Preview("Screen: Pitching, draw it", traits: .landscapeLeft) {
-    let now = 50.0
-    return KitScreen {
-        ZStack(alignment: .bottomLeading) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Baseball.PitchKind.allCases, id: \.self) { kind in
-                    SpoonBallKit.PitchChip(kind.title, systemImage: kind.symbol, isSelected: kind == .swirl,
-                                           tint: KitTint.basils) {}
-                }
-            }
-            SpoonBallKit.GestureTrail(points: sampleStroke(to: CGPoint(x: 560, y: 90), from: CGPoint(x: 700, y: 290),
-                                                           bend: 60, now: now),
-                                      now: now, tint: KitTint.basils, target: CGPoint(x: 520, y: 80))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            SpoonBallKit.HintPill(text: "Draw your pitch to the target", systemImage: "scribble.variable")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-    }
+#Preview("Screen: Pitching, hold and let go (Easy)", traits: .landscapeLeft) {
+    KitPitchingScreen(level: .easy, kind: .sizzler)
+}
+
+#Preview("Screen: Pitching, draw it (Pro)", traits: .landscapeLeft) {
+    KitPitchingScreen(level: .pro, kind: .swirl)
 }
 
 #Preview("Screen: Fielding", traits: .landscapeLeft) {

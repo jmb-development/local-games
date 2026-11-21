@@ -1002,7 +1002,7 @@ final class BaseballMomentsTests: XCTestCase {
             pitcher.pitchKind = .simmer
             pitcher.pressAim(Vec2(0.2, 0.1), at: clock.now())
             let kind = B.PitchKind.simmer
-            _ = clock.advance(by: kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5))
+            _ = clock.advance(by: kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5) * B.clockRate(sim.publicView()))
             try sim.send(try XCTUnwrap(pitcher.throwPitch(at: clock.now())), as: sim[1])
             for _ in 0..<Int(latency * B.stepRate) { try sim.tick(B.dt) }
             _ = clock.advance(by: latency)
