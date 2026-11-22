@@ -301,7 +301,8 @@ enum MotionProbe {
         for runner in raw ? client.drawnRunners(at: now) : client.followedRunners(at: now) {
             // The scene shows a runner who has scored only if they stay on the plate (a home run's batter).
             let shown = runner.visible && (runner.s < 4 || runner.staysHome)
-            runners[runner.id] = (B.basePath(runner.s), runner.s, shown, runner.holding)
+            // A runner put out stands and fades (`DrawnRunner.fade`): not a stall.
+            runners[runner.id] = (B.basePath(runner.s), runner.s, shown, runner.holding || runner.out)
         }
         let playing = view.phase == .play
         let hit = playing ? view.hit : nil

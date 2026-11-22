@@ -247,7 +247,7 @@ final class BaseballMomentsTests: XCTestCase {
                     let start = try XCTUnwrap(phone.starts[id], "\(phone.name): \(id) with no view starting it")
                     if record.moment.card.kind == .homeRun {
                         let play = try XCTUnwrap(phone.homerPlays[id])
-                        let lands = play.playStart + play.hit.hang + M.homeRunDelay
+                        let lands = play.playStart + Baseball.homeRunClears(play.hit) + M.homeRunDelay
                         XCTAssertEqual(record.moment.start, min(lands, record.moment.end - M.homeRunShortest),
                                        accuracy: 1e-9)
                         XCTAssertGreaterThanOrEqual(record.moment.start, start, "\(phone.name): after the play arrived")
@@ -327,7 +327,7 @@ final class BaseballMomentsTests: XCTestCase {
                     let start = try XCTUnwrap(phone.starts[id], "\(phone.name): \(id) with no view starting it")
                     if record.moment.card.kind == .homeRun {
                         let play = try XCTUnwrap(phone.homerPlays[id])
-                        let lands = play.playStart + play.hit.hang + M.homeRunDelay
+                        let lands = play.playStart + Baseball.homeRunClears(play.hit) + M.homeRunDelay
                         XCTAssertEqual(record.moment.start, min(lands, record.moment.end - M.homeRunShortest),
                                        accuracy: 1e-9)
                         XCTAssertGreaterThanOrEqual(record.moment.start, start, "\(phone.name): after the play arrived")
@@ -467,11 +467,11 @@ final class BaseballMomentsTests: XCTestCase {
         play.call = .inPlay
         play.runs = [5, 1]
         moments.receive(play, at: 9, playStart: 8.8)
-        XCTAssertNil(moments.shown(at: 8.8 + hit.hang), "not before the ball has come down")
-        let homer = try XCTUnwrap(moments.shown(at: 8.8 + hit.hang + M.homeRunDelay + 0.01))
+        XCTAssertNil(moments.shown(at: 8.8 + B.homeRunClears(hit)), "not before the ball has cleared the wall")
+        let homer = try XCTUnwrap(moments.shown(at: 8.8 + B.homeRunClears(hit) + M.homeRunDelay + 0.01))
         XCTAssertEqual(homer.card, .homeRun(batter: play.batter, team: 0, runs: 2))
         XCTAssertLessThanOrEqual(homer.moment.end, 8.8 + hit.duration - M.endMargin + 1e-9)
-        XCTAssertEqual(homer.moment.start, 8.8 + hit.hang + M.homeRunDelay, accuracy: 1e-9)
+        XCTAssertEqual(homer.moment.start, 8.8 + B.homeRunClears(hit) + M.homeRunDelay, accuracy: 1e-9)
         XCTAssertEqual(homer.moment.duration, M.homeRunSeconds, accuracy: 1e-9)
 
         // A very high one still gets its card before the play is over. (The play waits for the trot now,
@@ -479,7 +479,7 @@ final class BaseballMomentsTests: XCTestCase {
         var high = M()
         var tall = hit
         tall.hang = 6.5
-        XCTAssertGreaterThan(tall.hang + M.homeRunDelay + M.homeRunSeconds, tall.duration - M.endMargin)
+        XCTAssertGreaterThan(B.homeRunClears(tall) + M.homeRunDelay + M.homeRunSeconds, tall.duration - M.endMargin)
         tall.counted = 4
         play.hit = tall
         play.pitchNumber += 1
@@ -1047,7 +1047,7 @@ final class BaseballMomentsTests: XCTestCase {
             XCTAssertEqual(batter.playArrival, swingAt, "latency \(latency)")
             let m = try XCTUnwrap(batter.moments.current, "latency \(latency)")
             XCTAssertEqual(m.card, .homeRun(batter: sim[0], team: play.half, runs: 1))
-            XCTAssertEqual(m.start, swingAt + hit.hang + M.homeRunDelay, accuracy: 1e-9)
+            XCTAssertEqual(m.start, swingAt + B.homeRunClears(hit) + M.homeRunDelay, accuracy: 1e-9)
             XCTAssertGreaterThan(m.start, arrived, "after the view came back")
             XCTAssertLessThanOrEqual(m.end, swingAt + hit.duration - M.endMargin + 1e-9)
             XCTAssertNotNil(batter.moment(at: m.start + 0.5))
@@ -1128,7 +1128,7 @@ final class BaseballMomentsTests: XCTestCase {
             XCTAssertEqual(hit.duration, max(min(hang + 2.2, 5), B.homeRunLength), accuracy: 1e-9)
             XCTAssertEqual(hit.duration, B.homeRunLength, accuracy: 1e-9)
             XCTAssertEqual(pace, B.trotJog, accuracy: 1e-9)
-            XCTAssertLessThan(pace, Follower.runner.top)
+            XCTAssertLessThan(pace, Follower.trot.top)
         }
     }
 }

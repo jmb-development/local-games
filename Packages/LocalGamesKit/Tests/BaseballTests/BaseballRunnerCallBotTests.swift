@@ -141,7 +141,12 @@ final class BaseballRunnerCallBotTests: XCTestCase {
                             note("card says Safe at \(call.base) for runner \(call.start) who ended \(end)")
                         }
                     }
-                    if hit.kind.isHit, hit.runners[0] < 1 { note("a \(hit.kind) with the batter at \(hit.runners[0])") }
+                    // A batter put out going for one more base keeps his hit (`Baseball.liveKind`): not one put
+                    // out before first.
+                    let reached = run.runners.first { $0.start == 0 }?.touched ?? 0
+                    if hit.kind.isHit, hit.runners[0] < 1, reached < 1 {
+                        note("a \(hit.kind) with the batter at \(hit.runners[0])")
+                    }
                     var bases = 0
                     for end in hit.runners where (1...3).contains(end) { bases |= 1 << (end - 1) }
                     expectBases = (bases, state.half, state.inning)

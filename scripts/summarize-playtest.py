@@ -100,7 +100,8 @@ def describe(e):
         return f"{g('f')} lays out at {num(g('at'))}s"
     if ev == "throw_pick":
         return (f"throw pick for {g('by')}: {g('targets') or 'none'} (auto {g('auto')}), open {num(g('opens'))}-{num(g('closes'))}s"
-                + (f", the throw on from {g('relayFrom')}" if g("relayFrom") else ""))
+                + (f", the throw on from {g('relayFrom')}" if g("relayFrom") else "")
+                + (", nobody to get: keeps it" if g("keeps") else ""))
     if ev == "steal_throw":
         return f"{g('by')} throws down on the steal: tap {num(g('tap'))}s ({num(g('offCatch'))}s off the catch), release {num(g('release'))}s after the catch"
     if ev == "home_run_scores":

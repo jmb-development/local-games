@@ -99,7 +99,9 @@ public.h.fy:num
 public.h.ht:num
 public.h.k:str
 public.h.la:num
+public.h.qf:num
 public.h.qp:num
+public.h.ra:num
 public.h.rb:num
 public.h.rf:num
 public.h.rn[]:num

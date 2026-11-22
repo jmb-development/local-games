@@ -1013,8 +1013,9 @@ class BaseballFollowCameraTests: XCTestCase {
         try Self.everyWatch { play, _, watched in
             let hit = play.hit
             guard hit.kind == .homeRun else { return }
-            let end = min(hit.hang + M.homeRunDelay + M.homeRunSeconds, hit.duration - M.endMargin)
-            let start = min(hit.hang + M.homeRunDelay, end - M.homeRunShortest)
+            let gone = Baseball.homeRunClears(hit) + M.homeRunDelay
+            let end = min(gone + M.homeRunSeconds, hit.duration - M.endMargin)
+            let start = min(gone, end - M.homeRunShortest)
             for f in watched where f.inPlay && f.playTime >= start && f.playTime < end {
                 for size in Self.screens {
                     let wide = size.x > 700

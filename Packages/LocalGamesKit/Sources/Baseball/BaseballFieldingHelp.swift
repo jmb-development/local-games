@@ -22,6 +22,7 @@ import RealtimeKit
 /// | in my fielder's hand, nobody left on the bases | none | how my catch went |
 /// | in a teammate's hand | none | "Sam's throw" |
 /// | thrown, on its way | none | "Throw to 2nd", "Wait for the throw", then the call |
+/// | run to the bag by the fielder with it (`HitRecord.carried`) | none | "1B takes the bag", then the call |
 public enum SpoonBallFieldingWait: Sendable, Hashable {
     /// A teammate runs this chance's fielder.
     case teammatesBall(PlayerID)
@@ -31,6 +32,8 @@ public enum SpoonBallFieldingWait: Sendable, Hashable {
     case gettingTheBall
     /// The ball is thrown (mine went at once, or the host's own, or the throw on from the base).
     case throwOnItsWay
+    /// No throw: the fielder with the ball runs it to the bag himself (`HitRecord.carried`), fielder index, base.
+    case takesTheBag(fielder: Int, base: Int)
 
     /// The line itself: big, short words.
     public func words(name: (PlayerID) -> String) -> String {
@@ -39,7 +42,13 @@ public enum SpoonBallFieldingWait: Sendable, Hashable {
         case .teammatesThrow(let id): return "\(name(id))'s throw"
         case .gettingTheBall: return "Getting the ball"
         case .throwOnItsWay: return "Wait for the throw"
+        case .takesTheBag(let fielder, _): return Self.takesTheBag(fielder: fielder)
         }
+    }
+
+    /// "1B takes the bag": a fielder running the ball to the bag himself, said as that, never as a throw.
+    public static func takesTheBag(fielder: Int) -> String {
+        "\(SpoonBallRecorder.fielderName(fielder)) takes the bag"
     }
 
     /// The line's symbol.
@@ -49,6 +58,7 @@ public enum SpoonBallFieldingWait: Sendable, Hashable {
         case .teammatesThrow: return "baseball.fill"
         case .gettingTheBall: return "figure.run"
         case .throwOnItsWay: return "arrow.up.forward.circle.fill"
+        case .takesTheBag: return "figure.run"
         }
     }
 }
@@ -66,9 +76,27 @@ extension BaseballClient {
         }
         guard let run = view.run, run.done == nil, let hit = view.hit else { return nil }
         if hit.throwTo == nil { return .gettingTheBall }
+        if hit.carried == true, hit.relayTo == 0 || hit.relayTo == nil, let base = hit.throwTo,
+           let fielder = hit.chance?.fielder {
+            return .takesTheBag(fielder: fielder, base: base)
+        }
         // My own throw too: once it has left the hand there is nothing to press until the call (the play line
         // says where it went for a beat first, then this; it used to fall back to how my catch went).
         return .throwOnItsWay
+    }
+
+    /// The fielder who runs the ball to `base` himself rather than throw it (`HitRecord.carried`): once the host
+    /// has the throw, as it says; while my pick is still on its way, as it will have it (`Baseball.liveCaught`).
+    /// Nil: a throw.
+    public func carriesTo(_ base: Int, at now: Double) -> Int? {
+        guard let view, view.phase == .play else { return nil }
+        if let hit = view.hit, hit.throwTo == base, hit.relayTo == 0 || hit.relayTo == nil {
+            return hit.carried == true ? hit.chance?.fielder : nil
+        }
+        guard let chance = view.chance, view.throwChoice != nil, let run = view.run else { return nil }
+        let leaves = max(playTime(at: now), Baseball.liveRelease(chance))
+        return Baseball.liveCaught(run, from: chance.point, leaves: leaves, to: base, fielder: chance.fielder).carried
+            ? chance.fielder : nil
     }
 
     /// The right thumb's one button on the stick says Dive, not Catch: my run is coming up just short and a dive

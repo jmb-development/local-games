@@ -288,6 +288,15 @@ extension Baseball {
         return min((at - chance.point).length, (at - insideWall(chance.point)).length)
     }
 
+    /// Whether the fielder on `chance` is drawn diving (`FieldChance.dive`, the old dive, not a lay-out): only
+    /// when the run comes up short of the ball (`chaseReaches`). A fielder steered right to it takes it on their
+    /// feet: John's third baseman dived for a liner hit straight at him (an unsteered run, an empty route, is the
+    /// dive the chance was made for). Every phone agrees: the route is the host's (`HitRecord.route`).
+    public static func drawsDive(_ chance: FieldChance, route: [ChaseMark]) -> Bool {
+        guard chance.dive, chance.layout == nil else { return false }
+        return route.isEmpty || !chaseReaches(route: route, chance: chance)
+    }
+
     // MARK: Laying out
 
     /// The timing circle for a lay-out (`laysOut`): tighter than any chance's own. Scaled by `Tuning.catchWindow`

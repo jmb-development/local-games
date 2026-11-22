@@ -32,6 +32,9 @@ public struct Follower: Sendable, Hashable {
     /// make up ground the play's own drawing asks for), to full speed in about a quarter of a second, any gap closed
     /// over a tenth of a second.
     public static let runner = Limits(top: 1.35 * Baseball.runnerSpeed, accel: 2.2, lead: 0.12, snap: 3.5)
+    /// A runner on a home run's trot (`Baseball.trotJog`, quicker than a runner's top here so the play doesn't
+    /// drag on after the ball is gone): the same, with room above the trot's pace.
+    public static let trot = Limits(top: 1.8 * Baseball.runnerSpeed, accel: 2.2, lead: 0.12, snap: 3.5)
     /// A fielder on the field, in field units: up to a runner's sprint and a half (a fielder covering a bag), to
     /// full speed in about a third of a second.
     public static let fielder = Limits(top: 1.5 * Baseball.baseDistance * Baseball.runnerSpeed, accel: 60, lead: 0.12,
@@ -120,6 +123,7 @@ extension BaseballClient {
     /// call once a frame. A runner the play stops between bases holds there leaning toward the next base.
     public func followedRunners(at now: Double, still: Bool = false) -> [DrawnRunner] {
         var drawn = drawnRunners(at: now, still: still)
+        let limits = view.map { $0.phase == .play && $0.hit?.kind == .homeRun } == true ? Follower.trot : Follower.runner
         let dt = follow.runnersAt.map { min(max(now - $0, 0), 0.25) } ?? 0
         follow.runnersAt = now
         // The runners are keyed by the bases they started the play from, which change when a play is over and when
@@ -158,13 +162,13 @@ extension BaseballClient {
                 follow.nextID += 1
             }
             let target = Vec2(runner.s, 0)
-            f.step(to: target, dt: dt, limits: Follower.runner)
+            f.step(to: target, dt: dt, limits: limits)
             // Stopped by the play off the bag (and off their lead-off), not out: waiting, leaning toward where
             // they are headed.
             let base = Int(runner.s.rounded(.down))
             let offBag = abs(runner.s - runner.s.rounded()) > 0.04
                 && abs(runner.s - Double(base) - Baseball.leadOff(base: base)) > 0.04
-            let waiting = runner.visible && offBag && dt > 0 && f.spotSpeed.length < 1e-4
+            let waiting = runner.visible && runner.fade >= 1 && offBag && dt > 0 && f.spotSpeed.length < 1e-4
                 && (f.position - target).length < 0.05
             f.ease(waiting: waiting || runner.holding, dt: dt)
             drawn[i].s = f.position.x

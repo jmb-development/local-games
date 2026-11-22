@@ -1007,7 +1007,7 @@ final class SpoonBallScene {
                 tip = Fig.layoutTip(down: Float(layout.down), toward: layout.toward, at: p, side: piece.glove ?? .left,
                                     scale: scale)
                 lift = Fig.layoutLift * Float(min(max(layout.down, 0), 1))
-            } else if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
+            } else if let c = chance ?? hit?.chance, c.fielder == i, Baseball.drawsDive(c, route: client.drawnRoute) {
                 // A dive: stretch out through the moment the ball arrives, lie there a beat, and get up before the
                 // throw (`Baseball.diveDown`; sooner after a miss, to chase the ball).
                 let pickup = hit.flatMap { $0.fielded == false && $0.fielder == i ? $0.fieldTime : nil }
@@ -1096,6 +1096,18 @@ final class SpoonBallScene {
     }
 
 
+    /// How far forward (radians) a put-out runner's head drops as he fades (`DrawnRunner.fade`).
+    static let outSlumpTilt = 0.22
+
+    /// Draws `entity` at `fade` of full (1: no opacity component at all, so nothing extra is blended).
+    private static func setFade(_ entity: Entity, _ fade: Float) {
+        if fade >= 0.999 {
+            if entity.components.has(OpacityComponent.self) { entity.components.remove(OpacityComponent.self) }
+        } else {
+            entity.components.set(OpacityComponent(opacity: max(fade, 0)))
+        }
+    }
+
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
     private func updateRunners(_ drawn: [DrawnRunner], delta: Double, feel: SpoonBallFeelWatch, now: Double,
@@ -1137,7 +1149,10 @@ final class SpoonBallScene {
             let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
             // A stealer sliding into the bag leans back, feet first (`Baseball.stealSlide`); one waiting for the
             // release, or held up by the play, leans forward toward the next base (`Baseball.stealLean`).
+            // Put out: head down as he slows to a stop, fading away (`DrawnRunner.fade`).
             let tip = runner.lean * Baseball.stealLeanTilt - runner.slide * Baseball.stealSlideTilt
+                + min(1, (1 - runner.fade) * 2) * Self.outSlumpTilt
+            Self.setFade(runners[k].entity, Float(runner.fade))
             figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: Float(tip),
                                        lift: Float(runner.bob), scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)

@@ -1108,8 +1108,7 @@ private struct CallSlot: View {
         // My throw to pick: what to do, then where it went.
         if view.phase == .play, let choice = Baseball.openPick(view), choice.thrower == me {
             if let mine = client.myThrow {
-                return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
-                            fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+                return throwNote(mine.base)
             }
             // Only while the pad is up with something on it (not on a pick with nobody left to throw at), from the
             // moment it comes up (its bases wait cream for a beat) until the pick closes.
@@ -1122,8 +1121,7 @@ private struct CallSlot: View {
         // My throw has gone: where to, for a beat, then "Wait for the throw" until the call.
         if view.phase == .play, view.throwChoice == nil, let mine = client.myThrow, view.hit?.throwTo == mine.base,
            client.playTime(at: clock.now()) - mine.time < Self.throwNoteSeconds {
-            return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
-                        fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+            return throwNote(mine.base)
         }
         // Nothing to press after my try: how it went for a moment, then why (the ball is loose, it's on its way).
         if row, let wait = fieldingWaitItem, !(client.myCatchAt.map { clock.now() - $0 < Self.catchNoteSeconds } ?? false) {
@@ -1136,7 +1134,12 @@ private struct CallSlot: View {
             // On the stick, a little more about how it went: juggled but held, bobbled, or early or late.
             let feel = client.usesStick ? client.myCatchFeel : nil
             if made {
-                return Item(title: feel == .juggled ? "Juggled it, got it!" : "Got it", symbol: "checkmark.circle.fill",
+                // A dive held says so at once (it said "Got it", then the call "Diving catch").
+                let chance = view.chance ?? view.hit?.chance
+                let dove = client.myCatch?.diveToward != nil
+                    || chance.map { Baseball.drawsDive($0, route: client.drawnRoute) || $0.layout != nil } == true
+                return Item(title: dove ? "Diving catch" : feel == .juggled ? "Juggled it, got it!" : "Got it",
+                            symbol: "checkmark.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
             // In time but out of reach: a dive says so, a Catch says where to run next time (below).
@@ -1210,6 +1213,29 @@ private struct CallSlot: View {
         return nil
     }
 
+    /// A ball off the sweet spot caught in the air a few steps from where its fielder stands (a liner right at
+    /// him): the call says "Right at him", so the Perfect on the swing card doesn't read as wrong.
+    static func rightAtHim(_ hit: Baseball.HitRecord, chance: Baseball.FieldChance,
+                           readout: Baseball.ContactReadout?) -> Bool {
+        guard chance.hang > 0, chance.foul != true, readout?.quality == .sweetSpot,
+              Baseball.fielderHomes.indices.contains(chance.fielder) else { return false }
+        return (chance.point - Baseball.fielderHomes[chance.fielder]).length <= rightAtHimReach
+    }
+
+    /// How far (field units) from where a fielder stands a caught ball is still "right at him".
+    static let rightAtHimReach = 12.0
+
+    /// My throw's note: "Throw to 2nd", or "1B takes the bag" when my fielder runs it there himself (no throw:
+    /// `HitRecord.carried`, or as the host will have it, `BaseballClient.carriesTo`).
+    private func throwNote(_ base: Int) -> Item {
+        if let fielder = client.carriesTo(base, at: clock.now()) {
+            return Item(title: SpoonBallFieldingWait.takesTheBag(fielder: fielder), symbol: "figure.run",
+                        fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+        }
+        return Item(title: "Throw to \(Baseball.baseName(base))", symbol: "arrow.up.forward.circle.fill",
+                    fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+    }
+
     /// A swing's card: how it met the ball (or the timing) over where on the spoon and how fast; a miss says both
     /// parts, the timing on top and where the spoon was under it ("A bit early" over "Spoon too low"), as the zone
     /// shows it (`SpoonBallSpoonMark`).
@@ -1220,7 +1246,15 @@ private struct CallSlot: View {
         }
         switch report.grade {
         case .perfect?: return contact(report.perfectTitle, "star.fill", DesignTokens.Accent.butter.light)
-        case .good?: return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
+        case .good?:
+            // Well timed but weakly met (topped, under it, barely touched): "On time" on the plain card, so a
+            // green "Good" over "Weak, 45 mph" doesn't say two things at once.
+            if let quality = readout?.quality, quality == .weak || quality == .topped || quality == .under,
+               !report.bunt {
+                let words = report.aim.map { "On time, \($0.title)" } ?? (report.kind == .power ? "Power, on time" : "On time")
+                return contact(words, "checkmark.circle", nil)
+            }
+            return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
         case .early?, .late?: return contact(report.line, "circle.lefthalf.filled", nil)
         case nil:
             return Item(title: report.missTitle, sub: report.spoonWords, symbol: "xmark.circle.fill", fill: nil,
@@ -1323,16 +1357,24 @@ private struct CallSlot: View {
             guard let hit = view.hit else { return nil }
             // Base running: a live play is called as it goes (the last Out or Safe), and put on the board at the end.
             if let run = view.run, run.done == nil {
-                // "Run!" is the batting side's word; a fielder gets the bare call.
-                let call = Baseball.throwCallText(client.throwCall(for: hit, run: run))
-                    ?? (Baseball.bobble(hit) != nil ? "Bobbled!" : nil)
+                // An out is the call itself ("Out at 1st"), never "In play · Out at 1st"; the result follows as
+                // the play goes on the board. "Run!" is the batting side's word; a fielder gets the bare call.
+                let made = client.throwCall(for: hit, run: run)
+                if let made, made.out, let words = Baseball.throwCallText(made) { return item(words, nil, pitching) }
+                let call = Baseball.throwCallText(made) ?? (Baseball.bobble(hit) != nil ? "Bobbled!" : nil)
                 return item("In play", call ?? (view.isFielding(me) ? nil : "Run!"), batting)
             }
             var title = hit.kind.title
             var sub: String?
             if let chance = hit.chance {
                 if hit.fielded == true {
-                    if chance.dive { title = "Diving catch" }
+                    // Only a dive the fielder had to make (`Baseball.drawsDive`), or a lay-out.
+                    if Baseball.drawsDive(chance, route: hit.route ?? []) || chance.layout != nil {
+                        title = "Diving catch"
+                    } else if Self.rightAtHim(hit, chance: chance, readout: contactReadout) {
+                        // Hit on the screws, caught where the fielder stood: bad luck, not a bad swing.
+                        sub = "Right at him"
+                    }
                     if chance.foul == true { sub = "In foul ground" }
                 } else {
                     sub = chance.hang > 0 ? "Dropped" : "Through the infield"
@@ -1348,7 +1390,16 @@ private struct CallSlot: View {
             // The runs that counted (none on a play that makes the third out), as the scoreboard and the home run card say.
             let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs
             if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }
-            let good = hit.kind.isHit || hit.kind == .fieldersChoice
+            // The third out: the out, and "Side retired", for the beat before the inning card.
+            if view.run?.done != nil, view.outs >= Baseball.outsPerHalf, hit.outs > 0 {
+                if let made = client.throwCall(for: hit, run: view.run), made.out,
+                   let words = Baseball.throwCallText(made) {
+                    title = words
+                }
+                sub = "Side retired"
+            }
+            // A hit whose batter was put out going for more ("Double", out at third) reads as the out.
+            let good = (hit.kind.isHit && hit.runners.first != 0) || hit.kind == .fieldersChoice
             return item(title, sub, good ? batting : pitching, big: hit.kind == .homeRun)
         case nil: return nil
         }
@@ -1385,9 +1436,11 @@ private struct SpoonBallMomentsOverlay: View {
         let now = clock.now()
         let confetti = client.moments.confetti(at: now)
         ZStack {
-            if let confetti, case let .homeRun(_, team, _)? = client.moments.current?.card {
+            if let confetti, case let .homeRun(_, team, _)? = client.moments.current?.card,
+               view.team(of: me) != 1 - team {
                 // A home run's paper confetti in the batting team's colours, butter and cream (`ConfettiView`
-                // draws nothing under Reduce Motion). The same seed on every phone.
+                // draws nothing under Reduce Motion). The same seed on every phone, except the side that gave it
+                // up: no confetti in the other team's colours on their phone.
                 ConfettiView(count: 24, seed: UInt64(clamping: view.pitchNumber),
                              colors: [SpoonBallColors.style(team).bright.color, AppTheme.Accent.butter,
                                       KitchenPalette.chalk.color])

@@ -855,6 +855,11 @@ public struct DrawnRunner: Sendable, Hashable {
     public var lean = 0.0
     public var holding = false
     public var lit: Int?
+    /// How much of the figure is drawn (1 all of it): a runner put out stays on the field, slows to a stop with
+    /// his head down and fades away (`Baseball.outFade`), rather than vanishing the instant he is out.
+    public var fade = 1.0
+    /// Put out on this play: standing still as he fades is the out, not a runner stuck between bases.
+    public var out = false
 
     public init(start: Int, s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0,
                 lean: Double = 0, holding: Bool = false, lit: Int? = nil) {
@@ -868,6 +873,19 @@ public struct DrawnRunner: Sendable, Hashable {
         self.lean = lean
         self.holding = holding
         self.lit = lit
+    }
+}
+
+extension Baseball {
+    /// A put-out runner stays drawn in full this long (play seconds), slowing to a stop, then fades over
+    /// `outFadeSeconds`; the same on every phone (the host's out time, `RunnerSpot.outFor`).
+    public static let outFadeHold = 0.2
+    public static let outFadeSeconds = 0.6
+
+    /// How much of a runner is drawn, `outFor` seconds after being put out (nil: not out): 1, then down to 0.
+    public static func outFade(_ outFor: Double?) -> Double {
+        guard let outFor else { return 1 }
+        return 1 - Easing.easeInOut(Easing.clamp01((outFor - outFadeHold) / outFadeSeconds))
     }
 }
 
@@ -893,9 +911,12 @@ extension BaseballClient {
                 var lit = !spot.out && (spot.moving || spot.holding) ? spot.target : nil
                 // A tag-up on: the base ahead glows the moment the fly is caught, where to go.
                 if lit == nil, let run, run.done == nil, tagUpOpen(spot, run: run) { lit = spot.start + 1 }
-                drawn.append(DrawnRunner(start: spot.start, s: spot.s,
-                                         visible: !spot.out && (spot.start != 0 || batterOff),
-                                         holding: spot.holding, lit: lit))
+                let fade = Baseball.outFade(spot.outFor)
+                var runner = DrawnRunner(start: spot.start, s: spot.s, visible: fade > 0 && (spot.start != 0 || batterOff),
+                                         holding: spot.holding && !spot.out, lit: lit)
+                runner.fade = fade
+                runner.out = spot.out
+                drawn.append(runner)
             }
         } else if let hit {
             // On a home run they jog the bases with a small hop in each stride (none under Reduce Motion).

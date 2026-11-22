@@ -104,6 +104,9 @@ extension Baseball {
     public static let liveLongest = 40.0
     /// How long a settled play stays up before the next pitch (the call reads).
     public static let liveSettle = 1.0
+    /// The same on the third out: a beat longer, for "Out" and "Side retired" to read before the inning card (it
+    /// cut in about as the out showed on the phone, which draws the play a little behind the host).
+    public static let sideRetiredSettle = 1.4
     /// Seconds from the glove to the ball leaving an outfielder's hand: glove to hand, the crow hop and the throw
     /// (an infielder's is `throwRelease`). Short and the same every time: a fielder never holds the ball. (It was
     /// the release plus a 1.6 s "gather", 1.2 s with the rules table, which read as fielders hanging on to the
@@ -588,6 +591,8 @@ extension Baseball {
         public var target: Int
         public var touched: Int
         public var out = false
+        /// Seconds since the host put them out (nil: not out): how far the drawn runner has faded (`outFade`).
+        public var outFor: Double?
         public var holding = false
         public var retouch = false
 
@@ -740,10 +745,17 @@ extension Baseball {
         return best?.base
     }
 
+    /// Whether a throw in that gets nobody (`throwInBase`) is worth making from `from`: only from the outfield
+    /// (past `infieldThrow`), where a ball left in the hand lets runners take another base. An infielder with
+    /// nobody to get keeps the ball: in John's playtest a shortstop who had bobbled a grounder picked it up with
+    /// the batter safe at first and threw it to an empty second anyway, and his Run then sent the batter into a
+    /// throw already on its way. If a runner then breaks, a throw that gets them is made then.
+    public static func throwInUseful(from: Vec2) -> Bool { from.length > infieldThrow }
+
     /// Where the ball goes when no throw gets anyone: in to the base the lead runner is running to, or the one
     /// ahead of the lead runner standing (second when only the batter is on), so nobody takes another base on a
-    /// ball left in a fielder's hand. A bag with a cover on it (`LiveCovers`), the nearest one below if that
-    /// one has nobody.
+    /// ball left in an outfielder's hand (`throwInUseful`). A bag with a cover on it (`LiveCovers`), the nearest
+    /// one below if that one has nobody.
     public static func throwInBase(_ run: RunPlay, at t: Double) -> Int {
         var lead = 1
         for r in run.runners(at: t) where r.inPlay {
@@ -1326,8 +1338,9 @@ extension Baseball {
             // anyone (a fly caught with the bases empty, a batter standing on first): the ball stays in the hand
             // and the play ends on the beat; if a runner breaks after the pick's time, the fielder throws then.
             let nothingOn = choice.targets.isEmpty && now >= max(choice.opens, liveRelease(chance)) + throwInWait
+            let throwIn = anyoneToGet(run, at: now) && throwInUseful(from: chance.point)
             if now >= choice.closes + choice.wait || nothingOn,
-               let base = best ?? (anyoneToGet(run, at: now) ? throwInBase(run, at: leaves) : nil) {
+               let base = best ?? (throwIn ? throwInBase(run, at: leaves) : nil) {
                 return effects + resolveLiveThrow(&state, to: base, at: now)
             }
             // Never a sure out let go: with the ball in hand and no pick yet, the fielder throws on their own at the
@@ -1389,8 +1402,12 @@ extension Baseball {
         var beat = run.caughtAt.map { now - $0 < tagUpBeat + 0.5 } == true ? tagUpBeat : liveEndBeat
         // Nothing more can happen (nobody left on the bases, or the ball is in): only the beat for the catch to read.
         // (Everyone standing still: not even stepping back onto a bag.)
+        // So too an infielder keeping the ball with everyone standing on a bag (`throwInUseful`): nobody is going
+        // anywhere against a ball in the infield (it ran about three seconds past "Safe" in John's playtest).
+        let held = state.chance.map { !throwInUseful(from: $0.point) } == true && state.throwChoice != nil
+            && run.caughtAt == nil && !anyoneToGet(run, at: now)
         if !run.runners.contains(where: \.inPlay)
-            || run.ballIn && !run.runners.contains(where: { $0.inPlay && $0.moving(at: now) }) {
+            || (run.ballIn || held) && !run.runners.contains(where: { $0.inPlay && $0.moving(at: now) }) {
             beat = min(beat, quietEndBeat)
         }
         if now - since >= beat - 1e-9 { return effects + settleLive(&state) }
@@ -1581,7 +1598,11 @@ extension Baseball {
         // A base the batter took on the throw isn't part of the hit (a single, and on to second on the throw).
         var hitEnds = ends
         if let reached = run.batterBase, hitEnds[0] > reached { hitEnds[0] = max(reached, 1) }
-        record.kind = liveKind(record.kind, ends: hitEnds, caught: run.caught)
+        // A batter put out going for one more base after a hit still has the hit, to the last base they were safe
+        // at (a double, then out at third: "Double", not "Ground out").
+        var reached = run.runners(at: now).first { $0.start == 0 }.map { min($0.touched, 3) } ?? 0
+        if let base = run.batterBase, reached > base { reached = max(base, 1) }
+        record.kind = liveKind(record.kind, ends: hitEnds, caught: run.caught, batterReached: reached)
         record.relayTo = record.relayTo ?? 0
         record.counted = nil
         state.chance = nil
@@ -1594,7 +1615,8 @@ extension Baseball {
         state.run = run
         state.runDone = true
         let outsBefore = state.outs
-        var effects = applyHit(&state, record, continuing: true, length: now + liveSettle)
+        let settle = state.outs + record.outs >= outsPerHalf ? sideRetiredSettle : liveSettle
+        var effects = applyHit(&state, record, continuing: true, length: now + settle)
         if state.outs > outsBefore + (run.caught ? 1 : 0) {
             effects.append(.haptic(.success, players: state.teams[1 - state.half]))
         }
@@ -1602,7 +1624,8 @@ extension Baseball {
     }
 
     /// What a live play is called, from the ball's own play (`kind`) and where everyone ended (`ends`).
-    static func liveKind(_ kind: HitKind, ends: [Int], caught: Bool) -> HitKind {
+    /// `batterReached`: the last base the batter was safe at (for a batter put out after their hit).
+    static func liveKind(_ kind: HitKind, ends: [Int], caught: Bool, batterReached: Int = 0) -> HitKind {
         let outs = ends.filter { $0 == 0 }.count
         if caught {
             if outs >= 2 { return .doublePlay }
@@ -1611,7 +1634,12 @@ extension Baseball {
             default: return .flyOut
             }
         }
-        if ends[0] == 0 { return outs >= 2 ? .doublePlay : .groundOut }
+        if ends[0] == 0 {
+            if outs < 2, kind.isHit, batterReached >= 1 {
+                return batterReached == 1 ? .single : batterReached == 2 ? .double : .triple
+            }
+            return outs >= 2 ? .doublePlay : .groundOut
+        }
         if outs >= 2 { return .doublePlay }
         if kind.isHit {
             switch ends[0] {
@@ -1695,6 +1723,7 @@ extension Baseball {
             let out = r.out.map { time >= $0 - 1e-9 } ?? false
             let s = r.spot(at: time)
             var spot = RunnerSpot(start: r.start, s: s, target: r.goal, touched: r.touched, out: out)
+            if out, let at = r.out { spot.outFor = max(0, time - at) }
             spot.retouch = r.retouch == true
             spot.holding = waiting && r.start > 0 && r.target == r.start && abs(s - Double(r.start)) < 0.3
             return spot

@@ -502,14 +502,14 @@ extension Baseball {
     public static let trotSettle = 0.45
     /// Seconds a runner takes to get up to pace from standing.
     public static let trotRamp = 0.4
-    /// A home run's jog (bases a second): 1.3 times a runner's full stride (`runnerSpeed`), 0.62, so a base in
-    /// 1.6 s (2.1 s seen at `pace`): the pace the playtest liked, which is what the scene drew (its runners' top,
-    /// `Follower.runner`, is 1.35 times the stride), now just under that top, so the drawn trot keeps up with the
-    /// rules' one all the way home.
-    public static var trotJog: Double { 1.3 * runnerSpeed }
+    /// A home run's jog (bases a second): 1.7 times a runner's full stride (`runnerSpeed`), 0.81, so a base in
+    /// 1.24 s (1.65 s seen at `pace`). It was 1.3 times (2.1 s a base seen), and the play ran about ten seconds
+    /// after the runs went on the board (John's playtest). Just under the top the scene draws a trot at
+    /// (`Follower.trot`), so the drawn trot keeps up with the rules' one all the way home.
+    public static var trotJog: Double { 1.7 * runnerSpeed }
     /// How long a home run's play lasts (play-clock seconds): the batter's trot at `trotJog` (from `trotStart`, up
     /// to pace over `trotRamp` and easing to a stop on the plate over another), and the beat on the plate
-    /// (`trotSettle`): 7.65 (10.2 s seen).
+    /// (`trotSettle`): 6.14 (8.2 s seen; it was 7.65, 10.2 s seen).
     public static var homeRunLength: Double { trotStart + 4 / trotJog + trotRamp + trotSettle }
 
     /// Seconds from the batter setting off to touching home: the rest of the play.

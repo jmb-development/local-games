@@ -136,7 +136,11 @@ struct RunnerPad: View {
                                       lines: 2)
                     // Two lines fill the 52 pt slot at .large; bigger text would spill past it.
                     .dynamicTypeSize(...DynamicTypeSize.large)
-                    .transition(.opacity)
+                    // One line at a time: a new one fades in over nothing, the old one goes at once. As the same
+                    // view its text crossfaded, two lines drawn over each other ("Out at 1st!" over "Running to
+                    // 1st", John's playtest video).
+                    .id(headline)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
         }
         .frame(width: width, height: L.hintHeight, alignment: alignment)

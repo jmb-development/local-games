@@ -551,6 +551,10 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             line.add("by", name(choice.thrower, a))
             line.add("targets", choice.targets.map(Self.baseName).joined(separator: ","))
             line.add("auto", Self.baseName(choice.auto))
+            // An infielder with nobody a throw would get keeps the ball (`Baseball.throwInUseful`): no throw in.
+            if choice.targets.isEmpty, let chance = a.chance, !Baseball.throwInUseful(from: chance.point) {
+                line.add("keeps", true)
+            }
             line.add("opens", choice.opens)
             line.add("closes", choice.closes)
             lines.append(line)

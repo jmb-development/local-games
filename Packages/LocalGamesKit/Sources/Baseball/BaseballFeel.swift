@@ -479,13 +479,14 @@ extension SpoonBallFeel {
             // Out of reach: the ball goes on by, nothing at the glove.
             if !made, client.myCatchReached != true { return nil }
             let at = max(attempt.time, chance.time)
-            return (made, client.playTime(at: now) - at, gloveSpot(chance), chance.dive || attempt.diveToward != nil)
+            return (made, client.playTime(at: now) - at, gloveSpot(chance),
+                    Baseball.drawsDive(chance, route: client.drawnRoute) || attempt.diveToward != nil)
         }
         // A throw being picked: the fielder has the ball (held, or picked up after a misplay), on the play clock as
         // the chance draws it.
         if view.hit == nil, view.throwChoice != nil, let chance = view.chance {
             return (chance.misplayTouch == nil, client.playTime(at: now) - chance.time, gloveSpot(chance),
-                    chance.dive || chance.layout != nil)
+                    Baseball.drawsDive(chance, route: client.drawnRoute) || chance.layout != nil)
         }
         guard let hit = view.hit, let chance = hit.chance, let fielded = hit.fielded else { return nil }
         // A ball nobody got a glove on (a grounder through the infield) leaves no drop.
@@ -493,7 +494,8 @@ extension SpoonBallFeel {
         // After a picked throw the glove was shown during the pick, on the play clock: keep to that clock, so the
         // settled play (held back to the throw, `BaseballClient.motionTime`) doesn't pop it again.
         let clock = hit.throwAt != nil ? client.playTime(at: now) : client.motionTime(at: now)
-        return (fielded, clock - chance.time, gloveSpot(chance), chance.dive || chance.layout != nil)
+        return (fielded, clock - chance.time, gloveSpot(chance),
+                Baseball.drawsDive(chance, route: client.drawnRoute) || chance.layout != nil)
     }
 
     /// Whether the fielder held the ball, as the host has it: the settled play's `fielded`, or, while a throw

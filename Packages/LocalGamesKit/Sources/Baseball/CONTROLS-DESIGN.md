@@ -312,7 +312,20 @@ grounder by 1.2 s, with the camera only just onto the play. Now:
   - *Nobody to get, no throw*: the pad is up only while someone is on their way or off their bag after a catch
     (`RunPlay.anyoneToGet`); with nobody, nobody throws (computers included) and the play ends 0.35 s later
     (`quietEndBeat`; it was a throw to second and the tag-up's 1.3 s beat after every fly caught with the bases
-    empty). A runner still on the way with no out to be had still gets the throw in (`throwInWait`).
+    empty). A runner still on the way with no out to be had gets the throw in (`throwInWait`) only from the
+    outfield (`throwInUseful`, past 40 units); an infielder keeps the ball (the evening playtest: a shortstop's
+    bobble picked up with the batter safe at first, thrown to an empty second, and a Run sent the batter into it),
+    throws if a runner then breaks and a throw would get them, and the play ends 0.35 s after everyone stops.
+  - *The evening playtest* (`BaseballPlayEndTests`): a home run's trot at 1.7 times a runner's stride
+    (`trotJog`, drawn with `Follower.trot`), 6.1 game s, was 7.65; a put-out runner stays on the field, slows to
+    a stop head down and fades over 0.6 s after a 0.2 s hold (`Baseball.outFade`, `DrawnRunner.fade`); a batter out
+    going for one more base keeps his hit ("Double", then out at third; it was "Ground out", `liveKind`); the third
+    out stays up 1.4 s (`sideRetiredSettle`, "Out at first · Side retired") before the inning card; the old dive is
+    drawn only when the steered run comes up short (`Baseball.drawsDive`); the play line says "1B takes the bag"
+    for a carried ball, an out as the call itself ("Out at first", never "In play · Out at first"), and "Diving
+    catch" at once (not "Got it" first); the home run banner shows as the ball clears the wall, and the side that
+    gave it up gets no confetti; "On time" (plain card) for a well-timed swing met weakly, and "Right at him" on a
+    sweet-spot ball caught where its fielder stood.
   - *Running it there*: a fielder nearer a bag (within 10 units of it, `carryReach`) than its cover is on it runs
     it there (`HitRecord.carried`, drawn in the glove, no throw pose): the first baseman takes a grounder a few
     steps off the bag unassisted rather than lob it to the pitcher on the run.

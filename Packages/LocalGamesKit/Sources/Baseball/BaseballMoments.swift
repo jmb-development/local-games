@@ -10,7 +10,7 @@ import RealtimeKit
 ///   view of it, count 0 and 0), a small card names them with their team and, once they have one, their hits so
 ///   far ("1 hit today"). It is gone the moment the pitch is thrown. The half-inning's first batter, already
 ///   named by the inning card just before, gets no card of their own.
-/// - **Home run** (`Card.homeRun`): just after a home run comes down beyond the wall, a compact cream banner along
+/// - **Home run** (`Card.homeRun`): just after a home run clears the wall, a compact cream banner along
 ///   the top edge with "Home run!" in serif, the batter and the runs that counted, while the runners jog home
 ///   (`Baseball.homeRunTrot`); the call slot leaves its own "Home run" out meanwhile (`takesOverCall`).
 /// - **Inning change** (`Card.inningChange`): between half-innings, a big card with the half ("Top 2"), the score
@@ -107,9 +107,8 @@ public struct SpoonBallMoments: Sendable, Equatable {
     public static let nowBattingSeconds = 1.8
     public static let homeRunSeconds = 1.7
     public static let inningSeconds = 2.0
-    /// The home run card waits this long after the ball comes down beyond the wall, so the ring where it lands
-    /// reads first.
-    public static let homeRunDelay = 0.3
+    /// The home run card waits this long after the ball clears the wall, so the ball going over reads first.
+    public static let homeRunDelay = 0.2
     /// The home run card never shows for less than this.
     public static let homeRunShortest = 1.2
     /// Every card is gone at least this long before its phase is due to end, so the next phase's view, arriving a
@@ -259,10 +258,12 @@ public struct SpoonBallMoments: Sendable, Equatable {
                           id: id, start: now, end: end)
         case .play:
             guard let hit = view.hit else { return nil }
-            // From just after the landing, but always at least `homeRunShortest` before the play is due to end (a
-            // very high one shows a moment before it lands).
-            let end = playStart + min(hit.hang + homeRunDelay + homeRunSeconds, hit.duration - endMargin)
-            let start = min(playStart + hit.hang + homeRunDelay, end - homeRunShortest)
+            // From just after the ball clears the wall (as the runs go on the board, `Baseball.homeRunClears`; it
+            // waited for the landing, about four seconds after contact in John's playtest), but always at least
+            // `homeRunShortest` before the play is due to end.
+            let gone = Baseball.homeRunClears(hit) + homeRunDelay
+            let end = playStart + min(gone + homeRunSeconds, hit.duration - endMargin)
+            let start = min(playStart + gone, end - homeRunShortest)
             return Moment(card: .homeRun(batter: view.batter, team: view.battingTeam, runs: hit.runs), id: id,
                           start: start, end: end)
         case .pitch, .over:
