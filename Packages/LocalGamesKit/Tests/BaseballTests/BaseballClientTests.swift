@@ -198,7 +198,8 @@ final class BaseballClientTests: XCTestCase {
     /// is sent, so the host judges the very same swing (and an older host would too: the wire carries the time). A
     /// tap that typical early bias puts just outside Perfect is Perfect with the lead.
     func testATapIsJudgedWithTheBattersLead() throws {
-        XCTAssertEqual(B.swingLead, 0.04, accuracy: 1e-12)
+        XCTAssertEqual(B.swingLead, 0, accuracy: 1e-12, "no lead for now: timing is the player's")
+        let lead = 0.04   // the plumbing still works for a measured lead
         var sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let batter = BaseballClient(me: sim[0])
         batter.receive(sim.publicView(), at: 0)
@@ -213,10 +214,10 @@ final class BaseballClientTests: XCTestCase {
                             kind: .swing)
         XCTAssertNotEqual(B.contact(pitch: pitch, swing: unled, difficulty: sim.state.difficulty)?.grade, .perfect,
                           "without the lead the bias is not Perfect")
-        guard case let .swing(swing)? = batter.swing(kind: .swing, at: tap, lead: B.swingLead) else {
+        guard case let .swing(swing)? = batter.swing(kind: .swing, at: tap, lead: lead) else {
             return XCTFail()
         }
-        XCTAssertEqual(swing.time, pitch.plateTime - 0.065 + B.swingLead, accuracy: 1e-9, "the lead is in the time sent")
+        XCTAssertEqual(swing.time, pitch.plateTime - 0.065 + lead, accuracy: 1e-9, "the lead is in the time sent")
         let local = try XCTUnwrap(batter.myContact)
         XCTAssertEqual(local.grade, .perfect)
         try sim.send(.swing(swing), as: sim[0])

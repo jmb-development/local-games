@@ -95,7 +95,9 @@ extension Baseball {
     /// 200 ms). And taps on a visual beat lead it by tens of milliseconds even at a steady speed (the "negative
     /// mean asynchrony" of tapping studies).
     ///
-    /// **The fix.** Judge the tap as the player meant it: 40 ms on. It is less than the measured bias on purpose
+    /// **Off for now (0).** John's call (21 November): don't tune the timing to one player; if many players turn out
+    /// to be early (the recorder logs every swing's timing), correct it for everyone, else it's practice. The
+    /// plumbing stays so a measured lead is one number. The 40 ms experiment was: judge the tap as the player meant it, 40 ms on. It is less than the measured bias on purpose
     /// (one player, one match, and people adapt to their window): with the touch's own time taking back the few
     /// ms of delivery, John's swings land at about -25 to -33 ms mean, 11 to 14 of 16 inside the Perfect window's
     /// timing (7 before). It is added on the batter's phone before the swing goes out (the
@@ -103,7 +105,7 @@ extension Baseball {
     /// judge the same swing; computers swing on their own timing and never get it. The closing ring still shuts as
     /// the ball crosses. Later, if one lead does not fit everyone: a per-player calibration (the mean of a
     /// player's last few swings, kept on the phone), not a wider window.
-    public static let swingLead = 0.04
+    public static let swingLead = 0.0
 
     /// How much the spoon ring grows (a tap) or shrinks (fully loaded) with power: 1 at half power.
     public static func reachScale(power: Double) -> Double {
