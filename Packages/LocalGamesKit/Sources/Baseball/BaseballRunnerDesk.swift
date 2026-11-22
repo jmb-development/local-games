@@ -10,7 +10,14 @@ import RealtimeKit
 /// its turn), and a gentle blend whenever the host's runners and this phone's disagree, so nobody jumps.
 struct RunnerDesk {
     var pitch: Int?
+    /// The runner picked by hand (by where they started the play), nil: none picked.
     var selection: Int?
+    /// All picked by hand (the middle button): Run and Back are for everyone.
+    var allPicked = false
+    /// With nothing picked by hand, the runner Run and Back are for (`BaseballClient.focusRunner`): the lead
+    /// runner with a decision left, kept until they no longer have one, so the buttons don't change hands under
+    /// a thumb.
+    var focus: Int?
     var pending: [Baseball.RunCall] = []
     var seq = 0
     var lastSentAt: Double?
@@ -99,14 +106,44 @@ public struct RunnerDot: Sendable, Hashable, Identifiable {
     public var picked: Bool
     /// The base they are going for (1 ... 4).
     public var target: Int
+    /// Standing on a bag, or at a lead-off by it (not between bases).
+    public var standing: Bool
     public var id: Int { start }
 
-    public init(start: Int, s: Double, heading: Int, picked: Bool, target: Int = 0) {
+    public init(start: Int, s: Double, heading: Int, picked: Bool, target: Int = 0, standing: Bool = false) {
         self.start = start
         self.s = s
         self.heading = heading
         self.picked = picked
         self.target = target
+        self.standing = standing
+    }
+}
+
+/// What Back does for one runner (`Baseball.holdChoice`): get them onto the nearest bag that is safe. Standing on
+/// a bag (or stepping back onto it): stay there ("Hold 2nd"), which also stops auto running sending them on.
+/// Rounding a bag they touched (`roundStep`): back on it at once ("Hold 2nd"). Between bases: back to the bag
+/// behind ("Back to 2nd") unless they are past halfway and the bag ahead is safe, then stop there ("Stop at 3rd");
+/// if only one of the two is safe, that one; if neither, the nearer. A runner already heading back is going there
+/// already ("Back to 2nd"; nothing to press unless auto sent them). `to`: the call's base (nil: Back's own
+/// rule, the bag behind); `steerOnly`: the call changes no leg, it only takes them off auto; `live`: it does
+/// something now.
+public struct RunnerHold: Sendable, Hashable {
+    public enum Kind: Sendable, Hashable { case stay, back, stop }
+    public var base: Int
+    public var to: Int?
+    public var kind: Kind
+    public var live: Bool
+    public var steerOnly: Bool
+
+    /// The short words on the Back button: "Hold 2nd", "Back to 2nd", "Stop at 3rd" ("Go home" past third).
+    public var word: String {
+        let bag = Baseball.runBaseName(base)
+        switch kind {
+        case .stay: return "Hold " + bag
+        case .back: return "Back to " + bag
+        case .stop: return base >= 4 ? "Go home" : "Stop at " + bag
+        }
     }
 }
 
@@ -156,13 +193,18 @@ public struct RunnerButton: Sendable, Hashable {
     public var urgent: Bool
     public var word: String
     public var waiting: Bool
+    /// A warning for the runner this would send ("Throw coming to 3rd!", "Too far to 3rd!"): Run is drawn quiet,
+    /// with a warning sign, though a tap still sends them. Nil: none.
+    public var warning: String?
 
-    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil, waiting: Bool = false) {
+    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil, waiting: Bool = false,
+         warning: String? = nil) {
         self.enabled = enabled
         self.title = title
         self.urgent = urgent
         self.word = word ?? title
         self.waiting = waiting
+        self.warning = warning
     }
 }
 
@@ -185,6 +227,59 @@ extension Baseball {
         case 3: return "3rd"
         default: return "Home"
         }
+    }
+
+    /// The Run button's short words for one runner sent to `base`: "Send to 3rd", "Send home".
+    static func sendWord(to base: Int) -> String {
+        base >= 4 ? "Send home" : "Send to " + runBaseName(base)
+    }
+
+    /// Who a runner is in the runner line, short ("Batter", "Runner"; "Runner from 2nd" when `full`).
+    static func runnerWho(_ start: Int, full: Bool) -> String {
+        start == 0 ? "Batter" : full ? "Runner from " + runBaseName(start) : "Runner"
+    }
+
+    /// What Back does for the runner who started at `start` on `run` (with any calls of mine already made on it)
+    /// at `t`, against the ball (`ball`, nil: no throw to judge, such as a fly still up): see `RunnerHold`.
+    /// `onAuto`: auto running still has them, so a Back that changes no leg still matters (it holds them).
+    /// Nil when they aren't running the bases any more.
+    public static func holdChoice(_ run: RunPlay, start: Int, ball: LiveBall?, onAuto: Bool,
+                                  at t: Double) -> RunnerHold? {
+        guard let i = run.index(start) else { return nil }
+        let r = run.runners[i].advanced(to: t)
+        guard r.inPlay else { return nil }
+        let p = r.spot(at: t)
+        let goal = r.goal
+        let behind = Int(floor(p + 1e-6))
+        // Standing on a bag, stepping back onto it from a lead-off, or already on the way back to one.
+        if Double(r.target) <= p + 1e-6 || r.retouch == true {
+            let near = p - Double(r.target) <= leadOff(base: r.target % 4) + 0.03
+            // Waiting on the bag for a fly: they already stay until the catch.
+            let waiting = run.flyUp && r.target == r.start
+            return RunnerHold(base: r.target, to: nil, kind: near ? .stay : .back,
+                              live: onAuto && !waiting && r.retouch != true, steerOnly: true)
+        }
+        let ahead = behind + 1
+        let canBack = steered(run, i, go: false, to: nil, at: t) != nil
+        // Rounding a bag they touched: back on it at once (`steered`).
+        if canBack, r.touched == behind, p - Double(behind) <= roundStep + 1e-9 {
+            return RunnerHold(base: behind, to: nil, kind: .stay, live: true, steerOnly: false)
+        }
+        let stop = ahead == goal
+            ? RunnerHold(base: ahead, to: ahead, kind: .stop, live: onAuto, steerOnly: true)
+            : RunnerHold(base: ahead, to: ahead, kind: .stop, live: steered(run, i, go: false, to: ahead, at: t) != nil,
+                         steerOnly: false)
+        guard canBack else { return stop }
+        let back = RunnerHold(base: behind, to: nil, kind: .back, live: true, steerOnly: false)
+        let past = p - Double(behind) > 0.5
+        guard let ball else { return past ? stop : back }
+        let aheadSafe = (liveRunMargin(run, ball: ball, runner: start, to: ahead, at: t) ?? -.infinity) >= 0
+        let backReach = t + (p - Double(behind)) / runnerSpeed
+        let backSafe = caughtAt(run, base: behind, arrive: ball.arrival(at: behind)) + tagSeconds - backReach >= 0
+        if past, aheadSafe { return stop }
+        if backSafe { return back }
+        if aheadSafe { return stop }
+        return past ? stop : back
     }
 }
 
@@ -213,8 +308,9 @@ extension BaseballClient {
 
     /// The Steal button before the pitch: Steal (every runner who can go, on the pitch), or, once called, Stay
     /// (call it off). `urgent`: called (the button is painted).
-    public func stealArmButton() -> RunnerButton {
+    public func stealArmButton(at now: Double? = nil) -> RunnerButton {
         guard armsSteal else { return RunnerButton(enabled: false, title: "Steal", urgent: false) }
+        if let now, stealArmQuiet(at: now) { return RunnerButton(enabled: false, title: "Steal", urgent: false) }
         if stealArmed {
             return RunnerButton(enabled: true, title: "Stealing on the pitch. Tap to stay", urgent: true, word: "Stay")
         }
@@ -222,13 +318,24 @@ extension BaseballClient {
     }
 
     /// A tap on the Steal button before the pitch: Steal, or Stay once called. Nil when it isn't mine to tap.
-    public func sendStealArm() -> Baseball.Action? {
+    public func sendStealArm(at now: Double? = nil) -> Baseball.Action? {
         guard armsSteal, let view else { return nil }
+        if let now, stealArmQuiet(at: now) { return nil }
         let go = !stealArmed
         let runners = go ? Baseball.stealable(Baseball.RunCall.all & ~1, bases: view.bases) : Baseball.RunCall.all & ~1
         guard runners != 0 else { return nil }
         return .run(Baseball.RunCall(pitch: view.pitchNumber + 1, seq: 1, runners: runners, go: go, time: 0))
     }
+
+    /// The Steal button takes no tap for its first `stealArmQuietSeconds` after the pitcher starts getting
+    /// ready, so a thumb still tapping Run or Back as the last play ends doesn't call a steal for the next pitch.
+    /// Run and Back themselves never send outside a live play (`runCallsOpen`).
+    func stealArmQuiet(at now: Double) -> Bool {
+        view?.phase == .aim && now - phaseArrival < Self.stealArmQuietSeconds
+    }
+
+    /// See `stealArmQuiet`.
+    public static let stealArmQuietSeconds = 1.0
 
     /// Whether a call made now still counts on the host: a steal before the pitch gets there, or any moment of a
     /// live play until it is put on the board.
@@ -254,29 +361,104 @@ extension BaseballClient {
         modelRunners(at: playTime(at: now)) ?? []
     }
 
-    /// The runner picked (by where they started; nil: All).
+    /// The runner picked by hand (by where they started; nil: none: the focus runner, or All when `runsAll`).
     public var runSelection: Int? { runDesk.selection }
 
-    /// Pick one runner (by where they started; nil: All). Picking the picked one again goes back to All.
+    /// All is picked by hand: Run and Back are for everyone.
+    public var runsAll: Bool { runDesk.allPicked }
+
+    /// Pick one runner by hand (by where they started; nil: All). Picking the picked one again lets go of the
+    /// pick (back to the focus runner on a play; everyone during a steal).
     public func selectRunner(_ start: Int?) {
-        runDesk.selection = start == runDesk.selection ? nil : start
+        guard let start else {
+            runDesk.selection = nil
+            runDesk.allPicked = true
+            return
+        }
+        runDesk.selection = start == runDesk.selection && !runDesk.allPicked ? nil : start
+        runDesk.allPicked = false
     }
 
-    /// A tap on base `base` of the diamond (0 home): picks the runner shown there (`runnerPicks`), or All again if
-    /// they were picked already. Nobody there who can still run: nothing changes.
+    /// A tap on the middle button: All, or (All already picked) back to the focus runner.
+    public func selectAll() {
+        if runDesk.allPicked {
+            runDesk.allPicked = false
+        } else {
+            selectRunner(nil)
+        }
+    }
+
+    /// A tap on base `base` of the diamond (0 home): picks the runner who started the play there (each base keeps
+    /// its runner for the whole play, wherever they have got to), or lets go of them if they were picked by hand
+    /// already. Nobody there who can still run: nothing changes.
     public func selectBase(_ base: Int, at now: Double) {
         guard let pick = runnerPicks(at: now).first(where: { $0.base == base }),
               pick.mark != .out, pick.mark != .scored else { return }
         selectRunner(pick.start)
     }
 
-    /// The `RunCall.runners` mask of the pick.
+    /// The `RunCall.runners` mask of the hand pick during a steal (nil pick: everyone).
     var selectionMask: Int { runDesk.selection.map { 1 << $0 } ?? Baseball.RunCall.all }
 
-    /// The diamond picker's buttons: one per base with a runner shown on it, each runner at the last base they
-    /// touched (the batter at home until first; a runner out or home faint, shown only where nobody still running
-    /// is). Two at one base (the batter on first and the runner from first on the way to second): the one off the
-    /// bag. Empty when the controls aren't mine.
+    /// The runner Run and Back are for now (by where they started), nil: everyone. During a steal, the hand pick.
+    /// On a play: All if picked; the hand pick while they are still running the bases; otherwise the focus
+    /// runner (`focusRunner`).
+    public func runTarget(at now: Double) -> Int? {
+        guard let view, view.phase == .play, view.run != nil else { return runDesk.allPicked ? nil : runDesk.selection }
+        guard !runDesk.allPicked else { return nil }
+        let spots = controlRunners(at: now)
+        if let picked = runDesk.selection, spots.contains(where: { $0.start == picked && !$0.out && !$0.scored }) {
+            return picked
+        }
+        return focusRunner(at: now, spots: spots)
+    }
+
+    /// The `RunCall.runners` mask of `runTarget`.
+    func targetMask(at now: Double) -> Int { runTarget(at: now).map { 1 << $0 } ?? Baseball.RunCall.all }
+
+    /// Auto running still has the runner who started at `start` (no Run or Back of mine for them yet).
+    func runnerOnAuto(_ start: Int, run: Baseball.RunPlay) -> Bool {
+        run.onAuto(start) && !runDesk.pending.contains { $0.has(start) }
+    }
+
+    /// The ball as the runners race it now (nil: none to judge, such as a fly still up).
+    func runBall(_ run: Baseball.RunPlay, at t: Double) -> Baseball.LiveBall? {
+        guard let view else { return nil }
+        return Baseball.liveBall(chance: view.chance, choice: view.throwChoice, hit: view.hit, run: run, at: t)
+    }
+
+    /// What Back does for the runner who started at `start`, now (`Baseball.holdChoice`).
+    public func holdChoice(_ start: Int, at now: Double) -> RunnerHold? {
+        guard let view, let run = view.run else { return nil }
+        let t = playTime(at: now)
+        let after = Baseball.predicted(run, extra: runDesk.pending)
+        return Baseball.holdChoice(after, start: start, ball: runBall(after, at: t), onAuto: runnerOnAuto(start, run: run),
+                                   at: t)
+    }
+
+    /// With nothing picked by hand, who Run and Back are for: the lead runner (furthest round) who still has a
+    /// decision (Run or Back would do something for them) and isn't committed (past halfway home on the way
+    /// there). Kept while they still qualify, so the buttons don't change hands under a thumb. Nil: nobody
+    /// (Run and Back are then for everyone).
+    func focusRunner(at now: Double, spots: [Baseball.RunnerSpot]) -> Int? {
+        guard let view, let run = view.run, run.done == nil else { return nil }
+        let t = playTime(at: now)
+        func open(_ spot: Baseball.RunnerSpot) -> Bool {
+            guard !spot.out, !spot.scored, !(spot.target >= 4 && spot.s >= 3.5) else { return false }
+            if !Baseball.liveChoices(run, extra: runDesk.pending, runners: 1 << spot.start, go: true,
+                                     pitch: view.pitchNumber, at: t).isEmpty { return true }
+            return holdChoice(spot.start, at: now)?.live == true
+        }
+        if let kept = runDesk.focus, let spot = spots.first(where: { $0.start == kept }), open(spot) { return kept }
+        let lead = spots.filter(open).max { $0.s < $1.s }?.start
+        runDesk.focus = lead
+        return lead
+    }
+
+    /// The diamond picker's buttons: one per runner, at the base they started the play on (the batter at home,
+    /// "Bat"), for the whole play, wherever they have got to (the dot on the base path shows where:
+    /// `runnerDots`), so the base under the thumb never changes who it picks mid-play. A runner out or home is
+    /// faint. Empty when the controls aren't mine.
     public func runnerPicks(at now: Double) -> [RunnerPick] {
         guard runsRunners, let view else { return [] }
         let picked = runDesk.selection
@@ -289,22 +471,18 @@ extension BaseballClient {
                                   mark: stealing ? (waiting ? .waiting : .running) : .safe)
             }
         }
-        var picks: [Int: (pick: RunnerPick, rank: Int)] = [:]
-        for spot in controlRunners(at: now) {
+        let target = runTarget(at: now)
+        return controlRunners(at: now).map { spot in
             let mark: RunnerPick.Mark
             if spot.out { mark = .out }
             else if spot.scored { mark = .scored }
             else if spot.holding { mark = .waiting }
             else if spot.moving { mark = .running }
             else { mark = .safe }
-            let base = spot.touched % 4
-            // Who the base picks: someone still running the bases, off the bag before on it.
-            let rank = spot.out || spot.scored ? 0 : abs(spot.s - Double(spot.touched)) > 1e-6 ? 2 : 1
-            let pick = RunnerPick(base: base, start: spot.start, selected: picked.map { $0 == spot.start } ?? true,
-                                  mark: mark)
-            if picks[base].map({ rank > $0.rank }) ?? true { picks[base] = (pick, rank) }
+            return RunnerPick(base: spot.start, start: spot.start,
+                              selected: runDesk.allPicked || target.map { $0 == spot.start } ?? true, mark: mark)
         }
-        return picks.values.map { $0.pick }.sorted { $0.base < $1.base }
+        .sorted { $0.base < $1.base }
     }
 
     /// The Run (`go`) or Back button for the pick, now.
@@ -323,21 +501,33 @@ extension BaseballClient {
         if let queued = runDesk.queued, queued.go != go { return off }
         guard (run.calls ?? 0) + runDesk.pending.count < Baseball.runCallCap else { return off }
         let t = playTime(at: now)
-        let moved = Baseball.liveChoices(run, extra: runDesk.pending, runners: selectionMask, go: go,
-                                         pitch: view.pitchNumber, at: t)
-        guard !moved.isEmpty else { return off }
         let spots = controlRunners(at: now)
+        let target = runTarget(at: now)
+        let several = spots.filter({ !$0.out && !$0.scored }).count > 1
+        // Say whose call it is when more than one runner is on ("Batter: send to 3rd").
+        func whose(_ start: Int, _ words: String) -> String {
+            guard several else { return words }
+            return Baseball.runnerName(start) + ": " + words.prefix(1).lowercased() + words.dropFirst()
+        }
+        if !go, let target {
+            // Back for one runner: the nearest bag that is safe (`RunnerHold`).
+            guard let hold = holdChoice(target, at: now) else { return off }
+            return RunnerButton(enabled: hold.live, title: whose(target, hold.word), urgent: false, word: hold.word)
+        }
+        let moved = Baseball.liveChoices(run, extra: runDesk.pending, runners: target.map { 1 << $0 } ?? Baseball.RunCall.all,
+                                         go: go, pitch: view.pitchNumber, at: t)
+        guard !moved.isEmpty else { return off }
         // A tag-up: the fly is caught and someone standing on their bag can go.
         let tagging = go && run.caught && moved.keys.contains { start in
             spots.first { $0.start == start }.map { !$0.moving && $0.touched == $0.start } ?? false
         }
         var title: String
+        var word = go ? "Run" : "Back"
+        var warning: String?
         if moved.count == 1, let (start, base) = moved.first {
-            title = Baseball.runTitle(go: go, to: base)
-            // With All picked and more than one runner on, say whose it is.
-            if runDesk.selection == nil, spots.filter({ !$0.out && !$0.scored }).count > 1 {
-                title = Baseball.runnerName(start) + ": " + title.prefix(1).lowercased() + title.dropFirst()
-            }
+            word = go ? Baseball.sendWord(to: base) : "Back to " + Baseball.runBaseName(base)
+            title = whose(start, word)
+            if go { warning = runWarning(run, start: start, to: base, at: t) }
         } else {
             title = go ? "All run" : "All back"
         }
@@ -347,8 +537,22 @@ extension BaseballClient {
             spots.first { $0.start == start }?.holding ?? false
         }
         if waiting { title = "Wait for the catch. " + title }
-        return RunnerButton(enabled: true, title: title, urgent: tagging, word: tagging ? "Go!" : go ? "Run" : "Back",
-                            waiting: waiting)
+        if let warning, !tagging { title = warning + " " + title }
+        return RunnerButton(enabled: true, title: title, urgent: tagging, word: tagging ? "Go!" : word,
+                            waiting: waiting, warning: tagging ? nil : warning)
+    }
+
+    /// A warning for sending the runner who started at `start` on to `base` now: a throw already on its way
+    /// there ("Throw coming to 3rd!"), or they would be beaten there ("Too far to 3rd!", the same judgement as
+    /// auto running's, `liveRunMargin`). Nil: none.
+    func runWarning(_ run: Baseball.RunPlay, start: Int, to base: Int, at t: Double) -> String? {
+        guard let view else { return nil }
+        let bag = Baseball.runBaseName(base)
+        if Baseball.throwInFlight(view.hit, at: t) == base { return "Throw coming to \(bag)!" }
+        let after = Baseball.predicted(run, extra: runDesk.pending)
+        guard let ball = runBall(after, at: t),
+              let margin = Baseball.liveRunMargin(after, ball: ball, runner: start, to: base, at: t) else { return nil }
+        return margin < -Baseball.runnerTie ? "Too far to \(bag)!" : nil
     }
 
     /// The tag-up is on for the runner who started at `start` (1...3): the fly is caught and they stand on their
@@ -428,14 +632,20 @@ extension BaseballClient {
         if !early.isEmpty { return "Left too soon! Back to the bag" }
         let go = runButton(go: true, at: now)
         if go.urgent { return "Caught! Tap Go!" }
+        // A throw on its way to the bag my runner (the one the buttons are for) is running to.
+        if let target = runTarget(at: now), let spot = spots.first(where: { $0.start == target }), spot.moving,
+           Double(spot.target) > spot.s, Baseball.throwInFlight(view.hit, at: t) == spot.target {
+            return "Throw coming to \(Baseball.runBaseName(spot.target))!"
+        }
         let moving = spots.filter(\.moving)
-        if moving.count == 1, let one = moving.first {
+        let inPlay = spots.filter { !$0.out && !$0.scored }
+        if moving.count == 1, inPlay.count == 1, let one = moving.first {
             if Double(one.target) < one.s {
                 return "Back to \(Baseball.runBaseName(one.target))"
             }
             return one.target >= 4 ? "Running home" : "Running to \(Baseball.runBaseName(one.target))"
         }
-        if !moving.isEmpty { return "Running" }
+        if !moving.isEmpty { return Self.runnersLine(moving, first: runTarget(at: now)) }
         guard run.done == nil else { return nil }
         // Everyone standing: "Safe" only once the batter has made it. A batter out (a fly caught, or thrown out)
         // was once told "Safe" here while the play wound down, with nobody on first: the playtest's phantom safe.
@@ -443,6 +653,24 @@ extension BaseballClient {
             return run.caught ? "Caught! Batter out" : "Batter out"
         }
         return "Safe"
+    }
+
+    /// Who is running where, with more than one runner on: "Runner to 3rd", "Runner home, batter to 2nd",
+    /// "Runner from 1st back to 1st, runner from 2nd to 3rd". The runner the buttons are for (`first`) comes
+    /// first, then the lead runner on round.
+    static func runnersLine(_ moving: [Baseball.RunnerSpot], first: Int?) -> String {
+        let full = moving.filter { $0.start > 0 }.count > 1
+        let ordered = moving.sorted { a, b in
+            if (a.start == first) != (b.start == first) { return a.start == first }
+            return a.s > b.s
+        }
+        let parts = ordered.map { spot -> String in
+            let who = Baseball.runnerWho(spot.start, full: full)
+            if Double(spot.target) < spot.s { return who + " back to " + Baseball.runBaseName(spot.target) }
+            return spot.target >= 4 ? who + " home" : who + " to " + Baseball.runBaseName(spot.target)
+        }
+        guard let head = parts.first else { return "" }
+        return ([head] + parts.dropFirst().map { $0.prefix(1).lowercased() + $0.dropFirst() }).joined(separator: ", ")
     }
 
     /// Seconds an Out or a Safe stays the runner hint.
@@ -464,13 +692,24 @@ extension BaseballClient {
         if let queued = runDesk.queued, queued.go != go { return nil }
         let t = playTime(at: now)
         let last = runDesk.pending.last?.time ?? 0
-        let mask = selectionMask
-        guard !Baseball.liveChoices(run, extra: runDesk.pending, runners: mask, go: go, pitch: view.pitchNumber,
-                                    at: max(t, last)).isEmpty else { return nil }
+        let target = runTarget(at: now)
+        let mask = target.map { 1 << $0 } ?? Baseball.RunCall.all
+        // Back for one runner: the nearest safe bag (`RunnerHold`); one that changes no leg still holds them
+        // (takes them off auto).
+        var to: Int?
+        var steerOnly = false
+        if !go, let target {
+            guard let hold = holdChoice(target, at: now), hold.live else { return nil }
+            to = hold.to
+            steerOnly = hold.steerOnly
+        }
+        guard steerOnly || !Baseball.liveChoices(run, extra: runDesk.pending, runners: mask, go: go, to: to,
+                                                 pitch: view.pitchNumber, at: max(t, last)).isEmpty else { return nil }
         guard (run.calls ?? 0) + runDesk.pending.count < Baseball.runCallCap else { return nil }
         let tooSoon = runDesk.lastSentAt.map { now - $0 < 1 / Baseball.runSendRate - 1e-9 } ?? false
         runDesk.seq += 1
-        let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runDesk.seq, runners: mask, go: go, time: max(t, last))
+        let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runDesk.seq, runners: mask, go: go, time: max(t, last),
+                                    to: to)
         runDesk.pending.append(call)
         if tooSoon {
             // Too soon: it goes with the next free slot (a later call in the queue goes with it, in order).
@@ -541,31 +780,47 @@ extension BaseballClient {
         return spots
     }
 
-    /// The runners on the runner pad's diamond as they are now (`RunnerDot`), for a dot that moves along its base
-    /// path with them: the same live legs the scene draws the figures from (`modelRunners` on the play clock, with
-    /// the glide over a jump the scene is drawing, `runnerSpots`), read without stepping anything, so the pad can
-    /// ask every frame. Only runners off their bag (running, or stopped between bases) have a dot: one standing on
-    /// a base (or only leading off it) is that base's button. Empty when there is no live play or the controls
-    /// aren't mine.
+    /// The runners on the runner pad's diamond as they are now (`RunnerDot`): one dot for every runner still
+    /// running the bases, on the chalk base path where the scene draws them, moving with them every frame. The
+    /// same live legs the scene draws the figures from (`modelRunners` on the play clock, with the glide over a
+    /// jump the scene is drawing, `runnerSpots`), read without stepping anything, so the pad can ask every frame;
+    /// during a steal the stealers on the pitch clock (`Baseball.stealSpot`) and everyone else at their lead-off,
+    /// as the scene has them. The bases are the buttons (each picks the runner who started there); the dot is
+    /// where that runner is. Empty when the controls aren't mine.
     public func runnerDots(at now: Double) -> [RunnerDot] {
-        guard runsRunners, let view, view.phase == .play else { return [] }
+        guard runsRunners, let view else { return [] }
+        let target = runDesk.allPicked ? nil : runTarget(at: now)
+        if view.phase == .pitch {
+            let t = pitchTime(at: now)
+            return (1...3).filter { view.hasRunner(on: $0) }.compactMap { base -> RunnerDot? in
+                guard let steal = view.steal, steal.has(base) else {
+                    return RunnerDot(start: base, s: Double(base) + Baseball.leadOff(base: base), heading: 0,
+                                     picked: target == base, target: base, standing: true)
+                }
+                let spot = Baseball.stealSpot(steal, base: base, at: t)
+                guard !spot.out else { return nil }
+                let was = Baseball.stealSpot(steal, base: base, at: t - Self.dotLook).s
+                let heading = spot.s > was + 1e-4 ? 1 : spot.s < was - 1e-4 ? -1 : 0
+                return RunnerDot(start: base, s: spot.s, heading: heading, picked: target == base,
+                                 target: min(4, base + 1), standing: heading == 0)
+            }
+        }
+        guard view.phase == .play else { return [] }
         let t = playTime(at: now)
         guard let spots = modelRunners(at: t) else { return [] }
         let before = modelRunners(at: t - Self.dotLook) ?? spots
-        let picked = runDesk.selection
         var dots: [RunnerDot] = []
         for spot in spots where !spot.out && !spot.scored {
             let carried = runDesk.blend[spot.start].map { $0.offset * Self.blendLeft($0.at, now: now) } ?? 0
             let s = min(max(spot.s + carried, 0), 4)
-            // On a bag, or standing at a lead-off: the base's button shows them.
+            // On a bag, or standing at a lead-off by it.
             let onBase = abs(s - s.rounded()) < 0.04
             let leading = !spot.moving && abs(s - Double(spot.touched)) <= Baseball.leadOff(base: spot.touched % 4) + 0.03
-            guard !onBase, !leading else { continue }
             let was = before.first { $0.start == spot.start }?.s ?? spot.s
             let heading = s > was + 1e-4 ? 1 : s < was - 1e-4 ? -1 : 0
-            let target = heading < 0 ? Int(floor(s + 1e-6)) : spot.target
-            dots.append(RunnerDot(start: spot.start, s: s, heading: heading, picked: picked == spot.start,
-                                  target: max(1, min(4, target))))
+            let goingFor = heading < 0 ? Int(floor(s + 1e-6)) : spot.target
+            dots.append(RunnerDot(start: spot.start, s: s, heading: heading, picked: target == spot.start,
+                                  target: max(1, min(4, goingFor)), standing: onBase || leading))
         }
         return dots
     }

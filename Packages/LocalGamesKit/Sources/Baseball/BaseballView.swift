@@ -497,6 +497,9 @@ struct SpoonBallHUD: View {
         // On the pitcher's own phone the pitch note goes up top (`pitcherNote`) until the play line needs the slot.
         let pitcherNote = !batting && !playLine && view.pitcher == me && !view.finished
             && (view.phase == .pitch || view.phase == .play)
+        // My runners on a ball in play: who is going where, up top too, where no thumb covers it (the same words
+        // as the hint over Run and Back, `BaseballClient.runnerHeadline`).
+        let runnerLine = !batting && !playLine && !pitcherNote && view.phase == .play && client.runsRunners
         ZStack {
             // Top-right: the scoreboard (the top-left is the app's Leave and menu circles). Between them, the top
             // slot (`SpoonBallLayout.topSlot`): the turn strip in the batting shot, beside the scoreboard, or the
@@ -542,6 +545,13 @@ struct SpoonBallHUD: View {
                                     .frame(maxWidth: .infinity)
                                     .transition(.opacity)
                             }
+                            if runnerLine, free, let line = client.runnerHeadline(at: now) {
+                                SpoonBallKit.HintPill(text: line, systemImage: "figure.run",
+                                                      tint: SpoonBallColors.style(view.team(of: me) ?? 0).control.color)
+                                    .frame(height: Self.scoreboardSize.height)
+                                    .frame(maxWidth: .infinity)
+                                    .transition(.opacity)
+                            }
                             if playLine {
                                 // The play line: what to do (or why there is nothing to press), then the call. It
                                 // steps aside for a toast, the home run banner and my swing card (`SpoonBallTopSlot`).
@@ -580,6 +590,7 @@ struct SpoonBallHUD: View {
             .animation(AppTheme.Motion.state, value: strip)
             .animation(AppTheme.Motion.state, value: playLine)
             .animation(AppTheme.Motion.state, value: pitcherNote)
+            .animation(AppTheme.Motion.state, value: runnerLine)
 
             if !batting {
                 // Field and pitching shots, bottom-left: who is up, the call slot and how the pitch came out.

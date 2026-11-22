@@ -274,8 +274,11 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertEqual(sim.state.hit?.kind, .groundOut)
     }
 
-    /// Pick a runner by the base they were last at: the picked runner alone takes the call.
-    func testPickARunnerByTheirLastBase() async throws {
+    /// Each base on the picker keeps the runner who started the play there, the whole play (John's Nov 21
+    /// playtest: the bases relabelled mid-play, Bat to 1st, 2nd to 3rd, so the button under his thumb changed
+    /// who it was for). Run and Back are for the lead runner to begin with, named on the buttons; a base picks its
+    /// runner by hand, again lets go, and All is still there.
+    func testEachBaseKeepsItsRunnerAndTheButtonsAreForTheLeadRunner() async throws {
         var sim = try cleanHit(bases: 0b001, later: 3)
         let by = try runBy(sim)
         let phone = BaseballClient(me: by)
@@ -285,26 +288,162 @@ final class BaseballRunningTests: XCTestCase {
         func now() -> Double { 100 + B.phaseElapsed(sim.state) - 0.5 }
         let picks = phone.runnerPicks(at: now())
         XCTAssertEqual(picks.map(\.base), [0, 1], "the batter at home, the runner from first at first")
-        XCTAssertTrue(picks.allSatisfy(\.selected), "All to begin with")
-        XCTAssertNil(phone.runSelection)
-        // Pick first: the runner who was last there.
-        phone.selectBase(1, at: now())
-        XCTAssertEqual(phone.runSelection, 1)
+        XCTAssertEqual(picks.map(\.start), [0, 1])
+        XCTAssertFalse(phone.runsAll)
+        XCTAssertNil(phone.runSelection, "nothing picked by hand")
+        XCTAssertEqual(phone.runTarget(at: now()), 1, "the lead runner to begin with")
+        XCTAssertEqual(picks.filter(\.selected).map(\.start), [1])
+        let go = phone.runButton(go: true, at: now())
+        XCTAssertEqual(go.word, "Send to 3rd", "forced to second already: Run sends them on to third")
+        XCTAssertTrue(go.title.hasSuffix("Runner on 1st: send to 3rd"), go.title)
         let action = try XCTUnwrap(phone.sendRun(go: true, at: now()))
+        guard case .run(let sent) = action else { return XCTFail("a run call") }
+        XCTAssertEqual(sent.runners, 1 << 1, "the lead runner alone, not everyone")
         try sim.send(action, as: by)
         XCTAssertEqual(try runner(sim, 1).goal, 3, "the runner from first for third")
         XCTAssertEqual(try runner(sim, 0).goal, 1, "the batter still for first only")
-        // After first: the batter now shows at first, the runner at second.
+        // After first: the bases still pick who they picked.
         try tick(&sim, to: B.runnerToFirst + 0.3)
         phone.receive(sim.publicView(), at: now())
         let later = phone.runnerPicks(at: now())
-        XCTAssertEqual(Set(later.map(\.base)), [1, 2])
-        XCTAssertEqual(later.first { $0.base == 1 }?.start, 0)
-        XCTAssertEqual(later.first { $0.base == 2 }?.start, 1)
-        XCTAssertEqual(phone.runSelection, 1, "the pick follows the runner")
-        // Picking the picked one again is All.
-        phone.selectBase(2, at: now())
+        XCTAssertEqual(later.map(\.base), [0, 1], "the bases keep their runners")
+        XCTAssertEqual(later.map(\.start), [0, 1])
+        // The home base picks the batter, wherever he is; again lets go.
+        phone.selectBase(0, at: now())
+        XCTAssertEqual(phone.runSelection, 0)
+        XCTAssertEqual(phone.runTarget(at: now()), 0)
+        phone.selectBase(0, at: now())
         XCTAssertNil(phone.runSelection)
+        // All, and All again back to the lead runner.
+        phone.selectAll()
+        XCTAssertTrue(phone.runsAll)
+        XCTAssertNil(phone.runTarget(at: now()))
+        XCTAssertTrue(phone.runnerPicks(at: now()).allSatisfy(\.selected))
+        phone.selectAll()
+        XCTAssertFalse(phone.runsAll)
+    }
+
+    /// One dot per runner on the picker, wherever they are (on a bag too), and it moves every frame from the live
+    /// legs alone, with no new view from the host in between (in John's playtest the dots stood still between
+    /// the host's runner events, and a runner showed twice: the lit base he left and a dot).
+    func testOneDotPerRunnerMovingEveryFrame() throws {
+        let sim = try cleanHit(bases: 0b001, later: 3)
+        let by = try runBy(sim)
+        let phone = BaseballClient(me: by)
+        // The view as the ball leaves the spoon (play time 0 at local 100), and nothing more from the host.
+        phone.receive(sim.publicView(), at: 100)
+        let frame = 1.0 / 60
+        var last: [Int: Double] = [:]
+        var t = B.trotStart + 0.05
+        while t < B.runnerToFirst - 0.1 {
+            let dots = phone.runnerDots(at: 100 + t)
+            XCTAssertEqual(dots.map(\.start).sorted(), [0, 1], "one dot a runner at \(t)")
+            for dot in dots where dot.start == 0 {
+                if let before = last[0] {
+                    XCTAssertGreaterThan(dot.s, before, "the batter's dot moves every frame (\(t))")
+                    XCTAssertLessThan(dot.s - before, 0.05, "and smoothly")
+                }
+                last[0] = dot.s
+            }
+            t += frame
+        }
+    }
+
+    /// Back for one runner goes for the nearest safe bag (`Baseball.holdChoice`): a runner on a bag holds there
+    /// (which matters while auto running has them); one just rounding a bag is back on it; short of halfway back
+    /// to the bag behind; past halfway on to the bag ahead when it is safe; and back when the ball is waiting on
+    /// the bag ahead.
+    func testBackGoesForTheNearestSafeBag() throws {
+        let t = 2.0
+        func with(_ s: Double, target: Int, touched: Int) -> B.RunPlay {
+            var run = B.contactRun(bases: 0b001, hold: nil)
+            // The batter is out already, so nobody behind is heading for first.
+            var batter = B.LiveRunner(start: 0, s: 0.5, at: 1, target: 1)
+            batter.out = 1
+            run.runners = [batter, B.LiveRunner(start: 1, s: s, at: t, target: target, touched: touched)]
+            return run
+        }
+        let onBag = with(1, target: 1, touched: 1)
+        let standing = try XCTUnwrap(B.holdChoice(onBag, start: 1, ball: nil, onAuto: true, at: t))
+        XCTAssertEqual(standing.kind, .stay)
+        XCTAssertEqual(standing.word, "Hold 1st")
+        XCTAssertTrue(standing.live && standing.steerOnly, "on auto: holding them matters")
+        XCTAssertFalse(try XCTUnwrap(B.holdChoice(onBag, start: 1, ball: nil, onAuto: false, at: t)).live,
+                       "steered already: nothing to do")
+        let rounding = try XCTUnwrap(B.holdChoice(with(1.2, target: 2, touched: 1), start: 1, ball: nil,
+                                                  onAuto: false, at: t))
+        XCTAssertEqual(rounding.word, "Hold 1st")
+        XCTAssertTrue(rounding.live)
+        let short = try XCTUnwrap(B.holdChoice(with(1.4, target: 2, touched: 1), start: 1, ball: nil, onAuto: false,
+                                               at: t))
+        XCTAssertEqual(short.word, "Back to 1st")
+        XCTAssertNil(short.to)
+        let far = B.LiveBall(from: Vec2(0, 120), leaves: t + 6)
+        let past = try XCTUnwrap(B.holdChoice(with(1.7, target: 3, touched: 1), start: 1, ball: far, onAuto: false,
+                                              at: t))
+        XCTAssertEqual(past.word, "Stop at 2nd", "past halfway, second safe: stop there")
+        XCTAssertEqual(past.to, 2)
+        XCTAssertTrue(past.live)
+        XCTAssertFalse(past.steerOnly, "it changes their leg: they were going for third")
+        // The ball on second already, the runner past halfway but further from it than a tag takes: back to
+        // first when first is safe (a throw from second to first and the tag), else on (neither safe: the nearer).
+        let waiting = B.LiveBall(from: B.basePosition(2), leaves: t)
+        let s = 2 - (B.tagSeconds + 0.1) * B.runnerSpeed
+        if s > 1.5 {
+            let beaten = try XCTUnwrap(B.holdChoice(with(s, target: 2, touched: 1), start: 1, ball: waiting,
+                                                    onAuto: false, at: t))
+            let backSafe = waiting.arrival(at: 1) + B.tagSeconds >= t + (s - 1) / B.runnerSpeed
+            XCTAssertEqual(beaten.word, backSafe ? "Back to 1st" : "Stop at 2nd", "the ball is on second already")
+        }
+        // Short of halfway with the ball on second: back.
+        let early = try XCTUnwrap(B.holdChoice(with(1.45, target: 2, touched: 1), start: 1, ball: waiting,
+                                               onAuto: false, at: t))
+        XCTAssertEqual(early.word, "Back to 1st")
+    }
+
+    /// Who is running where, named (John's playtest: "Running" with two runners).
+    func testTheRunnerLineNamesWho() {
+        func spot(_ start: Int, _ s: Double, _ target: Int) -> B.RunnerSpot {
+            B.RunnerSpot(start: start, s: s, target: target, touched: Int(s))
+        }
+        XCTAssertEqual(BaseballClient.runnersLine([spot(2, 2.5, 3)], first: 2), "Runner to 3rd")
+        XCTAssertEqual(BaseballClient.runnersLine([spot(0, 1.4, 2), spot(2, 3.2, 4)], first: 0),
+                       "Batter to 2nd, runner home")
+        XCTAssertEqual(BaseballClient.runnersLine([spot(1, 1.5, 1), spot(2, 2.5, 3)], first: nil),
+                       "Runner from 2nd to 3rd, runner from 1st back to 1st")
+    }
+
+    /// Run and Back never send outside a live play, and the host turns a late one away.
+    func testNoRunCallsOutsideALivePlay() throws {
+        var sim = try cleanHit(bases: 0b001)
+        let by = try runBy(sim)
+        try playOut(&sim)
+        XCTAssertEqual(sim.state.phase, .aim)
+        let phone = BaseballClient(me: by)
+        phone.receive(sim.publicView(), at: 10)
+        XCTAssertFalse(phone.runsRunners)
+        XCTAssertNil(phone.sendRun(go: true, at: 10.5))
+        XCTAssertNil(phone.sendRun(go: false, at: 10.5))
+        XCTAssertFalse(phone.runButton(go: true, at: 10.5).enabled)
+        let late = B.RunCall(pitch: sim.state.pitchNumber, seq: 99, runners: B.RunCall.all, go: true, time: 0)
+        XCTAssertThrowsError(try sim.send(.run(late), as: by))
+    }
+
+    /// The Steal button before the pitch takes no tap for its first second (John's Nov 21 playtest: a tap 2 s
+    /// into the next wait called a steal for the runner on second).
+    func testTheStealButtonIsQuietAtFirst() throws {
+        var sim = Table(playerCount: 2, seed: 4)
+        sim.overrideState(B.initialState(players: sim.players, seed: 4, chase: true, running: true, stealing: true))
+        sim.state.bases = 0b010
+        let batter = try XCTUnwrap(sim.state.batter)
+        let phone = BaseballClient(me: batter)
+        phone.receive(sim.publicView(), at: 10)
+        XCTAssertTrue(phone.armsSteal)
+        XCTAssertFalse(phone.stealArmButton(at: 10.5).enabled)
+        XCTAssertNil(phone.sendStealArm(at: 10.5))
+        let after = 10 + BaseballClient.stealArmQuietSeconds + 0.05
+        XCTAssertTrue(phone.stealArmButton(at: after).enabled)
+        XCTAssertNotNil(phone.sendStealArm(at: after))
     }
 
     /// The pick resets to All on the next play.

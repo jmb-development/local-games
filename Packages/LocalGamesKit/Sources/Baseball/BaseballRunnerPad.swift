@@ -10,19 +10,22 @@ import RealtimeKit
 /// pitch, in the batting shot; or a ball in play, in the field shot):
 ///
 /// - **Left thumb**: the kit's base picker (`BasePicker`, the kit's smallest 52 pt bases, no best-throw halo),
-///   laid out like the field from home, each runner at the last base they touched (the batter at home, "Bat",
-///   until first), with **All** in the middle, picked to begin with and again on every new play. Tap a base to pick
-///   the runner who was last there (tap again: All). A picked runner gets a check; a runner running or waiting gets
-///   a badge (a running figure, an hourglass), not colour alone; runners out or home are faint and take no touch; a
-///   base with nobody on it is faint too, so the diamond never changes shape. A runner between bases is also a dot
-///   on the chalk path where they are, every frame (`BaseballClient.runnerDots`), with a chevron the way they run,
-///   the picked one painted in the team colour. (A runner the camera has left out also gets an arrow at the
-///   screen's edge, `RunnerEdgeArrows`.) It takes the bottom-left column's
-///   place (the column steps aside while I run the runners).
+///   laid out like the field from home, each base the button for the runner who started the play there (the
+///   batter at home, "Bat") for the whole play, with **All** in the middle. Nothing picked, the buttons are for the
+///   focus runner (`BaseballClient.runTarget`: the lead runner with a decision left). Tap a base to pick its runner
+///   (again: back to the focus runner). The runner the buttons are for gets a check; a runner running or waiting
+///   gets a badge (a running figure, an hourglass), not colour alone; runners out or home are faint and take no
+///   touch; a base nobody started on is faint too, so the diamond never changes shape. Every runner is one dot on
+///   the chalk path where they are, every frame (`BaseballClient.runnerDots`), with a chevron the way they run,
+///   the one the buttons are for painted in the team colour. (A runner the camera has left out also gets an arrow
+///   at the screen's edge, `RunnerEdgeArrows`.) It takes the bottom-left column's place (the column steps aside
+///   while I run the runners).
 /// - **Right thumb**: the kit's round **Run** (primary, an arrow on, where the Swing disc sits) and, with the ball
-///   in play, **Back** (secondary, an arrow back) beside it. Run sends the picked runner (or everyone) one more base
-///   each tap; Back sends them back to the last base they touched. Both work any time the ball is live, so a runner
-///   can be turned round and sent again. VoiceOver hears the whole of it ("Runner on 2nd: run to 3rd"), and
+///   in play, **Back** (secondary, an arrow back) beside it, each naming the bag: "Send to 3rd", and the nearest
+///   safe bag, "Hold 2nd", "Back to 2nd", "Stop at 3rd" (`RunnerHold`); "Run" and "Back" for All. A throw on its
+///   way to the bag Run would send them to, or a bag they would be beaten to, turns Run quiet with a warning
+///   sign. Both work any time the ball is live, so a runner can be turned round and sent again. VoiceOver hears
+///   the whole of it ("Runner on 2nd: send to 3rd"), and
 ///   "dimmed" when it can't be used. While a fly is up and the runners wait on their bags for it, Run is quiet (on
 ///   the plate, an hourglass); the moment it is caught and a tag-up is on, Run turns butter, says "Go!", pulses and
 ///   gives a firm tap, and the base ahead glows on the field (`BaseballClient.drawnRunners`). During a steal the
@@ -32,7 +35,9 @@ import RealtimeKit
 ///   ball in play; over the
 ///   picker during a steal, so the zone, the pitch and the call slot stay clear.
 ///
-/// The touches are what they were: a tap on a base picks it (again: back to All), a tap on Run or Back sends the
+/// The same words go up top too (`SpoonBallHUD`'s runner line), where no thumb covers them.
+///
+/// The touches are what they were: a tap on a base picks it (again: lets go), a tap on Run or Back sends the
 /// call on the lift, and nothing counts while the match is paused.
 struct RunnerPad: View {
     let client: BaseballClient
@@ -80,30 +85,30 @@ struct RunnerPad: View {
         .defersSystemGestures(on: .bottom)
     }
 
-    /// The base picker: each runner at the last base they touched (the batter at home until first), All in the
-    /// middle.
+    /// The base picker: each runner keeps the base they started the play on for the whole play (the batter at
+    /// home, "Bat"), so the base under the thumb never changes who it picks; a dot on the chalk path is where each
+    /// runner really is, every frame. All in the middle.
     private func picker(_ picks: [RunnerPick]) -> some View {
-        let all = client.runSelection == nil
+        let all = client.runsAll
         typealias Picker = SpoonBallKit.BasePicker
         let bases = Picker.Spot.allCases.map { spot -> Picker.Base in
             let base = spot == .home ? 0 : spot.base
             guard let pick = picks.first(where: { $0.base == base }) else {
-                // Nobody here: faint, no button, the diamond keeps its shape.
+                // Nobody started here: faint, no button, the diamond keeps its shape.
                 return Picker.Base(spot, look: .empty, title: base == 0 ? "Bat" : nil, spoken: "")
             }
             let name = pick.start == 0 ? "The batter" : "Runner from \(Baseball.baseName(pick.start))"
             return Picker.Base(spot, look: Self.look(pick, allPicked: all), title: base == 0 ? "Bat" : nil,
                                spoken: "\(name), \(pick.stateWords)", badge: pick.badge)
         }
-        // The runners between bases as dots that move with them, every frame while anyone runs (the 3D scene's
-        // own live legs, on the play clock).
+        // Every runner as a dot that moves with them, every frame (the 3D scene's own live legs, on the play
+        // clock), while the match runs.
         let client = client, clock = clock
-        let moving = picks.contains { $0.mark == .running } && !clock.isPaused
         return Picker(bases: bases, centre: Picker.Centre("All", isSelected: all, spoken: "All runners"),
                       tint: tint.color, buttonSide: L.runnerBase,
                       onPick: { spot in selectBase(spot == .home ? 0 : spot.base) },
                       onCentre: { selectAll() }, showsBest: false,
-                      dots: { client.runnerDots(at: clock.now()) }, dotsMoving: moving)
+                      dots: { client.runnerDots(at: clock.now()) }, dotsMoving: !clock.isPaused)
             .frame(width: L.pickerSide, height: L.pickerSide)
     }
 
@@ -119,8 +124,8 @@ struct RunnerPad: View {
     }
 
     private func selectAll() {
-        guard !clock.isPaused, client.runSelection != nil else { return }   // paused: touches don't count
-        client.selectRunner(nil)
+        guard !clock.isPaused else { return }   // paused: touches don't count
+        client.selectAll()
     }
 
     /// The hint pill, up to two lines, in its slot (as wide as the slot allows; the slot keeps its place).
@@ -155,9 +160,12 @@ struct RunnerPad: View {
             }
             // Waiting for a fly: quiet, on the plate, an hourglass. The catch: "Go!", painted butter, pulsing, with
             // a firm tap, the moment a tag-up is allowed.
+            // A throw on its way to the bag, or too far to make it: quiet, on the plate, a warning sign (a tap
+            // still sends them).
             SpoonBallKit.ActionButton(go.word,
-                                      systemImage: go.urgent ? "figure.run" : go.waiting ? "hourglass" : "arrow.right",
-                                      emphasis: go.waiting ? .secondary : .primary,
+                                      systemImage: go.urgent ? "figure.run" : go.waiting ? "hourglass"
+                                          : go.warning != nil ? "exclamationmark.triangle.fill" : "arrow.right",
+                                      emphasis: go.waiting || go.warning != nil ? .secondary : .primary,
                                       tint: go.urgent ? SpoonBallKit.Palette.best : tint.color, size: L.primarySide,
                                       spoken: go.title) {
                 send(go: true)
@@ -193,7 +201,7 @@ struct RunnerEdgeArrows: View {
                 Canvas { context, size in
                     guard let shot = client.cameraShot else { return }
                     let w = Float(size.width), h = Float(size.height)
-                    for dot in client.runnerDots(at: clock.now()) {
+                    for dot in client.runnerDots(at: clock.now()) where !dot.standing {
                         let field = Baseball.basePath(dot.s)
                         guard let p = shot.project(SpoonBallFraming.world(field, height: 1.2), width: w, height: h),
                               let edge = SpoonBallRunnerEdge.place(p, width: w, height: h) else { continue }
@@ -250,18 +258,21 @@ struct StealArmButton: View {
     typealias L = SpoonBallLayout
 
     var body: some View {
-        let button = client.stealArmButton()
-        SpoonBallKit.ActionButton(button.word, systemImage: button.urgent ? "hand.raised.fill" : "figure.run",
-                                  emphasis: button.urgent ? .primary : .secondary, tint: tint.color,
-                                  size: L.stealSide, spoken: button.title) {
-            guard !clock.isPaused, let action = client.sendStealArm() else { return }
-            onAction(action)
+        // A tenth of a second, so it wakes once its quiet start is over (`BaseballClient.stealArmQuiet`).
+        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+            let button = client.stealArmButton(at: clock.now())
+            SpoonBallKit.ActionButton(button.word, systemImage: button.urgent ? "hand.raised.fill" : "figure.run",
+                                      emphasis: button.urgent ? .primary : .secondary, tint: tint.color,
+                                      size: L.stealSide, spoken: button.title) {
+                guard !clock.isPaused, let action = client.sendStealArm(at: clock.now()) else { return }
+                onAction(action)
+            }
+            .disabled(!button.enabled)
+            .animation(AppTheme.Motion.state, value: button.urgent)
         }
-        .disabled(!button.enabled)
         .padding(.trailing, L.sideMargin)
         .padding(.bottom, L.stealBottom)
         .spoonBallThumbReach(.bottomTrailing)
-        .animation(AppTheme.Motion.state, value: button.urgent)
     }
 }
 

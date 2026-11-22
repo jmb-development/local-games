@@ -519,6 +519,14 @@ final class BaseballControlLayoutTests: XCTestCase {
         let off = RunnerButton(enabled: false, title: "Back", urgent: false)
         XCTAssertEqual(off.word, "Back", "with no word of its own, the title")
         for word in ["Run", "Back", "Steal"] { XCTAssertLessThanOrEqual(word.count, 5, "fits the disc") }
+        // A runner's bag named: still short enough for the discs (one line, shrinking no further than 0.6).
+        for base in 1...4 { XCTAssertLessThanOrEqual(B.sendWord(to: base).count, 11) }
+        for kind in [RunnerHold.Kind.stay, .back, .stop] {
+            for base in 1...(kind == .stop ? 4 : 3) {
+                let hold = RunnerHold(base: base, to: nil, kind: kind, live: true, steerOnly: false)
+                XCTAssertLessThanOrEqual(hold.word.count, 11, hold.word)
+            }
+        }
     }
 
     // MARK: Which controls are up

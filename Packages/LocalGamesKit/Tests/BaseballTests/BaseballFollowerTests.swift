@@ -141,8 +141,8 @@ final class BaseballFollowerTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(held.min() ?? 0, 2 - 1e-6)
             XCTAssertFalse(waitingGo.isEmpty, "Run can be pressed while they wait (they leave early)")
             for go in waitingGo {
-                XCTAssertEqual(go.title, "Wait for the catch. All run", "All picked: the batter and the runner both go")
-                XCTAssertEqual(go.word, "Run")
+                XCTAssertEqual(go.title, "Wait for the catch. Runner on 2nd: send to 3rd", "for the lead runner, named")
+                XCTAssertEqual(go.word, "Send to 3rd")
                 XCTAssertTrue(go.waiting, "quiet until the catch")
                 XCTAssertFalse(go.urgent)
             }
@@ -150,7 +150,7 @@ final class BaseballFollowerTests: XCTestCase {
                 XCTAssertTrue(lines.contains("Caught! Tap Go!"), "\(lines)")
                 XCTAssertTrue(caughtWords.contains("Go!"), "\(caughtWords)")
             } else {
-                XCTAssertTrue(lines.contains { $0.hasPrefix("Running") }, "\(lines)")
+                XCTAssertTrue(lines.contains { $0.hasPrefix("Running") || $0.hasPrefix("Batter to") }, "\(lines)")
             }
         }
     }
