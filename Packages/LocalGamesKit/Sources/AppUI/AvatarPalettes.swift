@@ -1,0 +1,32 @@
+import Foundation
+import GameCore
+
+/// The avatar's skin, hair and shirt colors as (red, green, blue) in 0...1, shared by the 2D painter
+/// (`AvatarPainter`), the builder's swatches and the 3D figure's palette (`ToyFigurePalette.person`). Counts match
+/// `AvatarLook.skinCount`, `hairColorCount` and `shirtColorCount`. Platform-free, so the 3D palette is checked on
+/// Linux.
+enum AvatarPalettes {
+    typealias RGB = (r: Double, g: Double, b: Double)
+
+    static let skinRGB: [RGB] = [
+        (1.00, 0.87, 0.77), (0.98, 0.80, 0.66), (0.93, 0.72, 0.55), (0.84, 0.62, 0.45),
+        (0.72, 0.50, 0.34), (0.58, 0.39, 0.26), (0.45, 0.29, 0.19), (0.33, 0.21, 0.14),
+    ]
+    static let hairRGB: [RGB] = [
+        (0.13, 0.11, 0.11), (0.30, 0.19, 0.12), (0.52, 0.33, 0.18), (0.62, 0.22, 0.14),
+        (0.93, 0.76, 0.40), (0.86, 0.86, 0.84), (0.95, 0.50, 0.68), (0.20, 0.66, 0.70),
+    ]
+    static let shirtRGB: [RGB] = [
+        (0.92, 0.33, 0.30), (0.98, 0.58, 0.20), (0.97, 0.80, 0.25), (0.35, 0.78, 0.42), (0.18, 0.68, 0.64),
+        (0.27, 0.56, 0.92), (0.45, 0.38, 0.85), (0.92, 0.45, 0.70), (0.95, 0.95, 0.95), (0.22, 0.24, 0.30),
+    ]
+
+    /// The shirt colour a look's own hat is in, as the 2D portrait paints it: the cap five along from the shirt,
+    /// the beanie three.
+    static func hatIndex(_ look: AvatarLook) -> Int { (look.shirt + (look.hair == 8 ? 3 : 5)) % shirtRGB.count }
+
+    static func hex(_ c: RGB) -> HexColor { HexColor(red: c.r, green: c.g, blue: c.b) }
+    static func skin(_ i: Int) -> HexColor { hex(skinRGB[min(max(i, 0), skinRGB.count - 1)]) }
+    static func hair(_ i: Int) -> HexColor { hex(hairRGB[min(max(i, 0), hairRGB.count - 1)]) }
+    static func shirt(_ i: Int) -> HexColor { hex(shirtRGB[min(max(i, 0), shirtRGB.count - 1)]) }
+}

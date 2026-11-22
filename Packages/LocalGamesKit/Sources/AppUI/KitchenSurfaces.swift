@@ -101,10 +101,13 @@ public enum KitchenSurfaces {
 
     static func board(u: Float, v: Float) -> Sample {
         // Growth rings seen along the board: bands across v that wander gently along u (whole periods, so they
-        // tile), wider and narrower.
-        let wander = 0.05 * sin(2 * .pi * (2 * u) + 1.3) + 0.018 * sin(2 * .pi * (5 * u) + 0.4)
-            + 0.03 * (noise(u * 4, v * 4, period: 4, seed: 11) - 0.5)
-        let ring = fract(v * 9 + wander * 9)
+        // tile), wider and narrower. Most of the wander is noise that changes across v too, so neighbouring rings
+        // drift apart and together as real grain does; a single shared sine wave (the old 0.05 at two cycles)
+        // made every ring ripple in step, which read on a phone as rippled sand rather than wood.
+        let wander = 0.012 * sin(2 * .pi * u + 1.3)
+            + 0.05 * (noise(u * 4, v * 6, period: 4, seed: 11, periodV: 6) - 0.5)
+            + 0.015 * (noise(u * 8, v * 12, period: 8, seed: 3, periodV: 12) - 0.5)
+        let ring = fract(v * 12 + wander * 12)
         // Latewood: the darker, harder line at the end of each ring.
         let late = smoothstep(0.62, 0.8, ring) * (1 - smoothstep(0.92, 1, ring))
         let fine = fract(v * 31 + wander * 20)

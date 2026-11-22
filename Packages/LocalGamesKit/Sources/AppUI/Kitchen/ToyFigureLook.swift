@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import GameCore
 import RealityKit
 import RealtimeKit
 import UIKit
@@ -32,6 +33,101 @@ public enum ToyFigureLook {
         let dressed = outfitKey(outfit)
         let key = "toyFigure-\(palette.key)-\(dressed)-\(scale)-\(KitchenMaterial.quality.rawValue)"
         if let proto = figures[key] { return proto.clone(recursive: true) }
+        let root = build(Fig.models(outfit), material: paint(palette), scale: scale, atlas: false) { model in
+            "\(model.name)-\(dressed)"
+        }
+        figures[key] = root
+        return root.clone(recursive: true)
+    }
+
+    /// The figure as the person `look` (`ToyFigure.models(_:person:)`): their head, hair, extras, build and height,
+    /// their skin and hair colour and their painted face, in `palette`'s paint and deep (a team's kit, or their own
+    /// shirt, `ToyFigurePalette.own`). The same entity layout as `figure(palette:outfit:scale:)`, ten draws, one
+    /// material with one small texture (`ToyFigureFace`). Meshes are shared by every figure with the same shape:
+    /// the head by head, hair, extra, height and cap; the chest by build, height and band; the limbs by build.
+    public static func figure(palette: ToyFigurePalette, outfit: ToyFigure.Outfit = .init(), scale: Float = 1,
+                              look: AvatarLook) -> Entity {
+        prototype(palette: palette, outfit: outfit, scale: scale, look: look).clone(recursive: true)
+    }
+
+    /// The person figure's prototype (built and cached the first time), which `figure(...look:)` clones.
+    private static func prototype(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float,
+                                  look: AvatarLook) -> Entity {
+        let key = personKey(palette: palette, outfit: outfit, scale: scale, look: look)
+        if let proto = figures[key] { return proto }
+        let person = ToyFigure.Person(look)
+        let root = build(Fig.models(outfit, person: person), material: ToyFigureFace.material(palette.person(look), look: look),
+                         scale: scale, atlas: true) { personMeshKey($0, person: person, outfit: outfit) }
+        figures[key] = root
+        return root
+    }
+
+    private static func personKey(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float,
+                                  look: AvatarLook) -> String {
+        "toyPerson-\(palette.person(look).key)-\(ToyFigureFace.faceKey(look))-\(ToyFigure.Person(look).key)"
+            + "-\(outfitKey(outfit))-\(scale)-\(KitchenMaterial.quality.rawValue)-\(ToyFigureFace.side)"
+    }
+
+    /// A person model's mesh in the cache: shared by every figure with the same shape (the head by head, hair,
+    /// extra, height and cap; the chest by build, height and band; the limbs by build and mitt).
+    private static func personMeshKey(_ model: ToyFigure.Model, person: ToyFigure.Person, outfit: ToyFigure.Outfit) -> String {
+        switch model.joint {
+        case "head": return "person-head-\(person.key)-cap\(outfit.cap)"
+        case "chest": return "person-chest-b\(person.build)-t\(person.height)-band\(outfit.band)"
+        default: return "person-\(model.name)-b\(person.build)-\(outfitKey(outfit))"
+        }
+    }
+
+    /// One person figure a game will need: `figure(palette:outfit:scale:look:)`'s arguments.
+    public struct Request: Sendable {
+        public var palette: ToyFigurePalette
+        public var outfit: ToyFigure.Outfit
+        public var scale: Float
+        public var look: AvatarLook
+
+        public init(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float, look: AvatarLook) {
+            self.palette = palette
+            self.outfit = outfit
+            self.scale = scale
+            self.look = look
+        }
+    }
+
+    /// Builds the figures a game is about to show before it shows them, so putting a team on the field (the
+    /// first pitch, every change of sides) only clones: the meshes' triangles are worked out off the main thread,
+    /// then each figure's texture, meshes and prototype are made on it one at a time, yielding between them so no
+    /// frame waits on more than one. Figures already built are skipped.
+    public static func prewarm(_ requests: [Request]) async {
+        let todo = requests.filter {
+            figures[personKey(palette: $0.palette, outfit: $0.outfit, scale: $0.scale, look: $0.look)] == nil
+        }
+        guard !todo.isEmpty else { return }
+        // Every mesh not yet cached, keyed, then its triangles off the main thread.
+        var models: [String: ToyFigure.Model] = [:]
+        for r in todo {
+            let person = ToyFigure.Person(r.look)
+            for model in Fig.models(r.outfit, person: person) {
+                let key = personMeshKey(model, person: person, outfit: r.outfit)
+                if meshes[key] == nil { models[key] = model }
+            }
+        }
+        let pending = models
+        let worked = await Task.detached(priority: .userInitiated) {
+            pending.mapValues { Fig.mesh($0, atlas: true) }
+        }.value
+        for (key, mesh) in worked where meshes[key] == nil {
+            meshes[key] = meshResource(mesh)
+            await Task.yield()
+        }
+        for r in todo {
+            _ = prototype(palette: r.palette, outfit: r.outfit, scale: r.scale, look: r.look)
+            await Task.yield()
+        }
+    }
+
+    /// Builds a figure from `models` in `material`, each model's mesh cached under `meshKey`.
+    private static func build(_ models: [ToyFigure.Model], material: any RealityKit.Material, scale: Float,
+                              atlas: Bool, meshKey: (ToyFigure.Model) -> String) -> Entity {
         let root = Entity()
         root.name = "figure"
         let body = Entity()
@@ -46,10 +142,9 @@ public enum ToyFigureLook {
             joints[name] = e
         }
 
-        let material = paint(palette)
-        for model in Fig.models(outfit) {
-            let meshKey = "\(model.name)-\(dressed)"
-            let mesh = meshes[meshKey] ?? meshResource(Fig.mesh(model))
+        for model in models {
+            let meshKey = meshKey(model)
+            let mesh = meshes[meshKey] ?? meshResource(Fig.mesh(model, atlas: atlas))
             meshes[meshKey] = mesh
             let e = KitchenProps.model(mesh, material, name: model.name)
             e.components.set(DynamicLightShadowComponent(castsShadow: model.castsShadow))
@@ -58,8 +153,7 @@ public enum ToyFigureLook {
         }
 
         ToyFigureRig(root).apply(Fig.standing)
-        figures[key] = root
-        return root.clone(recursive: true)
+        return root
     }
 
     /// Names an outfit in the caches (its meshes depend on nothing else).

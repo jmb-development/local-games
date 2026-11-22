@@ -155,6 +155,13 @@ final class Race3DScene {
     private var crumbs: [Crumb] = []
     private var crumbEntities: [Entity] = []
     private var nextCrumb = 0
+    /// Droplets a kart's wheels throw up from a scene's special surfaces (gravy, mud, suds, melting ice cream,
+    /// lemonade, a wet sink, the lawn), recycled like the crumbs; `splashTone` is the material each one wears now.
+    private var splashes: [Crumb] = []
+    private var splashEntities: [ModelEntity] = []
+    private var splashTone: [UInt32] = []
+    private var nextSplash = 0
+    private var splashMaterials: [UInt32: any RealityKit.Material] = [:]
     private var marks: [Entity] = []
     private var nextMark = 0
     private var noise: UInt32 = 0x9E37_79B9
@@ -181,6 +188,9 @@ final class Race3DScene {
         var velocity: SIMD3<Float> = .zero
         var floor: Float = 0
         var life: Float = 0
+        /// A wet droplet flattens into a splat where it lands; a dry bit just settles.
+        var wet = false
+        var size: Float = 1
     }
 
     /// What a kart's name sign shows; it is redrawn only when this changes.
@@ -245,6 +255,7 @@ final class Race3DScene {
         /// The last tyre-mark points of its two rear wheels while drifting.
         var markFrom: [SIMD3<Float>]?
         var crumbClock: Double = 0
+        var splashClock: Double = 0
     }
 
     /// What is under a kart.
@@ -258,6 +269,8 @@ final class Race3DScene {
         var tangent: SIMD3<Float>
         /// Signed offset from the centreline.
         var lateral: Double
+        /// Centreline distance (scene tracks only, for what the road is made of there).
+        var distance: Double = 0
     }
 
     /// Free on purpose (see `RaceWorld3DView.scene`); `setUp()` does the real work.
@@ -340,6 +353,18 @@ final class Race3DScene {
                 root.addChild(mark)
                 marks.append(mark)
             }
+        }
+        // Splashes from a scene's special surfaces: one shared droplet mesh, its material set as it is thrown.
+        let dropMesh = MeshResource.generateSphere(radius: 1.4)
+        let dropMaterial = KitchenMaterial.glazedFood(KitchenPalette.chalk)
+        for _ in 0..<profile.particles(30) {
+            let drop = ModelEntity(mesh: dropMesh, materials: [dropMaterial])
+            drop.components.set(DynamicLightShadowComponent(castsShadow: false))
+            drop.isEnabled = false
+            root.addChild(drop)
+            splashEntities.append(drop)
+            splashes.append(Crumb())
+            splashTone.append(KitchenPalette.chalk.rgb)
         }
     }
 
@@ -437,7 +462,8 @@ final class Race3DScene {
             m.wobble = kart.wobble
             Self.dress(rig, car: car, time: time)
             Self.animate(rig, motion: m.motion, car: car, dt: dt)
-            effects(rig, &m, car: car, under: under, dt: dt)
+            effects(rig, &m, car: car, under: under, dt: dt, course: course, events: frame.events,
+                    theme: frame.circuit.theme)
             motions[car.id] = m
         }
         sceneWorld?.endTongs()
@@ -447,6 +473,7 @@ final class Race3DScene {
             motions[id] = nil
         }
         updateCrumbs(dt: dt)
+        updateSplashes(dt: dt)
 
         // Item boxes spin and bob; taken ones vanish until they come back.
         for (i, box) in boxes.enumerated() {
@@ -583,6 +610,7 @@ final class Race3DScene {
         var copies: [Entity] = []
         for pool in [marbles, corks, crumbEntities, marks] { if let first = pool.first { copies.append(first) } }
         if let syrup = syrups.first { copies.append(syrup.root) }
+        if let splash = splashEntities.first { copies.append(splash) }
         if let burner = burners.first { copies += [burner.glow, burner.jets, burner.flame] }
         copies += mine.flames + mine.rocketFlames + mine.sparks + [mine.shield, mine.syrup]
         for (id, rig) in cars where id != me {
@@ -687,9 +715,20 @@ final class Race3DScene {
                 entity?.addChild(RaceTrackside.props(spots, course: course))
             },
             { [weak entity] in
-                // Crumbs and peas on the verge.
-                let bits = RaceTrackShape.verge(track, seed: seed, density: profile.propDensity)
-                entity?.addChild(RaceTrackside.verge(bits, course: course))
+                // Crumbs, cookie, peas, herb leaves and salt on the cloth (droplets on a tiled worktop), drifted
+                // against the rail and the slab's edge with small spills here and there, merged per material
+                // (`RaceSceneDressing.scatter`, the scene tracks' verge scatter).
+                guard let entity else { return }
+                let look: RaceScene.Surface.Look = circuit.theme.pattern == .tiles ? .ceramic
+                    : (circuit.theme.pattern == .stripes ? .wood : .cloth)
+                let n = frame.count
+                let plan = RaceRoadPlan(looks: Array(repeating: look, count: n), gaps: Array(repeating: false, count: n),
+                                        thickness: Array(repeating: nil, count: n),
+                                        left: Array(repeating: .wall, count: n), right: Array(repeating: .wall, count: n),
+                                        heights: frame.heights)
+                entity.addChild(RaceSceneDressing.scatter(frame, plan: plan, seed: seed, density: profile.propDensity,
+                                                          inner: Float(RaceTrackShape.slabEdge(halfWidth: frame.halfWidth)),
+                                                          surface: 0.1, spills: 0.12))
             },
             { [weak entity] in
                 guard let entity else { return }
@@ -723,7 +762,7 @@ final class Race3DScene {
             let lateral = (p - proj.point).dot(direction.perpendicular)
             return Ground(ground: ground, surface: RaceTrackShape.deckTop, tilt: 0,
                           tangent: SIMD3<Float>(Float(direction.x), 0, Float(direction.y)),
-                          lateral: lateral.isFinite ? lateral : 0)
+                          lateral: lateral.isFinite ? lateral : 0, distance: proj.distanceAlong)
         }
         let i = ((proj.segmentIndex % shape.count) + shape.count) % shape.count, j = (i + 1) % shape.count
         let direction = (shape.points[j] - shape.points[i]).normalized
@@ -1011,7 +1050,8 @@ final class Race3DScene {
 
     /// Tyre marks behind a drifting kart on the deck, and crumbs kicked up when it drifts or runs on the cloth,
     /// for karts near the camera only.
-    private func effects(_ rig: CarRig, _ m: inout CarMotion, car: Racing.CarView, under: Ground, dt: Float) {
+    private func effects(_ rig: CarRig, _ m: inout CarMotion, car: Racing.CarView, under: Ground, dt: Float,
+                         course: RaceCourse, events: RaceSceneMoment, theme: RaceTheme) {
         let kart = car.kart
         let near = simd_distance(rig.root.position, eye) < 520
         let moving = abs(car.speed) > 40 && car.height < 0.5 && !car.isFinished
@@ -1053,6 +1093,38 @@ final class Race3DScene {
             m.markFrom = nil
         }
 
+        // On a scene's special surface the wheels throw a little of it up: gravy, mud, suds, melting ice cream,
+        // lemonade, water on the sink's steel, clippings on the lawn.
+        if let scene = course.scene, onDeck, !splashEntities.isEmpty,
+           let splash = RaceSpill.splash(for: scene.surface(atDistance: under.distance, events: events), theme: theme) {
+            m.splashClock += Double(dt) * 34 * min(1, Double(abs(car.speed)) / 220)
+            while m.splashClock >= 1 {
+                m.splashClock -= 1
+                let wheel = wheels[Int(random() * 2) % 2]
+                let local = SIMD3<Float>(-25 - random() * 45, 30 + random() * 45, (random() - 0.5) * 70)
+                var drop = Crumb()
+                drop.position = wheel + [0, 1, 0]
+                drop.velocity = turn.act(local)
+                drop.floor = wheel.y + 0.4
+                drop.life = 0.45 + random() * 0.3
+                drop.wet = splash.wet
+                drop.size = 0.6 + random() * 0.7
+                let entity = splashEntities[nextSplash]
+                if splashTone[nextSplash] != splash.colour.rgb {
+                    let material = splashMaterials[splash.colour.rgb] ?? (splash.wet
+                        ? KitchenMaterial.glazedFood(splash.colour) : KitchenMaterial.matteFood(splash.colour))
+                    splashMaterials[splash.colour.rgb] = material
+                    entity.model?.materials = [material]
+                    splashTone[nextSplash] = splash.colour.rgb
+                }
+                splashes[nextSplash] = drop
+                entity.position = drop.position
+                entity.scale = SIMD3<Float>(repeating: drop.size)
+                Self.setEnabled(entity, true)
+                nextSplash = (nextSplash + 1) % splashEntities.count
+            }
+        }
+
         guard !crumbEntities.isEmpty, drifting || onCloth else { return }
         m.crumbClock += Double(dt) * (onCloth ? 24 : 14)
         while m.crumbClock >= 1 {
@@ -1071,6 +1143,33 @@ final class Race3DScene {
             entity.orientation = simd_quatf(angle: random() * 6.28, axis: [0, 1, 0])
             Self.setEnabled(entity, true)
             nextCrumb = (nextCrumb + 1) % crumbEntities.count
+        }
+    }
+
+    /// Moves the live splashes on: they fly back and up and fall; a wet one lands as a flat splat that shrinks
+    /// away, a dry one settles and shrinks.
+    private func updateSplashes(dt: Float) {
+        guard dt > 0 else { return }
+        for i in splashes.indices where splashes[i].life > 0 {
+            var c = splashes[i]
+            c.life -= dt
+            let entity = splashEntities[i]
+            if c.life <= 0 {
+                Self.setEnabled(entity, false)
+            } else {
+                var landed = false
+                c.velocity.y -= 420 * dt
+                c.position += c.velocity * dt
+                if c.position.y < c.floor {
+                    c.position.y = c.floor
+                    c.velocity = .zero
+                    landed = true
+                }
+                entity.position = c.position
+                let s = c.size * min(1, c.life / 0.2)
+                entity.scale = landed && c.wet ? [s * 1.8, s * 0.25, s * 1.8] : [s, s, s]
+            }
+            splashes[i] = c
         }
     }
 
@@ -1275,14 +1374,13 @@ final class Race3DScene {
         case .butter:
             // A melting pat: a soft puddle with round, spreading edges, a firmer middle and glints on top. All of
             // it stays low, since karts drive over it.
-            part(m.roundBox, m.butter, size: [2 * l, 1.4, 2 * w], at: [0, 0.9, 0], in: e)
-            for k in 0..<4 {
-                let x = -l * 0.75 + Float(k) * l * 0.5
-                let side: Float = k.isMultiple(of: 2) ? 1 : -1
-                part(m.sphere, m.butter, size: [l * 0.32, 0.9, w * 0.4], at: [x, 0.7, side * w * 0.8], in: e)
-            }
-            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [-l * 0.85, 0.7, 0], in: e)
-            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [l * 0.85, 0.7, 0], in: e)
+            // The melted pool: an organic outline with a raised rim, drips over its edge and a lighter, glossier
+            // middle (`RaceSpill`), stretched to the slick's footprint; the softened pat still in its middle.
+            let radius = max(l, w, 1)
+            let pool = RaceSpill.pool(radius: radius, kind: .butter, seed: Int(l * 7 + w))
+            pool.scale = [l / radius, 1, w / radius]
+            pool.position = [0, 0.15, 0]
+            e.addChild(pool)
             part(m.roundBox, m.butterDeep, size: [l * 0.9, 0.8, w * 0.9], at: [0, 1.4, 0], in: e)
             for k in 0..<3 {
                 part(m.box, m.butterShine, size: [l * 0.5, 0.3, 2], at: [-l * 0.5 + Float(k) * l * 0.5, 2.0, Float(k - 1) * w * 0.45], in: e)

@@ -45,6 +45,8 @@ final class RaceSceneWorld3D {
     }
 
     private var hazards: [HazardRig] = []
+    /// What the road is, segment by segment (for the verge scatter, built with the art).
+    private var plan: RaceRoadPlan?
     private var rafts: [RaftRig] = []
     private var tongRigs: [PlayerID: Tongs] = [:]
     private var tongsSeen = Set<PlayerID>()
@@ -63,6 +65,11 @@ final class RaceSceneWorld3D {
 
     /// The scene's own set dressing (one stage of the world's staged build).
     func buildArt() {
+        if let plan {
+            // Crumbs, droplets, clover and the like on the verges (`RaceSceneDressing`).
+            root.addChild(RaceSceneDressing.scatter(kit.frame, plan: plan, seed: Int(scene.lapLength.rounded()),
+                                                    density: GraphicsSettings.profile.propDensity))
+        }
         art.build(in: kit)
     }
 
@@ -80,13 +87,15 @@ final class RaceSceneWorld3D {
             return (a + b) / 2
         }
         let sections = mids.map { scene.stretch(atDistance: $0)?.section }
-        let looks = sections.map { $0?.surface.look ?? .deck }
-        let gaps = sections.map { $0?.isGap ?? false }
-        let thickness = sections.map { $0?.thickness }
-        func edge(_ i: Int, _ side: Double) -> RaceScene.Edge {
-            guard let s = sections[i] else { return .wall }
-            return side < 0 ? s.left : s.right
-        }
+        let plan = RaceRoadPlan(looks: sections.map { $0?.surface.look ?? .deck },
+                                gaps: sections.map { $0?.isGap ?? false },
+                                thickness: sections.map { $0?.thickness },
+                                left: sections.map { $0?.left ?? .wall },
+                                right: sections.map { $0?.right ?? .wall },
+                                heights: f.heights)
+        self.plan = plan
+        let looks = plan.looks, gaps = plan.gaps, thickness = plan.thickness
+        let cup = scene.scene.cup
         func add(_ mesh: MeshResource?, _ material: any RealityKit.Material) {
             guard let mesh else { return }
             let e = ModelEntity(mesh: mesh, materials: [material])
@@ -94,52 +103,95 @@ final class RaceSceneWorld3D {
             root.addChild(e)
         }
         let heights = f.heights
-        let raised: (Int) -> Bool = { i in
-            (heights?[i] ?? 0) > 0.5 || (heights?[(i + 1) % n] ?? 0) > 0.5
-        }
-        for look in Set(looks) {
-            let material = RaceSceneKit.material(look, theme: theme)
-            // The road itself.
-            add(Race3DScene.strip(f.points, f.rights, from: -hw, to: hw, y: top, heights: heights,
-                                  segments: { looks[$0] == look && !gaps[$0] }, uvScale: 1 / 160), material)
-            // Verges out to the rails, where a side has a wall: the same stuff a shade darker.
-            let verge = RaceSceneKit.material(look, theme: theme, shade: -0.16)
+        for look in Set(looks) where look == .grass {
+            // A lawn: the road is a mown path laid along the travel (light and dark mower bands, worn tyre lines,
+            // bare earth), the verges long dark rough, so road and off-road tell apart at a glance.
+            let base = RaceSceneKit.colour(.grass, theme: theme)
+            let path = RaceSceneSurfaces.lawnMaterial(RaceSceneSurfaces.mownPath(base), key: "path-\(base.rgb)",
+                                                      flat: base.mixed(with: KitchenPalette.butter, amount: 0.25))
+            add(RaceSceneDressing.alongStrip(f, from: -hw, to: hw, y: top, length: RaceSceneSurfaces.pathLength,
+                                             keep: { looks[$0] == look && !gaps[$0] }), path)
+            let rough = RaceSceneSurfaces.lawnMaterial(RaceSceneSurfaces.rough(base), key: "rough-\(base.rgb)",
+                                                       flat: base.mixed(with: KitchenPalette.felt, amount: 0.35))
             for side in [-1.0, 1.0] {
                 add(Race3DScene.strip(f.points, f.rights, from: side < 0 ? -wall : hw, to: side < 0 ? -hw : wall,
                                       y: top - 0.3, heights: heights,
-                                      segments: { looks[$0] == look && !gaps[$0] && edge($0, side) == .wall },
-                                      uvScale: 1 / 160), verge)
+                                      segments: { looks[$0] == look && plan.walled($0, side) },
+                                      uvScale: 1 / RaceSceneSurfaces.roughTile), rough)
+            }
+            add(Race3DScene.strip(f.points, f.rights, from: -wall, to: wall, y: 1.2, heights: nil,
+                                  segments: { looks[$0] == look && gaps[$0] }, uvScale: 1 / RaceSceneSurfaces.roughTile),
+                rough)
+        }
+        for look in Set(looks) where look != .grass {
+            let material = RaceSceneKit.material(look, theme: theme, cup: cup)
+            let uv = RaceSceneKit.uvScale(look)
+            // The road itself.
+            add(Race3DScene.strip(f.points, f.rights, from: -hw, to: hw, y: top, heights: heights,
+                                  segments: { looks[$0] == look && !gaps[$0] }, uvScale: uv), material)
+            // Verges out to the rails, where a side has a wall: the same stuff a clear warm shade darker, so the road
+            // stands out from it at a glance.
+            let verge = RaceSceneKit.material(look, theme: theme, cup: cup, shade: -0.24)
+            for side in [-1.0, 1.0] {
+                add(Race3DScene.strip(f.points, f.rights, from: side < 0 ? -wall : hw, to: side < 0 ? -hw : wall,
+                                      y: top - 0.3, heights: heights,
+                                      segments: { looks[$0] == look && plan.walled($0, side) },
+                                      uvScale: uv), verge)
             }
             // A gap's water (or suds) lies down at the worktop, wide enough to read as a pool.
             add(Race3DScene.strip(f.points, f.rights, from: -wall, to: wall, y: 1.2, heights: nil,
-                                  segments: { looks[$0] == look && gaps[$0] }, uvScale: 1 / 160), material)
+                                  segments: { looks[$0] == look && gaps[$0] }, uvScale: uv), material)
         }
-        // Sheer sides: from the worktop up to the road where a side is open, up to the verge where it has a wall
-        // (on raised stretches), in the edge colour of whatever the road is made of.
+        // Foam heaped on a sink's suds: low clumps of bubbles drifting about the water, kept under the floating
+        // platforms' tops (one or two draws for the whole sink).
+        var foam = RaceBatch()
+        var rng = TrackRandom(seed: 0x5_0D5)
+        for i in 0..<n where gaps[i] && looks[i] == .suds {
+            let j = (i + 1) % n
+            for _ in 0..<2 {
+                let t = rng.unit()
+                let centre = f.points[i] + (f.points[j] - f.points[i]) * t
+                let lateral = rng.double(-(wall - 12)...(wall - 12))
+                let middle = centre + f.rights[i] * lateral
+                for k in 0..<(3 + rng.int(0...4)) {
+                    let r = Float(rng.double(3...8))
+                    let offset = Vec2(rng.double(-14...14), rng.double(-14...14))
+                    let at = Race3DScene.world(middle + offset, y: 1.3)
+                    foam.add(k % 3 == 0 ? "foamLight" : "foam",
+                             KitchenMaterial.glazedFood(k % 3 == 0 ? KitchenPalette.chalk
+                                 : RaceSceneKit.colour(.suds, theme: theme).mixed(with: KitchenPalette.chalk, amount: 0.4))) { g in
+                        g.sphere(radius: 1, segments: 10, rings: 5,
+                                 place: RaceGeometry.Place(at: at, scale: [r, min(1, r * 0.3), r]))
+                    }
+                }
+            }
+        }
+        if !foam.isEmpty { root.addChild(foam.entity(name: "foam")) }
+        // Sheer sides: from the worktop up to the road where a side is open, up to the foot of the rail where it
+        // has a wall (on raised stretches), in the edge colour of whatever the road is made of.
+        let railOuter = wall + Double(RaceSceneDressing.railWidth)
         for look in Set(looks) {
             let side = RaceSceneKit.sideMaterial(look, theme: theme)
             for s in [-1.0, 1.0] {
                 add(Race3DScene.wallMesh(f.points, f.rights, offset: s * hw, height: top, heights: heights, from: 0,
-                                         only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .open
-                                             && thickness[$0] == nil }), side)
+                                         only: { looks[$0] == look && plan.open($0, s) && thickness[$0] == nil }), side)
                 // A held-up ledge (a pan handle, a bowl's rim) only shows its own edge.
                 for depth in Set(thickness.compactMap { $0 }) {
                     add(Race3DScene.wallMesh(f.points, f.rights, offset: s * hw, height: top, heights: heights,
                                              depth: Float(depth),
-                                             only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .open
-                                                 && thickness[$0] == depth }), side)
+                                             only: { looks[$0] == look && plan.open($0, s) && thickness[$0] == depth }),
+                        side)
                 }
-                add(Race3DScene.wallMesh(f.points, f.rights, offset: s * wall, height: top, heights: heights, from: 0,
-                                         only: { looks[$0] == look && !gaps[$0] && edge($0, s) == .wall && raised($0) }),
+                // The rounded rail (`RaceSceneDressing`) comes down to the road's own height; this side carries it
+                // the rest of the way down to the worktop.
+                add(Race3DScene.wallMesh(f.points, f.rights, offset: s * railOuter, height: 0, heights: heights,
+                                         from: 0, only: { looks[$0] == look && plan.walled($0, s) && plan.raised($0) }),
                     side)
             }
         }
-        // Low rails along the walls.
-        let rail = RaceLook.doubleSided(KitchenPalette.woodDark, glossy: true)
-        for s in [-1.0, 1.0] {
-            add(Race3DScene.wallMesh(f.points, f.rights, offset: s * wall, height: top + 9, heights: heights,
-                                     only: { !gaps[$0] && edge($0, s) == .wall }), rail)
-        }
+        // The finish along the edges: trims, lips, rounded rails and the contact shade at their feet.
+        let ground: Float = cup == .cookout ? CookoutKit.deckY + 0.15 : -RaceKitchen.worktopDrop + 0.12
+        root.addChild(RaceSceneDressing.edges(f, plan: plan, theme: theme, groundY: ground))
     }
 
     // MARK: Platforms
@@ -307,27 +359,23 @@ final class RaceSceneKit {
         }
     }
 
-    /// The material for road surface `look` (`shade` darkens it below 0, lightens above).
-    static func material(_ look: RaceScene.Surface.Look, theme: RaceTheme, shade: Double = 0)
-        -> any RealityKit.Material {
+    /// The material for road surface `look` (`shade` below 0 darkens it warmly, for the verges): the generated
+    /// surfaces with depth (`RaceSceneSurfaces`), the fondant deck from the classic track. Cloth is gingham in the
+    /// cup's check (blue indoors, red at the cookout).
+    static func material(_ look: RaceScene.Surface.Look, theme: RaceTheme, cup: RaceScene.Cup = .dinner,
+                         shade: Double = 0) -> any RealityKit.Material {
         let base = colour(look, theme: theme)
-        let c = shade >= 0 ? base.mixed(with: HexColor(0xFFFFFF), amount: shade)
-            : base.mixed(with: HexColor(0x000000), amount: -shade)
-        if shade == 0 {
-            switch look {
-            case .deck: return RaceKitchen.trackMaterial(theme)
-            case .wood: return KitchenMaterial.wood(.light, grain: true, grainRepeats: 6)
-            case .board: return KitchenMaterial.wood(.raw, grain: true, grainRepeats: 6)
-            case .steel, .foil: return KitchenMaterial.steelBrushed
-            case .ceramic: return KitchenMaterial.ceramic()
-            case .cloth: return KitchenMaterial.gingham(repeats: 24)
-            case .suds, .gravy, .iceCream: return KitchenMaterial.glazedFood(c)
-            case .grate: return KitchenMaterial.enamel(tint: c)
-            case .grass, .paper: return KitchenMaterial.matteFood(c)
-            case .plastic: return KitchenMaterial.toyPaint(c)
-            }
+        let check = cup == .cookout ? KitchenPalette.ginghamRed : KitchenPalette.ginghamCheck
+        if let surface = RaceSceneSurfaces.material(look, base: base, check: check, shade: shade) {
+            return surface
         }
-        return KitchenMaterial.matteFood(c)
+        if shade == 0 { return RaceKitchen.trackMaterial(theme) }
+        return KitchenMaterial.matteFood(base.mixed(with: KitchenPalette.contact, amount: -shade))
+    }
+
+    /// The texture scale for road surface `look` (world units to texture coordinates).
+    static func uvScale(_ look: RaceScene.Surface.Look) -> Float {
+        look == .deck ? 1 / 160 : 1 / RaceSceneSurfaces.tile
     }
 
     /// The material for the sheer side of a stretch made of `look`.

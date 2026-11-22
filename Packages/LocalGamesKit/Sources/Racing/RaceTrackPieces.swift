@@ -151,17 +151,24 @@ enum RaceTrackPieces {
             }
         }
 
-        // Guard rails on the cloth: the inner face is the physics' wall, a bevelled top, the outer face.
-        let rail = KitchenMaterial.toyPaint(RaceLook.softened(theme.barrier, amount: 0.18))
+        // Guard rails on the cloth: the inner face is the physics' wall, a fully rounded top (so the rail catches
+        // the light like a glazed sugar rail, not a flat extruded bar), the outer face; in the theme's barrier
+        // colour softened toward cream, with a bead of piped icing along the top.
+        let rail = KitchenMaterial.toyPaint(RaceLook.softened(theme.barrier, amount: 0.32))
+        let round: [SIMD2<Float>] = [[0, 0], [0, railH - 2.4], [0.3, railH - 1.3], [0.9, railH - 0.5], [1.9, railH - 0.05],
+                                     [railT / 2, railH], [railT - 1.9, railH - 0.05], [railT - 0.9, railH - 0.5],
+                                     [railT - 0.3, railH - 1.3], [railT, railH - 2.4], [railT, 0]]
         batch.add("rail", rail) { g in
-            sweep(&g, f) { _ in
-                [[wall, 0], [wall, railH - 1], [wall + 1, railH], [wall + railT - 1, railH], [wall + railT, railH - 1],
-                 [wall + railT, 0]]
+            sweep(&g, f) { _ in round.map { SIMD2<Float>(wall + $0.x, $0.y) } }
+            sweep(&g, f) { _ in round.reversed().map { SIMD2<Float>(-wall - $0.x, $0.y) } }
+        }
+        batch.add("railIcing", KitchenMaterial.matteFood(RaceTrackLook.icing)) { g in
+            let bead: [SIMD2<Float>] = (0...6).map { k in
+                let a = Float.pi - Float(k) / 6 * .pi
+                return SIMD2<Float>(cos(a) * 1.1, railH - 0.2 + sin(a) * 0.9)
             }
-            sweep(&g, f) { _ in
-                [[-wall - railT, 0], [-wall - railT, railH - 1], [-wall - railT + 1, railH], [-wall - 1, railH],
-                 [-wall, railH - 1], [-wall, 0]]
-            }
+            sweep(&g, f) { _ in bead.map { SIMD2<Float>(wall + railT / 2 + $0.x, $0.y) } }
+            sweep(&g, f) { _ in bead.reversed().map { SIMD2<Float>(-wall - railT / 2 - $0.x, $0.y) } }
         }
         batch.add("post", KitchenMaterial.enamel(tint: KitchenPalette.chalk)) { g in
             for k in 0..<pieces {
@@ -180,13 +187,13 @@ enum RaceTrackPieces {
 
         // The soft shadow the slab and the rails cast on the cloth (the half under the slab is hidden by it).
         if let band = contactBand() {
-            let strength = min(0.5, GraphicsSettings.profile.contactShadowOpacity * 1.5)
+            let strength = min(0.6, GraphicsSettings.profile.contactShadowOpacity * 2)
             batch.add("contact", KitchenMaterial.unlitTexture(band, opacity: strength, key: "race-contact-band")) { g in
                 for side in [-1.0, 1.0] {
                     let e = Double(edge), w = Double(wall) + Double(railT) / 2
                     let slab = side > 0 ? (e - 14, e + 14) : (-e - 14, -e + 14)
                     shadowStrip(&g, f, from: slab.0, to: slab.1, lift: 0.15)
-                    let r = side > 0 ? (w - 12, w + 12) : (-w - 12, -w + 12)
+                    let r = side > 0 ? (w - 16, w + 16) : (-w - 16, -w + 16)
                     shadowStrip(&g, f, from: r.0, to: r.1, lift: 0.15)
                 }
             }

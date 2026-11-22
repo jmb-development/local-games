@@ -60,7 +60,8 @@ enum CookoutKit {
 
     /// The sky, the lawn, the decking under the circuit, and the fence and shrubs round the edge, sized from the
     /// circuit's room plan. Switches off the kitchen room and its haze, which would only show as a warm band.
-    /// Without `decking` the circuit runs over the lawn itself, mown in stripes; at `dusk` the sky is sunset.
+    /// Without `decking` the circuit runs over the lawn itself (the road a mown path, the lawn round it rough); at
+    /// `dusk` the sky is sunset.
     static func yard(_ kit: RaceSceneKit, decking: Bool = true, dusk: Bool = false) -> Entity {
         if let world = kit.root.parent {
             for child in world.children where child.name == "kitchenRoom" || child.name == "hazeCurtain" {
@@ -91,25 +92,15 @@ enum CookoutKit {
         sky.scale = [rx, height, rz]
         root.addChild(sky)
 
-        // The lawn.
-        let grass = ModelEntity(mesh: .generatePlane(width: rx * 2.05, depth: rz * 2.05),
-                                materials: [KitchenMaterial.matteFood(lawn)])
-        grass.position = centre + [0, 0.3, 0]
-        root.addChild(grass)
-
-        // Mowing stripes over the lawn round the circuit.
-        if !decking, let bounds = kit.scene.track.bounds {
-            let pad: Float = 400, stripe: Float = 110
-            let x0 = Float(bounds.min.x) - pad, x1 = Float(bounds.max.x) + pad
-            let z0 = Float(bounds.min.y) - pad, z1 = Float(bounds.max.y) + pad
-            let mown = KitchenMaterial.matteFood(lawn.mixed(with: hedgeLight, amount: 0.55))
-            var x = x0
-            while x < x1 {
-                let band = ModelEntity(mesh: .generatePlane(width: stripe, depth: z1 - z0), materials: [mown])
-                band.position = [x + stripe / 2, 0.5, (z0 + z1) / 2]
-                root.addChild(band)
-                x += stripe * 2
-            }
+        // The lawn: long rough grass with big yellower, darker and lusher patches a few kart lengths across
+        // (`RaceSceneSurfaces.rough`), the same rough as a lawn track's verges, so only the mown path reads as road.
+        let tile = 1 / RaceSceneSurfaces.roughTile
+        let lawnLook = RaceSceneSurfaces.lawnMaterial(RaceSceneSurfaces.rough(lawn), key: "rough-\(lawn.rgb)",
+                                                      flat: lawn.mixed(with: KitchenPalette.felt, amount: 0.35))
+        let lx = rx * 1.025, lz = rz * 1.025
+        if let mesh = flat([centre + [-lx, 0.3, -lz], centre + [lx, 0.3, -lz], centre + [-lx, 0.3, lz],
+                            centre + [lx, 0.3, lz]], uvScale: tile) {
+            root.addChild(ModelEntity(mesh: mesh, materials: [lawnLook]))
         }
 
         // Decking under the circuit, with world-space grain, and a darker rim where it meets the lawn.
@@ -117,10 +108,13 @@ enum CookoutKit {
             let pad: Float = 220
             let x0 = Float(bounds.min.x) - pad, x1 = Float(bounds.max.x) + pad
             let z0 = Float(bounds.min.y) - pad, z1 = Float(bounds.max.y) + pad
+            // The worktop's staves, drawn five times bigger, read as deck boards about 14 cm wide with dark gaps.
+            let boards = RaceSceneSurfaces.material(.wood, base: KitchenPalette.woodLight, check: KitchenPalette.ginghamRed,
+                                                    shade: -0.04)
+                ?? KitchenMaterial.wood(.light, grain: true, grainRepeats: 1)
             if let mesh = flat([[x0, deckY, z0], [x1, deckY, z0], [x0, deckY, z1], [x1, deckY, z1]],
-                               uvScale: 1 / 300) {
-                root.addChild(ModelEntity(mesh: mesh, materials: [KitchenMaterial.wood(.light, grain: true,
-                                                                                       grainRepeats: 1)]))
+                               uvScale: 1 / (RaceSceneSurfaces.tile * 5)) {
+                root.addChild(ModelEntity(mesh: mesh, materials: [boards]))
             }
             let rim = KitchenMaterial.wood(.dark)
             let w = x1 - x0, d = z1 - z0, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
@@ -130,32 +124,127 @@ enum CookoutKit {
             kit.part(kit.box, rim, size: [16, 6, d], at: [x1 + 8, 3, mz], in: root)
         }
 
-        // A plank fence just inside the sky, with posts.
+        // A plank fence just inside the sky: separate planks with slightly uneven tops, two rails across them on
+        // the yard's side, and capped posts. All merged per material (a few draws for the whole fence).
         let fence = KitchenMaterial.wood(.dark, grain: true, grainRepeats: 2)
         let post = KitchenMaterial.wood(.dark)
         let panels = 56
         func ring(_ a: Float, _ inset: Float) -> SIMD3<Float> {
             centre + [cos(a) * (rx * 0.97 - inset), 0, sin(a) * (rz * 0.97 - inset)]
         }
+        var yard = RaceBatch()
         for k in 0..<panels {
             let a = Float(k) / Float(panels) * 2 * .pi, b = Float(k + 1) / Float(panels) * 2 * .pi
             let p = ring(a, 0), q = ring(b, 0)
             let turn = simd_quatf(angle: -atan2(q.z - p.z, q.x - p.x), axis: [0, 1, 0])
-            kit.part(kit.box, fence, size: [simd_length(q - p) + 2, 230, 8], at: (p + q) * 0.5 + [0, 115, 0],
-                     in: root, turn: turn)
-            kit.part(kit.box, post, size: [14, 250, 14], at: p + [0, 125, 0], in: root)
+            let span = simd_length(q - p)
+            let planks = max(3, Int(span / 26))
+            let width = span / Float(planks)
+            yard.add("fence", fence) { g in
+                for j in 0..<planks {
+                    let at = p + (q - p) * ((Float(j) + 0.5) / Float(planks))
+                    let h: Float = 222 + Float((k * 7 + j * 3) % 5) * 3
+                    g.box([width - 2.4, h, 6], corner: 1.4, segments: 1,
+                          place: RaceGeometry.Place(at: at + [0, h / 2, 0], turn: turn))
+                }
+            }
+            let pi = ring(a, 7), qi = ring(b, 7)
+            yard.add("post", post) { g in
+                for y in [55, 180] as [Float] {
+                    g.box([simd_length(qi - pi) + 2, 12, 5], corner: 1.5, segments: 1,
+                          place: RaceGeometry.Place(at: (pi + qi) * 0.5 + [0, y, 0], turn: turn))
+                }
+                g.box([14, 250, 14], corner: 2, segments: 1, place: RaceGeometry.Place(at: p + [0, 125, 0]))
+                g.box([19, 6, 19], corner: 2, segments: 1, place: RaceGeometry.Place(at: p + [0, 252, 0]))
+            }
         }
-        // Shrubs in front of it.
-        let leaf = KitchenMaterial.matteFood(hedge)
-        let leafLight = KitchenMaterial.matteFood(hedgeLight)
+        // Shrubs in front of it: each a clump of three to five rounded masses in mixed greens (the biggest at the
+        // back), some in flower, so the fence line reads as a planted border rather than a row of balls.
+        let greens = [hedge, hedgeLight, hedge.mixed(with: KitchenPalette.felt, amount: 0.4)]
+        let blooms = [KitchenPalette.chalk, KitchenPalette.butter,
+                      KitchenPalette.glazes[2].mixed(with: KitchenPalette.ceramic, amount: 0.3)]
         var rng = TrackRandom(seed: 0xC0_0C0E)
         let shrubs = 40
         for k in 0..<shrubs {
             let a = (Float(k) + Float(rng.unit()) * 0.6) / Float(shrubs) * 2 * .pi
             let r = Float(rng.double(70...140))
-            kit.part(kit.sphere, k % 3 == 0 ? leafLight : leaf, size: [r, r * 0.8, r],
-                     at: ring(a, r * 0.8) + [0, r * 0.5, 0], in: root)
+            let base = ring(a, r * 0.8)
+            let inward = -SIMD3<Float>(cos(a), 0, sin(a)), along = SIMD3<Float>(-sin(a), 0, cos(a))
+            let lumps = 3 + rng.int(0...2)
+            for m in 0..<lumps {
+                let size: Float = m == 0 ? r : r * Float(rng.double(0.45...0.75))
+                let across: Float = m == 0 ? 0 : Float(rng.double(-0.95...0.95)) * r
+                let forward: Float = m == 0 ? 0 : Float(rng.double(0.2...0.6)) * r
+                let at: SIMD3<Float> = base + along * across + inward * forward
+                let tone = (k + m) % greens.count
+                yard.add("leaf\(tone)", KitchenMaterial.matteFood(greens[tone])) { g in
+                    g.sphere(radius: 1, segments: 14, rings: 9,
+                             place: RaceGeometry.Place(at: at + [0, size * 0.5, 0], scale: [size, size * 0.8, size]))
+                }
+            }
+            guard k % 3 == 0 else { continue }
+            let bloom = (k / 3) % blooms.count
+            yard.add("bloom\(bloom)", KitchenMaterial.matteFood(blooms[bloom])) { g in
+                for _ in 0..<7 {
+                    let t = Float(rng.unit()) * 2 * .pi, up = Float(rng.double(0.25...0.9))
+                    let sideways: SIMD3<Float> = along * (cos(t) * 0.9)
+                    let out: SIMD3<Float> = inward * (0.4 + abs(sin(t)) * 0.6)
+                    let dir = simd_normalize(sideways + out + SIMD3<Float>(0, up * 1.4, 0))
+                    let reach = SIMD3<Float>(r, r * 0.8, r) * 0.97
+                    let at: SIMD3<Float> = base + SIMD3<Float>(0, r * 0.5, 0) + dir * reach
+                    g.sphere(radius: 6, segments: 8, rings: 5, place: RaceGeometry.Place(at: at))
+                }
+            }
         }
+        // Grass tufts and a few daisies in clumps along the fence's foot and out across the lawn's edge, never near
+        // the circuit (or the decking).
+        let profile = GraphicsSettings.profile
+        let rail = Double(RaceTrackShape.railInner(halfWidth: kit.course.track.halfWidth))
+        let deckBounds = kit.scene.track.bounds
+        func clearOfCircuit(_ p: SIMD3<Float>) -> Bool {
+            if decking, let b = deckBounds {
+                let pad = 260.0
+                if Double(p.x) > b.min.x - pad, Double(p.x) < b.max.x + pad,
+                   Double(p.z) > b.min.y - pad, Double(p.z) < b.max.y + pad { return false }
+            }
+            // On a lawn track the tufts come right up to the rails (the rough); round decking they stay out by the fence.
+            return abs(kit.scene.track.lateralOffset(of: Vec2(Double(p.x), Double(p.z)))) > rail + (decking ? 160 : 40)
+        }
+        let tuftTones = [hedge.mixed(with: lawn, amount: 0.3), hedgeLight]
+        for c in 0..<profile.props(decking ? 70 : 180) {
+            let a = Float(rng.unit()) * 2 * .pi
+            // Round decking, along the fence; on a lawn track, anywhere out across the lawn.
+            let centreOfClump = decking ? ring(a, Float(rng.double(30...320)))
+                : ring(a, Float(rng.double(30...Double(min(rx, rz) * 0.9))))
+            guard clearOfCircuit(centreOfClump) else { continue }
+            let count = 3 + rng.int(0...4)
+            for t in 0..<count {
+                let at = centreOfClump + [Float(rng.double(-26...26)), 0.3, Float(rng.double(-26...26))]
+                let tone = (c + t) % tuftTones.count
+                let height = Float(rng.double(10...18))
+                yard.add("tuft\(tone)", KitchenMaterial.matteFood(tuftTones[tone])) { g in
+                    for blade in 0..<3 {
+                        let lean = simd_quatf(angle: Float(blade) * 2.1 + a, axis: [0, 1, 0])
+                            * simd_quatf(angle: 0.28, axis: [1, 0, 0])
+                        g.cone(radius: 2.2, height: height, segments: 5,
+                               place: RaceGeometry.Place(at: at + lean.act([0, height / 2, 0]), turn: lean))
+                    }
+                }
+            }
+            if c % 4 == 0 {
+                let at = centreOfClump + [Float(rng.double(-20...20)), 0.3, Float(rng.double(-20...20))]
+                yard.add("daisy", KitchenMaterial.matteFood(KitchenPalette.chalk)) { g in
+                    g.cylinder(radius: 4.5, height: 1, segments: 10, place: RaceGeometry.Place(at: at + [0, 6, 0]))
+                }
+                yard.add("daisyMiddle", KitchenMaterial.matteFood(KitchenPalette.butter)) { g in
+                    g.sphere(radius: 1.8, segments: 8, rings: 4, place: RaceGeometry.Place(at: at + [0, 7, 0]))
+                }
+                yard.add("tuft0", KitchenMaterial.matteFood(tuftTones[0])) { g in
+                    g.cylinder(radius: 0.8, height: 6, segments: 5, place: RaceGeometry.Place(at: at + [0, 3, 0]))
+                }
+            }
+        }
+        yard.add(to: root)
         KitchenProps.castsShadows(root, false)
         return root
     }
@@ -372,6 +461,7 @@ enum CookoutKit {
             wheel.orientation = simd_quatf(from: [0, 1, 0], to: across)
             root.addChild(wheel)
         }
+        RaceSceneDressing.ground(root)
         KitchenProps.castsShadows(root, false)
         return root
     }
@@ -454,6 +544,7 @@ enum CookoutKit {
             kit.part(kit.sphere, leaf, size: [s, s * 0.8, s], at: [cos(a) * r * u, 24 * u + s * 0.4, sin(a) * r * u],
                      in: root)
         }
+        RaceSceneDressing.ground(root)
         KitchenProps.castsShadows(root, false)
         return root
     }
@@ -503,10 +594,15 @@ final class SquirtRig {
         // Behind the bottle (away from the road), palm toward it.
         madeHand.orientation = simd_quatf(angle: toward * .pi / 2, axis: [0, 1, 0])
         let sauce = KitchenMaterial.glazedFood(colour)
-        let madePuddle = ModelEntity(mesh: .generateCylinder(height: 1, radius: 1), materials: [sauce])
-        let size = SIMD3<Float>(Float(trap.hazard.halfLength) * 0.95, 1.2, Float(trap.hazard.halfWidth) * 0.95)
+        // The puddle: a round pool of the sauce with a raised rim, glints and drips (`RaceSpill`), built at its full
+        // size and stretched to the hazard's footprint as it spreads.
+        let length = Float(trap.hazard.halfLength) * 0.95, across = Float(trap.hazard.halfWidth) * 0.95
+        let radius = max(length, across, 1)
+        let madePuddle = RaceSpill.pool(radius: radius, kind: colour == KitchenPalette.chocolate ? .chocolate : .sauce,
+                                        colour: colour, seed: Int(trap.distance.rounded()))
+        let size = SIMD3<Float>(length / radius, 1, across / radius)
         madePuddle.scale = size
-        madePuddle.position = [0, 0.7, 0]
+        madePuddle.position = [0, 0.35, 0]
         let drop = MeshResource.generateSphere(radius: 5)
         let drops = (0..<8).map { _ in ModelEntity(mesh: drop, materials: [sauce]) as Entity }
 
@@ -706,7 +802,7 @@ final class PatioPicnicArt: RaceSceneArt {
             (0.278, -300, { KitchenProps.teacup(unit: u, tint: KitchenPalette.glazes[1]) }),
         ]
         for item in spread {
-            kit.place(item.make(), at: item.at, lateral: item.lateral, up: -0.3,
+            kit.place(RaceSceneDressing.ground(item.make()), at: item.at, lateral: item.lateral, up: -0.3,
                       turn: Float(item.at * 37).truncatingRemainder(dividingBy: 6.28))
         }
         // Cherry tomatoes in the blue bowl, cookies on the green plate.
@@ -732,15 +828,13 @@ final class PatioPicnicArt: RaceSceneArt {
         props.addChild(hand)
         Race3DScene.setEnabled(hand, false)
         glassHand = hand
-        let spillSegments = CookoutKit.segments(kit, in: [P.spill])
-        if let mesh = Race3DScene.strip(f.points, f.rights, from: -66, to: 66, y: Race3DScene.deckTop + 0.5,
-                                        heights: f.heights, segments: { spillSegments.contains($0) }) {
-            let puddle = ModelEntity(mesh: mesh, materials: [KitchenMaterial.glazedFood(CookoutKit.lemonade,
-                                                                                        opacity: 0.75)])
-            props.addChild(puddle)
-            Race3DScene.setEnabled(puddle, false)
-            spill = puddle
-        }
+        // The spilt lemonade: a pale, glossy, fizzing spill with an organic edge (`RaceSpill`), not a band.
+        let puddle = RaceSpill.road(kit, from: P.spill.from, to: P.spill.to, halfWidth: 62, lateral: -6,
+                                    kind: .lemonade, colour: CookoutKit.lemonade, seed: 12, lift: 0.4,
+                                    reach: kit.course.track.halfWidth - 1)
+        props.addChild(puddle)
+        Race3DScene.setEnabled(puddle, false)
+        spill = puddle
 
         // Planters along the decking, either side of the ants.
         let planters: [(at: Double, lateral: Double)] = [(0.385, -215), (0.405, 215), (0.44, -215), (0.465, 215),
@@ -1607,21 +1701,16 @@ final class GardenGamesArt: RaceSceneArt {
             props.addChild(drop)
             leak.append(drop)
         }
-        // The mud: darker blobs in the puddle, and the stretch it spreads over once the tap's on.
-        let mud = KitchenMaterial.glazedFood(HexColor(0x5E3C1E), opacity: 0.85)
-        for k in 0..<5 {
-            let at = G.puddle.from + (G.puddle.to - G.puddle.from) * (Double(k) + 0.5) / 5
-            kit.part(kit.sphere, mud, size: [60, 0.8, 34], at: kit.roadPoint(at: at, lateral: Double(k % 3 - 1) * 30, up: 0.4),
-                     in: props, turn: kit.roadTurn(at: at) * simd_quatf(angle: Float(k) * 0.7, axis: [0, 1, 0]))
-        }
-        let spread = CookoutKit.segments(kit, in: [G.spread])
-        if let mesh = Race3DScene.strip(f.points, f.rights, from: -64, to: 64, y: Race3DScene.deckTop + 0.5,
-                                        heights: f.heights, segments: { spread.contains($0) }) {
-            let entity = ModelEntity(mesh: mesh, materials: [mud])
-            props.addChild(entity)
-            Race3DScene.setEnabled(entity, false)
-            spreadMud = entity
-        }
+        // The mud: a wet, rutted puddle with a drier crust at its rim and clods round it, and the stretch it
+        // spreads over once the tap's on (`RaceSpill`).
+        let mudColour = HexColor(0x5E3C1E)
+        props.addChild(RaceSpill.road(kit, from: G.puddle.from - 0.004, to: G.puddle.to + 0.004, halfWidth: 66,
+                                      kind: .mud, colour: mudColour, seed: 41, lift: 0.35))
+        let spreadEntity = RaceSpill.road(kit, from: G.spread.from, to: G.spread.to + 0.006, halfWidth: 60, lateral: 5,
+                                          kind: .mud, colour: mudColour, seed: 42, lift: 0.3)
+        props.addChild(spreadEntity)
+        Race3DScene.setEnabled(spreadEntity, false)
+        spreadMud = spreadEntity
 
         // A gnome by the first bend, and pots of flowers about the lawn.
         let gnome = Self.gnome(kit)
@@ -1963,7 +2052,7 @@ final class DessertArt: RaceSceneArt {
             (0.103, -250, { Self.cupcake(kit, icing: HexColor(0x8A5A36)) }),
         ]
         for item in spread {
-            kit.place(item.make(), at: item.at, lateral: item.lateral, up: -0.3,
+            kit.place(RaceSceneDressing.ground(item.make()), at: item.at, lateral: item.lateral, up: -0.3,
                       turn: Float(item.at * 41).truncatingRemainder(dividingBy: 6.28))
         }
         // Strawberries in the blue bowl, watermelon slices on the plate at the far end.
@@ -2007,14 +2096,13 @@ final class DessertArt: RaceSceneArt {
         props.addChild(falling)
         scoop = falling
         scoopTo = kit.roadPoint(at: standAt, lateral: -20, up: 6)
-        let slickSegments = CookoutKit.segments(kit, in: [D.scoop])
-        if let mesh = Race3DScene.strip(f.points, f.rights, from: -66, to: 66, y: Race3DScene.deckTop + 0.5,
-                                        heights: f.heights, segments: { slickSegments.contains($0) }) {
-            let puddle = ModelEntity(mesh: mesh, materials: [KitchenMaterial.glazedFood(Self.melt, opacity: 0.85)])
-            props.addChild(puddle)
-            Race3DScene.setEnabled(puddle, false)
-            slick = puddle
-        }
+        // Where the scoop lands: a melting splat with drips, soft lumps and sprinkles (`RaceSpill`).
+        let splat = RaceSpill.road(kit, from: D.scoop.from, to: D.scoop.to, halfWidth: 62, lateral: -8, kind: .iceCream,
+                                   colour: Self.melt, seed: 53, lift: 0.4,
+                                   reach: kit.course.track.halfWidth - 1)
+        props.addChild(splat)
+        Race3DScene.setEnabled(splat, false)
+        slick = splat
 
         // The half watermelon under the jump, cut face up.
         let gapMid = (D.gap.from + D.gap.to) / 2
@@ -2121,17 +2209,16 @@ final class DessertArt: RaceSceneArt {
         tub.position = onLawn(D.melt.from - 0.004, -(rail + 125)) + [0, 61, 0]
         tub.orientation = kit.roadTurn(at: D.melt.from) * simd_quatf(angle: .pi / 2 - 0.1, axis: [1, 0, 0])
         props.addChild(tub)
-        let meltSegments = CookoutKit.segments(kit, in: [D.melt])
-        for (k, width) in [(0, rail), (1, rail + 40), (2, rail + 80)] {
-            if let mesh = Race3DScene.strip(f.points, f.rights, from: -width, to: width,
-                                            y: Race3DScene.deckTop + 0.3 + Float(k) * 0.1, heights: f.heights,
-                                            segments: { meltSegments.contains($0) }) {
-                let puddle = ModelEntity(mesh: mesh, materials: [KitchenMaterial.glazedFood(Self.melt,
-                                                                                            opacity: 0.8)])
-                props.addChild(puddle)
-                Race3DScene.setEnabled(puddle, k == 0)
-                puddles.append(puddle)
-            }
+        // The melt, spreading lap by lap: three ever wider spills of melting ice cream, each with its own wandering
+        // edge, drips, lumps and sprinkles (`RaceSpill`), the last out across both verges nearly to the rails (its drips stay inside them).
+        let hw = kit.course.track.halfWidth
+        for (k, width) in [(0, hw * 0.8), (1, hw + 22), (2, rail - 24)] {
+            let puddle = RaceSpill.road(kit, from: D.melt.from, to: D.melt.to, halfWidth: width,
+                                        lateral: Double(k - 1) * 5, kind: .iceCream, colour: Self.melt, seed: 60 + k,
+                                        lift: 0.3 + Float(k) * 0.12)
+            props.addChild(puddle)
+            Race3DScene.setEnabled(puddle, k == 0)
+            puddles.append(puddle)
         }
         for k in 0..<4 {
             let at = D.melt.from + (D.melt.to - D.melt.from) * (Double(k) + 0.5) / 4

@@ -435,6 +435,68 @@ public enum KitchenTextures {
         return tex
     }
 
+    /// A soft shade band for where two things meet (a wall's foot on the cloth, a board's edge on the cloth): the
+    /// warm contact brown with alpha 1 along the texture's middle row (v = 0.5), falling off quickly then slowly
+    /// to clear at both edges, the way light is blocked most right in the corner. Symmetric, so it works whichever
+    /// way a plane's texture coordinates run: centre the strip on the seam and the half under the object is hidden.
+    public static func edgeShade(_ colour: HexColor = KitchenPalette.contact) -> TextureResource? {
+        let key = "edge-shade-\(colour.rgb)"
+        if let hit = cache[key] { return hit }
+        let n = 128
+        let image = pixelImage(size: n, linear: false) { _, y in
+            let t = abs((Float(y) + 0.5) / Float(n) - 0.5) * 2
+            // A tight dark core plus a long soft tail, clear at the edge.
+            let a = (0.6 * exp(-9 * t * t) + 0.4 * exp(-2.5 * t)) * (1 - smoothstep(0.7, 1, t))
+            return SIMD4<Float>(Float(colour.red) * a, Float(colour.green) * a, Float(colour.blue) * a, a)
+        }
+        guard let image, let tex = texture(image, name: "kitchen-\(key)") else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
+    /// The life in a big tablecloth, laid over it as one see-through sheet: the creases of a cloth that was
+    /// ironed and folded into `panels` x `panels` (each a soft shade with a thin catch of light beside it), and a
+    /// slow mottle of light and shade across the whole cloth, so a large check never reads as a flat printed
+    /// floor. Not tiled: one sheet covers one cloth. Clear at the outer 3% so the sheet has no edge. 512 square.
+    public static func clothFolds(panels: Int = 4, shade: HexColor = KitchenPalette.contact,
+                                  light: HexColor = KitchenPalette.chalk) -> TextureResource? {
+        let key = "cloth-folds-\(panels)-\(shade.rgb)-\(light.rgb)"
+        if let hit = cache[key] { return hit }
+        let n = 512
+        let p = Float(max(panels, 1))
+        let tau = 2 * Float.pi
+        // Distance (in panels) from `t` (0...1) to the nearest inner crease, signed so the light falls on one side.
+        func crease(_ t: Float) -> Float {
+            let x = t * p
+            let nearest = min(max(x.rounded(), 1), p - 1)
+            return p > 1 ? x - nearest : 10
+        }
+        let image = pixelImage(size: n, linear: false) { x, y in
+            let u = (Float(x) + 0.5) / Float(n), v = (Float(y) + 0.5) / Float(n)
+            var dark: Float = 0, bright: Float = 0
+            for d in [crease(u), crease(v)] {
+                // A crease about 2% of a panel wide: a shade just past the fold, a thin catch of light on it.
+                dark = max(dark, 0.30 * exp(-pow((d - 0.012) / 0.022, 2)))
+                bright = max(bright, 0.26 * exp(-pow((d + 0.006) / 0.008, 2)))
+            }
+            // The mottle: a few slow waves (whole numbers of cycles, so it never shows a seam), in -1...1.
+            let m = (0.5 * sin(tau * (1 * u + 2 * v) + 0.7) + 0.3 * sin(tau * (3 * u - 1 * v) + 2.1)
+                     + 0.2 * sin(tau * (2 * u + 3 * v) + 4.0))
+            dark = max(dark, 0.16 * max(-m, 0))
+            bright = max(bright, 0.10 * max(m, 0))
+            let rim = smoothstep(0, 0.03, u) * smoothstep(0, 0.03, 1 - u) * smoothstep(0, 0.03, v) * smoothstep(0, 0.03, 1 - v)
+            dark *= rim
+            bright *= rim
+            // The light over the shade (premultiplied).
+            let a = bright + dark * (1 - bright)
+            func c(_ l: Double, _ s: Double) -> Float { Float(l) * bright + Float(s) * dark * (1 - bright) }
+            return SIMD4<Float>(c(light.red, shade.red), c(light.green, shade.green), c(light.blue, shade.blue), a)
+        }
+        guard let image, let tex = texture(image, name: "kitchen-\(key)") else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
     /// Radial horizon fade for the edge of a table: clear inside 65% of the radius, `colour` (default `wall`) at
     /// the rim. Laid over the cloth so the ground melts into the backdrop with no hard edge.
     public static func horizonFade(_ colour: HexColor = KitchenPalette.wall) -> TextureResource? {

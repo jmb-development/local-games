@@ -12,7 +12,7 @@ struct AvatarBuilder: View {
     var onPick: () -> Void = {}
 
     enum Tab: String, CaseIterable, Identifiable {
-        case face = "Face", hair = "Hair", eyes = "Eyes", mouth = "Mouth", extras = "Extras", shirt = "Shirt"
+        case face = "Face", hair = "Hair", eyes = "Eyes", mouth = "Mouth", extras = "Extras", body = "Body"
         var id: Self { self }
     }
 
@@ -35,11 +35,17 @@ struct AvatarBuilder: View {
                 swatches(.hairColor, colors: AvatarPalettes.hairColors, label: "Hair color")
             case .eyes:
                 options(.eyes, names: AvatarLook.eyesNames)
+                Text("Brows").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+                options(.brows, names: AvatarLook.browsNames)
             case .mouth:
                 options(.mouth, names: AvatarLook.mouthNames)
+                Text("Facial hair").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+                options(.facialHair, names: AvatarLook.facialHairNames)
             case .extras:
                 options(.extra, names: AvatarLook.extraNames)
-            case .shirt:
+            case .body:
+                chips(.build, names: AvatarLook.buildNames, label: "Build")
+                chips(.height, names: AvatarLook.heightNames, label: "Height")
                 swatches(.shirt, colors: AvatarPalettes.shirts, label: "Shirt color", big: true)
             }
         }
@@ -74,6 +80,37 @@ struct AvatarBuilder: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(names[value]))
                 .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    /// A row of word chips for a body part the portrait doesn't show (build, height): the 3D figure above shows
+    /// it.
+    private func chips(_ part: AvatarLook.Part, names: [String], label: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+            HStack(spacing: 8) {
+                ForEach(0..<part.count, id: \.self) { value in
+                    let selected = look[part] == value
+                    Button {
+                        look[part] = value
+                        onPick()
+                    } label: {
+                        Text(names[value])
+                            .font(.subheadline.weight(selected ? .bold : .regular))
+                            .foregroundStyle(AppTheme.Ink.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(selected ? AppTheme.Surface.oat : AppTheme.Surface.card, in: .capsule)
+                            .overlay {
+                                Capsule().strokeBorder(selected ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                                                       lineWidth: selected ? 3 : 1)
+                            }
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(label) \(names[value])"))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
         }
     }

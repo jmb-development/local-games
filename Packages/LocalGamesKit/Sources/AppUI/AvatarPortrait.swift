@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import GameCore
+import RealtimeKit
 
 /// Draws an `AvatarLook` as a head-and-shoulders character on a disc of the player's color: a sticker-cute
 /// style with soft vinyl-toy shading (lit from the top left, a specular highlight, a contact shadow under the
@@ -31,32 +32,14 @@ public struct AvatarPortrait: View {
     }
 }
 
-/// The avatar's skin, hair and shirt colors as (red, green, blue) in 0...1, shared by the painter and the
-/// builder's swatches. Counts match `AvatarLook.skinCount`, `hairColorCount` and `shirtColorCount`.
-enum AvatarPalettes {
-    typealias RGB = (r: Double, g: Double, b: Double)
-
-
-    static let skinRGB: [RGB] = [
-        (1.00, 0.87, 0.77), (0.98, 0.80, 0.66), (0.93, 0.72, 0.55), (0.84, 0.62, 0.45),
-        (0.72, 0.50, 0.34), (0.58, 0.39, 0.26), (0.45, 0.29, 0.19), (0.33, 0.21, 0.14),
-    ]
-    static let hairRGB: [RGB] = [
-        (0.13, 0.11, 0.11), (0.30, 0.19, 0.12), (0.52, 0.33, 0.18), (0.62, 0.22, 0.14),
-        (0.93, 0.76, 0.40), (0.86, 0.86, 0.84), (0.95, 0.50, 0.68), (0.20, 0.66, 0.70),
-    ]
-    static let shirtRGB: [RGB] = [
-        (0.92, 0.33, 0.30), (0.98, 0.58, 0.20), (0.97, 0.80, 0.25), (0.35, 0.78, 0.42), (0.18, 0.68, 0.64),
-        (0.27, 0.56, 0.92), (0.45, 0.38, 0.85), (0.92, 0.45, 0.70), (0.95, 0.95, 0.95), (0.22, 0.24, 0.30),
-    ]
-
+extension AvatarPalettes {
     static var skins: [Color] { skinRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
     static var hairColors: [Color] { hairRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
     static var shirts: [Color] { shirtRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
 }
 
 /// The drawing, in unit coordinates (0...1 across the square) scaled by `side`.
-private struct AvatarPainter {
+struct AvatarPainter {
     typealias RGB = (r: Double, g: Double, b: Double)
 
     let look: AvatarLook
@@ -163,12 +146,50 @@ private struct AvatarPainter {
             startPoint: up(hl.midX, hl.minY), endPoint: up(hl.midX, hl.maxY)))
     }
 
-    private func face(_ ctx: inout GraphicsContext, _ h: CGRect) {
-        let ink = color(Self.ink)
+    /// Where the face's features go: the eyes (the viewer's left and right) and their size, the mouth, the cheeks,
+    /// the brows, the lower face a beard covers, and a reference size for the small marks. The portrait lays it
+    /// out on its head (`layout(_:)`); the 3D figure's texture lays it out on the face square of its atlas
+    /// (`ToyFigureFace`), so the icon and the figure are clearly the same person.
+    struct FaceLayout {
+        var left: CGPoint
+        var right: CGPoint
+        var eyeR: CGFloat
+        var mouth: CGPoint
+        var mw: CGFloat
+        var lineW: CGFloat
+        var cheekY: CGFloat
+        var cheekDX: CGFloat
+        var cheekR: CGFloat
+        var browY: CGFloat
+        /// The head's outline (the beard follows it) and the size the freckles are spaced by.
+        var outline: Path
+        var unit: CGFloat
+        /// The 3D face (bolder lines; the glasses are 3D, so not painted).
+        var figure = false
+
+        var midX: CGFloat { (left.x + right.x) / 2 }
+    }
+
+    /// The portrait's face on head `h`.
+    func layout(_ h: CGRect) -> FaceLayout {
         let eyeY = h.minY + h.height * 0.54
         let dx = h.width * 0.19
-        let eyeR = h.width * 0.055
-        let left = CGPoint(x: h.midX - dx, y: eyeY), right = CGPoint(x: h.midX + dx, y: eyeY)
+        return FaceLayout(left: CGPoint(x: h.midX - dx, y: eyeY), right: CGPoint(x: h.midX + dx, y: eyeY),
+                          eyeR: h.width * 0.055, mouth: CGPoint(x: h.midX, y: h.minY + h.height * 0.77),
+                          mw: h.width * 0.16, lineW: h.width * 0.035, cheekY: h.minY + h.height * 0.66,
+                          cheekDX: h.width * 0.31, cheekR: h.width * 0.085, browY: eyeY - h.height * 0.12,
+                          outline: headPath(h), unit: h.width)
+    }
+
+    private func face(_ ctx: inout GraphicsContext, _ h: CGRect) {
+        face(&ctx, layout(h))
+    }
+
+    /// The eyes, brows, mouth, cheeks, freckles and facial hair, laid out by `f`.
+    func face(_ ctx: inout GraphicsContext, _ f: FaceLayout) {
+        let ink = color(Self.ink)
+        let eyeR = f.eyeR
+        let left = f.left, right = f.right, eyeY = f.left.y
 
         func dot(_ c: CGPoint, _ r: CGFloat) {
             ctx.fill(Path(ellipseIn: u(CGRect(x: c.x - r, y: c.y - r * 1.15, width: r * 2, height: r * 2.3))), with: .color(ink))
@@ -180,8 +201,11 @@ private struct AvatarPainter {
             var p = Path()
             p.move(to: up(c.x - eyeR * 1.3, c.y))
             p.addQuadCurve(to: up(c.x + eyeR * 1.3, c.y), control: up(c.x, c.y + (isUp ? -eyeR * 2 : eyeR * 1.4)))
-            ctx.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: u(eyeR * 0.75), lineCap: .round))
+            ctx.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: u(eyeR * (f.figure ? 0.9 : 0.75)), lineCap: .round))
         }
+
+        // Facial hair under everything else on the lower face (the mouth shows over a beard).
+        facialHair(&ctx, f)
 
         switch look.eyes {
         case 1: arc(left, up: true); arc(right, up: true)
@@ -194,70 +218,139 @@ private struct AvatarPainter {
             }
         case 4: dot(left, eyeR); arc(right, up: true)
         case 5:
-            let w = h.width * 0.25, hh = h.height * 0.13
+            let w = min(eyeR * 4.5, (right.x - left.x) * 0.92), hh = eyeR * 2.4
             var shades = Path()
             for c in [left, right] {
                 shades.addRoundedRect(in: u(CGRect(x: c.x - w / 2, y: c.y - hh / 2, width: w, height: hh)),
                                       cornerSize: CGSize(width: u(hh * 0.45), height: u(hh * 0.45)))
             }
             ctx.fill(shades, with: .linearGradient(Gradient(colors: [Color(white: 0.25), Color(white: 0.05)]),
-                                                   startPoint: up(0.5, eyeY - hh / 2), endPoint: up(0.5, eyeY + hh / 2)))
+                                                   startPoint: up(f.midX, eyeY - hh / 2), endPoint: up(f.midX, eyeY + hh / 2)))
             var bridge = Path()
             bridge.move(to: up(left.x + w / 2, eyeY - hh * 0.15))
             bridge.addLine(to: up(right.x - w / 2, eyeY - hh * 0.15))
-            ctx.stroke(bridge, with: .color(Color(white: 0.1)), style: StrokeStyle(lineWidth: u(0.012)))
+            ctx.stroke(bridge, with: .color(Color(white: 0.1)), style: StrokeStyle(lineWidth: u(eyeR * 0.22)))
             ctx.fill(Path(roundedRect: u(CGRect(x: left.x - w * 0.35, y: eyeY - hh * 0.35, width: w * 0.25, height: hh * 0.18)),
-                          cornerRadius: u(0.004)), with: .color(.white.opacity(0.5)))
+                          cornerRadius: u(eyeR * 0.07)), with: .color(.white.opacity(0.5)))
         default: dot(left, eyeR); dot(right, eyeR)
         }
 
+        brows(&ctx, f)
+
         // Mouth.
-        let my = h.minY + h.height * 0.77
-        let mw = h.width * 0.16
-        let lineW = u(h.width * 0.035)
+        let mx = f.mouth.x, my = f.mouth.y
+        let mw = f.mw
+        let lineW = u(f.lineW)
         switch look.mouth {
         case 1:
             var p = Path()
-            p.move(to: up(h.midX - mw, my - mw * 0.2))
-            p.addQuadCurve(to: up(h.midX + mw, my - mw * 0.2), control: up(h.midX, my + mw * 1.3))
+            p.move(to: up(mx - mw, my - mw * 0.2))
+            p.addQuadCurve(to: up(mx + mw, my - mw * 0.2), control: up(mx, my + mw * 1.3))
             p.closeSubpath()
             ctx.fill(p, with: .color(Color(red: 0.45, green: 0.12, blue: 0.14)))
             var teeth = Path()
-            teeth.move(to: up(h.midX - mw * 0.82, my - mw * 0.12))
-            teeth.addLine(to: up(h.midX + mw * 0.82, my - mw * 0.12))
+            teeth.move(to: up(mx - mw * 0.82, my - mw * 0.12))
+            teeth.addLine(to: up(mx + mw * 0.82, my - mw * 0.12))
             ctx.stroke(teeth, with: .color(.white), style: StrokeStyle(lineWidth: u(mw * 0.3), lineCap: .round))
         case 2:
             let r = mw * 0.42
-            ctx.fill(Path(ellipseIn: u(CGRect(x: h.midX - r, y: my - r * 0.9, width: r * 2, height: r * 2.3))),
+            ctx.fill(Path(ellipseIn: u(CGRect(x: mx - r, y: my - r * 0.9, width: r * 2, height: r * 2.3))),
                      with: .color(Color(red: 0.45, green: 0.12, blue: 0.14)))
         case 3:
             var p = Path()
-            p.move(to: up(h.midX - mw * 0.8, my + mw * 0.05))
-            p.addQuadCurve(to: up(h.midX + mw * 0.9, my - mw * 0.35), control: up(h.midX + mw * 0.3, my + mw * 0.55))
+            p.move(to: up(mx - mw * 0.8, my + mw * 0.05))
+            p.addQuadCurve(to: up(mx + mw * 0.9, my - mw * 0.35), control: up(mx + mw * 0.3, my + mw * 0.55))
             ctx.stroke(p, with: .color(.init(red: 0.3, green: 0.12, blue: 0.12)), style: StrokeStyle(lineWidth: lineW, lineCap: .round))
         case 4:
             var p = Path()
-            p.move(to: up(h.midX - mw * 0.6, my + mw * 0.1))
-            p.addLine(to: up(h.midX + mw * 0.6, my + mw * 0.1))
+            p.move(to: up(mx - mw * 0.6, my + mw * 0.1))
+            p.addLine(to: up(mx + mw * 0.6, my + mw * 0.1))
             ctx.stroke(p, with: .color(.init(red: 0.3, green: 0.12, blue: 0.12)), style: StrokeStyle(lineWidth: lineW, lineCap: .round))
         case 5:
             let r = mw * 0.45
-            ctx.fill(Path(ellipseIn: u(CGRect(x: h.midX - r * 0.2, y: my + mw * 0.15, width: r * 1.6, height: r * 1.7))),
+            ctx.fill(Path(ellipseIn: u(CGRect(x: mx - r * 0.2, y: my + mw * 0.15, width: r * 1.6, height: r * 1.7))),
                      with: .color(Color(red: 0.95, green: 0.45, blue: 0.55)))
             fallthrough
         default:
             var p = Path()
-            p.move(to: up(h.midX - mw, my - mw * 0.15))
-            p.addQuadCurve(to: up(h.midX + mw, my - mw * 0.15), control: up(h.midX, my + mw * 0.9))
+            p.move(to: up(mx - mw, my - mw * 0.15))
+            p.addQuadCurve(to: up(mx + mw, my - mw * 0.15), control: up(mx, my + mw * 0.9))
             ctx.stroke(p, with: .color(.init(red: 0.3, green: 0.12, blue: 0.12)), style: StrokeStyle(lineWidth: lineW, lineCap: .round))
         }
 
         // Rosy cheeks on every face (stronger with the Blush extra).
         let cheek = look.extra == 3 ? 0.55 : 0.18
-        for x in [h.midX - h.width * 0.31, h.midX + h.width * 0.31] {
-            let r = h.width * 0.085
-            ctx.fill(Path(ellipseIn: u(CGRect(x: x - r, y: h.minY + h.height * 0.66 - r * 0.6, width: r * 2, height: r * 1.2))),
+        for x in [f.midX - f.cheekDX, f.midX + f.cheekDX] {
+            let r = f.cheekR
+            ctx.fill(Path(ellipseIn: u(CGRect(x: x - r, y: f.cheekY - r * 0.6, width: r * 2, height: r * 1.2))),
                      with: .color(Color(red: 0.98, green: 0.45, blue: 0.48).opacity(cheek)))
+        }
+        if look.extra == 2 { freckles(&ctx, f) }
+    }
+
+    private func freckles(_ ctx: inout GraphicsContext, _ f: FaceLayout) {
+        for (dx, dy) in [(-0.30, 0.0), (-0.24, 0.04), (-0.34, 0.05), (0.30, 0.0), (0.24, 0.04), (0.34, 0.05)] {
+            let r = f.unit * 0.016
+            let c = CGPoint(x: f.midX + f.cheekDX / 0.31 * dx, y: f.cheekY + f.unit * dy)
+            ctx.fill(Path(ellipseIn: u(CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))),
+                     with: .color(Color(red: 0.55, green: 0.32, blue: 0.22).opacity(0.8)))
+        }
+    }
+
+    /// The brows, in the hair's colour taken toward ink (so fair brows still show): soft arcs, bold bars, or
+    /// raised arcs higher and tipped out.
+    private func brows(_ ctx: inout GraphicsContext, _ f: FaceLayout) {
+        guard look.brows > 0 else { return }
+        let tint = color(mix(AvatarPalettes.hairRGB[look.hairColor], Self.ink, 0.35))
+        let w = f.eyeR * 1.5
+        for (c, side) in [(f.left, CGFloat(-1)), (f.right, CGFloat(1))] {
+            let y = f.browY - (look.brows == 3 ? f.eyeR * 0.45 : 0)
+            var p = Path()
+            switch look.brows {
+            case 2:
+                p.move(to: up(c.x - w, y + f.eyeR * 0.1))
+                p.addLine(to: up(c.x + w, y + f.eyeR * 0.1))
+                ctx.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: u(f.eyeR * 0.75), lineCap: .round))
+            case 3:
+                p.move(to: up(c.x - w * side, y + f.eyeR * 0.35))
+                p.addQuadCurve(to: up(c.x + w * side, y - f.eyeR * 0.1), control: up(c.x, y - f.eyeR * 0.45))
+                ctx.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: u(f.eyeR * 0.45), lineCap: .round))
+            default:
+                p.move(to: up(c.x - w, y + f.eyeR * 0.25))
+                p.addQuadCurve(to: up(c.x + w, y + f.eyeR * 0.25), control: up(c.x, y - f.eyeR * 0.35))
+                ctx.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: u(f.eyeR * 0.45), lineCap: .round))
+            }
+        }
+    }
+
+    /// Stubble (a faint shadow over the lower face), a moustache over the mouth, or a beard round the jaw, in the
+    /// hair's colour.
+    private func facialHair(_ ctx: inout GraphicsContext, _ f: FaceLayout) {
+        guard look.facialHair > 0 else { return }
+        let hair = AvatarPalettes.hairRGB[look.hairColor]
+        let mx = f.mouth.x, my = f.mouth.y, mw = f.mw
+        switch look.facialHair {
+        case 1, 3:
+            var jaw = ctx
+            jaw.clip(to: f.outline)
+            // Below the cheeks: from just under the cheeks' middle down off the chin.
+            let top = f.cheekY + f.cheekR * 0.5
+            jaw.clip(to: Path(u(CGRect(x: -2, y: top, width: 5, height: 5))))
+            if look.facialHair == 1 {
+                jaw.fill(f.outline, with: .color(color(hair).opacity(0.3)))
+            } else {
+                jaw.fill(f.outline, with: .color(color(mix(hair, Self.ink, 0.1))))
+                // Keep the lips clear: a skin-toned gap round the mouth.
+                let gap = CGRect(x: mx - mw * 1.1, y: my - mw * 0.45, width: mw * 2.2, height: mw * 0.95)
+                ctx.fill(Path(ellipseIn: u(gap)), with: .color(color(AvatarPalettes.skinRGB[look.skin])))
+            }
+        default:
+            var p = Path()
+            for s in [CGFloat(-1), 1] {
+                p.addEllipse(in: u(CGRect(x: mx + s * mw * 0.5 - mw * 0.55, y: my - mw * 0.75, width: mw * 1.1,
+                                          height: mw * 0.5)))
+            }
+            ctx.fill(p, with: .color(color(mix(hair, Self.ink, 0.1))))
         }
     }
 
@@ -318,7 +411,7 @@ private struct AvatarPainter {
             }
             ctx.fill(spikes, with: fill)
         case 7: // cap: crown in the shirt color, brim pointing forward
-            let shirt = AvatarPalettes.shirtRGB[(look.shirt + 5) % AvatarPalettes.shirtRGB.count]
+            let shirt = AvatarPalettes.shirtRGB[AvatarPalettes.hatIndex(look)]
             let c = topClip(0.34)
             c.fill(headPathScaled(cap), with: shaded(shirt, in: cap, light: 0.25, dark: 0.2))
             let brim = CGRect(x: h.minX + h.width * 0.05, y: h.minY + h.height * 0.27, width: h.width * 0.9, height: h.height * 0.1)
@@ -327,7 +420,7 @@ private struct AvatarPainter {
             let button = CGRect(x: h.midX - h.width * 0.04, y: cap.minY - h.width * 0.02, width: h.width * 0.08, height: h.width * 0.06)
             ctx.fill(Path(ellipseIn: u(button)), with: .color(color(shirt)))
         case 8: // beanie with a rib band and a pom
-            let shirt = AvatarPalettes.shirtRGB[(look.shirt + 3) % AvatarPalettes.shirtRGB.count]
+            let shirt = AvatarPalettes.shirtRGB[AvatarPalettes.hatIndex(look)]
             let c = topClip(0.4)
             c.fill(headPathScaled(cap), with: shaded(shirt, in: cap, light: 0.25, dark: 0.2))
             let band = CGRect(x: cap.minX, y: h.minY + h.height * 0.29, width: cap.width, height: h.height * 0.12)
@@ -376,13 +469,6 @@ private struct AvatarPainter {
             p.move(to: up(h.midX - h.width * 0.07, y))
             p.addLine(to: up(h.midX + h.width * 0.07, y))
             ctx.stroke(p, with: .color(Color(white: 0.15)), style: StrokeStyle(lineWidth: u(h.width * 0.03)))
-        case 2: // freckles
-            for (dx, dy) in [(-0.30, 0.66), (-0.24, 0.70), (-0.34, 0.71), (0.30, 0.66), (0.24, 0.70), (0.34, 0.71)] {
-                let r = h.width * 0.016
-                let c = CGPoint(x: h.midX + h.width * dx, y: h.minY + h.height * dy)
-                ctx.fill(Path(ellipseIn: u(CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))),
-                         with: .color(Color(red: 0.55, green: 0.32, blue: 0.22).opacity(0.8)))
-            }
         case 4: // headphone cups
             for x in [h.minX - h.width * 0.06, h.maxX - h.width * 0.12] {
                 let cup = CGRect(x: x, y: h.midY - h.height * 0.12, width: h.width * 0.18, height: h.height * 0.26)
@@ -430,4 +516,29 @@ private struct AvatarPainter {
            endRadius: u(max(r.width, r.height) * 0.85))
     }
 }
+
+extension AvatarPainter {
+    /// The 3D figure's painted face (`ToyFigure.Atlas`): the same face as the portrait (`face(_:_:)`, the same
+    /// eyes, brows, mouth, cheeks, freckles and facial hair) laid out on the front of the figure's head, drawn into
+    /// the square of side `side` at `origin` (the atlas's face square). The head's front is seen straight on, so
+    /// the figure's right is the square's left. The features are bolder than the portrait's, sized to read on a
+    /// deep fielder (`ToyFigure.paintedEyeRadius`), and placed by `ToyFigure.face(head:)` so the brim clears the
+    /// eyes on every head. The ground (skin) is the caller's.
+    static func paintFigureFace(_ ctx: inout GraphicsContext, look: AvatarLook, origin: CGPoint, side: CGFloat) {
+        let painter = AvatarPainter(look: look, disc: (0, 0, 0), showsDisc: false, side: side, origin: origin)
+        let R = CGFloat(ToyFigure.Atlas.faceRadius)
+        let placed = ToyFigure.face(head: look.head)
+        func at(_ z: Float, _ y: Float) -> CGPoint { CGPoint(x: 0.5 - CGFloat(z) * R, y: 0.5 - CGFloat(y) * R) }
+        let eyeY = at(0, placed.eye.y).y, mouthY = at(0, placed.mouth).y
+        let layout = FaceLayout(left: at(placed.eye.x, placed.eye.y), right: at(-placed.eye.x, placed.eye.y),
+                                eyeR: CGFloat(ToyFigure.paintedEyeRadius) * R, mouth: CGPoint(x: 0.5, y: mouthY),
+                                mw: 0.3 * R, lineW: 0.1 * R, cheekY: (eyeY + mouthY) / 2 + 0.03 * R,
+                                cheekDX: 0.62 * R, cheekR: 0.17 * R, browY: at(0, placed.brow).y,
+                                outline: Path(ellipseIn: painter.u(CGRect(x: 0.5 - R, y: 0.5 - R, width: 2 * R,
+                                                                          height: 2 * R))),
+                                unit: 3 * R, figure: true)
+        painter.face(&ctx, layout)
+    }
+}
 #endif
+

@@ -2,6 +2,7 @@
 import RealityKit
 import UIKit
 import AppUI
+import GameCore
 import RealtimeKit
 
 /// Spoon Ball's players in RealityKit: the kitchen games' shared toy person (`ToyFigureLook`, AppUI) in Spoon
@@ -16,12 +17,16 @@ extension SpoonBallLook {
     /// pivot at its joint, arms and legs hanging down its -Y), each holding its mesh. The glove forearm holds two:
     /// "mitt" (the forearm in the oven mitt, shown) and "bareForearm" (hidden), swapped by
     /// `SpoonBallFigureRig.showMitt`.
-    static func figure(team: Int, glove: SpoonBallFigure.Side) -> Entity {
+    /// As `look`, when given: the person (their head, hair under the team cap, face, skin, build and height) in
+    /// the team's kit (`ToyFigureLook.figure(palette:outfit:scale:look:)`); still ten draws.
+    static func figure(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook? = nil) -> Entity {
         let t = min(max(team, 0), 1)
         // The band from the team's kit (`SpoonBallPieces.Kind.hasBand`, which the 2D team style agrees with).
-        return ToyFigureLook.figure(palette: SpoonBallOutfit.palette(team: t),
-                                    outfit: SpoonBallOutfit.outfit(team: t, glove: glove),
-                                    scale: SpoonBallProportions.figure)
+        let palette = SpoonBallOutfit.palette(team: t), outfit = SpoonBallOutfit.outfit(team: t, glove: glove)
+        if let look {
+            return ToyFigureLook.figure(palette: palette, outfit: outfit, scale: SpoonBallProportions.figure, look: look)
+        }
+        return ToyFigureLook.figure(palette: palette, outfit: outfit, scale: SpoonBallProportions.figure)
     }
 
     /// `mesh` as a RealityKit mesh (positions, normals, palette coordinates, triangles).

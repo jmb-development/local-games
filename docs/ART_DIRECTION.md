@@ -411,6 +411,30 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   band, oven mitt on one hand) and its people-to-table `scale`, and adds its own poses on top of the shared stand,
   run, lean and reach. Spoon Ball and Table Kickabout use it; Splat Pack moves to it next. The peg
   figurine (`KitchenProps.figure`, 8e) is legacy until they do.
+  - **People, not copies.** The figure is a particular person: a player's character (`AvatarLook`) on the
+    shared body (`ToyFigure.Person`, `ToyFigure.models(_:person:)`, RealtimeKit; built by
+    `ToyFigureLook.figure(palette:outfit:scale:look:)`). The player's own figure is their character; every other
+    player on a team is a teammate generated from a seed (the team's side and who is on it,
+    `AvatarLook.lineup`), the same on every phone with nothing sent, and spread on purpose (every skin tone, every
+    build and height pairing, six or more hair styles a nine-a-side team, no two within four parts of each other).
+    What the person changes: the head's shape (round, soft square, tall, wide; never shallower in front than the
+    plain head, so the face stays out under the brim), skin, ears, hair as 3D pieces for each style (shaped to
+    show under a team cap at the sides and back: curls, a bun out the back, long hair down it, so a cap never
+    hides who someone is), glasses and headphones, the look's own cap or beanie or a crown when no team cap is
+    worn (the headwear is its own slot, `ToyFigure.Headwear`, for later cosmetics; a held thing like the mitt is
+    its own model), the build (torso and limbs thinner or broader) and the height (head higher or lower over a
+    longer or shorter torso). All cosmetic: no joint moves, so every pose, grip, reach, hitbox, speed and rule is
+    the plain figure's.
+  - **A painted face with a mouth** (owner-approved, replacing dot eyes and no mouth): eyes, brows, mouth,
+    cheeks, freckles and facial hair painted on the front half of the head by the 2D portrait's own painter
+    (`AvatarPainter.paintFigureFace`), bolder than the portrait so the eyes are about 2.4 pt at a deep fielder's
+    34 pt, low on the face so the game's 26 to 35 degree cameras see most of each eye under the brim on every head
+    shape (`ToyFigurePersonTests`). The icon and the figure are clearly the same person.
+  - **Budget.** Still ten draws and two shadow casters a figure, one material: one small texture a figure, the
+    atlas (`ToyFigure.Atlas`: 16 colour cells on the left, the face square on the right; 128 x 64 on the low tier,
+    256 x 128 standard, 512 x 256 high), shared by every figure that looks the same. Meshes are cached by shape
+    (the head by head, hair, extra, height and cap; the chest by build, height and band; limbs by build). About
+    4,400 triangles for the plain figure, at most about 7,400 for the busiest person.
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
   cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
@@ -424,8 +448,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     poses; built in `SpoonBallLook.figure` through `ToyFigureLook`), because the game needs to show which way each player
     faces, that the batter holds the spoon in both hands, where the glove is, and a throw; a peg or a salt shaker
     shows none of that to a 6-year-old. Each is still a toy, not a character: rounded boxes and balls, about three
-    heads tall, 6 units to the top of the cap. A cap in the team colour with a deep brim that points where the
-    figure looks, a skin head with two rubber dot eyes and no mouth, a team torso (the Basils with the cream band),
+    heads tall, 6 units to the top of the cap (a tall person a little more). A cap in the team colour with a deep
+    brim that points where the figure looks, the player's or a generated teammate's head with a painted face (see
+    "People, not copies" above), a team torso (the Basils with the cream band),
     team sleeves and bare forearms, deep legs, rubber shoes, and a linen oven mitt with a blue cuff on each
     fielder's glove hand. Posed only by turning joint entities (running from speed, reaching, throwing, the
     batter's grip, the catcher's crouch into the big mitt); nothing allocated per frame.

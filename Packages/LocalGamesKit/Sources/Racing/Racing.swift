@@ -549,7 +549,13 @@ public enum Racing: GameDefinition {
     /// of computer players only has nobody to ask and goes straight to a single race on `randomTrack`.
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
         var rng = GameRNG(seed: seed)
-        let trackID = RaceTracks.pick(using: &rng)
+        let picked = RaceTracks.pick(using: &rng)
+        #if DEBUG
+        // `-LGDebugRaceTrack <track>` races a chosen track instead (DEBUG builds only, `RaceTracks.debugQuickStart`).
+        let trackID = RaceTracks.debugQuickStart ?? picked
+        #else
+        let trackID = picked
+        #endif
         let circuit = RaceCircuit.local(trackID)
         let track = RaceCourse.course(for: circuit).track
         let racers = players.enumerated().map { seat, player -> Racer in

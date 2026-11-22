@@ -57,6 +57,9 @@ struct BaseballWorld3DView: View {
             content.camera = .virtual
             // The surfaces' textures first, worked out off the main thread (the kitchen wall shows meanwhile).
             await SpoonBallLook.prewarmSurfaces()
+            // Both teams' people built before the first frame, so the field fills without a hitch.
+            scene.players = players
+            if let view = client.view { await ToyFigureLook.prewarm(scene.peopleRequests(view: view)) }
             scene.setUp()
             content.add(scene.root)
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
@@ -116,13 +119,13 @@ final class SpoonBallScene {
     private var isSetUp = false
     private var time: Double = 0
 
-    /// A piece slot: the entity on the table, its "body" (tipped and lifted), the look it was built with (team
-    /// and mark, so it is only rebuilt when that changes), its height (for the pointer), its mark token (if it
+    /// A piece slot: the entity on the table, its "body" (tipped and lifted), the look it was built with (team,
+    /// mark and person, so it is only rebuilt when one of them changes), its height (for the pointer), its mark token (if it
     /// carries a player's mark) and the figure's rig and state (`SpoonBallFigureState`, posed every frame).
     private struct Piece {
         var entity: Entity
         var body: Entity
-        var look: Int
+        var look: PieceLook
         var height: Float = F.figureHeight
         var token: Entity?
         /// Whether it stands in a team ring (`SpoonBallLook.teamRing`): the fielders but the pitcher and the
@@ -143,7 +146,18 @@ final class SpoonBallScene {
     /// Base running: a butter ring on each base a runner is heading for (`RunnerSpot.target`), so the player
     /// running them sees where everyone is going.
     private var runTargets: [Entity] = []
-    private var batter = Piece(entity: Entity(), body: Entity(), look: -1)
+    private var batter = Piece(entity: Entity(), body: Entity(), look: PieceLook(team: -1))
+    /// Who each runner figure is (`runners`' looks): the batter's person for the batter running from the plate,
+    /// otherwise a teammate not already on the field. Nil: not yet given one (the team's next free teammate).
+    private var runnerLooks: [AvatarLook?] = []
+    /// Who is at bat (`batterPerson`), held through a play so the batter's figure never changes mid-swing.
+    private var batterLook: AvatarLook?
+    /// Each team's nine people (`lineup(team:view:)`), kept while the team's players and their looks stay the same.
+    private var lineups: [Int: (ids: [PlayerID], players: [PlayerInfo], looks: [AvatarLook])] = [:]
+    /// The background build of the people's figures (`peopleRequests`), when one is running.
+    private var prewarming: Task<Void, Never>?
+    /// The fielders' people as last worked out (`fieldingPeople`), and what from.
+    private var fielding: (team: [AvatarLook], pitcher: PlayerID?, people: [AvatarLook?])?
 
     /// The spoon, pivoting at the batter's hands: one rigid piece (`SpoonBallLook.spoon`), only ever moved and
     /// turned. `poseAim` is the ring the batter lines up with: eased toward my own drag so the hands glide, and
@@ -310,10 +324,16 @@ final class SpoonBallScene {
 
         // The outfield: one square of blue gingham turned to a diamond, its near edges parallel to the foul lines.
         add(SpoonBallLook.cloth(side: F.clothSide, top: placematTop), at: [0, 0, F.clothCentreZ], yaw: .pi / 4)
+        // Its ironing creases and a slow mottle of light and shade, one see-through sheet a hair over the cloth
+        // and under the tapes, so the outfield reads as a real cloth rather than a flat printed floor.
+        add(KitchenAtmosphere.clothFolds(side: F.clothSide, panels: 4),
+            at: [0, placematTop + Self.groundShadeLift, F.clothCentreZ], yaw: .pi / 4)
 
         // Foul lines: woven tapes on the cloth from the board's edge to the wall (a hem-blue band with a chalk
         // stripe, so they read on the check where a bare chalk line would not).
         let chalk = KitchenMaterial.chalk()
+        // Flour on the board is dusted, not painted: a little of the grain shows through it.
+        let flour = KitchenMaterial.chalk(opacity: Self.flourOpacity)
         let hem = KitchenMaterial.matteFood(SpoonBallLook.Tint.hem)
         let boardEdge = Float(Baseball.baseDistance) / 2 + F.boardSide / 2   // along a foul line from home: 39.5
         let fence = Float(Baseball.fenceDistance)
@@ -326,7 +346,7 @@ final class SpoonBallScene {
                 at: [sin(angle) * mid, placematTop + Layer.stripe, -cos(angle) * mid], yaw: -angle)
             // The same line in flour across the board, from the base to the board's edge.
             let run = (Float(Baseball.baseDistance) + boardEdge) / 2
-            add(.generateBox(width: 0.45, height: Layer.thickness, depth: boardEdge - Float(Baseball.baseDistance)), chalk,
+            add(.generateBox(width: 0.45, height: Layer.thickness, depth: boardEdge - Float(Baseball.baseDistance)), flour,
                 at: [sin(angle) * run, boardTop + Layer.flour, -cos(angle) * run], yaw: -angle)
         }
 
@@ -345,18 +365,28 @@ final class SpoonBallScene {
             groove.addChild(bar)
         }
         add(groove, at: boardCentre + [0, boardTop, 0], yaw: .pi / 4)
+        // Where the board meets the cloth: a soft shade along each edge, so the board sits on the cloth.
+        let boardShade = Entity()
+        for k in 0..<4 {
+            let edge = KitchenAtmosphere.edgeShade(length: F.boardSide + 1, width: Self.boardShadeWidth)
+            let a = Float(k) * .pi / 2
+            edge.position = [sin(a) * F.boardSide / 2, 0, cos(a) * F.boardSide / 2]
+            edge.orientation = simd_quatf(angle: a, axis: [0, 1, 0])
+            boardShade.addChild(edge)
+        }
+        add(boardShade, at: [boardCentre.x, placematTop + Self.groundShadeLift, boardCentre.z], yaw: .pi / 4)
         // Flour baselines on the board: home, first, second, third, home.
         for base in 0..<4 {
             let a = F.world(Baseball.basePosition(base), height: 0), b = F.world(Baseball.basePosition((base + 1) % 4), height: 0)
             let mid = (a + b) / 2, d = b - a
-            add(.generateBox(width: 0.45, height: Layer.thickness, depth: simd_length(d)), chalk,
+            add(.generateBox(width: 0.45, height: Layer.thickness, depth: simd_length(d)), flour,
                 at: [mid.x, boardTop + Layer.flour, mid.z], yaw: atan2(d.x, d.z))
         }
         // The batter's box: a flour outline round where the batter stands.
         let box = F.batterSpot, half = F.boxHalf
         for (w, d, dx, dz) in [(2 * half.x + 0.3, Float(0.3), Float(0), -half.y), (2 * half.x + 0.3, 0.3, 0, half.y),
                                (0.3, 2 * half.y, -half.x, 0), (0.3, 2 * half.y, half.x, 0)] as [(Float, Float, Float, Float)] {
-            add(.generateBox(width: w, height: Layer.thickness, depth: d), chalk, at: [box.x + dx, boardTop + Layer.flour, box.z + dz])
+            add(.generateBox(width: w, height: Layer.thickness, depth: d), flour, at: [box.x + dx, boardTop + Layer.flour, box.z + dz])
         }
 
         // Small dinner plates for bases and a big one for home, as wide as the zone that stands on it.
@@ -372,6 +402,9 @@ final class SpoonBallScene {
         for degrees in [-45.0, 45.0] {
             add(KitchenProps.utensilCrock(unit: 0.45, tint: KitchenPalette.ceramic),
                 at: F.world(Baseball.polar(F.poleDistance, degrees), height: placematTop), yaw: Float(degrees) * 0.03)
+            // The crock is 7 x 0.45 = 3.2 round at its foot; a soft shade a little wider grounds it.
+            add(KitchenProps.contactShadow(radius: 4.6),
+                at: F.world(Baseball.polar(F.poleDistance, degrees), height: placematTop + Self.groundShadeLift))
         }
         KitchenProps.castsShadows(field, false)
         return field
@@ -414,12 +447,28 @@ final class SpoonBallScene {
             panel.position = F.world(Baseball.polar(Double(F.wallRadius), degrees), height: Self.wallPanelY)
             panel.orientation = simd_quatf(angle: -Float(degrees * .pi / 180), axis: [0, 1, 0])
             wall.addChild(panel)
+            // The shade at the wall's foot on both sides, so the bar stands on the cloth instead of floating.
+            let shade = KitchenAtmosphere.edgeShade(length: F.wallPanelWidth * 1.02, width: F.wallDepth + 2 * Self.wallShadeReach)
+            shade.position = F.world(Baseball.polar(Double(F.wallRadius), degrees),
+                                     height: Self.placematTop + Self.groundShadeLift)
+            shade.orientation = panel.orientation
+            wall.addChild(shade)
         }
+        wall.addChild(SpoonBallLook.wallCrumbs())
         return wall
     }
 
     /// A wall panel's middle, standing on the cloth.
     static let wallPanelY: Float = placematTop + F.wallHeight / 2
+    /// How far over the cloth or table the grounding shades lie: under the tapes (`SpoonBallLayers.hem` 0.03,
+    /// whose boxes start 0.01 up) and well clear of the surface below at the camera's depth range.
+    static let groundShadeLift: Float = 0.012
+    /// The shade along the board's edges on the cloth: 2.4 across, so it reaches 1.2 out from the board.
+    static let boardShadeWidth: Float = 2.4
+    /// How far the shade at the chocolate wall's foot reaches out from each face.
+    static let wallShadeReach: Float = 2.6
+    /// The flour lines on the board (the tapes' chalk stripes on the cloth stay at the kit's 0.92).
+    static let flourOpacity: Float = 0.8
 
     /// The kitchen round the toy, in the order the graphics tier keeps them: a bowl of lemons on a folded tea
     /// towel and a kettle at the edges of the field shot beside the cloth (cut by its left and right edges), then
@@ -464,15 +513,25 @@ final class SpoonBallScene {
         return props
     }
 
-    private static func look(team: Int, mark: Int?) -> Int { team * 100 + (mark ?? -1) + 1 }
+    /// What a piece was built as (compared every frame, so a plain value: nothing allocated).
+    private struct PieceLook: Equatable {
+        var team: Int
+        var mark: Int?
+        var person: AvatarLook?
+    }
 
-    /// `team`'s figure (`SpoonBallLook.figure`, its oven mitt on `glove`'s hand, or none) with a soft contact
-    /// shadow, and, for a player's figure, their mark on a chalk token on the table in front of it; `ringed`, in
-    /// its team ring. Faces +X.
-    private static func piece(team: Int, mark: Int?, ringed: Bool = false, glove: Fig.Side? = nil) -> Piece {
+    private static func look(team: Int, mark: Int?, person: AvatarLook?) -> PieceLook {
+        PieceLook(team: team, mark: mark, person: person)
+    }
+
+    /// `team`'s figure (`SpoonBallLook.figure`, as `person` when given, its oven mitt on `glove`'s hand, or none)
+    /// with a soft contact shadow, and, for a player's figure, their mark on a chalk token on the table in front of
+    /// it; `ringed`, in its team ring. Faces +X.
+    private static func piece(team: Int, mark: Int?, person: AvatarLook? = nil, ringed: Bool = false,
+                              glove: Fig.Side? = nil) -> Piece {
         let kind = SpoonBallPieces.kind(team: team)
         let foot = SpoonBallPieces.footRadius(kind)
-        let e = SpoonBallLook.figure(team: team, glove: glove ?? .left)
+        let e = SpoonBallLook.figure(team: team, glove: glove ?? .left, look: person)
         e.addChild(KitchenProps.contactShadow(radius: SpoonBallPieces.contactShadowScale * foot))
         if ringed { e.addChild(SpoonBallLook.teamRing(team: team)) }
         var token: Entity?
@@ -486,14 +545,16 @@ final class SpoonBallScene {
         let body = e.findEntity(named: "body") ?? e
         let figure = SpoonBallFigureState(e)
         if glove == nil { figure.rig.showMitt(false) }
-        return Piece(entity: e, body: body, look: look(team: team, mark: mark), height: SpoonBallPieces.height(kind),
+        return Piece(entity: e, body: body, look: look(team: team, mark: mark, person: person),
+                     height: SpoonBallPieces.height(kind),
                      token: token, ringed: ringed, glove: glove, figure: figure)
     }
 
-    /// Rebuilds `piece` if its team or mark changed, keeping where it stands, how it moves and whether it shows.
-    private func dress(_ piece: inout Piece, team: Int, mark: Int?) {
-        guard piece.look != Self.look(team: team, mark: mark) else { return }
-        var fresh = Self.piece(team: team, mark: mark, ringed: piece.ringed, glove: piece.glove)
+    /// Rebuilds `piece` if its team, mark or person changed, keeping where it stands, how it moves and whether it
+    /// shows.
+    private func dress(_ piece: inout Piece, team: Int, mark: Int?, person: AvatarLook?) {
+        guard piece.look != Self.look(team: team, mark: mark, person: person) else { return }
+        var fresh = Self.piece(team: team, mark: mark, person: person, ringed: piece.ringed, glove: piece.glove)
         fresh.entity.transform = piece.entity.transform
         fresh.entity.isEnabled = piece.entity.isEnabled
         fresh.figure?.carry(from: piece.figure)
@@ -819,11 +880,17 @@ final class SpoonBallScene {
         updateCamera(client: client, now: now, delta: delta)
         let battingSide = view.battingTeam, fieldingSide = view.pitchingTeam
         let pitcherMark = colorIndex(of: view.pitcher), batterMark = colorIndex(of: view.batter)
+        let fielding = fieldingPeople(view: view)
         for i in fielders.indices {
-            dress(&fielders[i], team: fieldingSide, mark: i == 0 ? pitcherMark : nil)
+            dress(&fielders[i], team: fieldingSide, mark: i == 0 ? pitcherMark : nil, person: fielding[i])
         }
-        for i in runners.indices { dress(&runners[i], team: battingSide, mark: nil) }
-        dress(&batter, team: battingSide, mark: batterMark)
+        if runnerLooks.count != runners.count { runnerLooks = Array(repeating: nil, count: runners.count) }
+        if view.phase != .play || batterLook == nil { batterLook = batterPerson(view: view) }
+        for i in runners.indices {
+            dress(&runners[i], team: battingSide, mark: nil,
+                  person: runnerLooks[i] ?? spareTeammate(view: view, slot: i))
+        }
+        dress(&batter, team: battingSide, mark: batterMark, person: batterLook)
 
         let hit = view.phase == .play ? view.hit : nil
         let chance = view.phase == .play && hit == nil ? view.chance : nil
@@ -845,7 +912,7 @@ final class SpoonBallScene {
                    playStart: client.playStartOnPitchClock)
         // Asked once a frame (it steps the runners' following); the feel's watch reads the same list.
         let drawn = client.followedRunners(at: now, still: still)
-        updateRunners(drawn, delta: delta, feel: feel, now: now, still: still)
+        updateRunners(drawn, view: view, delta: delta, feel: feel, now: now, still: still)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
                    pitchTime: pitchTime)
@@ -882,6 +949,92 @@ final class SpoonBallScene {
     private func colorIndex(of id: PlayerID?) -> Int? {
         guard let id else { return nil }
         return players.first { $0.id == id }?.colorIndex
+    }
+
+    // MARK: Who is who
+
+    /// `team`'s nine people: its players' own characters first (in the team's order), then teammates generated
+    /// from the team's side and who is on it (`AvatarLook.lineup`), so every phone fills the field with the same
+    /// people with nothing sent, and a team keeps its people from game to game with the same friends. Made again
+    /// only when the team or the players change (checked by plain comparisons, nothing allocated a frame).
+    private func lineup(team t: Int, view: Baseball.PublicView) -> [AvatarLook] {
+        let ids = t < view.teams.count ? view.teams[t] : []
+        if let known = lineups[t], known.ids == ids, known.players == players { return known.looks }
+        let own = ids.compactMap { id in players.first { $0.id == id }?.displayLook }
+        let seed = "spoonball-\(t)-" + ids.map(\.rawValue).sorted().joined(separator: ",")
+        let looks = Array((own + AvatarLook.lineup(seed: seed, count: 9, avoiding: own)).prefix(9))
+        lineups[t] = (ids, players, looks)
+        // New people (a player joined or changed their look): build both teams' figures in the background, a
+        // figure a frame, so the next change of sides only clones.
+        prewarming?.cancel()
+        let requests = peopleRequests(view: view)
+        prewarming = Task { await ToyFigureLook.prewarm(requests) }
+        return looks
+    }
+
+    /// Every person figure the match can show: each team's nine people in their own kit, with the mitt on either
+    /// hand (the pitcher and catcher wear it on the right, everyone else on the left; the batter and runners
+    /// carry the left-hand figure with the mitt hidden).
+    func peopleRequests(view: Baseball.PublicView) -> [ToyFigureLook.Request] {
+        var requests: [ToyFigureLook.Request] = []
+        for t in 0...1 {
+            for look in lineup(team: t, view: view) {
+                for glove in [Fig.Side.left, Fig.pitcherGlove] {
+                    requests.append(ToyFigureLook.Request(palette: SpoonBallOutfit.palette(team: t),
+                                                          outfit: SpoonBallOutfit.outfit(team: t, glove: glove),
+                                                          scale: SpoonBallProportions.figure, look: look))
+                }
+            }
+        }
+        return requests
+    }
+
+    /// The look of the player `id`, if they are in the match.
+    private func person(_ id: PlayerID?) -> AvatarLook? {
+        guard let id else { return nil }
+        for player in players where player.id == id { return player.displayLook }
+        return nil
+    }
+
+    /// The fielding side's people by fielder: the pitcher is the pitching player, the rest the team's other
+    /// people in order. Kept until the side, the pitcher or the team's people change.
+    private func fieldingPeople(view: Baseball.PublicView) -> [AvatarLook?] {
+        let team = lineup(team: view.pitchingTeam, view: view)
+        if let known = fielding, known.team == team, known.pitcher == view.pitcher { return known.people }
+        var rest = team
+        let pitcher = person(view.pitcher) ?? rest.first
+        if let pitcher, let at = rest.firstIndex(of: pitcher) { rest.remove(at: at) }
+        let people = (0..<fielders.count).map { i in i == 0 ? pitcher : (i - 1 < rest.count ? rest[i - 1] : nil) }
+        fielding = (team, view.pitcher, people)
+        return people
+    }
+
+    /// Whether `look` is on a runner on the field (other than runner figure `except`).
+    private func onBase(_ look: AvatarLook, except: Int? = nil) -> Bool {
+        for k in runners.indices where k != except && k < runnerLooks.count && runners[k].entity.isEnabled {
+            if runnerLooks[k] == look { return true }
+        }
+        return false
+    }
+
+    /// The batter: the batting player, unless their character is already out on a base (a team of one bats every
+    /// time), when the next teammate not on the field steps in, so nobody is in two places.
+    private func batterPerson(view: Baseball.PublicView) -> AvatarLook? {
+        if let mine = person(view.batter), !onBase(mine) { return mine }
+        let team = lineup(team: view.battingTeam, view: view)
+        return team.dropFirst().first { !onBase($0) } ?? team.first
+    }
+
+    /// A teammate for runner figure `slot` before it has been given one: the batting side's people from the second
+    /// on, the first that is not batting or on a base.
+    private func spareTeammate(view: Baseball.PublicView, slot: Int) -> AvatarLook? {
+        let team = lineup(team: view.battingTeam, view: view)
+        var skip = slot
+        for look in team.dropFirst() where look != batterLook && !onBase(look, except: slot) {
+            if skip == 0 { return look }
+            skip -= 1
+        }
+        return team.first
     }
 
     // MARK: Camera
@@ -1110,8 +1263,8 @@ final class SpoonBallScene {
 
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
-    private func updateRunners(_ drawn: [DrawnRunner], delta: Double, feel: SpoonBallFeelWatch, now: Double,
-                               still: Bool) {
+    private func updateRunners(_ drawn: [DrawnRunner], view: Baseball.PublicView, delta: Double,
+                               feel: SpoonBallFeelWatch, now: Double, still: Bool) {
         // Each runner keeps the figure it had (by `DrawnRunner.id`); a new one takes a free figure, from a standing
         // start. Figures whose runner has gone are freed.
         if runnerIDs.count != runners.count { runnerIDs = Array(repeating: nil, count: runners.count) }
@@ -1128,6 +1281,10 @@ final class SpoonBallScene {
             } else if let free = runnerIDs.indices.first(where: { runnerIDs[$0] == nil && !used.contains($0) }) {
                 k = free
                 runnerIDs[k] = runner.id
+                // Who runs: the batter's person from the plate; anyone else (a runner already on when this phone
+                // came in), a free teammate. Dressed now, so the figure never shows a frame as someone else.
+                runnerLooks[k] = runner.start == 0 ? batterLook : spareTeammate(view: view, slot: k)
+                dress(&runners[k], team: view.battingTeam, mark: nil, person: runnerLooks[k])
                 runners[k].figure?.stood = nil
             } else {
                 continue

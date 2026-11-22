@@ -14,6 +14,8 @@ struct HomeView: View {
     /// What to do once a sheet has finished dismissing (presenting a cover mid-dismissal can fail).
     @State private var afterDetail: (() -> Void)?
     @State private var editingProfile = false
+    /// DEBUG only (`-LGDebugScreen lineup`): the generated characters side by side, for judging them.
+    @State private var debugLineup = false
     @State private var welcoming = false
     @State private var tapTick = 0
     /// The "how playing together works" card was closed with Got it.
@@ -122,6 +124,9 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $editingProfile) { ProfileEditorSheet(model: model) }
+        #if DEBUG
+        .fullScreenCover(isPresented: $debugLineup) { AvatarLineupSheet(own: model.profile.look) }
+        #endif
         // Closing the welcome (Done or Skip for now) joins a friend's invite that was waiting for a name.
         .sheet(isPresented: $welcoming, onDismiss: { sharePlay?.resumePending() }) {
             ProfileEditorSheet(model: model, isWelcome: true)
@@ -131,7 +136,10 @@ struct HomeView: View {
         }
         .task {
             // First launch: ask for a name once. Done and Skip for now both mark it as confirmed.
-            if !ProfileConfirmation.isConfirmed() && model.activeSession == nil { welcoming = true }
+            // A DEBUG screenshot launch (`-LGDebugScreen`) skips it, so a fresh simulator goes straight in.
+            if !ProfileConfirmation.isConfirmed() && model.activeSession == nil && !Self.isDebugScreenLaunch {
+                welcoming = true
+            }
             #if DEBUG
             openDebugScreen()
             #endif
@@ -140,8 +148,17 @@ struct HomeView: View {
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: model.filter)
     }
 
+    /// True for a DEBUG build launched with `-LGDebugScreen` (never in release).
+    private static var isDebugScreenLaunch: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-LGDebugScreen")
+        #else
+        return false
+        #endif
+    }
+
     #if DEBUG
-    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|lobby` opens that screen
+    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|lobby|lineup` opens that screen
     /// at launch (detail and computer use the first game that offers it).
     private func openDebugScreen() {
         let args = ProcessInfo.processInfo.arguments
@@ -153,6 +170,7 @@ struct HomeView: View {
         case "computer": computerGame = model.botGames.first
         case "profile": editingProfile = true
         case "welcome": welcoming = true
+        case "lineup": debugLineup = true
         case let screen where screen == "lobby" || screen.hasPrefix("lobby:"):
             // `lobby` or `lobby:<gameID>` starts hosting and shows the lobby (alone, with that game picked).
             let id = screen.hasPrefix("lobby:") ? String(screen.dropFirst("lobby:".count)) : nil

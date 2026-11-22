@@ -156,6 +156,7 @@ final class Football3DScene {
             if players != oldValue {
                 badgeCache.removeAll()
                 refreshBadges()
+                dressPeople()
             }
         }
     }
@@ -239,11 +240,14 @@ final class Football3DScene {
     /// One player and its decorations.
     private struct FigureRig {
         let root: Entity
+        /// The toy figure (its person swapped in by `dressPeople`) and the person it is (nil: not yet dressed).
+        var figure: Entity
+        var person: AvatarLook?
         /// The toy figure's "body" (it carries `KickaboutFigure.scale`): moved and tipped for a slide or a dive,
         /// rolled by a lean into a turn and the dizzy wobble.
-        let body: Entity
+        var body: Entity
         /// The figure's joints, turned every frame from `KickaboutFigure.Motion`.
-        let joints: ToyFigureRig
+        var joints: ToyFigureRig
         /// What the ring and contact shadow are sized against, and where my pointer floats over the figure.
         let footRadius: Float
         let pointerTip: Float
@@ -306,6 +310,7 @@ final class Football3DScene {
             root.addChild(rig.root)
             figures.append(rig)
         }
+        dressPeople()
 
         // The cherry tomato (its centre on the ball's origin) and its soft shadow.
         let fruit = KitchenProps.cherryTomato(unit: Self.tomatoUnit)
@@ -905,8 +910,42 @@ final class Football3DScene {
         badge.position = [0, Self.badgeY, 0]
         badge.isEnabled = false
         root.addChild(badge)
-        return FigureRig(root: root, body: body, joints: joints, footRadius: foot, pointerTip: pointerTip, marker: marker,
+        return FigureRig(root: root, figure: figure, body: body, joints: joints, footRadius: foot, pointerTip: pointerTip,
+                         marker: marker,
                          pointer: pointer, stars: stars, badge: badge, shadow: shadow)
+    }
+
+    /// Puts each figurine's person on it: a player's own character on the figurine they start on (seat order:
+    /// alternate teams, two a team, as `Football.initialState` hands them out), and on the rest teammates
+    /// generated from the team and who is on it (`AvatarLook.lineup`), the same on every phone. A figurine whose
+    /// person changed is rebuilt in place (same root, ring, pointer and shadow) and posed afresh.
+    private func dressPeople() {
+        guard figures.count == 4 else { return }
+        var own: [[AvatarLook]] = [[], []]
+        var ids: [[String]] = [[], []]
+        for (seat, player) in players.enumerated() {
+            ids[seat % 2].append(player.id.rawValue)
+            if own[seat % 2].count < 2 { own[seat % 2].append(player.displayLook) }
+        }
+        for team in 0...1 {
+            let seed = "kickabout-\(team)-" + ids[team].sorted().joined(separator: ",")
+            let people = own[team] + AvatarLook.lineup(seed: seed, count: 2, avoiding: own[team])
+            for slot in 0..<2 {
+                let f = 2 * team + slot, look = people[slot]
+                guard figures[f].person != look else { continue }
+                let figure = ToyFigureLook.figure(palette: KickaboutFigure.palette(team: team),
+                                                  outfit: KickaboutFigure.outfit(team: team),
+                                                  scale: KickaboutFigure.scale, look: look)
+                figure.transform = figures[f].figure.transform
+                figures[f].figure.removeFromParent()
+                figures[f].root.addChild(figure)
+                figures[f].figure = figure
+                figures[f].body = figure.findEntity(named: "body") ?? figure
+                figures[f].joints = ToyFigureRig(figure)
+                figures[f].person = look
+                figures[f].posed = nil
+            }
+        }
     }
 
     /// The controller's cue under a player with a foot of `foot`: a ring in the player's deep colour just outside

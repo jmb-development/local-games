@@ -22,9 +22,15 @@ import UIKit
 @MainActor
 public enum KitchenLighting {
     /// Key light colour, intensity (lux), azimuth to camera-left and elevation (degrees).
-    public static let keyIntensity: Float = 3000
+    ///
+    /// Contrast (2026-11-22): the key went up from 3000 and the fill and image-based light down (800, 0.3),
+    /// because the scenes read flat and milky on a phone, everything lit about the same. The key-to-fill ratio
+    /// goes from 3.75 to about 5.3, so the shaded side of a figure, a mug or a wall is visibly darker than its
+    /// lit side while the lit side stays as bright as before. Kickabout, the reference scene, shares these: if it
+    /// looks too hard on a phone, move the fill back toward 700 first.
+    public static let keyIntensity: Float = 3200
     /// Fill light intensity with image-based light; `fillIntensityNoIBL` without.
-    public static let fillIntensity: Float = 800
+    public static let fillIntensity: Float = 600
     /// Fill intensity when the image-based light is off or failed.
     public static let fillIntensityNoIBL: Float = 1300
     /// Key azimuth, degrees to the camera's left.
@@ -34,7 +40,7 @@ public enum KitchenLighting {
     /// Fill elevation, degrees (opposite azimuth to the key).
     public static let fillElevation: Float = 22
     /// Image-based light intensity exponent.
-    public static let iblExponent: Float = 0.3
+    public static let iblExponent: Float = 0.2
     /// Rim light intensity (high tier only), elevation (degrees) and how far (degrees) it sits round from
     /// straight behind the table, toward camera-right, so it rims the side the key leaves in shade.
     public static let rimIntensity: Float = 650

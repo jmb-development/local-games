@@ -114,13 +114,16 @@ enum RaceKitchen {
         let key = "fondant-\(base.rgb)-\(quality.rawValue)"
         if let hit = materials[key] { return hit }
         let material: any RealityKit.Material
-        if quality != .simple, let texture = fondantTexture(base) {
+        if quality != .simple, let texture = RaceSceneSurfaces.fondant(base) ?? fondantTexture(base) {
+            // Rolled fondant (`RaceSceneSurfaces.fondant`): one texture spans three track pieces, so its tone
+            // patches, dusting and pits don't repeat piece by piece. A satin sheen, so it reads as sugar paste.
             var m = PhysicallyBasedMaterial()
             m.baseColor = .init(tint: .white, texture: KitchenTextures.repeating(texture))
-            m.roughness = .init(floatLiteral: 0.72)
+            m.roughness = .init(floatLiteral: 0.6)
             m.metallic = .init(floatLiteral: 0)
-            m.clearcoat = .init(floatLiteral: 0.12)
-            m.clearcoatRoughness = .init(floatLiteral: 0.5)
+            m.clearcoat = .init(floatLiteral: 0.3)
+            m.clearcoatRoughness = .init(floatLiteral: 0.35)
+            m.textureCoordinateTransform = .init(scale: [1 / RaceSceneSurfaces.fondantPieces, 1])
             if quality == .detailed, let normal = KitchenTextures.detailNormal(.plaster) {
                 m.normal = .init(texture: KitchenTextures.repeating(normal))
             }
@@ -230,7 +233,7 @@ enum RaceKitchen {
             "kerbA": wafer(toasted: false),
             "kerbB": wafer(toasted: true),
             "clip": KitchenMaterial.matteFood(RaceTrackLook.wafer.mixed(with: KitchenPalette.chocolate, amount: 0.35)),
-            "rail": KitchenMaterial.glazedFood(RaceLook.softened(theme.barrier, amount: 0.18)),
+            "rail": KitchenMaterial.glazedFood(RaceLook.softened(theme.barrier, amount: 0.32)),
             "post": KitchenMaterial.matteFood(KitchenPalette.ceramic),
         ]
         for case let model as ModelEntity in toyTrack.children {

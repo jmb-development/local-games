@@ -80,6 +80,49 @@ public enum KitchenAtmosphere {
         return root
     }
 
+    // MARK: Grounding (faked ambient occlusion)
+
+    /// Default strengths of the grounding shades.
+    public nonisolated static let edgeShadeStrength: Float = 0.34
+    public nonisolated static let clothFoldStrength: Float = 1
+
+    /// Whether this tier builds the grounding shades (they need see-through surfaces, not the atmosphere flag:
+    /// they are part of what makes a thing sit on the table, so the standard tier keeps them).
+    public static var groundsEnabled: Bool { GraphicsSettings.profile.transparency }
+
+    /// A soft shade lying along a seam, `length` (x) by `width` (z), just above y = 0: darkest along its middle
+    /// line and clear at both long edges (`KitchenTextures.edgeShade`). Centre it on the foot of a wall or the
+    /// edge of a board, turned like the edge, so the half under the object is hidden and the other half reads as
+    /// the darkening real light leaves in a corner. `width` is about twice how far the shade should reach.
+    public static func edgeShade(length: Float, width: Float, strength: Float = edgeShadeStrength) -> Entity {
+        let root = Entity()
+        root.name = "edgeShade"
+        guard groundsEnabled, length > 0, width > 0, strength > 0, let texture = KitchenTextures.edgeShade() else { return root }
+        let strip = KitchenProps.model(.generatePlane(width: length, depth: width),
+                                       KitchenMaterial.unlitTexture(texture, opacity: strength, key: "edgeShade"),
+                                       name: "shade")
+        // The texture changes only along v, which runs along `depth` (z) on a generated plane, so the falloff
+        // goes across the strip. If a phone ever shows the shade varying along the strip instead, swap here.
+        root.addChild(strip)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// The creases and slow light-and-shade mottle of a `side`-square tablecloth folded into `panels` x
+    /// `panels` (`KitchenTextures.clothFolds`), as one see-through sheet lying just above y = 0. Lay it a hair
+    /// over the cloth, under anything drawn on the cloth.
+    public static func clothFolds(side: Float, panels: Int = 4, strength: Float = clothFoldStrength) -> Entity {
+        let root = Entity()
+        root.name = "clothFolds"
+        guard groundsEnabled, side > 0, strength > 0, let texture = KitchenTextures.clothFolds(panels: panels) else { return root }
+        let sheet = KitchenProps.model(.generatePlane(width: side, depth: side),
+                                       KitchenMaterial.unlitTexture(texture, opacity: strength, key: "clothFolds-\(panels)"),
+                                       name: "folds")
+        root.addChild(sheet)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
     /// Build-time haze: `colour` moved toward the wall colour for a prop `distance` from the camera's usual spot,
     /// out of a `far` distance (nothing below 60% of `far`, at most 35% at `far`). Works on every tier.
     public nonisolated static func hazed(_ colour: HexColor, distance: Float, far: Float) -> HexColor {

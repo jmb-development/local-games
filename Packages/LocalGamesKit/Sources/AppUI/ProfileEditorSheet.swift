@@ -129,11 +129,21 @@ struct ProfileEditorSheet: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The character as the 3D toy person the games put on the field, slowly turning, with the round portrait the
+    /// small icons use beside it.
     private var avatarPreview: some View {
-        let size: CGFloat = isWelcome ? 120 : 148
-        return PlayerAvatarView(player: preview, size: size)
-            .playerMark(colorIndex: colorIndex, avatarSize: size)
+        let size: CGFloat = isWelcome ? 200 : 240
+        return AvatarFigurePreview(look: look)
+            .frame(maxWidth: .infinity)
+            .frame(height: size)
+            .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.card))
             .padding(.top, isWelcome ? 0 : AppTheme.Spacing.s)
+            .overlay(alignment: .bottomTrailing) {
+                PlayerAvatarView(player: preview, size: 56)
+                    .playerMark(colorIndex: colorIndex, avatarSize: 56)
+                    .padding(AppTheme.Spacing.s)
+                    .accessibilityHidden(true)
+            }
             .overlay(alignment: .bottomLeading) {
                 Button {
                     look = AvatarLook.random()
@@ -150,7 +160,7 @@ struct ProfileEditorSheet: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.pressable)
-                .offset(x: -14, y: 4)
+                .padding(AppTheme.Spacing.s)
                 .accessibilityLabel(Text("Shuffle character"))
             }
             .animation(AppTheme.Motion.hop, value: look)

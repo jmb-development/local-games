@@ -68,7 +68,7 @@ enum SpoonBallLook {
     /// across the camera), far wider than any shot sees. Dark enough that the cream linen outfield and the light
     /// cutting-board infield stand out on it, warm enough that the scene never goes dark.
     static func table(min: SIMD2<Float>, max: SIMD2<Float>, y: Float) -> Entity {
-        let e = KitchenProps.model(KitchenMeshes.floorQuad(min: min, max: max, y: y, uvSize: 60),
+        let e = KitchenProps.model(KitchenMeshes.floorQuad(min: min, max: max, y: y, uvSize: 32),
                                    KitchenMaterial.wood(.dark, grain: true, grainRepeats: 1), name: "table")
         KitchenProps.castsShadows(e, false)
         return e
@@ -79,8 +79,9 @@ enum SpoonBallLook {
     /// Set-dressing colours not in `KitchenPalette`.
     enum Tint {
         /// The cloth's check: the app's gingham blue, softened so it stays set dressing. Blue because neither
-        /// team is blue.
-        static let clothCheck = KitchenPalette.ginghamBlue.mixed(with: KitchenPalette.linen, amount: 0.45)
+        /// team is blue. Softened less than it was (0.45): at 0.45 and the weave's own mix the check came out
+        /// about a third blue, which read as grey on a phone rather than as a blue cloth.
+        static let clothCheck = KitchenPalette.ginghamBlue.mixed(with: KitchenPalette.linen, amount: 0.3)
         /// The cloth's hem and the foul tapes: the blue glaze, softened toward linen.
         static let hem = KitchenPalette.glazes[1].mixed(with: KitchenPalette.linen, amount: 0.35)
         /// Milk chocolate (the outfield wall), so the scene keeps no near-black.
@@ -147,7 +148,9 @@ enum SpoonBallLook {
 
     /// The bread board: long grain with latewood lines, pores and a few knife marks, a light oiled coat.
     static var boardMaterial: any RealityKit.Material {
-        surface(board, roughness: 0.6, repeats: 1.5, clearcoat: (0.2, 0.4), key: "spoonball-board")
+        // 2.5 repeats across the 52-unit board (was 1.5): the grain at 1.5 was stretched into broad soft streaks
+        // in the close batting and fielding shots; real board grain is fine next to a toy person.
+        surface(board, roughness: 0.6, repeats: 2.5, clearcoat: (0.2, 0.4), key: "spoonball-board")
     }
 
     /// The chocolate wall's face: two raised squares side by side, bevelled down to a darker groove, lit from
@@ -162,7 +165,7 @@ enum SpoonBallLook {
     }
 
     private static let cloth = KitchenTextures.SurfaceWork(
-        .gingham, base: KitchenPalette.linen, second: KitchenPalette.linen.mixed(with: Tint.clothCheck, amount: 0.55),
+        .gingham, base: KitchenPalette.linen, second: KitchenPalette.linen.mixed(with: Tint.clothCheck, amount: 0.75),
         slope: 0.35)
     private static let board = KitchenTextures.SurfaceWork(
         .board, base: KitchenPalette.woodLight,
@@ -191,6 +194,42 @@ enum SpoonBallLook {
 
     /// One panel of the chocolate-bar wall, `width` x `height` x `depth` about its origin, its long face along x.
     /// Every panel shares one mesh and one material.
+    /// A few small clusters of cookie crumbs on the cloth at the foot of the chocolate wall, where crumbs
+    /// would gather: they give the deep outfield something at the toy's own scale when the camera follows a ball
+    /// out there. Five clusters of four (fewer on lower tiers, `GraphicsProfile.propDensity`), one shared rounded
+    /// box mesh in two cookie tones, no shadows. Tan and tiny next to a fielder, so never mistaken for the ball.
+    static func wallCrumbs() -> Entity {
+        let root = Entity()
+        root.name = "crumbs"
+        let mesh = MeshResource.generateBox(size: 1, cornerRadius: 0.3)
+        let tones = [KitchenMaterial.matteFood(KitchenPalette.cookie),
+                     KitchenMaterial.matteFood(KitchenPalette.cookie.mixed(with: KitchenPalette.chocolate, amount: 0.25))]
+        // Each crumb: offset along the wall and in from it, its size (x, y, z) and a turn.
+        let crumbs: [(SIMD2<Float>, SIMD3<Float>, Float)] = [
+            ([0, 0], [0.7, 0.4, 0.55], 0.3), ([0.9, 0.5], [0.4, 0.28, 0.35], 1.1),
+            ([-0.7, 0.8], [0.3, 0.22, 0.3], 2.0), ([0.3, 1.5], [0.22, 0.16, 0.2], 0.7),
+        ]
+        let inward = SpoonBallFraming.wallRadius - SpoonBallFraming.wallDepth / 2 - 1.2
+        let profile = GraphicsSettings.profile
+        for (index, bearing) in [-34.0, -17.0, 3.0, 21.0, 37.0].enumerated() where profile.includesProp(at: index) {
+            let cluster = Entity()
+            cluster.position = SpoonBallFraming.world(Baseball.polar(Double(inward), bearing),
+                                                      height: SpoonBallFraming.placematTop)
+            // Local x along the wall, local +z toward home.
+            cluster.orientation = simd_quatf(angle: -Float(bearing * .pi / 180), axis: [0, 1, 0])
+            for (k, crumb) in crumbs.enumerated() {
+                let e = KitchenProps.model(mesh, tones[(index + k) % 2], name: "crumb")
+                e.scale = crumb.1
+                e.position = [crumb.0.x, crumb.1.y * 0.45, crumb.0.y]
+                e.orientation = simd_quatf(angle: crumb.2 + Float(index), axis: [0, 1, 0])
+                cluster.addChild(e)
+            }
+            root.addChild(cluster)
+        }
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
     static func chocolatePanel(width: Float, height: Float, depth: Float) -> Entity {
         if let panel { return panel.clone(recursive: true) }
         let material = chocolateMaterial

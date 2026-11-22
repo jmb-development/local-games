@@ -66,13 +66,14 @@ enum RaceLook {
     // MARK: Ground
 
     /// World units per texture repeat for each surface, at the kitchen's scale of about 6 units per centimetre
-    /// (a kart is a 4 cm toy): a gingham repeat is two 2.2 cm checks, a tile is 10 cm, and a repeat of the
-    /// wooden table is two 12 cm planks.
+    /// (a kart is a 4 cm toy). The textures (`RaceSceneSurfaces`) each hold many repeats plus big soft tone
+    /// patches and folds: 16 gingham repeats of two 2.2 cm checks (26 units a repeat), four by four 10 cm tiles,
+    /// and the worktop's staves drawn four times bigger as table planks about 10 to 14 cm wide.
     private static func tileSize(_ pattern: RaceTheme.Pattern) -> Float {
         switch pattern {
-        case .checks: return 26
-        case .tiles: return 60
-        case .stripes: return 144
+        case .checks: return 26 * 16
+        case .tiles: return 60 * 4
+        case .stripes: return RaceSceneSurfaces.tile * 4
         }
     }
 
@@ -90,11 +91,28 @@ enum RaceLook {
         let quality = KitchenMaterial.quality
         let key = "\(theme.pattern.rawValue)-\(base.rgb)-\(accent.rgb)-\(quality.rawValue)"
         if let hit = groundCache[key] { return hit }
+        // The cloth and the table: woven gingham with ironed folds, or the worktop's staves as planks, with big
+        // soft tone patches (`RaceSceneSurfaces`); the checks a little deeper than the theme's, so the cloth reads
+        // as checked cloth and not a pale wash.
+        switch theme.pattern {
+        case .checks:
+            let check = accent.mixed(with: KitchenPalette.chocolate, amount: 0.12)
+            if quality != .simple, let cloth = RaceSceneSurfaces.material(.cloth, base: base, check: check, shade: 0) {
+                groundCache[key] = cloth
+                return cloth
+            }
+        case .stripes:
+            if quality != .simple, let table = RaceSceneSurfaces.material(.wood, base: base, check: accent, shade: 0) {
+                groundCache[key] = table
+                return table
+            }
+        case .tiles: break
+        }
         let material: any RealityKit.Material
         let texture: TextureResource?
         switch theme.pattern {
         case .checks: texture = KitchenTextures.gingham(check: accent, base: base, opacity: 0.85)
-        case .tiles: texture = tiles(base: base, grout: accent)
+        case .tiles: texture = RaceSceneSurfaces.tiles(base: base, grout: accent) ?? tiles(base: base, grout: accent)
         case .stripes: texture = planks(base)
         }
         if quality == .simple || texture == nil {

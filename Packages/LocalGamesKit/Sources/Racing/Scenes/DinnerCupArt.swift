@@ -147,12 +147,13 @@ enum DinnerCupArt {
     }
 
     /// Adds `entity` standing on the worktop beside the road at lap fraction `fraction`, `lateral` across, facing
-    /// along the road (turned `turn` more).
+    /// along the road (turned `turn` more), on a soft contact shadow the size of its footprint.
     @discardableResult
     static func onWorktop(_ entity: Entity, kit: RaceSceneKit, at fraction: Double, lateral: Double,
                           turn: Float = 0) -> Entity {
         var p = kit.roadPoint(at: fraction, lateral: lateral)
         p.y = 0
+        RaceSceneDressing.ground(entity)
         entity.position = p
         entity.orientation = kit.roadTurn(at: fraction) * simd_quatf(angle: turn, axis: [0, 1, 0])
         KitchenProps.castsShadows(entity, false)
@@ -220,20 +221,12 @@ final class SettingUpArt: RaceSceneArt {
             kit.place(arch, at: fraction, lateral: 0)
         }
         // A baguette and celery leaning on the bag's sides, poking up over its top.
-        let crust = KitchenMaterial.matteFood(KitchenPalette.crust)
-        let baguette = Entity()
-        kit.part(kit.cylinder, crust, size: [16, 260, 16], at: [0, 130, 0], in: baguette)
+        let baguette = Self.baguette()
         baguette.orientation = simd_quatf(angle: 0.35, axis: [0, 0, 1])
         let bagHolder = Entity()
         bagHolder.addChild(baguette)
         DinnerCupArt.onWorktop(bagHolder, kit: kit, at: 0.12, lateral: 176)
-        let celery = Entity()
-        for k in 0..<3 {
-            kit.part(kit.cylinder, KitchenMaterial.matteFood(KitchenPalette.leaf), size: [6, 200, 6],
-                     at: [Float(k) * 10 - 10, 100, 0], in: celery,
-                     turn: simd_quatf(angle: Float(k - 1) * 0.12, axis: [1, 0, 0]))
-        }
-        DinnerCupArt.onWorktop(celery, kit: kit, at: 0.17, lateral: -172)
+        DinnerCupArt.onWorktop(Self.celery(), kit: kit, at: 0.17, lateral: -172)
 
         // Beside the start: a cereal box and a loaf.
         DinnerCupArt.onWorktop(KitchenProps.cerealBox(unit: u, tint: KitchenPalette.glazes[0]), kit: kit, at: 0.02,
@@ -281,11 +274,7 @@ final class SettingUpArt: RaceSceneArt {
                      at: [Float(k) * 28 - 70, 42, Float(k % 2) * 8 - 4], in: eggs)
         }
         DinnerCupArt.onWorktop(eggs, kit: kit, at: 0.9, lateral: -230, turn: 0.2)
-        let jam = Entity()
-        kit.part(kit.cylinder, KitchenMaterial.glazedFood(HexColor(0xA3203A)), size: [30, 60, 30], at: [0, 30, 0],
-                 in: jam)
-        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0xE6B341)), size: [32, 10, 32], at: [0, 65, 0], in: jam)
-        DinnerCupArt.onWorktop(jam, kit: kit, at: 0.98, lateral: 215)
+        DinnerCupArt.onWorktop(Self.jamJar(), kit: kit, at: 0.98, lateral: 215)
 
         let upright = Entity()
         let body = Entity()
@@ -311,6 +300,80 @@ final class SettingUpArt: RaceSceneArt {
             Race3DScene.setEnabled(holder, false)
             spilled.append(holder)
         }
+    }
+
+    // MARK: Groceries
+
+    /// A baguette about 260 tall standing on its end: a long loaf turned on a lathe (rounded, tapering ends), with
+    /// five paler slashes along its top where it opened in the oven. One draw for the crust, one for the slashes.
+    private static func baguette() -> Entity {
+        var b = RaceBatch()
+        let profile: [SIMD2<Float>] = [[0, 0], [6, 1.5], [11, 7], [14.5, 18], [16, 36], [16.5, 130], [16, 222],
+                                       [14.5, 240], [11, 252], [6, 258.5], [0, 260]]
+        b.add("crust", KitchenMaterial.matteFood(KitchenPalette.crust)) { $0.lathe(profile, segments: 20) }
+        b.add("slash", KitchenMaterial.matteFood(KitchenPalette.cookie.mixed(with: KitchenPalette.butter, amount: 0.35))) { g in
+            for k in 0..<5 {
+                let y = 48 + Float(k) * 40
+                let turn = simd_quatf(angle: 0.5, axis: [1, 0, 0])
+                g.sphere(radius: 1, segments: 10, rings: 6,
+                         place: RaceGeometry.Place(at: [15.2, y, 0], turn: turn, scale: [3, 17, 6]))
+            }
+        }
+        return b.entity(name: "baguette")
+    }
+
+    /// A head of celery: five stalks of mixed heights, splayed a little, each with a fan of leaves at the top.
+    private static func celery() -> Entity {
+        var b = RaceBatch()
+        let stalk = KitchenPalette.leaf.mixed(with: KitchenPalette.chalk, amount: 0.3)
+        let leaves = KitchenPalette.leaf.mixed(with: KitchenPalette.felt, amount: 0.3)
+        let spots: [(x: Float, z: Float, h: Float, lean: Float)] = [(-10, 0, 190, -0.12), (0, -4, 215, 0),
+                                                                    (10, 0, 200, 0.12), (-4, 7, 170, -0.05),
+                                                                    (5, 6, 180, 0.07)]
+        for spot in spots {
+            let turn = simd_quatf(angle: spot.lean, axis: [1, 0, 0]) * simd_quatf(angle: spot.x * 0.01, axis: [0, 0, 1])
+            let top = SIMD3<Float>(spot.x, 0, spot.z) + turn.act([0, spot.h, 0])
+            b.add("stalk", KitchenMaterial.matteFood(stalk)) { g in
+                g.cylinder(radius: 4.2, height: spot.h, segments: 10,
+                           place: RaceGeometry.Place(at: [spot.x, spot.h / 2, spot.z], turn: turn, scale: [1, 1, 0.7]))
+            }
+            b.add("leaves", KitchenMaterial.matteFood(leaves)) { g in
+                for k in 0..<4 {
+                    let a = Float(k) * 1.6 + spot.x
+                    g.sphere(radius: 1, segments: 8, rings: 5,
+                             place: RaceGeometry.Place(at: top + [cos(a) * 7, 4 + Float(k % 2) * 6, sin(a) * 7],
+                                                       scale: [9, 5, 9]))
+                }
+            }
+        }
+        return b.entity(name: "celery")
+    }
+
+    /// A jar of jam about 75 tall: a glazed jar with rounded shoulders, a cream label, a butter-yellow lid and a
+    /// gingham cover tied over it.
+    private static func jamJar() -> Entity {
+        var b = RaceBatch()
+        let jar: [SIMD2<Float>] = [[0, 0], [26, 0], [29, 2], [30, 6], [30, 50], [28, 57], [22, 61], [21, 64], [0, 64]]
+        b.add("jam", KitchenMaterial.glazedFood(KitchenPalette.tomato.mixed(with: KitchenPalette.chocolate, amount: 0.3))) {
+            $0.lathe(jar, segments: 22)
+        }
+        b.add("label", KitchenMaterial.matteFood(KitchenPalette.cardStock)) {
+            $0.cylinder(radius: 30.4, height: 22, segments: 22, caps: false, place: RaceGeometry.Place(at: [0, 28, 0]))
+        }
+        b.add("lid", KitchenMaterial.toyPaint(KitchenPalette.butter)) {
+            $0.cylinder(radius: 23, height: 7, segments: 22, place: RaceGeometry.Place(at: [0, 67, 0]))
+        }
+        // The cloth cover: a flattened dome over the lid, its edge hanging down a little (bottom up, like every
+        // lathe here, so its faces point out), and the tie round it.
+        let cover: [SIMD2<Float>] = [[30, 57], [29, 61], [25, 68], [16, 72], [0, 73]]
+        b.add("cover", KitchenMaterial.gingham(check: KitchenPalette.ginghamRed, repeats: 3)) {
+            $0.lathe(cover, segments: 22)
+        }
+        b.add("tie", KitchenMaterial.matteFood(KitchenPalette.chalk)) {
+            $0.torus(major: 27.8, minor: 1.6, segments: 22, sides: 6,
+                     place: RaceGeometry.Place(at: [0, 64, 0], turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0])))
+        }
+        return b.entity(name: "jamJar")
     }
 
     override func hazard(_ trap: RaceSceneCourse.Trap, kit: RaceSceneKit) -> Entity? {
@@ -391,6 +454,8 @@ final class CookingArt: RaceSceneArt {
     private let carrot = HexColor(0xEE7A2A)
     /// What comes on with the stove: the burner's glowing ring, the little flames round the pan's base, the steam.
     private var glow: Entity?
+    /// Hot oil shimmering across the pan once the stove is on (the pan drives slippery then).
+    private var sizzle: Entity?
     private var tongues: [Entity] = []
     private var steam: [Entity] = []
     private var knobs: [Entity] = []
@@ -457,6 +522,14 @@ final class CookingArt: RaceSceneArt {
         kit.root.addChild(ring)
         Race3DScene.setEnabled(ring, false)
         glow = ring
+        // The hot pan's oil: a thin golden spill with an organic edge and sizzling bubbles, over the pan's road.
+        let oil = RaceSpill.road(kit, from: 0.334, to: 0.548, halfWidth: 55, lateral: 3, kind: .lemonade,
+                                 colour: KitchenPalette.butter.mixed(with: KitchenPalette.syrup, amount: 0.25), seed: 23,
+                                 lift: 0.2, reach: kit.course.track.halfWidth - 1)
+        KitchenProps.castsShadows(oil, false)
+        kit.root.addChild(oil)
+        Race3DScene.setEnabled(oil, false)
+        sizzle = oil
         let blue = KitchenMaterial.unlit(HexColor(0x4E8BFF), opacity: 0.85)
         // (Not where the road goes over the pan's rim: about -49° on the way in, 140° on the way out.)
         for i in 0..<20 {
@@ -780,6 +853,7 @@ final class CookingArt: RaceSceneArt {
             let lit = on || (warming && sin(displayTime * 20) > 0.2)
             Race3DScene.setEnabled(glow, lit)
         }
+        if let sizzle, sizzle.isEnabled != on { Race3DScene.setEnabled(sizzle, on) }
         for (i, tongue) in tongues.enumerated() {
             Race3DScene.setEnabled(tongue, on)
             guard on else { continue }
@@ -840,19 +914,14 @@ final class DinnerTableArt: RaceSceneArt {
         let boat = gravyBoat(kit: kit)
         DinnerCupArt.onWorktop(boat, kit: kit, at: 0.28, lateral: 215, turn: .pi)
 
-        // The gravy puddle by the boat (once seconds go round): flat brown pools along the road.
-        let pool = KitchenMaterial.glazedFood(gravy, opacity: 0.92)
-        var f = 0.252
-        var k = 0
-        while f < 0.308 {
-            let e = Entity()
-            kit.part(kit.sphere, pool, size: [70, 1.2, 62 + Float(k % 3) * 6], at: .zero, in: e)
-            kit.place(e, at: f, lateral: Double((k * 37) % 50) - 25, up: 0.4)
-            Race3DScene.setEnabled(e, false)
-            puddle.append(e)
-            f += 0.006
-            k += 1
-        }
+        // The gravy puddle by the boat (once seconds go round): one long glossy spill with a raised dark rim, a
+        // lighter middle, drips over its edges and beads of fat (`RaceSpill`).
+        let spill = RaceSpill.road(kit, from: 0.246, to: 0.314, halfWidth: 62, lateral: 4, kind: .gravy,
+                                   colour: gravy, seed: 31)
+        KitchenProps.castsShadows(spill, false)
+        kit.root.addChild(spill)
+        Race3DScene.setEnabled(spill, false)
+        puddle.append(spill)
 
         // The carving board with the roast chicken, in the middle of the table.
         let board = Entity()
@@ -1269,21 +1338,15 @@ final class CleanupArt: RaceSceneArt {
         kit.part(kit.roundBox, KitchenMaterial.wood(.raw), size: [80, 10, 14], at: [0, 9, 0], in: brush)
         kit.part(kit.box, KitchenMaterial.toyPaint(HexColor(0xF2C14E)), size: [26, 12, 20], at: [46, 6, 0], in: brush)
         DinnerCupArt.onWorktop(brush, kit: kit, at: 0.4, lateral: 225, turn: 0.4)
-        // The water the tap leaves on the board: pools along the road, shown once it's been on full.
-        let water = KitchenMaterial.glazedFood(HexColor(0xBFDDF0), opacity: 0.55)
-        for (from, to) in [(0.21, sink.from - 0.004), (sink.to + 0.004, 0.415)] {
-            var g = from
-            var j = 0
-            while g < to {
-                let e = Entity()
-                kit.part(kit.sphere, water, size: [60, 0.8, 44 + Float(j % 3) * 8], at: .zero, in: e)
-                kit.place(e, at: g, lateral: Double((j * 41) % 70) - 35, up: 0.3)
-                KitchenProps.castsShadows(e, false)
-                Race3DScene.setEnabled(e, false)
-                wet.append(e)
-                g += 0.008
-                j += 1
-            }
+        // The water the tap leaves on the steel: a wet spill either side of the sink with a beaded edge and long
+        // glints, shown once it's been on full.
+        for (k, range) in [(0.21, sink.from - 0.004), (sink.to + 0.004, 0.415)].enumerated() {
+            let spill = RaceSpill.road(kit, from: range.0, to: range.1, halfWidth: 60, lateral: k == 0 ? -6 : 8,
+                                       kind: .water, colour: HexColor(0xBFDDF0), seed: 70 + k, lift: 0.25)
+            KitchenProps.castsShadows(spill, false)
+            kit.root.addChild(spill)
+            Race3DScene.setEnabled(spill, false)
+            wet.append(spill)
         }
 
         // MARK: The drying rack
