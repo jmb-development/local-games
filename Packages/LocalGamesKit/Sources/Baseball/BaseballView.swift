@@ -526,6 +526,9 @@ struct SpoonBallHUD: View {
         // My side fields a ball in play: the column steps aside for my thumbs and its call goes up top
         // (`SpoonBallPlayLine`).
         let playLine = !batting && SpoonBallPlayLine.isUp(view, me: me)
+        // On the pitcher's own phone the pitch note goes up top (`pitcherNote`) until the play line needs the slot.
+        let pitcherNote = !batting && !playLine && view.pitcher == me && !view.finished
+            && (view.phase == .pitch || view.phase == .play)
         ZStack {
             // Top-right: the scoreboard (the top-left is the app's Leave and menu circles). Between them, the top
             // slot (`SpoonBallLayout.topSlot`): the turn strip in the batting shot, beside the scoreboard, or the
@@ -561,6 +564,14 @@ struct SpoonBallHUD: View {
                                 battingTop
                                     .frame(width: Self.turnStripSize.width)
                                     .frame(height: Self.turnStripSize.height)
+                                    .transition(.opacity)
+                            }
+                            if pitcherNote, free {
+                                // My own pitch, how it came out ("Swirl, Perfect"): up here, where the pitcher's
+                                // eyes are, not in the bottom-left column under the stick thumb.
+                                PitchNote(view: view)
+                                    .frame(height: Self.scoreboardSize.height)
+                                    .frame(maxWidth: .infinity)
                                     .transition(.opacity)
                             }
                             if playLine {
@@ -600,6 +611,7 @@ struct SpoonBallHUD: View {
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: strip)
             .animation(AppTheme.Motion.state, value: playLine)
+            .animation(AppTheme.Motion.state, value: pitcherNote)
 
             if !batting {
                 // Field and pitching shots, bottom-left: who is up, the call slot and how the pitch came out.
@@ -618,7 +630,8 @@ struct SpoonBallHUD: View {
                                          alignment: .bottomLeading)
                             }
                             Self.slot(height: Self.pitchNoteHeight, alignment: .bottomLeading) {
-                                PitchNote(view: view)
+                                // The pitcher's own is up top instead (`pitcherNote`).
+                                if view.pitcher != me { PitchNote(view: view) }
                             }
                         }
                         .frame(width: Self.columnWidth, alignment: .leading)
@@ -748,16 +761,17 @@ private struct Scoreboard: View {
                     }
                 }
             }
-            VStack(spacing: 1) {
+            VStack(spacing: 0) {
                 HStack(spacing: 2) {
                     Image(systemName: view.half == 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
                         .font(.system(size: 7, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                     Text("\(view.inning)")
-                        .font(.system(size: 14, weight: .heavy, design: .rounded).monospacedDigit())
+                        .font(.system(size: 12, weight: .heavy, design: .rounded).monospacedDigit())
                 }
+                .frame(height: 13)
                 BasesDiamond(bases: view.bases)
-                    .frame(width: 28, height: 16)
+                    .frame(width: BasesDiamond.size.width, height: BasesDiamond.size.height)
             }
             VStack(alignment: .leading, spacing: 0) {
                 CountDots(label: "B", filled: view.balls, total: Baseball.ballsForWalk - 1, color: AppTheme.Accent.sage)
@@ -801,25 +815,33 @@ private struct CountDots: View {
     }
 }
 
-/// Three little bases: butter when a runner is on, oat when empty.
+/// The three bases, readable at a glance (they were 5 pt squares in hairline, John couldn't tell them): 10 pt
+/// diamonds set out as on the field (second at the top), a runner's base filled butter with an ink edge, an empty
+/// one hollow with a quiet ink edge, so filled-or-not reads without the colour.
 private struct BasesDiamond: View {
     let bases: Int
+
+    /// The diamond's frame in the scoreboard (with the inning over it, the column is 38 pt tall).
+    static let size = CGSize(width: 38, height: 25)
+    /// Each base's square, before it is turned 45 degrees (about 14 pt corner to corner).
+    static let side: CGFloat = 10
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let s: CGFloat = min(w, h) * 0.46
+            let half = Self.side * 0.7071 + 1
             ForEach(1...3, id: \.self) { base in
                 let on = bases & (1 << (base - 1)) != 0
-                let center: CGPoint = base == 1 ? CGPoint(x: w - s / 2 - 1, y: h - s / 2 - 1)
-                    : base == 2 ? CGPoint(x: w / 2, y: s / 2 + 1) : CGPoint(x: s / 2 + 1, y: h - s / 2 - 1)
+                let center: CGPoint = base == 1 ? CGPoint(x: w - half, y: h - half)
+                    : base == 2 ? CGPoint(x: w / 2, y: half) : CGPoint(x: half, y: h - half)
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(on ? AppTheme.Accent.butter : AppTheme.Surface.oat)
+                    .fill(on ? AppTheme.Accent.butter : Color.clear)
                     .overlay {
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .strokeBorder(on ? AppTheme.Ink.primary.opacity(0.35) : AppTheme.Line.hairline, lineWidth: 1)
+                            .strokeBorder(on ? AppTheme.Ink.primary : AppTheme.Ink.primary.opacity(0.4),
+                                          lineWidth: on ? 1.5 : 1.25)
                     }
-                    .frame(width: s * 0.72, height: s * 0.72)
+                    .frame(width: Self.side, height: Self.side)
                     .rotationEffect(.degrees(45))
                     .position(center)
             }
@@ -1099,18 +1121,28 @@ private struct CallSlot: View {
                 return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
-            if client.canThrow(at: clock.now(), checkMash: false) {
+            // Only while the pad is up with something on it (not on a pick with nobody left to throw at), from the
+            // moment it comes up (its bases wait cream for a beat) until the pick closes.
+            if client.showsThrowPad, client.playTime(at: clock.now()) <= choice.lastPick {
                 return Item(title: Baseball.throwMeter ? "Hold a base, let go in the green" : "Throw! Tap a base",
                             symbol: "hand.tap.fill",
                             fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
             }
         }
+        // My throw has gone: where to, for a beat, then "Wait for the throw" until the call.
+        if view.phase == .play, view.throwChoice == nil, let mine = client.myThrow, view.hit?.throwTo == mine.base,
+           client.playTime(at: clock.now()) - mine.time < Self.throwNoteSeconds {
+            return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
+                        fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+        }
         // Nothing to press after my try: how it went for a moment, then why (the ball is loose, it's on its way).
         if row, let wait = fieldingWaitItem, !(client.myCatchAt.map { clock.now() - $0 < Self.catchNoteSeconds } ?? false) {
             return wait
         }
-        // My catch, at once. In time but the fielder wasn't there: where to run next time.
-        if view.phase == .play, let made = client.myCatchMade {
+        // My catch, at once. In time but the fielder wasn't there: where to run next time. A miss says so only
+        // for `catchNoteSeconds`: once my fielder has picked the loose ball up, the line moves on.
+        if view.phase == .play, let made = client.myCatchMade,
+           made || (client.myCatchAt.map { clock.now() - $0 < Self.catchNoteSeconds } ?? false) {
             // On the stick, a little more about how it went: juggled but held, bobbled, or early or late.
             let feel = client.usesStick ? client.myCatchFeel : nil
             if made {
@@ -1140,7 +1172,8 @@ private struct CallSlot: View {
         // Not on the play line: once the ball is in play my side's fielders have the play to watch, not the swing
         // ("Good, aim higher / Weak, 56 mph" sat over John's stick).
         if !row, view.batter != me, let report = swingReport { return swingItem(report, readout: contactReadout) }
-        if view.phase == .play, let chance = view.chance, view.isFielding(me) {
+        // A chance coming to my side (not a loose ball's pick-up, which carries a throw pick: the pad says that).
+        if view.phase == .play, let chance = view.chance, view.throwChoice == nil, view.isFielding(me) {
             // A teammate runs this one: my phone has nothing to press, and says whose ball it is.
             if let wait = fieldingWaitItem { return wait }
             // Mine to run: the stick, then Catch (or Dive) as the ball arrives.
@@ -1237,6 +1270,8 @@ private struct CallSlot: View {
 
     /// How long my catch's note ("Got it", "Missed it") holds the play line before the line says what happens next.
     private static let catchNoteSeconds = 1.2
+    /// How long (play seconds) "Throw to 2nd" holds the play line after my throw, before "Wait for the throw".
+    private static let throwNoteSeconds = 0.8
 
     /// Why my side's phone has nothing to press on this ball in play (`SpoonBallFieldingWait`): "Sam's ball",
     /// "Getting the ball", "Wait for the throw". Nil when the controls are up.

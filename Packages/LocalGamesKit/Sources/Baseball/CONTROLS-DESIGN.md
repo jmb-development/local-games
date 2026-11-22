@@ -45,7 +45,8 @@ the kit's own numbers.
 | Power and Bunt | `ActionButton` x 2, 50 pt (over the 44 pt touch target), Power over Bunt just left of the disc (`SpoonBallLayout.powerButton`, `.buntButton`; SE: Power x 482 to 532, y 261 to 311; Bunt the same x, y 317 to 367, Bunt on the disc's bottom line). The one free pocket by the thumb: further left (tried at 72 and 56 pt, in an arc) they stood over the spoon's far-corner reach and the low outside pitch in the batting shot. Secondary on the plate, their own touch, and each acts the moment the thumb goes down on it: **one tap per swing**. Power is a power swing, timed by that touch exactly as the Swing disc's (pressed under the thumb; held before the pitch is on its way, the spoon on the zone shows Power's bowl and the batter cocks back, `BaseballClient.pressSwing`). Bunt squares round (painted in the team colour, the spoon on the zone the bunt's wide level one, "Bunting" in the turn strip and the top slot); it bunts by itself as the ball arrives if the ball's middle is on the spoon, otherwise pulls back for a take; a tap on it again pulls back. Squared lasts that pitch only. (They used to pick the swing for the at-bat and the big disc then swung it: in John's playtest four of his five picks were made after the pitch was released.) | right thumb |
 | Pitch chips (Sizzler, Swirl, Simmer) | `PitchChip(compact: 52)` x 3, a column of discs beside the aim stick | left thumb |
 | Zone bread board (where to pitch) | a floating `ThumbStickFace` anywhere on the left half, pushed like the batting stick; the target and its dotted pitch preview move that way. "Aim" `HintPill` until it moves | left thumb |
-| Pitching hint row | `HintPill`: the pitch and what to do ("Hold the Swirl", "Let go on the gold!", "Swirl: draw a curl"); "Throw it! 5" when time runs short (replaces the aim clock) | above the right thumb |
+| Pitching hint row | `HintPill`: the pitch and what to do ("Hold the Swirl", "Let go on the gold!", "Swirl: draw a curl") | above the right thumb |
+| Pitching countdown | `HintPill` "Throw it! 5" when time runs short (replaces the aim clock); it sat in the hint over Throw, under the right thumb, and John never saw it | the top slot |
 | Bread board's press, hold, let go + heat gauge | hold mode: `ActionButton` "Throw" (its word turns "Hold", then "Now!" in the gold), the whole right half is the button; the meter is a big `MeterCard` top-right under the scoreboard, as wide as it and down to just above the hint (`SpoonBallPitchingLayout.timingMeter`, 176 x 128): the word in large title type ("Hold" / "Good" / "Now!" / "Wild!") over a `HoldMeter(.bar, zones: .pitch(kind), trackWidth: 30, pointer: true)`: a fat track with the blue, the gold (chalk-edged) and the plum, a gold arrow pointing at the gold, and a tall needle that never hides it. Up while the Throw half is held. Everything the pitcher watches is left of it (the batter's right edge x 456 on the SE, the card's left 479). It used to be an arc round the Throw disc, under the thumb, then a 96 x 60 card ("so small", John) | right thumb (meter top-right) |
 | (new) draw the pitch | draw mode: a plate showing the pitch's shape; the dashed guide is laid under the thumb where it lands, with a `GestureTrail` and target ring | right thumb |
 | Catch disc (tap anywhere, no steering) | `ActionButton` "Catch", drawn over the tap-anywhere layer, which still takes the tap | right thumb |
@@ -78,10 +79,10 @@ BATTING
 
 PITCHING: hold and let go (Easy's default)
 +------------------------------------------------------------------+
-| (x)(...)                                             [  score  ] |
-|                                                    [   NOW!    ] |
-|                      zone + target sight + dotted  [   v       ] |
-|                      preview, batter beside it     [===|##=== ] |
+| (x)(...)       ( Throw it! 4 )                       [  score  ] |
+|                                                  [    NOW!     ] |
+|                      zone + target sight + dotted  [     v       ] |
+|                      preview, batter beside it   [====#|##==== ] |
 |                                         ( Let go on the gold! )  |
 |           (Siz)                                                  |
 | ( Aim )                                          .---.           |
@@ -90,7 +91,8 @@ PITCHING: hold and let go (Easy's default)
 |  '---'    (Sim)                                                  |
 +------------------------------------------------------------------+
   left thumb: push to aim, tap a pitch     right thumb: hold, let go (the big timing meter top-right while held:
-  the word, a gold arrow (v) over the gold (##), the needle (|))
+  the word, a gold arrow (v) over the ink-edged gold (##), the thick ink needle (|)); the countdown, and once
+  thrown how the pitch came out ("Swirl, Perfect"), in the top slot
 
 PITCHING: draw it (Pro's default)
 +------------------------------------------------------------------+
@@ -336,10 +338,16 @@ teammate's ball showed a dead Catch disc; after the throw nothing. Now, for my s
 | coming to my fielder (mine to run, or nobody's) | the stick, Catch (or Dive), or tap anywhere | "Run to the glove", "Get ready", "Catch it now!", "Dive!" |
 | coming to a teammate's fielder | none | "Sam's ball" |
 | loose, not yet picked up | none (the fielder runs it down) | "Getting the ball" (after "Missed it" for a beat) |
-| in my fielder's hand, anyone on the bases | the throw pad | "Throw! Tap a base" |
+| in my fielder's hand, anyone on the bases | the throw pad | "Throw! Tap a base" (from the moment the pad is up, never with the pad down) |
 | in my fielder's hand, nobody on the bases | none | "Got it" |
 | in a teammate's hand | none | "Sam's throw" |
-| thrown | none | "Throw to 2nd", "Wait for the throw", then the call ("Out at 2nd") |
+| thrown (mine too) | none | "Throw to 2nd" for 0.8 s after my own, then "Wait for the throw", then the call ("Out at 2nd") |
+
+How my try went ("Juggled it, got it!", "Too early", "Bobbled it!") is judged against the chance I tapped on
+(`BaseballClient.myCatchChance`), never the loose ball's pick-up the view carries later (which judged a bobble
+"Too early" for as long as the pick-up was up), and a miss says so for 1.2 s only. "Catch! Tap when the rings
+meet" is for a chance coming in, never a pick-up with the pad up. After my throw the line moves on to "Wait for
+the throw" (it used to fall back on "Juggled it, got it!" until the call).
 
 **The play line** (`SpoonBallPlayLine`). While my side fields a ball in play, the bottom-left column (who is up,
 the call slot, how the pitch came out) steps aside: the fielding stick rests and floats there, and John found the
@@ -365,11 +373,64 @@ on my phone, Run turns butter and says "Go!", pulses, gives a firm tap, the hint
 base ahead glows on the field. A runner who was off the bag at the catch gets "Left too soon! Back to 2nd" (they
 must touch it again first, and can be doubled off).
 
-**The meters** (John: the pitch meter "is a little hard to gauge since it's so small"). The pitch's timing meter
-is a 176 x 128 card top-right under the scoreboard: the word in large title type over a 30 pt track, a gold arrow
-over the gold window and a tall needle (the round knob hid the window it was passing). It covers nothing the
-pitcher watches: on the SE the batter's right edge is x 456 against the card's 479. The swing has no meter any
-more (one tap; see "The three swings" below), so the turn strip's place is the turn strip's again.
+**The meters** (John: the pitch meter "is a little hard to gauge since it's so small"; then, of the 176 x 128
+card, cramped and low contrast: "thin white needle on white fill, narrow gold, fades in during the hold"). The
+pitch's timing meter is a 190 x 140 card top-right under the scoreboard, the whole free column right of the
+batter (SE x 465 to 655, y 52 to 192; the batter's right edge is x 456; on the 852 phone 591 against 555), well
+above the Throw disc: the word in large title type over a 36 pt track, a bigger gold arrow over the gold window,
+the gold edged in ink inside chalk, and a thick (11 to 12 pt) ink needle edged in chalk (gold with an ink edge
+in the gold, plum past the top). It is up the moment the thumb goes down (no fade in) and fades out after the
+throw. The swing has no meter any more (one tap; see "The three swings" below), so the turn strip's place is the
+turn strip's again.
+
+**The pitcher's words, out of the corners.** The countdown ("Throw it! 5") sat in the hint over Throw, under the
+right thumb, and how the pitch came out ("Swirl, Perfect") in the bottom-left column, under the stick thumb.
+Both go up to the top slot on the pitcher's phone: the countdown while aiming, the pitch's words from the throw
+until the play line needs the slot; a toast takes the slot first. Everyone else keeps the pitch's words in the
+column.
+
+**The scoreboard's bases** were 5 pt squares edged in a hairline, unreadable. Now 10 pt diamonds (14 pt corner
+to corner) set out as on the field in a 38 x 25 frame under the inning: a runner's base filled butter with an
+ink edge, an empty one hollow with a quieter ink edge.
+
+## The camera at a decision (the thumbs' corners)
+
+John's thumbs sit over the bottom corners, so nothing he must read can be there. On a ball off the wall the
+camera stayed on the left fielder for 9.5 s while he made Run and Back calls (no base, runner or edge arrow on
+screen, the throw left under Run and Back, the tag never seen); on grounders first base sat under Back and the
+"Running to 1st" hint, and on defence under the throw pad; on close plays at first the batter-runner wasn't on
+screen until "Out". Fixed in the camera, not with a mini-map:
+
+- **The corners** (`SpoonBallFraming.thumbCorners`): bottom-right the throw pad's plate, Go, Back and the runner
+  hint (SE x 455 and right, y 165 and down); bottom-left the column's place, where the runner picker and the
+  fielding stick sit (SE x 212 and left, y 193 and down); and the same on the wider phones (checked on every phone
+  by `BaseballControlLayoutTests.testTheThumbCornersCoverTheControls`).
+- **Safe points** (`Framer.addSafe`): what a player reads at a decision is kept in the follow box and out of both
+  corners, with room: a runner 10 pt, a base 14, a throw target's base 24 (its 76 pt marker may reach a little
+  into a corner, the base never), the ball 6. A point's box lifts smoothly over a corner as it comes across the
+  screen (`safeBox`), and the shot is worked out three times round where the last put the points, so the camera
+  still moves smoothly.
+- **The decision framing** (`decisionFraming`, every live play): the ball (followed to the glove, held, then
+  thrown, as the scene draws it), the fielder with it until the throw leaves the hand, every runner still running
+  (now and a moment ahead) and the base each is going for, and the bases a throw can go to.
+- **When**: the ball is followed to the catch or the pick-up as before (the catch reads as big as ever); once the
+  call is in (and the catch window has closed) the camera eases out to the decision over a second, and stays with
+  the play, the throw and the tag included, to the end. A quick play keeps the bases its throw can go to in the
+  picture from contact, out of the throw pad's corner. A grounder in the infield keeps first base and the
+  batter-runner in the picture, out of the corners, from contact. A loose ball eases into the decision as the
+  fielder picks it up.
+- **A fly out with nobody on**: 0.3 s after the call the camera eases in to the diamond (`flyOutShot`) rather
+  than holding an empty outfield for the 2 to 2.5 s before the next batter.
+- **The first shot of a fly**: the ball may sit nearer the edges while a deep fly is followed (`wideBallBox`,
+  0.86 across, 0.84 up and 0.8 down against the follow box's 0.74, 0.7 and 0.62), so the first shot is not pulled
+  far back and high to keep the ball, still by the plate, in the box with a deep fielder; the fielder and the
+  glove ring keep their boxes.
+
+`BaseballFollowCameraTests.checkTheRunnersAreClearOfTheThumbsAtEveryDecision` checks every runner and the ball are
+on screen and clear of the thumbs through every throw pick (once the camera has had a moment to get there), on the
+SE and a wide phone, on the fielder's phone and a batting player's; the throw targets' check now keeps the base
+clear of the throw pad and the column's place (its marker of the app's circles and the scoreboard). No runner
+chip on the pads was needed.
 
 ## The three swings (one tap each; timing is the skill)
 

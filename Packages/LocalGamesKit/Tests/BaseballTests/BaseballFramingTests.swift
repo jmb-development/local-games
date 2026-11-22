@@ -2080,8 +2080,9 @@ class BaseballFramingTests: XCTestCase {
             let batting = SpoonBallLayout(size: layout.size, leading: layout.leading, trailing: layout.trailing,
                                           bottom: layout.bottom)
             XCTAssertEqual(layout.timingMeter.minY, SpoonBallLayout.meterCardTop)
-            XCTAssertEqual(layout.timingMeter.width, batting.scoreboard.width, "as wide as the scoreboard")
-            XCTAssertGreaterThanOrEqual(layout.timingMeter.height, 120, "big")
+            // Wider than the scoreboard now (John found 176 x 128 cramped), into the free column right of the batter.
+            XCTAssertGreaterThanOrEqual(layout.timingMeter.width, batting.scoreboard.width + 10, "wider than the scoreboard")
+            XCTAssertGreaterThanOrEqual(layout.timingMeter.height, 136, "big")
             XCTAssertGreaterThan(layout.timingMeter.minY, batting.scoreboard.maxY, "under the scoreboard on \(at)")
             XCTAssertEqual(layout.timingMeter.maxX, batting.scoreboard.maxX, "its right edge on the scoreboard's")
             for (rect, name) in layout.pieces where name != "timing meter" {

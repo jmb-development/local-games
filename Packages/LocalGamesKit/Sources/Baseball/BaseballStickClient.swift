@@ -164,10 +164,20 @@ extension BaseballClient {
         return Baseball.catchCue(at: playTime(at: now), chance: chance, route: drawnRoute)
     }
 
+    /// The chance my last try was made on: the view's (the host's copy, with any lay-out on it) while it is still
+    /// that chance, otherwise the one I tapped (`myCatchChance`), never a loose ball's pick-up that came after.
+    var tappedChance: Baseball.FieldChance? {
+        let current = view?.chance ?? view?.hit?.chance ?? view?.foul
+        guard let tapped = myCatchChance else { return current }
+        guard let current, current.fielder == tapped.fielder, abs(current.time - tapped.time) < 1e-6,
+              current.window == tapped.window else { return tapped }
+        return current
+    }
+
     /// How my last try went (`Baseball.catchFeel`), for the call slot and the haptics; nil before a try.
     public var myCatchFeel: Baseball.CatchFeel? {
         guard let made = myCatchMade, let attempt = myCatch, let window = myCatchWindow,
-              let chance = view?.chance ?? view?.hit?.chance ?? view?.foul else { return nil }
+              let chance = tappedChance else { return nil }
         // A press that waited for the window was made on its edge on purpose: a clean catch.
         if made, myCatchWaited { return .clean }
         return Baseball.catchFeel(made: made, reached: myCatchReached ?? false, time: attempt.time, chance: chance,
@@ -177,7 +187,7 @@ extension BaseballClient {
     /// My last try's misplay (`Baseball.misplay`): the glove got to the ball but didn't hold it.
     public var myMisplay: Baseball.Misplay? {
         guard myCatchMade == false, let attempt = myCatch,
-              let chance = view?.chance ?? view?.hit?.chance ?? view?.foul else { return nil }
+              let chance = tappedChance else { return nil }
         var plain = chance
         plain.layout = nil
         plain.layoutX = nil

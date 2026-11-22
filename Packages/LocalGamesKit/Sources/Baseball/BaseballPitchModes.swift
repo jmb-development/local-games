@@ -477,7 +477,7 @@ public enum SpoonBallDrawPitch {
 ///     right-thumb frame  x 501 to 655, y 238 to 360     x 627 to 781, y 235 to 357  (`meter`; the arc was here)
 ///     Throw disc         x 528 to 628, y 265 to 365     x 654 to 754, y 262 to 362
 ///     picture plate      x 518 to 639, y 244 to 365     x 644 to 765, y 241 to 362
-///     timing meter       x 479 to 655, y 52 to 180      x 605 to 781, y 52 to 180   (while the Throw half is held)
+///     timing meter       x 465 to 655, y 52 to 192      x 591 to 781, y 52 to 192   (while the Throw half is held)
 ///
 /// Under a thumb, the aim stick is drawn where the thumb lands on the left half, and the draw mode's guide where
 /// it lands on the right half: each is a touch anywhere on its half, as the batting stick and Swing are.
@@ -593,7 +593,14 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
     /// everything the pitcher watches is left of it: on the SE the batter's right edge is at x 456 (toy scale; 452
     /// today), the zone's at 384, against the card's 479; on the 852 phone 555 against 605
     /// (`BaseballFramingTests.testThePitchersViewKeepsItsRequirements` checks it with the card in).
-    public static let timingMeterSize = CGSize(width: SpoonBallLayout.scoreboardSize.width, height: 128)
+    ///
+    /// John found that card cramped and hard to read (a thin white needle on a pale track, a narrow gold, fading in
+    /// as the hold began), so it now takes the whole free column right of the batter: 190 x 140, from under the
+    /// scoreboard to just above the hint (SE x 465 to 655, y 52 to 192, the batter's right edge at 456; on the 852
+    /// phone x 591 against 555), its bar 36 pt thick, the needle an ink bar edged in chalk.
+    public static let timingMeterSize = CGSize(width: 190, height: 140)
+    /// The timing meter's bar thickness.
+    public static let timingTrack: CGFloat = 36
     public var timingMeter: CGRect {
         let batting = SpoonBallLayout(size: size, leading: leading, trailing: trailing, bottom: bottom)
         return CGRect(x: batting.scoreboard.maxX - Self.timingMeterSize.width, y: SpoonBallLayout.meterCardTop,

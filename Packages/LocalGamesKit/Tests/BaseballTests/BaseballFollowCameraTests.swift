@@ -270,6 +270,8 @@ class BaseballFollowCameraTests: XCTestCase {
         /// The fielder who had the chance (the one a child times the tap on), even after a miss, when `fielder` is
         /// whoever runs the loose ball down.
         var tried: Vec2?
+        /// Every runner still running the bases on a live play, where they are on the play clock.
+        var runners: [Vec2] = []
     }
 
     /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the shot its first
@@ -300,7 +302,7 @@ class BaseballFollowCameraTests: XCTestCase {
             let hit = view.hit, chance = hit == nil ? view.chance : nil
             var ballField: (Vec2, Double)
             if let hit {
-                ballField = B.ballInPlay(hit, at: motionTime)
+                ballField = B.ballInPlay(hit, covers: view.run?.covers, at: motionTime)
             } else if let chance {
                 ballField = playTime <= chance.time ? B.ballToGlove(chance, at: playTime)
                     : (chance.point, B.ballAfterGlove(chance, choice: view.throwChoice, at: playTime))
@@ -321,7 +323,11 @@ class BaseballFollowCameraTests: XCTestCase {
                 fielder = B.fielderPosition(hit.fielder, hit: hit, at: motionTime)
             }
             frames.append(Frame(now: now, playTime: playTime, motionTime: motionTime, inPlay: view.phase == .play, aim: aim,
-                                shot: rig!.shot, ball: ball, fielder: fielder, tried: tried))
+                                shot: rig!.shot, ball: ball, fielder: fielder, tried: tried,
+                                runners: (view.run?.runners ?? []).compactMap { leg in
+                                    let r = leg.advanced(to: playTime)
+                                    return r.inPlay ? B.basePath(r.spot(at: playTime)) : nil
+                                }))
             now += dt
         }
         return frames
@@ -354,6 +360,26 @@ class BaseballFollowCameraTests: XCTestCase {
                                      leading: wide ? 59 : 0, trailing: wide ? 59 : 0, bottom: wide ? 21 : 0)
         let disc = wide ? CGRect(x: 667, y: 246, width: 185, height: 147) : CGRect(x: 541, y: 249, width: 126, height: 126)
         return [(layout.chrome, "chrome"), (layout.scoreboard, "scoreboard"), (layout.column, "column"), (disc, "catch disc")]
+    }
+
+    /// What the thumbs cover at `p` (with `margin` of room) while a throw is picked or a runner sent, on each
+    /// phone: the throw pad's round plate, Go, Back and the runner hint, and the bottom-left column's place (the
+    /// runner picker, the fielding stick). Nil: nothing.
+    static func underThumb(_ p: SIMD2<Float>, _ size: SIMD2<Float>, margin: CGFloat = 0) -> String? {
+        let wide = size.x > 700
+        let screen = CGSize(width: CGFloat(size.x), height: CGFloat(size.y))
+        let (leading, trailing, bottom): (CGFloat, CGFloat, CGFloat) = wide ? (59, 59, 21) : (0, 0, 0)
+        let plate = SpoonBallThrowPad.Layout(size: screen, leading: leading, trailing: trailing, bottom: bottom).plate
+        let run = SpoonBallActionLayout(size: screen, leading: leading, trailing: trailing, bottom: bottom)
+        let column = SpoonBallLayout(size: screen, leading: leading, trailing: trailing, bottom: bottom).column
+        let x = CGFloat(p.x), y = CGFloat(p.y)
+        if hypot(x - plate.midX, y - plate.midY) < plate.width / 2 + margin { return "throw pad" }
+        for (rect, name) in [(run.go, "Go"), (run.back, "Back"), (run.runnerHint(.play), "runner hint"),
+                             (column, "bottom-left column")]
+            where rect.insetBy(dx: -margin, dy: -margin).contains(CGPoint(x: x, y: y)) {
+            return name
+        }
+        return nil
     }
 
     /// The plays at every seed of the sweep, on each flight, cover every kind of ball at every lag.
@@ -412,6 +438,7 @@ class BaseballFollowCameraTests: XCTestCase {
             checkThePictureNeverJumpsOrWobbles()
             checkTheCameraNeverGoesBackToTheCatch()
             try checkTheBasesAreOnScreenThroughEveryThrowWindow()
+            checkTheRunnersAreClearOfTheThumbsAtEveryDecision()
             try checkAHomeRunIsFollowedOutWithTheTrotInThePicture()
             try checkTheHomeRunBannerIsClearOfTheTrot()
         }
@@ -803,11 +830,35 @@ class BaseballFollowCameraTests: XCTestCase {
     /// fielding chance, from the moment the ball reaches the glove, every frame's wanted shot is no further from
     /// the one it ends on than the frame before's (it holds, or eases out, and then stays), on the thrower's phone
     /// (who knows the catch at once) and everyone else's.
+    ///
+    /// On a live play (base running) the camera doesn't end on one shot: out of the catch it goes on with the
+    /// decision and the runners (`SpoonBallFraming.decisionFraming`, which moves with them), so there it is the
+    /// catch's own shot (the one wanted as the call comes in) it never goes back to while it eases out: once the
+    /// wanted shot has moved `leftCatch` from it, it never comes back within a third of that (a play that ends by the catch can come near it as the ease ends).
     func checkTheCameraNeverGoesBackToTheCatch() {
         var left = 0
         Self.everyWatch { play, me, watched in
             guard let chance = play.chance, play.hit.fielded == true,
                   let end = watched.last(where: \.inPlay)?.aim.shot else { return }
+            if play.views[0].view.run != nil {
+                let called = play.views.first { $0.view.hit != nil || $0.view.throwChoice != nil }?.at ?? .infinity
+                var atCatch: F.Shot?, gone = false
+                // Through the ease out (a moment after the call, over `pullSeconds`); after it the camera is with
+                // the runners, and a play that ends back by the catch (the batter out at first on a ball fielded
+                // by the bag) may end in much the same shot.
+                let eased = max(called, chance.time + chance.window) + F.infieldHold + F.pullSeconds
+                for f in watched where f.inPlay && f.playTime >= max(chance.time, called, F.leaveSeconds) && f.playTime <= eased {
+                    guard let c = atCatch else { atCatch = f.aim.shot; continue }
+                    let d = simd_distance(f.aim.shot.eye, c.eye) + simd_distance(f.aim.shot.look, c.look)
+                    if d >= Self.leftCatch { gone = true }
+                    if gone {
+                        XCTAssertGreaterThanOrEqual(d, Self.leftCatch * 0.35, "\(play.name) lag \(play.lag): back to the catch at \(f.now)")
+                        if d < Self.leftCatch * 0.35 { return }
+                    }
+                }
+                if gone { left += 1 }
+                return
+            }
             var gap = Float.infinity
             var moved = false
             for f in watched where f.inPlay && f.playTime >= max(chance.time, F.leaveSeconds) {
@@ -821,6 +872,9 @@ class BaseballFollowCameraTests: XCTestCase {
         }
         XCTAssertGreaterThan(left, 300)
     }
+
+    /// How far (eye and look, field units) a live play's wanted shot has moved from the catch's when it has left it.
+    static let leftCatch: Float = 8
 
     // MARK: The throw
 
@@ -843,9 +897,17 @@ class BaseballFollowCameraTests: XCTestCase {
                         XCTAssertTrue(Self.onScreen(p, size, inset: r), "\(who): \(at) at \(p)")
                         if size == Self.screens[0] { lowest = max(lowest, p.y) }
                         if me == play.fielder {
+                            // The marker clear of the app's circles and the scoreboard; the base itself (with 20 pt
+                            // of room) clear of what the thumbs cover while picking: the throw pad's plate and the
+                            // bottom-left column's place (`SpoonBallFraming.thumbCorners`). The marker may reach a
+                            // little into those (it used to be kept clear of the column, which isn't up while my
+                            // side fields, and sat on the pad, under the thumb).
                             let ring = CGRect(x: CGFloat(p.x - r), y: CGFloat(p.y - r), width: CGFloat(2 * r), height: CGFloat(2 * r))
-                            for (rect, name) in Self.hud(size) where name != "catch disc" {
+                            for (rect, name) in Self.hud(size) where name == "chrome" || name == "scoreboard" {
                                 XCTAssertFalse(ring.intersects(rect), "thrower: \(at) under the \(name)")
+                            }
+                            if let name = Self.underThumb(p, size, margin: 12) {
+                                XCTFail("thrower: \(at) under the \(name)")
                             }
                         }
                         checked += 1
@@ -856,6 +918,54 @@ class BaseballFollowCameraTests: XCTestCase {
         XCTAssertGreaterThan(checked, 30_000)
         print("Throw targets on the SE: lowest middle at y \(lowest)")
     }
+
+    /// At every decision on a live play (from a moment after a throw's pick opens, the camera given time to get
+    /// there, until the play is on the board: the fielder picks a base, the batting side sends or holds its
+    /// runners, the throw and the tag), every runner still running the bases (feet and head) and the ball are on
+    /// screen and clear of what the thumbs cover (`underThumb`), on both phones, on the fielder's phone and a
+    /// batting player's. (John's playtest: on a ball
+    /// off the wall the camera stayed on the left fielder for 9.5 s, nobody on the bases in the picture; at first
+    /// base the runner and the bag sat under Back and the throw pad.)
+    func checkTheRunnersAreClearOfTheThumbsAtEveryDecision() {
+        var checked = 0, misses = 0
+        var worst = ""
+        Self.everyWatch { play, me, watched in
+            guard let choice = play.choice, play.views[0].view.run != nil else { return }
+            // Once the camera has had time to get there: `decisionSettle` after the pick opens, and after the ease
+            // out of a catch (from a moment after the call, `pullSeconds`, and the spring behind it).
+            let called = play.views.first { $0.view.hit != nil || $0.view.throwChoice != nil }?.at ?? 0
+            let window = play.chance.map { $0.time + $0.window } ?? 0
+            let from = max(choice.opens + Self.decisionSettle,
+                           max(called, window) + F.infieldHold + F.pullSeconds + Self.decisionSettle)
+            for f in watched where f.playTime >= from && f.playTime <= play.settledAt {
+                for size in Self.screens {
+                    var points: [(String, SIMD3<Float>)] = [("ball", f.ball)]
+                    for (i, p) in f.runners.enumerated() {
+                        points.append(("runner \(i) feet", F.world(p, height: 0)))
+                        points.append(("runner \(i) head", F.world(p, height: F.figureHeight)))
+                    }
+                    for (name, p) in points {
+                        checked += 1
+                        let s = f.shot.project(p, width: size.x, height: size.y)
+                        let clear = Self.onScreen(s, size) && Self.underThumb(s!, size) == nil
+                        if !clear {
+                            misses += 1
+                            if worst.isEmpty {
+                                worst = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "batting side"): \(name) at \(s.map { "\($0)" } ?? "behind") \(f.playTime - choice.opens) s after the pick opened on \(size)"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        print("Decisions: \(checked) points checked, \(misses) under a thumb or off screen; first: \(worst)")
+        XCTAssertGreaterThan(checked, 10_000)
+        XCTAssertEqual(misses, 0, worst)
+    }
+
+    /// How long after a throw's pick opens the decision check starts: the camera is still easing out of a deep
+    /// catch then (`SpoonBallFraming.tagUpPullSeconds` and the spring behind it).
+    static let decisionSettle = 0.4
 
     // MARK: Home runs
 
@@ -1001,7 +1111,7 @@ class BaseballFollowCameraTests: XCTestCase {
     /// back down, as it did when it headed for the whole field first); and from the swing until half a second
     /// after the play has arrived the eye never comes down and then goes back up by a visible amount (3 units
     /// either way); nor, over the 1.3 s from the swing, does it come down from the highest it has been by more than
-    /// it does with no lag at all (the same swing's own play camera; 1 unit to spare): however late the play arrives,
+    /// it does with no lag at all (the same swing's own play camera; 2 units to spare): however late the play arrives,
     /// my own guess at it never rises past where the camera then settles. A foul (timing well off) holds the
     /// batting shot throughout.
     func testTheBattersCameraMovesOneWayThroughContact() throws {
@@ -1029,7 +1139,11 @@ class BaseballFollowCameraTests: XCTestCase {
                 if trip == 0 { noLag[edge] = settle }
                 if let noLag = noLag[edge], !camera.foul {
                     worstSettle = max(worstSettle, settle - noLag)
-                    XCTAssertLessThanOrEqual(settle, noLag + 1, "\(at): comes down \(settle) from its highest (\(noLag) with no lag)")
+                    // 2 units to spare (it was 1): a ground ball's camera now keeps first base and the batter running
+                    // to it in the picture, out of the thumbs' corners, from contact, so it rises a little in the
+                    // first half second before it settles, and a play arriving late cuts in at that top (a few
+                    // seeds came down 1.2 to 1.7 more than with no lag).
+                    XCTAssertLessThanOrEqual(settle, noLag + 2, "\(at): comes down \(settle) from its highest (\(noLag) with no lag)")
                 }
                 let h = Array(camera.heights.prefix(camera.arrival + Int(0.5 / Self.dt)))
                 if camera.foul {

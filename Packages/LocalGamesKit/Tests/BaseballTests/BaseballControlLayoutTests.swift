@@ -167,6 +167,54 @@ final class BaseballControlLayoutTests: XCTestCase {
     /// The stick at rest, and "Drag to run" over it, sit in the bottom-left corner the cameras keep clear of the play
     /// (the column's), so they cover neither the ball's path nor the catch. The words show for my first two chances
     /// in a game, each chance counted once.
+    /// The thumbs' corners the decision framing keeps what a player reads out of (`SpoonBallFraming.thumbCorners`,
+    /// in shares of the SE's half-width and of the half-height) cover every control under a thumb while a runner
+    /// is sent or a throw picked, on every phone: the throw pad's plate, Go, Back and the runner hint on the right,
+    /// the runner picker, the column's place and the fielding stick with its words on the left.
+    func testTheThumbCornersCoverTheControls() {
+        for screen in Self.screens where screen.isPhone {
+            let w = Float(screen.size.width), h = Float(screen.size.height)
+            let widen = (w / h) / F.followAspect
+            func covered(_ x: CGFloat, _ y: CGFloat, right: Bool) -> Bool {
+                let u = (Float(x) - w / 2) / (w / 2) * widen, v = (Float(y) - h / 2) / (h / 2)
+                return F.thumbCorners.contains { c in
+                    c.right == right && (right ? u >= c.across : -u >= c.across) && v >= c.top
+                }
+            }
+            func covered(_ rect: CGRect, right: Bool) -> Bool {
+                covered(right ? rect.minX : rect.maxX, rect.minY, right: right)
+            }
+            let l = screen.actions, at = screen.name
+            let pad = SpoonBallThrowPad.Layout(size: screen.size, leading: screen.leading, trailing: screen.trailing,
+                                               bottom: screen.bottom)
+            // The plate is round: every point of its upper rim (and so all of it below).
+            let plate = pad.plate
+            for i in 0...36 {
+                let a = Double.pi * (1 + Double(i) / 36)
+                let x = plate.midX + plate.width / 2 * CGFloat(cos(a)), y = plate.midY + plate.height / 2 * CGFloat(sin(a))
+                XCTAssertTrue(covered(x, y, right: true), "the throw pad's rim at (\(x), \(y)) in the corner on \(at)")
+            }
+            for (rect, name) in [(l.go, "Go"), (l.back, "Back"), (l.runnerHint(.play), "hint"), (l.primaryRing, "Catch ring")] {
+                XCTAssertTrue(covered(rect, right: true), "\(name) \(rect) in the bottom-right corner on \(at)")
+            }
+            for (rect, name) in [(l.runnerPicker, "runner picker"), (screen.batting.column, "column"),
+                                 (l.stickRest, "stick"), (l.stickWords, "Drag to run")] {
+                XCTAssertTrue(covered(rect, right: false), "\(name) \(rect) in the bottom-left corner on \(at)")
+            }
+        }
+        // A safe point's box lifts smoothly over a corner, and only near one.
+        XCTAssertEqual(F.safeBox(across: 0, margin: 10).bottom, F.followBottom)
+        XCTAssertLessThan(F.safeBox(across: 0.6, margin: 10).bottom, -0.185)
+        XCTAssertLessThan(F.safeBox(across: -0.6, margin: 10).bottom, 0.029)
+        var last = F.followBottom
+        for i in 0...1000 {
+            let b = F.safeBox(across: Float(i) / 1000, margin: 14).bottom
+            XCTAssertLessThanOrEqual(b, last + 1e-6)
+            XCTAssertLessThan(last - b, 0.015, "no step at \(i)")
+            last = b
+        }
+    }
+
     func testTheStickAtRestStaysUnderThePlay() {
         for screen in Self.screens {
             let l = screen.actions, at = screen.name

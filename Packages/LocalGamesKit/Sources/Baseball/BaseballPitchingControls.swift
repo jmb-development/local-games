@@ -95,6 +95,8 @@ struct PitchingControls: View {
     /// The touches' own state: the system resets these when it cancels a touch (`onEnded` does not run then).
     @GestureState private var aimTouching = false
     @GestureState private var throwTouching = false
+    /// An app toast is in the top slot: the countdown steps aside for it (`SpoonBallTopSlot`).
+    @Environment(\.sessionToastShowing) private var toastShowing
 
     var body: some View {
         GeometryReader { geo in
@@ -112,6 +114,8 @@ struct PitchingControls: View {
                 .padding(.top, SpoonBallLayout.meterCardTop)
                 .padding(.trailing, SpoonBallLayout.sideMargin)
         }
+        // The countdown where no thumb covers it: in the top slot, between the app's circles and the scoreboard.
+        .overlay(alignment: .top) { countdown }
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.selection, trigger: client.pitchKind)
         .sensoryFeedback(.impact(weight: .light), trigger: client.windStart != nil) { _, winding in winding }
@@ -297,19 +301,41 @@ struct PitchingControls: View {
         .spoonBallThumbReach(.bottomTrailing)
     }
 
-    /// One short line: the pitch and what to do, or how long is left once it gets short.
+    /// One short line over the right thumb: the pitch and what to do. (How long is left goes up top, `countdown`:
+    /// here, under the thumb, John never saw it.)
     private var hint: some View {
-        let urgent = secondsLeft <= 5 && secondsLeft > 0 && !throwing
-        return SpoonBallKit.HintPill(text: urgent ? "Throw it! \(secondsLeft)" : hintText,
-                                     systemImage: urgent ? "timer" : client.pitchKind.symbol, tint: tint.color)
+        SpoonBallKit.HintPill(text: hintText, systemImage: client.pitchKind.symbol, tint: tint.color)
             .frame(height: L.hintSize.height)
             .frame(maxWidth: L.hintSize.width, alignment: .trailing)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .contentTransition(.numericText())
-            .animation(AppTheme.Motion.state, value: secondsLeft)
             .allowsHitTesting(false)
-            // VoiceOver hears the time as the Throw button's value instead (`tickCountdown`).
             .accessibilityHidden(true)
+    }
+
+    /// How long is left once it gets short ("Throw it! 5"), in the top slot (`SpoonBallLayout.topSlot`), where the
+    /// pitcher's eyes are on the zone and no thumb covers it. It steps aside for an app toast (one banner in the
+    /// slot at a time, `SpoonBallTopSlot`) and while a thumb holds or draws.
+    private var countdown: some View {
+        let urgent = secondsLeft <= 5 && secondsLeft > 0 && !throwing && !toastShowing
+        return ZStack {
+            if urgent {
+                SpoonBallKit.HintPill(text: "Throw it! \(secondsLeft)", systemImage: "timer", tint: tint.color)
+                    .contentTransition(.numericText())
+                    .transition(.opacity)
+            }
+        }
+        .frame(height: SpoonBallLayout.scoreboardSize.height)
+        .frame(maxWidth: .infinity)
+        .padding(.top, SpoonBallLayout.topMargin)
+        // Between the app's circles and the scoreboard, as the top slot is.
+        .padding(.leading, SpoonBallLayout.chromeSize.width + SpoonBallTopSlot.gap)
+        .padding(.trailing, SpoonBallLayout.sideMargin + SpoonBallLayout.scoreboardSize.width + SpoonBallTopSlot.gap)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .animation(AppTheme.Motion.state, value: secondsLeft)
+        .animation(AppTheme.Motion.state, value: urgent)
+        .allowsHitTesting(false)
+        // VoiceOver hears the time as the Throw button's value instead (`tickCountdown`).
+        .accessibilityHidden(true)
     }
 
     /// Whole real seconds left to throw (`BaseballClient.aimClock`: a person's own seconds, whatever the game's
@@ -387,10 +413,12 @@ struct PitchingControls: View {
             SpoonBallKit.MeterCard(caption: caption, systemImage: client.pitchKind.symbol,
                                    size: SpoonBallPitchingLayout.timingMeterSize) {
                 SpoonBallKit.HoldMeter(value: needle, zones: zones, style: .bar, isHolding: holding,
-                                       trackWidth: 30, pointer: true)
+                                       trackWidth: SpoonBallPitchingLayout.timingTrack, pointer: true)
             }
+            // Up at once as the thumb goes down (it faded in over the start of the hold, while the needle was
+            // already running); it fades out once the pitch is thrown.
             .opacity(holding && mode == .hold ? 1 : 0)
-            .animation(AppTheme.Motion.state, value: holding)
+            .animation(holding ? nil : AppTheme.Motion.state, value: holding)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

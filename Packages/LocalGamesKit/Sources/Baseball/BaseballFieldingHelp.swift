@@ -66,7 +66,9 @@ extension BaseballClient {
         }
         guard let run = view.run, run.done == nil, let hit = view.hit else { return nil }
         if hit.throwTo == nil { return .gettingTheBall }
-        return myThrow == nil ? .throwOnItsWay : nil
+        // My own throw too: once it has left the hand there is nothing to press until the call (the play line
+        // says where it went for a beat first, then this; it used to fall back to how my catch went).
+        return .throwOnItsWay
     }
 
     /// The right thumb's one button on the stick says Dive, not Catch: my run is coming up just short and a dive

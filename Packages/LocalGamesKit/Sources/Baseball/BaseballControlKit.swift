@@ -898,7 +898,14 @@ extension SpoonBallKit {
             }
             let perfect = segment(zones.perfect.lowerBound, zones.perfect.upperBound)
             inside.fill(Path(perfect), with: .color(SpoonBallKit.Palette.perfect))
-            inside.stroke(Path(perfect), with: .color(SpoonBallKit.Palette.chalk), lineWidth: 2)
+            if pointer {
+                // The big meter's gold: ink edges either side (gold on blue alone was hard to see) inside chalk.
+                inside.stroke(Path(perfect.insetBy(dx: vertical ? 0 : -1.5, dy: vertical ? -1.5 : 0)),
+                              with: .color(SpoonBallKit.Palette.chalk), lineWidth: 3)
+                inside.stroke(Path(perfect), with: .color(SpoonBallKit.Palette.ink), lineWidth: 2.5)
+            } else {
+                inside.stroke(Path(perfect), with: .color(SpoonBallKit.Palette.chalk), lineWidth: 2)
+            }
             if value > 0.003 {
                 var trail = Path()
                 trail.move(to: spot(0))
@@ -913,7 +920,7 @@ extension SpoonBallKit {
             // The arrow at the gold: a gold triangle with a chalk edge, just off the track, pointing at the
             // window's middle.
             let gold = spot((zones.perfect.lowerBound + zones.perfect.upperBound) / 2)
-            let arrowLength: CGFloat = 12, arrowHalf: CGFloat = 11
+            let arrowLength: CGFloat = 15, arrowHalf: CGFloat = 13
             var arrow = Path()
             if vertical {
                 let x = track.minX - 4
@@ -928,27 +935,31 @@ extension SpoonBallKit {
             }
             arrow.closeSubpath()
             ctx.fill(arrow, with: .color(SpoonBallKit.Palette.perfect))
-            ctx.stroke(arrow, with: .color(SpoonBallKit.Palette.ink.opacity(0.85)),
-                       style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            drawNeedle(&ctx, at: spot(value), zone: zone, across: lw + 16, vertical: vertical)
+            ctx.stroke(arrow, with: .color(SpoonBallKit.Palette.ink),
+                       style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+            drawNeedle(&ctx, at: spot(value), zone: zone, across: lw + 18, vertical: vertical)
         }
 
-        /// The big meter's needle: a tall rounded bar across the track (chalk, gold in the gold with a halo, plum
-        /// past the top), ink-edged, so it reads over any zone and never hides the window.
+        /// The big meter's needle: a thick, tall rounded bar across the track in ink, edged in chalk, so it stands
+        /// out on the pale track, the blue and the gold alike (a chalk needle on the oat track was lost); in the
+        /// gold it turns gold with an ink edge and a halo, past the top plum. It never hides the window.
         private func drawNeedle(_ ctx: inout GraphicsContext, at point: CGPoint, zone: Zone, across: CGFloat,
                                 vertical: Bool) {
-            let thin: CGFloat = isHolding ? 9 : 8
+            let thin: CGFloat = isHolding ? 12 : 11
             let rect = vertical ? CGRect(x: point.x - across / 2, y: point.y - thin / 2, width: across, height: thin)
                 : CGRect(x: point.x - thin / 2, y: point.y - across / 2, width: thin, height: across)
             let shape = Path(roundedRect: rect, cornerRadius: thin / 2, style: .continuous)
             if zone == .perfect {
-                let halo = Path(roundedRect: rect.insetBy(dx: -6, dy: -6), cornerRadius: thin / 2 + 6, style: .continuous)
-                ctx.fill(halo, with: .color(SpoonBallKit.Palette.perfect.opacity(0.35)))
+                let halo = Path(roundedRect: rect.insetBy(dx: -7, dy: -7), cornerRadius: thin / 2 + 7, style: .continuous)
+                ctx.fill(halo, with: .color(SpoonBallKit.Palette.perfect.opacity(0.45)))
             }
             let fill = zone == .perfect ? SpoonBallKit.Palette.perfect
-                : zone == .over ? SpoonBallKit.Palette.over : SpoonBallKit.Palette.chalk
+                : zone == .over ? SpoonBallKit.Palette.over : SpoonBallKit.Palette.ink
+            ctx.stroke(shape, with: .color(SpoonBallKit.Palette.chalk), lineWidth: 5)
             ctx.fill(shape, with: .color(fill))
-            ctx.stroke(shape, with: .color(SpoonBallKit.Palette.ink.opacity(0.9)), lineWidth: 2)
+            if zone == .perfect || zone == .over {
+                ctx.stroke(shape, with: .color(SpoonBallKit.Palette.ink), lineWidth: 2.5)
+            }
         }
 
         // MARK: Knob

@@ -576,6 +576,9 @@ public enum SpoonBallFraming {
         /// The play clock held at the glove while the catch is being called (`catchPullTime`): every ease away
         /// from a catch runs on it, so it only runs forward and never brings the camera back in.
         var pullTime: Double
+        /// When the call on the chance was in on this phone (play clock): my own good tap, or the host's call
+        /// arriving (nil: not yet, or a guess at my own hit).
+        var calledAt: Double?
         var myCatch: Bool?
         var route: [Baseball.ChaseMark] = []
         /// The running play (base running), so the camera knows the bases a live play's throw can go to before
@@ -597,6 +600,7 @@ public enum SpoonBallFraming {
             // when the host's call arrives.
             let mine = client.myCatchMade == true ? client.myCatch?.time : nil
             let called = [mine, client.chanceCallAt].compactMap { $0 }.min()
+            calledAt = called
             let clock = playTime, drawn = route, tapped = client.myCatch != nil, judged = client.myCatchWindow
             pullTime = chance.map {
                 SpoonBallFraming.catchPullTime(clock, chance: $0, window: judged ?? Baseball.catchWindow($0, route: drawn),
@@ -641,8 +645,31 @@ public enum SpoonBallFraming {
     /// carries the pick-up as its chance (`pickupChance`) and the camera frames that, so here it eases into that
     /// same framing over the `pullSeconds` before the pick-up and is there as it comes, on every phone however
     /// late the view, and on my own guess at my hit too. None when the pick-up will open no pick (nobody to throw at).
+    ///
+    /// On a live play the pick-up is where the decisions start whether or not a throw would get anyone yet: the
+    /// camera eases into the same framing the pick-up's chance gets (`liveChanceShot`, the decision framing) and
+    /// stays with the play from there, through the throw and the runners, to the end of the play.
     static func looseFraming(_ play: Play, _ hit: Baseball.HitRecord) -> Shot {
         let followed = hitFraming(hit, at: play.time)
+        if let run = play.run, hit.kind != .homeRun {
+            if !hit.kind.isHit, hit.hang > 0, hit.fielded != false {
+                // Caught in the air with no chance to tap (nobody could miss it): followed to the glove as ever,
+                // then out to the decision, or in to the diamond with nobody left on.
+                let caught = Baseball.FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.hang,
+                                                  window: 0, hang: hit.hang, dive: false, flight: hit.flightLaunch)
+                let empty = play.bases == 0
+                var after = play
+                after.chance = caught
+                let out = empty ? flyOutShot
+                    : decisionFraming(after, run, chance: caught, targets: throwBases(after, caught), chased: chases(caught))
+                return mix(followed, out, ease((play.time - hit.hang - (empty ? flyOutHold : infieldHold)) / pullSeconds))
+            }
+            let spot = pickupChance(hit)
+            var pickup = play
+            pickup.chance = spot
+            let at = liveChanceShot(pickup, run, spot)
+            return mix(followed, at, ease((play.time - (spot.time - pullSeconds)) / pullSeconds))
+        }
         guard play.choice == nil, hit.throwTo == nil, hit.kind != .homeRun, hit.fielded != true,
               let run = play.run, run.done == nil else { return followed }
         let spot = pickupChance(hit)
@@ -731,6 +758,7 @@ public enum SpoonBallFraming {
 
     /// The camera on a fielding chance (nil: the ball got away, follow the settled play on).
     static func chanceShot(_ play: Play, _ chance: Baseball.FieldChance) -> Shot? {
+        if let run = play.run, play.hit?.kind != .homeRun { return liveChanceShot(play, run, chance) }
         let targets = throwBases(play, chance)
         let chased = chases(chance)
         let missed = play.hit.map { $0.fielded == false } ?? (play.myCatch == false)
@@ -767,6 +795,157 @@ public enum SpoonBallFraming {
         guard play.bases != 0, play.hit?.fielded == true || play.myCatch == true else { return atGlove }
         let out = basesFraming(spot: chance.point, live: play.bases)
         return mix(atGlove, out, ease((play.pullTime - chance.time - infieldHold) / pullSeconds))
+    }
+
+    /// The camera on a live play's fielding chance (base running): followed to the glove (or the pick-up) as
+    /// ever, then out to the decision (`decisionFraming`: the ball, the runners, the bases they go for and the
+    /// bases a throw can go to, clear of the thumbs' corners), and with the play from there to its end. Never
+    /// locked on the fielder: whatever happens after the catch or the pick-up (the throw, a runner sent on, a
+    /// runner sent back) is in the picture.
+    ///
+    /// - A quick play with a throw to pick (`throwBases`): in the decision framing from contact, so the bases are
+    ///   on screen, clear of the HUD and the thumbs, the moment the pick opens; a deep one (`chases`) is followed
+    ///   close and eased out from the glove over `tagUpPullSeconds`, as the tag-up always was. A loose ball's
+    ///   pick-up (`pickupChance`, no window) the same way (`looseFraming` eases into it first).
+    /// - A catch with no throw to pick yet: held on the catch (`catchPullTime`), then `infieldHold` after the
+    ///   call eased out to the decision while anyone is still running the bases, or, after a fly out with
+    ///   nobody left on, `flyOutHold` after the call eased in to the diamond (`flyOutShot`), so the picture
+    ///   doesn't sit on an empty outfield while the next batter comes up.
+    /// - A miss: the catch's framing a moment longer, then on with the loose ball (`looseFraming`).
+    static func liveChanceShot(_ play: Play, _ run: Baseball.RunPlay, _ chance: Baseball.FieldChance) -> Shot {
+        let pickup = chance.window == 0 && chance.hang == 0
+        let targets = throwBases(play, chance)
+        let chased = chases(chance)
+        let missed = !pickup && (play.hit.map { $0.fielded == false } ?? (play.myCatch == false))
+        if missed {
+            guard let hit = play.hit else { return chanceFraming(chance, hit: nil, route: play.route, at: play.time, play: play) }
+            let held = chanceFraming(chance, hit: hit, route: play.route, at: min(play.time, chance.time + chanceHoldOnMiss),
+                                     play: play)
+            return mix(held, looseFraming(play, hit), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+        }
+        if pickup {
+            let decision = decisionFraming(play, run, chance: chance, targets: targets, chased: chased)
+            guard chased else { return decision }
+            // A pick-up's at-glove framing is the moment it is picked up (`looseFraming` has followed the ball and
+            // the fielder there), so it is the same before the pick-up as after, when the view carries it.
+            let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: chance.time, nearest: tagUpNearest, play: play)
+            return mix(atGlove, decision, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
+        }
+        // Up to the call: the catch as ever (with the bases a quick play's throw can go to in the picture all
+        // along, kept out of the throw pad's corner).
+        var atGlove: Shot
+        if targets != 0 {
+            atGlove = throwFraming(chance, targets: targets, bases: play.bases, route: play.route, at: play.time,
+                                   chased: chased, safeTargets: true)
+            if chased {
+                let close = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time),
+                                          nearest: tagUpNearest, play: play)
+                atGlove = mix(close, atGlove, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
+            }
+        } else {
+            atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time), play: play)
+        }
+        // Caught: known at my own good tap, the throw pick (which only a catch opens), the running play's catch,
+        // or the settled play.
+        guard play.hit?.fielded == true || play.myCatch == true || play.choice != nil || run.caught else { return atGlove }
+        // Nobody left to run (a fly caught with the bases empty): in to the diamond. Otherwise out to the decision.
+        if play.bases == 0, chance.hang > 0 {
+            return mix(atGlove, flyOutShot, decisionEase(play, chance, hold: flyOutHold))
+        }
+        let decision = decisionFraming(play, run, chance: chance, targets: targets, chased: chased)
+        return mix(atGlove, decision, decisionEase(play, chance, hold: infieldHold))
+    }
+
+    /// How far a live catch's camera has eased out to what comes next (0 ... 1, only ever going up): from `hold`
+    /// after the call is in on this phone (and the catch's window has closed, so the fielder reads big through
+    /// it), over `pullSeconds`. Not held to the end of a quick ball's wait in the glove (`catchPullTime`): once the
+    /// call is in, the ball is caught and the decision is on. A phone whose call is lost eases out on
+    /// `catchPullTime` all the same.
+    static func decisionEase(_ play: Play, _ chance: Baseball.FieldChance, hold: Double) -> Double {
+        var x = (play.pullTime - chance.time - hold) / pullSeconds
+        if let called = play.calledAt {
+            x = max(x, (play.playTime - max(called, chance.time + chance.window) - hold) / pullSeconds)
+        }
+        return ease(x)
+    }
+
+    /// After a catch with nobody left on the bases: the diamond, where the next batter comes up.
+    public static var flyOutShot: Shot { infield }
+    /// How long after the call on such a catch the camera stays on it before easing in to the diamond.
+    public static let flyOutHold: Double = 0.3
+
+    /// The decision framing on a live play at drawn time `play.time` (`liveChanceShot`): kept out of the thumbs'
+    /// corners (`thumbCorners`, the safe points of `Framer`), wherever John's thumbs sit while he picks a throw or
+    /// sends a runner:
+    ///
+    /// - the ball: followed to the glove as ever (with the glove ring, in `gloveBox`), held in the hand at the
+    ///   catch or the pick-up, then thrown (`Baseball.ballInPlay` with the covers, as the scene draws it), now
+    ///   and `followLead` ahead;
+    /// - the fielder with it, until the throw leaves the hand;
+    /// - every runner still running the bases, where they are on the play clock and `followLead` ahead, and the
+    ///   base each is going for;
+    /// - the bases a throw can go to (`targets`), with room for their markers.
+    ///
+    /// Looking out along the bearing of a point half way between the ball and the middle of the runners and the
+    /// bases, `chased` (a deep catch's tag-up) 35 degrees down, otherwise 40.
+    static func decisionFraming(_ play: Play, _ run: Baseball.RunPlay, chance: Baseball.FieldChance, targets: Int,
+                                chased: Bool) -> Shot {
+        let time = play.time
+        let gathered = time >= chance.time || chance.window == 0
+        let thrown = play.hit.flatMap { $0.throwTo == nil ? nil : $0 }
+        let released = thrown.flatMap { Baseball.throwTimeline($0) }.map { time >= $0.start } ?? false
+        let covers = run.covers
+        func ball(_ t: Double) -> (ground: Vec2, top: Float) {
+            if let thrown {
+                let (p, h) = Baseball.ballInPlay(thrown, covers: covers, at: t)
+                return (p, drawnHeight(h) + ballRadius + ballMargin)
+            }
+            if t >= chance.time || chance.window == 0 {
+                return (chance.point, drawnHeight(Baseball.gloveHeight) + ballRadius + ballMargin)
+            }
+            return trackedBall(hit: nil, chance: chance, at: t)
+        }
+        let subject = Followed(ball: ball,
+                               fielder: { gathered ? chance.point
+                                   : Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, route: play.route, at: $0) },
+                               at: time)
+        // The middle of the runners and the bases that matter.
+        let t = play.playTime
+        var middle = Vec2(0, 0), count = 0.0
+        for base in 1...4 where targets & 1 << (base - 1) != 0 {
+            middle = middle + Baseball.basePosition(base)
+            count += 1
+        }
+        for leg in run.runners {
+            let r = leg.advanced(to: t)
+            guard r.inPlay else { continue }
+            middle = middle + Baseball.basePath(r.spot(at: t))
+            count += 1
+            if (1...4).contains(r.goal) {
+                middle = middle + Baseball.basePosition(r.goal)
+                count += 1
+            }
+        }
+        let focus = count == 0 ? subject.focus : Vec2.lerp(subject.focus, middle * (1 / count), 0.5)
+        var framer = Framer(focus: focus, elevation: chased ? followElevation : infieldFollowElevation)
+        framer.addSafeBall(subject.ball)
+        framer.addSafeBall(subject.ballAhead)
+        if !released {
+            framer.addSafeFigure(subject.fielder)
+            framer.addSafeFigure(subject.fielderAhead)
+            if chance.window > 0 {
+                framer.addGloveRing(chance.point, radius: gloveRingRadius + (chance.flight != nil ? flightGloveRoom : 0))
+            }
+        }
+        for leg in run.runners {
+            let r = leg.advanced(to: t)
+            guard r.inPlay else { continue }
+            framer.addSafeFigure(Baseball.basePath(r.spot(at: t)))
+            framer.addSafeFigure(Baseball.basePath(r.spot(at: t + followLead)))
+            if (1...4).contains(r.goal) { framer.addSafeBase(r.goal) }
+        }
+        for base in 1...4 where targets & 1 << (base - 1) != 0 { framer.addSafeBase(base, target: true) }
+        return framer.shot(focus: focus, nearest: infieldFollowNearest)
     }
 
     /// The fixed shot after a quick catch with `bases` occupied: the diamond for a ball fielded on the ground or
@@ -850,17 +1029,45 @@ public enum SpoonBallFraming {
     /// anywhere else a little less close, with first base in the picture for a ball on the ground (the throw).
     /// `route`: the steered fielder's run (empty: the auto-run, as ever), so a fielder the player runs is followed.
     /// `nearest`: how near it may come to a deep chance (`followNearest` unless given).
+    ///
+    /// On a live play (`play` with a running play) a ball on the ground in the infield keeps first base and the
+    /// batter running to it out of the thumbs' corners (safe points), so the race to first is seen from contact,
+    /// not under Run and Back or the throw pad. While a deep fly is followed the ball may sit
+    /// nearer the edges (`wideBallBox`): the first shot of a fly is then not pulled far back and high to keep the
+    /// ball, still by the plate, in the follow box with the fielder deep.
     static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?,
-                              route: [Baseball.ChaseMark] = [], at time: Double, nearest: Float? = nil) -> Shot {
+                              route: [Baseball.ChaseMark] = [], at time: Double, nearest: Float? = nil,
+                              play: Play? = nil) -> Shot {
         let chased = chases(chance)
         let subject = Followed(ball: { trackedBall(hit: hit, chance: chance, at: $0) },
                                fielder: { Baseball.fielderPosition(chance.fielder, hit: hit, chance: hit == nil ? chance : nil,
                                                                    route: route, at: $0) },
                                at: time)
         var framer = Framer(focus: subject.focus, elevation: chased ? followElevation : infieldFollowElevation)
-        subject.add(to: &framer)
+        if chased, wideBallFollows {
+            framer.addWideBall(subject.ball)
+            framer.addWideBall(subject.ballAhead)
+            framer.addFigure(subject.fielder)
+            framer.addFigure(subject.fielderAhead)
+        } else {
+            subject.add(to: &framer)
+        }
         if ringInGloveBox { framer.addGloveRing(chance.point) } else { framer.addRing(chance.point) }
-        if !chased, chance.hang == 0 { framer.addRing(Baseball.basePosition(1), radius: baseMargin) }
+        if !chased, chance.hang == 0 {
+            if let run = play?.run {
+                framer.addSafeBase(1)
+                if let batter = run.index(0) {
+                    let t = play?.playTime ?? time
+                    let r = run.runners[batter].advanced(to: t)
+                    if r.inPlay {
+                        framer.addSafeFigure(Baseball.basePath(r.spot(at: t)))
+                        framer.addSafeFigure(Baseball.basePath(r.spot(at: t + followLead)))
+                    }
+                }
+            } else {
+                framer.addRing(Baseball.basePosition(1), radius: baseMargin)
+            }
+        }
         return framer.shot(focus: subject.focus, nearest: chased ? nearest ?? followNearest : infieldFollowNearest)
     }
 
@@ -887,8 +1094,12 @@ public enum SpoonBallFraming {
     /// nearer than the field shot, so the move is a shorter one. A quick play is followed in this framing from
     /// the start (40 degrees down): the bases are in the picture all along, so nothing has to move as the pick
     /// opens.
+    ///
+    /// `safeTargets` (a live play's): the targets kept out of the thumbs' corners (`Framer.addSafeBase`) rather
+    /// than in `targetBox`, which let first base sit under the throw pad.
     static func throwFraming(_ chance: Baseball.FieldChance, targets: Int, bases: Int,
-                             route: [Baseball.ChaseMark] = [], at time: Double, chased: Bool) -> Shot {
+                             route: [Baseball.ChaseMark] = [], at time: Double, chased: Bool,
+                             safeTargets: Bool = false) -> Shot {
         var middle = Vec2(0, 0), count = 0.0
         for base in 1...4 where targets & 1 << (base - 1) != 0 {
             middle = middle + Baseball.basePosition(base)
@@ -904,11 +1115,20 @@ public enum SpoonBallFraming {
         subject.add(to: &framer)
         framer.addGloveRing(chance.point, radius: gloveRingRadius + (chance.flight != nil ? flightGloveRoom : 0))
         for base in 1...3 where bases & 1 << (base - 1) != 0 {
-            framer.addRing(Baseball.basePosition(base), radius: baseMargin)
-            framer.addFigure(Baseball.basePosition(base))
+            if safeTargets {
+                framer.addSafeBase(base)
+                framer.addSafeFigure(Baseball.basePosition(base))
+            } else {
+                framer.addRing(Baseball.basePosition(base), radius: baseMargin)
+                framer.addFigure(Baseball.basePosition(base))
+            }
         }
         for base in 1...4 where targets & 1 << (base - 1) != 0 {
-            framer.add(world(Baseball.basePosition(base), height: boardTop), target: true)
+            if safeTargets {
+                framer.addSafeBase(base, target: true)
+            } else {
+                framer.add(world(Baseball.basePosition(base), height: boardTop), target: true)
+            }
         }
         return framer.shot(focus: focus, nearest: 0)
     }
@@ -1178,7 +1398,22 @@ public enum SpoonBallFraming {
         let forward: SIMD3<Float>, right: SIMD3<Float>, up: SIMD3<Float>
         let tangent: Float, fieldOfView: Float
         var subject: Extent, targets: Extent, glove: Extent
+        /// The ball while a deep fly is followed (`addWideBall`), kept in the wider `wideBallBox`.
+        var wide: Extent
         var near = Float.greatestFiniteMagnitude
+        /// Points a player reads at a decision (`addSafe`): each kept inside the follow box and out of the thumbs'
+        /// corners too (`safeBox`). Empty (and never allocated) on every other framing.
+        var safe: [SafePoint] = []
+
+        /// A point kept clear of the thumbs' corners: where it is along the camera's axes, the room (SE points)
+        /// it keeps from a corner, and the top of its box (a share of the half-height above the middle; a throw
+        /// target's comes down beside the app's circles and the scoreboard, `safeBox`).
+        struct SafePoint {
+            var px, py, pz: Float
+            var margin: Float
+            var top: Float
+            var target = false
+        }
 
         init(focus: Vec2, elevation: Float, fieldOfView: Float = followFieldOfView) {
             let b = Float(followBearing(focus) * .pi / 180), e = elevation * .pi / 180
@@ -1191,6 +1426,7 @@ public enum SpoonBallFraming {
                              tangent: tangent)
             targets = Extent(targetBox, tangent: tangent)
             glove = Extent(gloveBox, tangent: tangent)
+            wide = Extent(wideBallBox, tangent: tangent)
         }
 
         mutating func add(_ p: SIMD3<Float>, target: Bool = false) {
@@ -1236,41 +1472,174 @@ public enum SpoonBallFraming {
             add(world(ball.ground, height: ball.top))
         }
 
+        /// The ball (its shadow and the room above it) in `wideBallBox`.
+        mutating func addWideBall(_ ball: (ground: Vec2, top: Float)) {
+            addToWide(world(ball.ground, height: 0))
+            addToWide(world(ball.ground, height: ball.top))
+        }
+
+        private mutating func addToWide(_ p: SIMD3<Float>) {
+            let pz = simd_dot(p, forward)
+            wide.add(simd_dot(p, right), simd_dot(p, up), pz)
+            near = min(near, pz)
+        }
+
+        /// A point a player reads at a decision, kept inside the follow box (its top at `top`) and out of the
+        /// thumbs' corners with `margin` SE points of room (`safeBox`).
+        mutating func addSafe(_ p: SIMD3<Float>, margin: Float, top: Float = followTop, target: Bool = false) {
+            let pz = simd_dot(p, forward)
+            safe.append(SafePoint(px: simd_dot(p, right), py: simd_dot(p, up), pz: pz, margin: margin, top: top,
+                                  target: target))
+            near = min(near, pz)
+        }
+
+        /// A piece at `p` (foot and head) kept clear of the thumbs' corners.
+        mutating func addSafeFigure(_ p: Vec2, margin: Float = safeFigureMargin) {
+            addSafe(world(p, height: 0), margin: margin)
+            addSafe(world(p, height: figureHeight + 0.5), margin: margin)
+        }
+
+        /// The ball (its shadow and the room above it) kept clear of the thumbs' corners.
+        mutating func addSafeBall(_ ball: (ground: Vec2, top: Float)) {
+            addSafe(world(ball.ground, height: 0), margin: safeBallMargin)
+            addSafe(world(ball.ground, height: ball.top), margin: safeBallMargin)
+        }
+
+        /// A base's middle kept clear of the thumbs' corners; a throw target's (`target`) with room for its marker
+        /// below the app's circles and the scoreboard (`targetBox`'s top).
+        mutating func addSafeBase(_ base: Int, target: Bool = false) {
+            addSafe(world(Baseball.basePosition(base), height: boardTop),
+                    margin: target ? safeTargetMargin : safeBaseMargin, top: target ? safeTargetTop : followTop,
+                    target: target)
+        }
+
         func shot(focus: Vec2, nearest: Float) -> Shot {
             let centre = world(focus, height: 0)
             let fx = simd_dot(centre, right), fy = simd_dot(centre, up), fz = simd_dot(centre, forward)
-            var ez = min(fz - nearest, near - followClosest)
-            func pair(_ g: Extent, _ h: Extent) {
-                guard g.used, h.used else { return }
-                ez = min(ez, (g.r + h.l) / (g.right + h.left), (g.t + h.b) / (g.top + h.bottom))
+            var eye = solve(fx, fy, fz, nearest: nearest, around: nil)
+            // A safe point's box depends on where it lands across the screen (over a corner it must stand above
+            // it), so the shot is worked out again round where the last pass put them: every pass is continuous in
+            // every point, so the camera still moves smoothly, and three settle it.
+            if !safe.isEmpty {
+                for _ in 0..<3 { eye = solve(fx, fy, fz, nearest: nearest, around: eye) }
             }
-            pair(subject, subject)
-            pair(subject, targets)
-            pair(subject, glove)
-            pair(targets, subject)
-            pair(targets, targets)
-            pair(targets, glove)
-            pair(glove, subject)
-            pair(glove, targets)
-            pair(glove, glove)
+            let at = right * eye.x + up * eye.y + forward * eye.z
+            return Shot(eye: at, look: at + forward * max(fz - eye.z, 1), fieldOfView: fieldOfView)
+        }
+
+        /// Every box with its points: the four shared ones, then one for each safe point, laid out for an eye at
+        /// `around` (along the camera's axes; nil: each point as if in the middle of the screen).
+        private func eachBox(around: SIMD3<Float>?, _ body: (Extent) -> Void) {
+            body(subject)
+            body(targets)
+            body(glove)
+            body(wide)
+            for p in safe {
+                var u: Float = 0
+                if let e = around, p.pz - e.z > 0.1 { u = (p.px - e.x) / ((p.pz - e.z) * tangent * followAspect) }
+                var extent = Extent(safeBox(across: u, margin: p.margin, top: p.top, target: p.target), tangent: tangent)
+                extent.add(p.px, p.py, p.pz)
+                body(extent)
+            }
+        }
+
+        /// The eye along the camera's axes (`shot`): the furthest forward every pair of boxes allows, then across
+        /// and up to put the focus where it should be, clamped to what keeps every point in its box.
+        private func solve(_ fx: Float, _ fy: Float, _ fz: Float, nearest: Float, around: SIMD3<Float>?) -> SIMD3<Float> {
+            var ez = min(fz - nearest, near - followClosest)
+            eachBox(around: around) { g in
+                guard g.used else { return }
+                eachBox(around: around) { h in
+                    guard h.used else { return }
+                    ez = min(ez, (g.r + h.l) / (g.right + h.left), (g.t + h.b) / (g.top + h.bottom))
+                }
+            }
             var xLow = -Float.greatestFiniteMagnitude, xHigh = Float.greatestFiniteMagnitude
             var yLow = xLow, yHigh = xHigh
-            func bound(_ g: Extent) {
+            eachBox(around: around) { g in
                 guard g.used else { return }
                 xLow = max(xLow, g.right * ez - g.r)
                 xHigh = min(xHigh, g.l - g.left * ez)
                 yLow = max(yLow, g.top * ez - g.t)
                 yHigh = min(yHigh, g.b - g.bottom * ez)
             }
-            bound(subject)
-            bound(targets)
-            bound(glove)
             let ex = min(max(fx, xLow), xHigh)
             let ey = min(max(fy - followFocus * tangent * (fz - ez), yLow), yHigh)
-            let eye = right * ex + up * ey + forward * ez
-            return Shot(eye: eye, look: eye + forward * max(fz - ez, 1), fieldOfView: fieldOfView)
+            return SIMD3(ex, ey, ez)
         }
     }
+
+    // MARK: The thumbs' corners
+
+    /// Where John's thumbs sit while he decides (a runner's Run or Back, a throw's base): over the bottom corners,
+    /// so nothing he must read can be there. Each corner is a set of steps, each the part of the screen past
+    /// `across` (right, or left) and below `top` (shares of the half-width and half-height from the middle, down
+    /// measured downward, on the SE's aspect, `followAspect`), worked out on the SE and the wider phones (852 x 393
+    /// and 844 x 390 with their insets):
+    ///
+    /// - bottom-right: the throw pad's round plate, its top a bowl (on the SE from y 236 at its left edge, x 455,
+    ///   up to y 165 over its middle, x 558), Go, Back and the runner hint over them (SE x 471 and right, y 201
+    ///   and down), the Catch disc and its ring: on the SE right of x 455 below y 201, right of x 480 below y 165;
+    /// - bottom-left: the bottom-left column's place (SE x 212 and left, y 193 and down), where the runner picker,
+    ///   the fielding stick at rest and its words sit.
+    ///
+    /// The same view on a wider phone is wider, so a share of its half-width is about 1.22 of the SE's: its steps
+    /// start further out but higher (the 844 x 390 phone's the highest). `BaseballControlLayoutTests` checks these
+    /// cover the controls on every phone.
+    public static let thumbCorners: [(across: Float, top: Float, right: Bool)] = [
+        (0.364, 0.072, true), (0.439, -0.12, true), (0.515, -0.185, true),
+        (0.364, 0.029, false), (0.44, -0.045, false),
+    ]
+    /// How far in from a corner's edge (a share of the SE's half-width) a safe point's box starts to lift to clear
+    /// it: its bottom eases from the follow box's to above the corner over this, so a point sliding across into
+    /// a corner's column moves the camera smoothly.
+    public static let safeBlend: Float = 0.1
+    /// The room (SE points) a safe point keeps from a corner: a runner (foot and head), a base's middle, a throw
+    /// target's middle (its 76 pt marker may reach a little into a corner, the base and the runner on it never),
+    /// and the ball.
+    public static let safeFigureMargin: Float = 10
+    public static let safeBaseMargin: Float = 14
+    public static let safeTargetMargin: Float = 16
+    /// How high a throw target's base may sit (a share of the half-height above the middle): its marker clear of the app's
+    /// circles and the scoreboard, reaching a little way up beside the play line in the top slot. Higher than
+    /// `targetBox`'s (0.5): with first base held above the throw pad's plate, second has to sit high for the diamond to
+    /// be any size.
+    public static let safeTargetTop: Float = 0.62
+    public static let safeBallMargin: Float = 6
+
+    /// The box a safe point `across` the screen (a share of the SE's half-width, + right) keeps to: the follow
+    /// box, its bottom lifted over a thumb's corner (`thumbCorners`) to `margin` SE points above it. A throw
+    /// target's (`target`) top comes down from `safeTargetTop` to `targetBox`'s beside the top slot (past
+    /// `targetSideFrom` either way), so its marker stays clear of the scoreboard and the app's circles.
+    public static func safeBox(across u: Float, margin: Float, top: Float = followTop, target: Bool = false) -> Framer.Box {
+        let mu = margin / 333.5, mv = margin / 187.5
+        var bottom = followBottom
+        for corner in thumbCorners {
+            let side = corner.right ? u : -u
+            let w = min(max((side - (corner.across - mu - safeBlend)) / safeBlend, 0), 1)
+            let lift = w * w * (3 - 2 * w)
+            bottom = min(bottom, followBottom + (corner.top - mv - followBottom) * lift)
+        }
+        var top = top
+        if target {
+            let w = min(max((abs(u) - targetSideFrom) / safeBlend, 0), 1)
+            top += (min(top, targetBox.top) - top) * w * w * (3 - 2 * w)
+        }
+        return Framer.Box(left: followAcross, right: followAcross, top: top, bottom: bottom)
+    }
+
+    /// How far across (a share of the SE's half-width) a throw target may sit at `safeTargetTop` before its top
+    /// starts down to `targetBox`'s: its 76 pt marker reaches the scoreboard's column from 0.32 on the SE.
+    public static let targetSideFrom: Float = 0.2
+
+    /// Where the ball may sit while a deep fly is followed (`Framer.addWideBall`): wider than the follow box, so
+    /// the first shot of a fly (the ball still by the plate, the fielder deep) isn't pulled far back and high to
+    /// keep the ball in the follow box; the ball rises toward the middle as it goes.
+    public static let wideBallBox = Framer.Box(left: 0.86, right: 0.86, top: 0.84, bottom: 0.8)
+    /// Whether a deep fly's ball is kept in `wideBallBox`: at the toy scale (the look that ships). Today's look,
+    /// whose camera comes in further, keeps the follow box (there the wider box let the glove ring and the ball
+    /// off the top on the longest flies).
+    public static var wideBallFollows: Bool { toyShare > 0.5 }
 
     /// Whether this phone's HUD is laid out for the batting shot (the turn strip top-centre, the call slot on the
     /// right) rather than in the bottom-left column: whenever the batting shot is the one wanted,

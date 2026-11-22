@@ -83,7 +83,9 @@ final class BaseballFieldingHelpTests: XCTestCase {
         // Thrown: nothing to press; my throw's note, then the call.
         p.receive(sim.publicView(), at: B.phaseElapsed(sim.state))
         XCTAssertEqual(SpoonBallControlSet.current(p, view: sim.publicView()), .idle)
-        XCTAssertNil(p.fieldingWait(at: B.phaseElapsed(sim.state)), "my own throw: its note says where it went")
+        // My own throw too (the play line says where it went for a beat first, then this): it used to be nil, and
+        // the line fell back on how my catch went ("Juggled it, got it!") until the call.
+        XCTAssertEqual(p.fieldingWait(at: B.phaseElapsed(sim.state)), .throwOnItsWay)
         // A phone that didn't make the throw waits for it.
         watching.receive(sim.publicView(), at: B.phaseElapsed(sim.state))
         XCTAssertEqual(watching.fieldingWait(at: B.phaseElapsed(sim.state)), .throwOnItsWay)

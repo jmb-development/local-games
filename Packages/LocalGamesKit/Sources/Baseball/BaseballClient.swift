@@ -57,6 +57,10 @@ public final class BaseballClient {
     public private(set) var myCatch: Baseball.CatchAttempt?
     public private(set) var myCatchAt: Double?
     public private(set) var myCatchMade: Bool?
+    /// The chance my tap was made on, as it was then: how the tap went (`myCatchFeel`) is judged against it, not
+    /// against a loose ball's pick-up the view carries as its chance later in the play (which judged a bobble
+    /// as "Too early" for as long as the pick-up was up).
+    @ObservationIgnored public private(set) var myCatchChance: Baseball.FieldChance?
     /// The catch window my tap was judged against (`Baseball.catchWindow` with the run as this phone had it then),
     /// kept as it was: the host's route, when the settled play lands, can judge the window differently.
     public private(set) var myCatchWindow: Double?
@@ -182,6 +186,7 @@ public final class BaseballClient {
                 myCatch = nil
                 myCatchAt = nil
                 myCatchMade = nil
+                myCatchChance = nil
                 myCatchWindow = nil
                 myCatchEarly = nil
                 myCatchWaited = false
@@ -693,6 +698,7 @@ public final class BaseballClient {
                                             dive: Baseball.isTargetRoute(route) ? nil : dive)
         myCatch = attempt
         myCatchAt = now
+        myCatchChance = chance
         if let toward = attempt.diveToward {
             myCatchReached = Baseball.diveReaches(at: attempt.time, toward: toward, chance: chance, route: route)
             myCatchMade = Baseball.diveCatches(at: attempt.time, toward: toward, chance: chance, route: route)
