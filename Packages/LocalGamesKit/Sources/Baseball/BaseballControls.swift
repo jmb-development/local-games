@@ -53,7 +53,9 @@ struct BattingControls: View {
     let view: Baseball.PublicView
     let tint: HexColor
     /// A thumb went down on a disc: Swing (the right half) or Power swings now, Bunt squares round or pulls back.
-    let onSwing: (Baseball.SwingKind) -> Void
+    /// With the touch's own time (`DragGesture.Value.time`), so the swing is timed by the thumb going down, not by
+    /// when SwiftUI got round to delivering it (`SpoonBallSwingTiming`).
+    let onSwing: (Baseball.SwingKind, Date) -> Void
     /// VoiceOver: the same, without a touch (`kind`: Swing by default; the named actions Power and Bunt).
     let onAccessibleSwing: (Baseball.SwingKind) -> Void
     @State private var pressed = false
@@ -131,7 +133,7 @@ struct BattingControls: View {
     /// Power or Bunt: the kit's round button, acting the moment the thumb goes down on it.
     private func typeButton(_ kind: Baseball.SwingKind) -> some View {
         SwingKindButton(client: client, kind: kind, tint: tint, side: SpoonBallLayout.typeSide,
-                        onDown: { onSwing(kind) })
+                        onDown: { onSwing(kind, $0) })
             .frame(width: SpoonBallLayout.typeSide, height: SpoonBallLayout.typeSide)
     }
 
@@ -143,10 +145,10 @@ struct BattingControls: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($touching) { _, state, _ in state = true }
-                    .onChanged { _ in
+                    .onChanged { drag in
                         guard !pressed else { return }
                         pressed = true
-                        onSwing(.swing)
+                        onSwing(.swing, drag.time)
                     }
                     .onEnded { _ in pressed = false }
             )
@@ -306,7 +308,8 @@ private struct SwingKindButton: View {
     let kind: Baseball.SwingKind
     let tint: HexColor
     let side: CGFloat
-    let onDown: () -> Void
+    /// The thumb went down, at this touch time.
+    let onDown: (Date) -> Void
     @State private var down = false
     @GestureState private var touching = false
 
@@ -325,11 +328,11 @@ private struct SwingKindButton: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($touching) { _, state, _ in state = true }
-                    .onChanged { _ in
+                    .onChanged { drag in
                         guard !down else { return }
                         down = true
                         if kind == .power { client.pressSwing(.power) }
-                        onDown()
+                        onDown(drag.time)
                     }
                     .onEnded { _ in lift() }
             )
@@ -345,7 +348,7 @@ private struct SwingKindButton: View {
                     : "Double tap to square round; it bunts as the ball arrives.")
                 : "Double tap as the ring closes on the ball."))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onDown() }
+            .accessibilityAction { onDown(Date()) }
     }
 
     private func lift() {

@@ -472,7 +472,7 @@ public enum SpoonBallDrawPitch {
 ///
 ///                        667 x 375 (no insets)          852 x 393 (59 / 59 / 21)
 ///     aim stick at rest  x 12 to 116, y 261 to 365      x 71 to 175, y 258 to 362   (the batting stick's spot)
-///     pitch chips        x 124 to 176, y 197 to 365     x 183 to 235, y 194 to 362  (three 52 pt discs)
+///     pitch chips        x 124 to 186, y 197 to 365     x 183 to 245, y 194 to 362  (three 62 x 52 chips)
 ///     hint               x 475 to 655, y 201 to 241     x 601 to 781, y 198 to 238
 ///     right-thumb frame  x 501 to 655, y 238 to 360     x 627 to 781, y 235 to 357  (`meter`; the arc was here)
 ///     Throw disc         x 528 to 628, y 265 to 365     x 654 to 754, y 262 to 362
@@ -494,8 +494,11 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
         self.bottom = bottom
     }
 
-    /// The pitch chips: round, one above another beside the stick.
+    /// The pitch chips, one above another beside the stick: `chipSide` tall and `chipWidth` across, the symbol
+    /// over its name ("Sizzler", "Swirl", "Simmer": the playtest video's discs were symbols alone). As wide as the
+    /// chips' keep-clear corner allows (`BaseballFramingTests`: x to 190 on the SE, 245 on the 852 phone).
     public static let chipSide: CGFloat = 52
+    public static let chipWidth: CGFloat = 62
     public static let chipGap: CGFloat = 6
     public static let stickToChips: CGFloat = 8
     /// The Throw disc and the frame round it, sized as the arc meter that used to wrap the disc was (the radius
@@ -508,9 +511,10 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
     /// The hint over the right thumb: as tall as the kit's `HintPill`, as wide as the pad's corner allows.
     public static let hintSize = CGSize(width: 180, height: 40)
     public static let hintGap: CGFloat = 3
-    /// The "Aim" label over the resting stick (while the target is still in the middle).
+    /// The "Aim" label over the resting stick (while the target is still in the middle), 10 pt clear of it (it was
+    /// 4: with the pill's shadow it sat on the stick's top in the playtest video).
     public static let aimHintSize = CGSize(width: 92, height: 40)
-    public static let aimHintGap: CGFloat = 4
+    public static let aimHintGap: CGFloat = 10
 
     /// The meter's frame (`HoldMeter.arcGeometry`: `2 r + track + 2 pad` across, `1.5 r + track + 2 pad` down,
     /// its centre `r / 4` below the frame's middle), the Throw disc's top in it, and the whole right-thumb piece
@@ -537,7 +541,7 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
         let below = CGFloat(kinds.count - 1) - index
         return CGRect(x: stick.maxX + Self.stickToChips,
                       y: floor - Self.chipSide - below * (Self.chipSide + Self.chipGap),
-                      width: Self.chipSide, height: Self.chipSide)
+                      width: Self.chipWidth, height: Self.chipSide)
     }
 
     /// The "Aim" label over the resting stick (the pill itself may be narrower).

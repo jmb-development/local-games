@@ -1468,9 +1468,11 @@ extension SpoonBallKit {
     ///                                isSelected: picked == kind, tint: team) { picked = kind }
     ///     }
     ///
-    /// `compact` draws a round chip `compact` points across with the symbol alone (the name and blurb are still
-    /// what VoiceOver says), for a corner too small for pills: picked, it is painted with the outline ring; not
-    /// picked, the frosted plate with the symbol in the tint.
+    /// `compact` draws a small chip `compact` points tall for a corner too small for pills: the symbol over the
+    /// name in short heavy type (the blurb is still what VoiceOver says), `compactWidth` across (a round disc when
+    /// that is nil or no wider). Picked, it is painted with the outline ring; not picked, the frosted plate with
+    /// the symbol in the tint. The name is there for the children who can't yet tell a flame from a swirl: in the
+    /// playtest video the pitching discs were symbols alone.
     struct PitchChip: View {
         let title: String
         let subtitle: String?
@@ -1478,19 +1480,21 @@ extension SpoonBallKit {
         let isSelected: Bool
         let tint: Color
         let compact: CGFloat?
+        let compactWidth: CGFloat?
         let action: () -> Void
         @ScaledMetric(relativeTo: .headline) private var badge: CGFloat = 38
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         init(_ title: String, subtitle: String? = nil, systemImage: String, isSelected: Bool, tint: Color,
-             compact: CGFloat? = nil, action: @escaping () -> Void) {
+             compact: CGFloat? = nil, compactWidth: CGFloat? = nil, action: @escaping () -> Void) {
             self.title = title
             self.subtitle = subtitle
             self.systemImage = systemImage
             self.isSelected = isSelected
             self.tint = tint
             self.compact = compact
+            self.compactWidth = compactWidth
             self.action = action
         }
 
@@ -1514,28 +1518,40 @@ extension SpoonBallKit {
             .accessibilityAction { action() }
         }
 
-        /// The round chip: the symbol alone in a disc `side` across.
+        /// The small chip: the symbol over the name, `side` tall and `compactWidth` across (a capsule, round when
+        /// it is no wider than tall).
         private func disc(_ side: CGFloat) -> some View {
-            Button(action: action) {
-                Image(systemName: systemImage)
-                    .font(.system(size: side * 0.42, weight: .bold))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(ReadableLabel(on: tint)) : AnyShapeStyle(tint))
-                    .symbolEffect(.bounce, value: isSelected)
-                    .frame(width: side, height: side)
-                    .background {
-                        if isSelected {
-                            Circle().fill(.clear).spoonBallPaint(in: Circle(), tint: tint)
-                        } else {
-                            Circle().fill(.clear).spoonBallPlate(in: Circle())
-                        }
+            let width = max(compactWidth ?? side, side)
+            let shape = RoundedRectangle(cornerRadius: side / 2, style: .continuous)
+            let ink = isSelected ? AnyShapeStyle(ReadableLabel(on: tint)) : AnyShapeStyle(SpoonBallKit.Palette.ink)
+            return Button(action: action) {
+                VStack(spacing: 1) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: side * 0.34, weight: .bold))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(ReadableLabel(on: tint)) : AnyShapeStyle(tint))
+                        .symbolEffect(.bounce, value: isSelected)
+                    Text(title)
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .padding(.horizontal, 4)
+                .frame(width: width, height: side)
+                .background {
+                    if isSelected {
+                        shape.fill(.clear).spoonBallPaint(in: shape, tint: tint)
+                    } else {
+                        shape.fill(.clear).spoonBallPlate(in: shape)
                     }
-                    .overlay {
-                        Circle()
-                            .strokeBorder(tint, lineWidth: AppTheme.Stroke.selected)
-                            .padding(-(AppTheme.Stroke.selected + AppTheme.Stroke.selectedOffset))
-                            .opacity(isSelected ? 1 : 0)
-                    }
-                    .contentShape(Circle())
+                }
+                .overlay {
+                    shape
+                        .strokeBorder(tint, lineWidth: AppTheme.Stroke.selected)
+                        .padding(-(AppTheme.Stroke.selected + AppTheme.Stroke.selectedOffset))
+                        .opacity(isSelected ? 1 : 0)
+                }
+                .contentShape(shape)
             }
         }
 

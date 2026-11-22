@@ -74,8 +74,9 @@ they arrive, the actions it sends and its own marks. Code: `Sources/Baseball/Bas
 `Baseball.reduce`, around the game's `reduceGame`).
 
 **Marking a moment.** When something feels weird, mark it right then: tap twice with two fingers anywhere on the
-screen (in the open field is best, away from the buttons), or open the "..." menu and pick **Felt weird**. The phone
-taps and says "Marked". The summary shows what happened in the 5 seconds either side.
+screen (the top half is best: a finger on the bottom half also swings or catches), or open the "..." menu and pick
+**Felt weird** (the first item). The phone taps and says "Marked". Swing timings in a recording include the batter's
+40 ms lead (`Baseball.swingLead`): a swing logged at -25 ms was tapped 65 ms before the ball crossed. The summary shows what happened in the 5 seconds either side.
 
 **Practice.** In a match against the computer, open "..." and pick **Practice**: choose what you play (Bat and run,
 or Field), the ball (a live pitch, or a scripted ball: grounders to each infielder, a comebacker, liners to each

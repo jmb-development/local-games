@@ -1003,7 +1003,7 @@ class BaseballFramingTests: XCTestCase {
         XCTAssertEqual(se.scoreboard, CGRect(x: 479, y: 4, width: 176, height: 42))
         XCTAssertEqual(se.aimPad, CGRect(x: 12, y: 261, width: 104, height: 104))
         // The kit's "Aim" hint pill (40 tall), where the pitching stick's sits (`SpoonBallPitchingLayout.aimHint`).
-        XCTAssertEqual(se.aimLabel, CGRect(x: 12, y: 217, width: 92, height: 40))
+        XCTAssertEqual(se.aimLabel, CGRect(x: 12, y: 211, width: 92, height: 40), "10 pt clear of the stick")
         XCTAssertEqual(se.aimLabel, SpoonBallPitchingLayout(size: CGSize(width: 667, height: 375)).aimHint)
         XCTAssertEqual(se.callSlot, CGRect(x: 475, y: 197, width: 180, height: 60))
         XCTAssertEqual(se.swingDisc, CGRect(x: 551, y: 259, width: 108, height: 108))
@@ -2091,6 +2091,10 @@ class BaseballFramingTests: XCTestCase {
             XCTAssertGreaterThan(layout.hint.minY, layout.timingMeter.maxY, "above the hint on \(at)")
             XCTAssertGreaterThanOrEqual(layout.throwButton.minY - layout.timingMeter.maxY, 60, "far above the thumb on \(at)")
             XCTAssertGreaterThanOrEqual(L.chipSide, 44, "a chip is a whole touch target")
+            // Each chip carries its name under its symbol ("Sizzler" in 12 pt heavy type is about 46 pt).
+            XCTAssertGreaterThanOrEqual(L.chipWidth, 60, "room for the pitch's name")
+            // The "Aim" label stands clear of the stick's top (it sat on it at 4 pt in the playtest video).
+            XCTAssertGreaterThanOrEqual(layout.stick.minY - layout.aimHint.maxY, 8, "Aim clear of the stick on \(at)")
             XCTAssertGreaterThanOrEqual(layout.plate.width, 110, "the picture reads on \(at)")
             XCTAssertFalse(layout.hint.intersects(layout.meter.insetBy(dx: 0, dy: L.meterPad)), "on \(at)")
             XCTAssertFalse(layout.hint.intersects(layout.plate), "on \(at)")

@@ -237,15 +237,26 @@ struct SpoonBallPracticeSheet: View {
 
 /// A two-finger double tap anywhere in the window, seen alongside every other touch: it never takes, delays or
 /// cancels a touch the game's controls get.
+///
+/// It was a `UITapGestureRecognizer` (two touches, two taps) on the window, and John marked every moment of his
+/// 21 November playtest from the "..." menu instead. A tap recognizer is one of the gesture recognizers in the
+/// window's arbitration: once SwiftUI's own recognizers for the game's touch layers (the batting halves, the
+/// catch-anywhere layer, the sticks: `DragGesture(minimumDistance: 0)`, which begin the moment a thumb lands)
+/// have begun, they may prevent it, and a recognizer that is prevented fails at once and sees nothing more of that
+/// sequence. A tap recognizer is also strict: both fingers down together, about 10 pt of movement and a short
+/// gap between the taps. So this is now a recognizer that only watches: it can be prevented by nothing and
+/// prevents nothing (`canBePrevented(by:)`, `canPrevent(_:)`), never leaves `.possible` while fingers are down
+/// (so it never takes part in the arbitration), and leaves the counting to `SpoonBallTwoFingerTaps`, with a
+/// thumb's slack.
 private struct TwoFingerDoubleTap: UIViewRepresentable {
     let action: @MainActor () -> Void
 
     func makeUIView(context: Context) -> Installer { Installer(action: action) }
     func updateUIView(_ view: Installer, context: Context) { view.action = action }
 
-    final class Installer: UIView, UIGestureRecognizerDelegate {
+    final class Installer: UIView {
         var action: @MainActor () -> Void
-        private var recognizer: UITapGestureRecognizer?
+        private var recognizer: Watcher?
 
         init(action: @escaping @MainActor () -> Void) {
             self.action = action
@@ -260,23 +271,123 @@ private struct TwoFingerDoubleTap: UIViewRepresentable {
             if let recognizer { recognizer.view?.removeGestureRecognizer(recognizer) }
             recognizer = nil
             guard let newWindow else { return }
-            let tap = UITapGestureRecognizer(target: self, action: #selector(fire(_:)))
-            tap.numberOfTouchesRequired = 2
-            tap.numberOfTapsRequired = 2
-            tap.cancelsTouchesInView = false
-            tap.delaysTouchesBegan = false
-            tap.delaysTouchesEnded = false
-            tap.delegate = self
-            newWindow.addGestureRecognizer(tap)
-            recognizer = tap
+            let watcher = Watcher { [weak self] in self?.action() }
+            newWindow.addGestureRecognizer(watcher)
+            recognizer = watcher
+        }
+    }
+
+    /// Watches every touch in the window and counts two-finger taps; never recognizes, so never gets in the way.
+    final class Watcher: UIGestureRecognizer {
+        private let fire: @MainActor () -> Void
+        private var taps = SpoonBallTwoFingerTaps()
+        private var starts: [ObjectIdentifier: CGPoint] = [:]
+
+        init(fire: @escaping @MainActor () -> Void) {
+            self.fire = fire
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+            requiresExclusiveTouchType = false
         }
 
-        @objc private func fire(_ tap: UITapGestureRecognizer) {
-            if tap.state == .ended { action() }
+        override func canBePrevented(by preventing: UIGestureRecognizer) -> Bool { false }
+        override func canPrevent(_ prevented: UIGestureRecognizer) -> Bool { false }
+        override func shouldRequireFailure(of other: UIGestureRecognizer) -> Bool { false }
+        override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool { false }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            for touch in touches { starts[ObjectIdentifier(touch)] = touch.location(in: view) }
+            taps.down(fingers: starts.count, at: touches.first?.timestamp ?? 0)
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            for touch in touches {
+                guard let start = starts[ObjectIdentifier(touch)] else { continue }
+                let p = touch.location(in: view)
+                taps.moved(Double(hypot(p.x - start.x, p.y - start.y)))
+            }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            for touch in touches { starts[ObjectIdentifier(touch)] = nil }
+            if taps.up(fingersLeft: starts.count, at: touches.first?.timestamp ?? 0) { fire() }
+            if starts.isEmpty { state = .failed }   // done with this sequence: reset, keep counting taps
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            for touch in touches { starts[ObjectIdentifier(touch)] = nil }
+            taps.cancel()
+            if starts.isEmpty { state = .failed }
+        }
+
+        override func reset() {
+            super.reset()
+            starts = [:]
+        }
     }
 }
 #endif
+
+// MARK: - Counting two-finger taps (platform-free, tested in BaseballPlaytestTests)
+
+/// Counts two-finger double taps from the touches going down and up: a tap is two fingers down (the second within
+/// `fingerSpread` of the first; never a third), up again within `tapLength`, neither moving more than `slop`
+/// points; two taps with no more than `tapGap` between them mark the moment. Looser than UIKit's tap recognizer
+/// (about 10 pt of movement), since thumbs on a phone held sideways roll.
+public struct SpoonBallTwoFingerTaps: Sendable {
+    public static let fingerSpread = 0.15
+    public static let tapLength = 0.45
+    public static let tapGap = 0.5
+    public static let slop = 30.0
+
+    private var tapStart: Double?
+    private var most = 0
+    private var spoiled = false
+    private var lastTapEnd: Double?
+
+    public init() {}
+
+    /// Fingers are down (`fingers` of them now, counting the new ones) at `time` (seconds).
+    public mutating func down(fingers: Int, at time: Double) {
+        if tapStart == nil {
+            tapStart = time
+            most = 0
+            spoiled = false
+        }
+        most = max(most, fingers)
+        if fingers > 2 { spoiled = true }
+        if fingers == 2, let start = tapStart, time - start > Self.fingerSpread { spoiled = true }
+    }
+
+    /// A finger has moved `distance` points from where it went down.
+    public mutating func moved(_ distance: Double) {
+        if distance > Self.slop { spoiled = true }
+    }
+
+    /// Fingers lifted, `fingersLeft` still down, at `time`. True when this completes a two-finger double tap.
+    public mutating func up(fingersLeft: Int, at time: Double) -> Bool {
+        guard fingersLeft == 0, let start = tapStart else { return false }
+        tapStart = nil
+        let tapped = !spoiled && most == 2 && time - start <= Self.tapLength
+        guard tapped else {
+            lastTapEnd = nil
+            return false
+        }
+        if let last = lastTapEnd, start - last <= Self.tapGap {
+            lastTapEnd = nil
+            return true
+        }
+        lastTapEnd = time
+        return false
+    }
+
+    /// The system took the touches away: start again.
+    public mutating func cancel() {
+        tapStart = nil
+        lastTapEnd = nil
+        spoiled = false
+        most = 0
+    }
+}

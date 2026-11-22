@@ -349,7 +349,13 @@ private struct LandscapeControls<Leave: View>: View {
             HStack(spacing: 0) {
                 leave()
                 // Same 32 pt circle as Leave: the glass sits behind the menu (see `ChromeMenuCircle`).
+                // The game's own buttons first (only test builds have any: Spoon Ball's "Felt weird"), right under
+                // the circle, so a mark is one short reach and the menu is open the least time over the game.
                 ChromeMenuCircle(systemImage: "ellipsis") {
+                    ForEach(menuItems) { item in
+                        Button(item.title, systemImage: item.systemImage) { item.action() }
+                    }
+                    if !menuItems.isEmpty { Divider() }
                     Button("How to play", systemImage: "questionmark.circle", action: onRules)
                     if let onEndRound {
                         Button("End this round", systemImage: "arrow.uturn.backward", action: onEndRound)
@@ -357,10 +363,8 @@ private struct LandscapeControls<Leave: View>: View {
                     ForEach(phoneSettings) { setting in
                         PhoneSettingMenuPicker(setting: setting)
                     }
-                    ForEach(menuItems) { item in
-                        Button(item.title, systemImage: item.systemImage) { item.action() }
-                    }
                 }
+                .menuOrder(.fixed)
                 .accessibilityLabel("Game options")
             }
             .buttonStyle(.plain)

@@ -169,6 +169,7 @@ struct PitchingControls: View {
             VStack(alignment: .leading, spacing: L.aimHintGap) {
                 SpoonBallKit.HintPill(text: "Aim", systemImage: "scope", tint: tint.color)
                     .frame(height: L.aimHintSize.height)
+                    .frame(maxWidth: L.aimHintSize.width, alignment: .leading)
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .opacity(showsAimHint ? 1 : 0)
                     .accessibilityHidden(true)
@@ -183,7 +184,7 @@ struct PitchingControls: View {
                 ForEach(Baseball.PitchKind.allCases, id: \.self) { kind in
                     SpoonBallKit.PitchChip(kind.title, subtitle: kind.blurb, systemImage: kind.symbol,
                                            isSelected: client.pitchKind == kind, tint: tint.color,
-                                           compact: L.chipSide) {
+                                           compact: L.chipSide, compactWidth: L.chipWidth) {
                         guard !busy else { return }
                         client.pitchKind = kind
                     }
@@ -586,62 +587,4 @@ struct PitchingControls: View {
     }
 }
 
-// MARK: - The "nice!" moment
-
-/// A pitch that went out well, for the pop over the right thumb: Perfect or Good, and whether a drawn stroke
-/// ended on its target ring. Misses don't pop (the field shows how they went).
-struct SpoonBallPitchPop: Equatable {
-    let grade: Baseball.PitchGrade
-    let onTarget: Bool
-    let id: Int
-
-    init?(grade: Baseball.PitchGrade, onTarget: Bool, id: Int) {
-        guard grade == .perfect || grade == .good else { return nil }
-        self.grade = grade
-        self.onTarget = onTarget
-        self.id = id
-    }
-}
-
-/// The pop, in the hint's spot as the controls fade: a ring that turns gold (a Perfect, or a stroke that ended on
-/// the target; sky blue for a Good one) springing open beside "Perfect!" or "Good!". A moment's decoration on the
-/// pitch that just went, so it is hidden from VoiceOver and takes no touches.
-struct SpoonBallPitchPopView: View {
-    let pop: SpoonBallPitchPop
-    @State private var shown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let perfect = pop.grade == .perfect
-        let ring = perfect || pop.onTarget ? SpoonBallKit.Palette.perfect : SpoonBallKit.Palette.good
-        HStack(spacing: 8) {
-            ZStack {
-                // Gold always has a chalk edge (`SpoonBallKit.Palette.perfect`).
-                Circle().strokeBorder(SpoonBallKit.Palette.chalk, lineWidth: 8)
-                Circle().strokeBorder(ring, lineWidth: 5).padding(1.5)
-                Image(systemName: perfect ? "star.fill" : "checkmark")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundStyle(SpoonBallKit.Palette.ink)
-            }
-            .frame(width: 28, height: 28)
-            .scaleEffect(shown || reduceMotion ? 1 : 0.4)
-            Text(perfect ? "Perfect!" : "Good!")
-                .font(.headline.weight(.heavy))
-                .fontDesign(.rounded)
-                .foregroundStyle(SpoonBallKit.Palette.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .padding(.horizontal, 14)
-        .frame(height: SpoonBallPitchingLayout.hintSize.height)
-        .spoonBallPlate(in: Capsule())
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .scaleEffect(shown || reduceMotion ? 1 : 0.85)
-        .onAppear {
-            withAnimation(SpoonBallKit.spring(reduceMotion: reduceMotion)) { shown = true }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
 #endif

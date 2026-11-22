@@ -170,3 +170,55 @@ final class SpoonBallRecorderTests: XCTestCase {
         XCTAssertEqual(Line.string("a \"b\"\n"), #""a \"b\"\n""#)
     }
 }
+
+/// The two-finger double tap that marks a "felt weird" moment (`SpoonBallTwoFingerTaps`): two quick two-finger
+/// taps mark it, with a thumb's slack; one finger, three, a slow second finger, a drag or a long gap never do.
+final class SpoonBallTwoFingerTapTests: XCTestCase {
+    typealias T = SpoonBallTwoFingerTaps
+
+    /// One two-finger tap starting at `t`: the second finger 40 ms after the first, both up 150 ms later.
+    private func tap(_ taps: inout T, at t: Double, fingers: Int = 2, move: Double = 0) -> Bool {
+        for n in 1...fingers { taps.down(fingers: n, at: t + 0.04 * Double(n - 1)) }
+        taps.moved(move)
+        var fired = false
+        for left in stride(from: fingers - 1, through: 0, by: -1) {
+            fired = taps.up(fingersLeft: left, at: t + 0.15 + 0.02 * Double(fingers - 1 - left)) || fired
+        }
+        return fired
+    }
+
+    func testTwoQuickTwoFingerTapsMark() {
+        var taps = T()
+        XCTAssertFalse(tap(&taps, at: 0))
+        XCTAssertTrue(tap(&taps, at: 0.4), "the second tap marks")
+        XCTAssertFalse(tap(&taps, at: 0.8), "and starts again")
+        XCTAssertTrue(tap(&taps, at: 1.2))
+    }
+
+    func testAThumbsRollIsAllowed() {
+        var taps = T()
+        XCTAssertFalse(tap(&taps, at: 0, move: 20))
+        XCTAssertTrue(tap(&taps, at: 0.4, move: 20), "20 pt of roll (UIKit's tap allows about 10)")
+    }
+
+    func testOtherTouchesNeverMark() {
+        var taps = T()
+        XCTAssertFalse(tap(&taps, at: 0, fingers: 1))
+        XCTAssertFalse(tap(&taps, at: 0.3, fingers: 1), "one finger twice is not it")
+        XCTAssertFalse(tap(&taps, at: 1, fingers: 3))
+        XCTAssertFalse(tap(&taps, at: 1.3, fingers: 2), "three fingers spoil the run")
+        XCTAssertFalse(tap(&taps, at: 3, move: 60))
+        XCTAssertFalse(tap(&taps, at: 3.3), "a drag is not a tap")
+        XCTAssertFalse(tap(&taps, at: 5))
+        XCTAssertFalse(tap(&taps, at: 6.5), "too long between the taps")
+        // A slow second finger: a thumb on the stick, then the other on the Swing half.
+        taps.down(fingers: 1, at: 8)
+        taps.down(fingers: 2, at: 8.3)
+        XCTAssertFalse(taps.up(fingersLeft: 0, at: 8.4))
+        XCTAssertFalse(tap(&taps, at: 8.6))
+        // The system cancelled the touches between the taps.
+        XCTAssertFalse(tap(&taps, at: 10))
+        taps.cancel()
+        XCTAssertFalse(tap(&taps, at: 10.4))
+    }
+}

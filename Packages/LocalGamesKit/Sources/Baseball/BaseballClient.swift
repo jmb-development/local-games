@@ -540,15 +540,18 @@ public final class BaseballClient {
     /// Swings now with `kind`: the Swing disc (`.swing`) or the Power disc (`.power`), each timed by its own tap,
     /// even while squared to bunt (the disc pressed is the swing). A bunt is not swung (`toggleBunt`): `.bunt`
     /// squares round instead and returns nil. Returns the action to send (once per pitch).
-    public func swing(kind: Baseball.SwingKind, at now: Double) -> Baseball.Action? {
+    /// `lead`: pitch-clock seconds added to the tap's moment before it is judged and sent (`Baseball.swingLead` for
+    /// a person's touch; 0 in the tests that time a swing exactly). The swing carries the judged time, so the host
+    /// judges it the same.
+    public func swing(kind: Baseball.SwingKind, at now: Double, lead: Double = 0) -> Baseball.Action? {
         guard kind != .bunt else {
             square(true)
             return nil
         }
         guard canSwing, let pitch = view?.pitch else { return nil }
         squared = false
-        return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y, x: batAim.x,
-                                     kind: kind), at: now)
+        return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now) + lead, height: batAim.y,
+                                     x: batAim.x, kind: kind), at: now)
     }
 
     /// Swings now as a phone from before the swing buttons did, by `power` alone (no kind): the sweeps that walk

@@ -234,6 +234,15 @@ Not controls, but what the controls are read against; drawn in `SpoonBallScene` 
   ring closed linearly to the ball's plate size while the ball loomed (4.9 to 13.5 pt across on the SE in the last
   quarter-second), so its inner edge met the ball 28 to 48 ms early (3.5 to 4 % of the flight) and the gap shrank
   fastest at the end: it looked shut early. John's 15 swings (not bunts) were all early, mean -0.11 s.
+- **The batter's lead.** With the ring shutting on time, John's next 16 swings were still all early (mean -65 ms,
+  median -75, sd 31, pitch clock at pace 0.75; Simmer -79, Swirl -64, Sizzler -30). Every phone latency (the frame
+  on the glass 1 to 2 refreshes old, the touch handed over a frame late) makes a tap judged later, not earlier, so
+  the bias is the batter's: the ball easing into the plate (`plateSpeedShare` 0.6) reads as arriving 29 to 44 ms
+  sooner than it does to anyone timing it off its speed a quarter-second out, and taps lead a visual beat anyway.
+  A tap is now timed by the touch's own time (`DragGesture.Value.time`, `SpoonBallSwingTiming`, at most 50 ms
+  back) and judged `Baseball.swingLead` (40 ms) on, on the batter's phone before it is sent, so every host
+  (older ones too) judges the same swing; computers don't get it. Not all of the bias, on purpose (one player,
+  one match). Next, if it is not right for everyone: a per-player lead from the phone's own last swings.
 - **Pitching.** The target is a butter sight (an open ring with four ticks pointing in), and the dotted preview
   runs into its open middle, where the ball crosses the plate. The cone that hung over my own piece in my colour
   (big and blue over the pitcher in the long-lens shot) is gone: the controls and the turn strip already say whose
@@ -469,8 +478,8 @@ on first or second and fewer than two outs.
   draw until the player picks; it can also be switched mid-match from the "..." game options menu). Both throw
   the same `.pitch(Aim)`; the host and the bots don't know which. One pitch per aim (`BaseballClient.pitchSent`;
   a pause clears it, since the host may never have had the pitch).
-  A Perfect or Good pitch pops "Perfect!" / "Good!" with a ring that turns gold in the hint's spot as the
-  controls fade (`SpoonBallPitchPopView`). VoiceOver: the Throw button's value is the time left, announced at 5.
+  How the pitch came out is said once, in the pitch note up top ("Swirl, Perfect"), with a success tap for a
+  Perfect (the "Perfect!" pop over the right thumb is gone: it said it twice, in a bottom corner). VoiceOver: the Throw button's value is the time left, announced at 5.
   Everything a person times counts real seconds whatever the game's pace: the time left (`BaseballClient.aimClock`),
   the hold (`BaseballClient.heldSeconds`), a stroke's pace (scored over `Baseball.clockRate`) and both aim sticks
   (`SpoonBallAimStick.realSeconds`: the batter's spoon and the pitcher's target move as fast in real time at any pace).

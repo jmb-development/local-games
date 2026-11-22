@@ -194,6 +194,45 @@ final class BaseballClientTests: XCTestCase {
         XCTAssertEqual(sim.state.swing, swing)
     }
 
+    /// A person's tap is judged `swingLead` on from the moment the thumb went down, on the batter's phone before it
+    /// is sent, so the host judges the very same swing (and an older host would too: the wire carries the time). A
+    /// tap that typical early bias puts just outside Perfect is Perfect with the lead.
+    func testATapIsJudgedWithTheBattersLead() throws {
+        XCTAssertEqual(B.swingLead, 0.04, accuracy: 1e-12)
+        var sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let batter = BaseballClient(me: sim[0])
+        batter.receive(sim.publicView(), at: 0)
+        try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1)), as: sim[1])
+        batter.receive(sim.publicView(), at: 1)
+        let pitch = try XCTUnwrap(sim.state.pitch)
+        batter.setAim(Vec2(pitch.x, pitch.y))
+        for _ in 0..<Int((pitch.plateTime + 0.02) * B.stepRate) { try sim.tick(B.dt) }
+        // 65 ms early: John's mean in the 21 November playtest.
+        let tap = 1 + pitch.plateTime - 0.065
+        let unled = B.Swing(pitch: pitch.number, time: pitch.plateTime - 0.065, height: pitch.y, x: pitch.x,
+                            kind: .swing)
+        XCTAssertNotEqual(B.contact(pitch: pitch, swing: unled, difficulty: sim.state.difficulty)?.grade, .perfect,
+                          "without the lead the bias is not Perfect")
+        guard case let .swing(swing)? = batter.swing(kind: .swing, at: tap, lead: B.swingLead) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(swing.time, pitch.plateTime - 0.065 + B.swingLead, accuracy: 1e-9, "the lead is in the time sent")
+        let local = try XCTUnwrap(batter.myContact)
+        XCTAssertEqual(local.grade, .perfect)
+        try sim.send(.swing(swing), as: sim[0])
+        XCTAssertEqual(try XCTUnwrap(sim.state.contactQuality), local.quality, accuracy: 1e-12, "the host agrees")
+    }
+
+    /// The touch's own time takes back SwiftUI's delivery delay, never more than `maxTouchAge`, never forward.
+    func testTouchAgeIsClamped() {
+        let now = Date(timeIntervalSinceReferenceDate: 1000)
+        typealias T = SpoonBallSwingTiming
+        XCTAssertEqual(T.touchAge(now.addingTimeInterval(-0.012), now: now), 0.012, accuracy: 1e-9)
+        XCTAssertEqual(T.touchAge(now.addingTimeInterval(-3), now: now), T.maxTouchAge, "a strange stamp moves it little")
+        XCTAssertEqual(T.touchAge(now.addingTimeInterval(0.5), now: now), 0, "never later than the callback")
+        XCTAssertEqual(T.touchAge(now, now: now), 0)
+    }
+
     /// One tap per swing, the disc pressed is the swing: Swing and Power each swing at once (a tap on Swing is never
     /// a power swing, whatever was pressed before); Bunt squares round and a second tap pulls back; a tap on Swing
     /// or Power while squared swings that instead. Only the batter can, and squared lasts one pitch.

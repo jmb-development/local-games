@@ -295,7 +295,7 @@ final class BaseballControlLayoutTests: XCTestCase {
         XCTAssertEqual(se.runnerHint(.steal), CGRect(x: 12, y: 135, width: 186, height: 52))
         XCTAssertEqual(se.runnerPicker, CGRect(x: 12, y: 193, width: 174, height: 174))
         XCTAssertEqual(se.stickRest, CGRect(x: 12, y: 261, width: 104, height: 104))
-        XCTAssertEqual(se.stickWords, CGRect(x: 12, y: 217, width: 150, height: 40))
+        XCTAssertEqual(se.stickWords, CGRect(x: 12, y: 211, width: 150, height: 40))
         XCTAssertEqual(wide.stickRest, CGRect(x: 71, y: 258, width: 104, height: 104))
         XCTAssertEqual(wide.primary, CGRect(x: 667, y: 246, width: 108, height: 108))
         XCTAssertEqual(wide.go, CGRect(x: 677, y: 256, width: 108, height: 108))

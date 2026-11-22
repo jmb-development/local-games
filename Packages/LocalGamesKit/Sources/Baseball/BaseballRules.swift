@@ -76,6 +76,35 @@ extension Baseball {
         timingWindow * difficulty.tuning.timing * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
     }
 
+    /// How a person's tap is timed (`BaseballClient.swing(kind:at:lead:)`, `SpoonBallSwingTiming`): the moment the
+    /// thumb went down, plus this lead (seconds on the pitch clock, the clock the windows are in). Everyone taps
+    /// early against a ball they watch arrive.
+    ///
+    /// **The evidence.** John's playtest of 21 November (after the closing ring was made to shut as the ball
+    /// crosses), at pace 0.75, in pitch-clock ms: all 16 swings early, mean -65, median -75, spread (sd) 31; 5
+    /// Perfect, 8 Good, 2 Early, 1 miss. The build before, with the ring shutting 28 to 48 ms early: -110 ms. The Perfect window at Swing is
+    /// +-51 ms for a 1 s pitch on Easy, so the bias alone pushed most good swings out of it.
+    ///
+    /// **Why early, not late.** Every latency on the phone makes a tap judged *later* than the player meant: the
+    /// frame on the glass is 1 to 2 refreshes older than the clock (8 to 25 ms at 120 Hz, more at 60), and SwiftUI
+    /// hands the touch over a frame or so after it landed (now timed by the touch itself, below). So the bias is
+    /// the player's, and it has two known causes. The ball eases into the plate (`PitchFlight.plateSpeedShare`
+    /// 0.6): it is 1.13 times its average speed a third of the way in and 0.6 at the plate, and a batter reading
+    /// time to arrival off its speed (as people do, assuming a steady speed) commits to the swing a quarter-second
+    /// out expecting it 29 to 44 ms sooner than it comes (Sizzler 44, Swirl 41, Simmer 37 at 250 ms; 32/29/27 at
+    /// 200 ms). And taps on a visual beat lead it by tens of milliseconds even at a steady speed (the "negative
+    /// mean asynchrony" of tapping studies).
+    ///
+    /// **The fix.** Judge the tap as the player meant it: 40 ms on. It is less than the measured bias on purpose
+    /// (one player, one match, and people adapt to their window): with the touch's own time taking back the few
+    /// ms of delivery, John's swings land at about -25 to -33 ms mean, 11 to 14 of 16 inside the Perfect window's
+    /// timing (7 before). It is added on the batter's phone before the swing goes out (the
+    /// wire carries the judged time, as it always did), so the host, the batter's phone and an older host all
+    /// judge the same swing; computers swing on their own timing and never get it. The closing ring still shuts as
+    /// the ball crosses. Later, if one lead does not fit everyone: a per-player calibration (the mean of a
+    /// player's last few swings, kept on the phone), not a wider window.
+    public static let swingLead = 0.04
+
     /// How much the spoon ring grows (a tap) or shrinks (fully loaded) with power: 1 at half power.
     public static func reachScale(power: Double) -> Double {
         1.2 - 0.4 * min(max(power, 0), 1)
@@ -1177,5 +1206,33 @@ extension Baseball {
             }
         }
         return best
+    }
+}
+
+// MARK: - Timing a person's tap
+
+/// When a swing tap happened. SwiftUI hands a gesture over on the main thread a little after the touch landed (a
+/// frame or so, more on a busy frame), so the clock read in the gesture's callback is late by that much, and by
+/// however long a hitch held the main thread. The touch carries its own time (`DragGesture.Value.time`), so the
+/// swing is timed by that instead: `touchAge` is how long ago it was, kept within `maxTouchAge` so a strange
+/// timestamp can never move a swing far (and 0 when the touch's time is now or later, as for VoiceOver).
+public enum SpoonBallSwingTiming {
+    /// The most a touch's own time may take off the callback's (real seconds): a few frames at 60 Hz.
+    public static let maxTouchAge = 0.05
+
+    /// How long before `now` the touch at `touched` happened (real seconds, 0 ... `maxTouchAge`).
+    public static func touchAge(_ touched: Date, now: Date) -> Double {
+        let age = now.timeIntervalSince(touched)
+        guard age.isFinite else { return 0 }
+        return min(max(age, 0), maxTouchAge)
+    }
+}
+
+extension SystemClock {
+    /// The clock's reading `realSeconds` from now (negative: ago), at the match's pace: the moment a touch that
+    /// landed that long ago happened, on the same clock as `now()`.
+    public func now(offsetBy realSeconds: Double) -> Double {
+        let raw = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 + realSeconds
+        return timeline?.time(at: raw) ?? raw
     }
 }

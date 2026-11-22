@@ -51,10 +51,7 @@ struct SpoonBallView: View {
     @State private var thrown = 0
     /// The feel's watch (`SpoonBallFeelWatch`): the scene steps it; the field calls and a tap to skip read it.
     @State private var feel = SpoonBallFeelWatch()
-    /// The "Perfect!" / "Good!" pop after my pitch goes (`SpoonBallPitchPop`), how many pitches have popped, and
-    /// the Perfect ones (a success tap).
-    @State private var pitchPop: SpoonBallPitchPop?
-    @State private var pops = 0
+    /// My Perfect pitches (a success tap as each goes; the words are the pitch note up top).
     @State private var perfectPitches = 0
     /// The throw meter's hold on the pad (`Baseball.throwMeter`; unused while it is off).
     @State private var throwMeter = SpoonBallThrowMeter()
@@ -87,8 +84,6 @@ struct SpoonBallView: View {
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
             controls(view)
-
-            pitchPopLayer
 
             if client.armsSteal {
                 // I bat and run my own runners: Steal (or Stay) before the pitch, over the call slot on the right.
@@ -154,7 +149,7 @@ struct SpoonBallView: View {
                 }
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
-                    demo.step(client: client, view: context.publicView, now: clock.now(), release: tapSwing,
+                    demo.step(client: client, view: context.publicView, now: clock.now(), release: { tapSwing($0) },
                               throwPitch: accessibleThrow, field: field, throwBall: { throwBall($0) })
                 }
                 #endif
@@ -197,7 +192,7 @@ struct SpoonBallView: View {
         switch SpoonBallControlSet.current(client, view: view) {
         case .batting:
             // Up through the call too, so the pad and the disc do not come and go between pitches.
-            BattingControls(client: client, clock: clock, view: view, tint: tint, onSwing: tapSwing,
+            BattingControls(client: client, clock: clock, view: view, tint: tint, onSwing: { tapSwing($0, touched: $1) },
                             onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         case .pitching:
@@ -237,16 +232,21 @@ struct SpoonBallView: View {
         }
     }
 
-    /// A thumb went down on a swing disc (the timing is this moment): Swing or Power swings now, Bunt squares
-    /// round or pulls back.
-    private func tapSwing(_ kind: Baseball.SwingKind) {
+    /// A thumb went down on a swing disc at `touched` (the touch's own time; nil: now): Swing or Power swings,
+    /// timed by that moment plus the batter's lead (`SpoonBallSwingTiming`), Bunt squares round or pulls back.
+    private func tapSwing(_ kind: Baseball.SwingKind, touched: Date?) {
         guard !clock.isPaused else { return }
         client.cancelGhost()
         if kind == .bunt {
             client.toggleBunt()
             return
         }
-        sendSwing(client.swing(kind: kind, at: clock.now()))
+        let age = touched.map { SpoonBallSwingTiming.touchAge($0, now: Date()) } ?? 0
+        sendSwing(client.swing(kind: kind, at: clock.now(offsetBy: -age), lead: Baseball.swingLead))
+    }
+
+    private func tapSwing(_ kind: Baseball.SwingKind) {
+        tapSwing(kind, touched: nil)
     }
 
     /// VoiceOver: the same, without a touch.
@@ -334,43 +334,11 @@ struct SpoonBallView: View {
         thrown += 1
     }
 
-    /// The "nice!" moment for a pitch that went out Perfect or Good (nothing for a miss).
+    /// A Perfect pitch's success tap. How it came out is said once, in the pitch note up top ("Swirl, Perfect",
+    /// `pitcherNote`): there used to be a "Perfect!" pop over the right thumb as well, saying it twice, and in a
+    /// bottom corner.
     private func popPitch(_ grade: Baseball.PitchGrade, onTarget: Bool) {
-        pops += 1
-        guard let pop = SpoonBallPitchPop(grade: grade, onTarget: onTarget, id: pops) else { return }
-        withAnimation(.smooth(duration: 0.2)) { pitchPop = pop }
         if grade == .perfect { perfectPitches += 1 }
-    }
-
-    /// The pop in the hint's spot over the right thumb (`SpoonBallPitchingLayout`), for a moment after the pitch.
-    private var pitchPopLayer: some View {
-        typealias L = SpoonBallPitchingLayout
-        return VStack(alignment: .trailing, spacing: L.hintGap - L.meterPad) {
-            ZStack(alignment: .trailing) {
-                if let pop = pitchPop {
-                    SpoonBallPitchPopView(pop: pop)
-                        .id(pop.id)
-                        .transition(.opacity)
-                }
-            }
-            .frame(width: L.hintSize.width, height: L.hintSize.height, alignment: .trailing)
-            Color.clear
-                .frame(width: L.meterWidth, height: L.clusterHeight)
-        }
-        .padding(.trailing, SpoonBallLayout.sideMargin)
-        .padding(.bottom, SpoonBallLayout.padBottom)
-        .spoonBallThumbReach(.bottomTrailing)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .task(id: pitchPop?.id) {
-            // Real time, not the match's: a pause doesn't hold the pop up.
-            guard let id = pitchPop?.id else { return }
-            try? await Task.sleep(for: .seconds(1.2))
-            if pitchPop?.id == id {
-                withAnimation(.easeOut(duration: 0.3)) { pitchPop = nil }
-            }
-        }
     }
 
     private func accessibilitySummary(_ view: Baseball.PublicView) -> String {
@@ -640,9 +608,11 @@ struct SpoonBallHUD: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.bottom, 10)
-                .opacity((client.isPitching && view.phase == .aim) || client.runsRunners || playLine ? 0 : 1)
+                .opacity(Self.columnStepsAside(view, pitching: client.isPitching, runsRunners: client.runsRunners,
+                                               playLine: playLine) ? 0 : 1)
                 .animation(AppTheme.Motion.state,
-                           value: (client.isPitching && view.phase == .aim) || client.runsRunners || playLine)
+                           value: Self.columnStepsAside(view, pitching: client.isPitching,
+                                                        runsRunners: client.runsRunners, playLine: playLine))
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -651,6 +621,15 @@ struct SpoonBallHUD: View {
             SpoonBallMomentsOverlay(view: view, client: client, clock: clock, me: me, players: players)
         }
         .animation(AppTheme.Motion.state, value: batting)
+    }
+
+    /// Whether the bottom-left column (who is up, the call, the pitch note) steps aside: while I aim and throw a
+    /// pitch (the pitch chips are in that corner while I aim, and in flight the You / Chip card stood over the field
+    /// I am watching; how my pitch came out is up top, `pitcherNote`), while I run my runners and while my side
+    /// fields a ball in play (its call is the play line up top).
+    static func columnStepsAside(_ view: Baseball.PublicView, pitching: Bool, runsRunners: Bool,
+                                 playLine: Bool) -> Bool {
+        (pitching && (view.phase == .aim || view.phase == .pitch)) || runsRunners || playLine
     }
 
     /// The batting shot's top-slot card (`CallSlot.battingTop`): the call, what to do.

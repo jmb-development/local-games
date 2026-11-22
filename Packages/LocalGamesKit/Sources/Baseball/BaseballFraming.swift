@@ -2290,7 +2290,7 @@ public struct SpoonBallCamera: Sendable {
 ///     turn strip         x 141 to 471, y 4 to 34       x 267 to 597
 ///     scoreboard         x 479 to 655, y 4 to 46       x 605 to 781
 ///     aim stick at rest  x 12 to 116, y 261 to 365     x 71 to 175, y 258 to 362
-///     "Aim" hint         x 12 to 104, y 217 to 257     x 71 to 163, y 214 to 254
+///     "Aim" hint         x 12 to 104, y 211 to 251     x 71 to 163, y 208 to 248
 ///     (call slot, unused) x 475 to 655, y 197 to 257 x 601 to 781, y 194 to 254 (kept for the Steal button)
 ///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
 ///     Power button       x 482 to 532, y 261 to 311    x 608 to 658, y 258 to 308
@@ -2326,9 +2326,11 @@ public struct SpoonBallLayout: Sendable, Hashable {
     public static let padSide: CGFloat = 104
     public static let padBottom: CGFloat = 10
     /// The "Aim" hint above the resting stick: the control kit's `HintPill` (40 pt tall), in the same place as
-    /// the pitching stick's (`SpoonBallPitchingLayout.aimHint`). The pill itself may be narrower.
+    /// the pitching stick's (`SpoonBallPitchingLayout.aimHint`). The pill itself may be narrower. 10 pt clear of the
+    /// stick (it was 4, and with the pill's shadow and the stick's rim it read as sitting on the stick's top in the
+    /// playtest video).
     public static let padLabelSize = CGSize(width: 92, height: 40)
-    public static let padLabelGap: CGFloat = 4
+    public static let padLabelGap: CGFloat = 10
     /// The Swing disc and its margin from the corner of the safe area. The swing's power is shown top-right in
     /// the meter card (`meterCard`), where no thumb covers it, not round the disc: the ring that was just inside
     /// the disc's edge hid under the thumb (and a ring outside would reach into the call slot just above).
