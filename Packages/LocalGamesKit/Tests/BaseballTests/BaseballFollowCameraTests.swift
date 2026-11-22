@@ -272,6 +272,8 @@ class BaseballFollowCameraTests: XCTestCase {
         var tried: Vec2?
         /// Every runner still running the bases on a live play, where they are on the play clock.
         var runners: [Vec2] = []
+        /// Which of `runners` is the lead runner (`SpoonBallFraming.leadRunner`).
+        var lead: Int?
     }
 
     /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the shot its first
@@ -327,6 +329,11 @@ class BaseballFollowCameraTests: XCTestCase {
                                 runners: (view.run?.runners ?? []).compactMap { leg in
                                     let r = leg.advanced(to: playTime)
                                     return r.inPlay ? B.basePath(r.spot(at: playTime)) : nil
+                                },
+                                lead: view.run.flatMap { run in
+                                    F.leadRunner(run, at: playTime).map { lead in
+                                        run.runners[..<lead].filter { $0.advanced(to: playTime).inPlay }.count
+                                    }
                                 }))
             now += dt
         }
@@ -505,13 +512,18 @@ class BaseballFollowCameraTests: XCTestCase {
             }
             }
         }
-        XCTAssertGreaterThan(smallest, Self.ringAcross, "the ring is at least \(Self.ringAcross) pt across on the SE")
+        let least = Self.look == .today ? Self.todayRingAcross : Self.ringAcross
+        XCTAssertGreaterThan(smallest, least, "the ring is at least \(least) pt across on the SE")
         print("Glove ring through the catch window on the SE: at least \(smallest) pt across")
     }
 
     /// The least the glove ring spans on the SE through the catch window: a target a child can time a tap
     /// against at arm's length (about the width of a fingertip).
     static let ringAcross: Float = 18
+    /// Today's look (the people at 1.0, which the knobs can be set back to; not what ships): a little less, 17.5.
+    /// Since a quick play's throw targets are kept out of the thumbs' corners from contact (`throwFraming`'s safe
+    /// targets, John's playtest), its catch is framed a little wider there; the toy scale keeps 18.
+    static let todayRingAcross: Float = 17.5
 
     /// The field reads big, not the pieces, and the fielder a child is timing the tap on never shrinks under them.
     /// Requirements, on every phone at every lag, on the SE:
@@ -937,17 +949,22 @@ class BaseballFollowCameraTests: XCTestCase {
             let window = play.chance.map { $0.time + $0.window } ?? 0
             let from = max(choice.opens + Self.decisionSettle,
                            max(called, window) + F.infieldHold + F.pullSeconds + Self.decisionSettle)
+            // On a ball played in the outfield the camera frames the lead runner alone (`SpoonBallFraming.isDeep`,
+            // `leadRunner`): the others may be off screen (their edge arrows show them), never under a thumb.
+            let spot = play.hit.fielded == false || play.chance == nil ? Vec2(play.hit.fieldX, play.hit.fieldY) : play.chance!.point
+            let deep = spot.length >= F.chaseFrom
             for f in watched where f.playTime >= from && f.playTime <= play.settledAt {
                 for size in Self.screens {
-                    var points: [(String, SIMD3<Float>)] = [("ball", f.ball)]
+                    var points: [(String, SIMD3<Float>, Bool)] = [("ball", f.ball, true)]
                     for (i, p) in f.runners.enumerated() {
-                        points.append(("runner \(i) feet", F.world(p, height: 0)))
-                        points.append(("runner \(i) head", F.world(p, height: F.figureHeight)))
+                        let must = !deep || i == f.lead
+                        points.append(("runner \(i) feet", F.world(p, height: 0), must))
+                        points.append(("runner \(i) head", F.world(p, height: F.figureHeight), must))
                     }
-                    for (name, p) in points {
+                    for (name, p, must) in points {
                         checked += 1
                         let s = f.shot.project(p, width: size.x, height: size.y)
-                        let clear = Self.onScreen(s, size) && Self.underThumb(s!, size) == nil
+                        let clear = Self.onScreen(s, size) ? Self.underThumb(s!, size) == nil : !must
                         if !clear {
                             misses += 1
                             if worst.isEmpty {

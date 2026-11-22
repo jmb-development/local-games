@@ -207,8 +207,10 @@ struct RunnerEdgeArrows: View {
                     let w = Float(size.width), h = Float(size.height)
                     for dot in client.runnerDots(at: clock.now()) where !dot.standing {
                         let field = Baseball.basePath(dot.s)
-                        guard let p = shot.project(SpoonBallFraming.world(field, height: 1.2), width: w, height: h),
-                              let edge = SpoonBallRunnerEdge.place(p, width: w, height: h) else { continue }
+                        // A runner behind the camera (by home, the camera out with an outfield ball) gets an arrow
+                        // too: `project` alone drops them (John's playtest: no arrows on outfield hits).
+                        let p = shot.projectForEdge(SpoonBallFraming.world(field, height: 1.2), width: w, height: h)
+                        guard let edge = SpoonBallRunnerEdge.place(p, width: w, height: h) else { continue }
                         Self.draw(&context, at: CGPoint(x: CGFloat(edge.point.x), y: CGFloat(edge.point.y)),
                                   angle: CGFloat(edge.angle), base: dot.target, tint: tint.color)
                     }

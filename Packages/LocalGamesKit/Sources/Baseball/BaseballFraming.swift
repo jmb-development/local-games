@@ -151,6 +151,20 @@ public enum SpoonBallFraming {
             depthAndPoint(p, width: width, height: height)?.point
         }
 
+        /// Where world point `p` lands on screen, as `project`; for a point behind the camera (a runner near home
+        /// while the camera is out with a ball in the outfield), a point far off the screen the way it lies, so an
+        /// edge arrow (`SpoonBallRunnerEdge`) still points at it rather than being dropped.
+        public func projectForEdge(_ p: SIMD3<Float>, width: Float, height: Float) -> SIMD2<Float> {
+            if let s = project(p, width: width, height: height) { return s }
+            let forward = simd_normalize(look - eye)
+            let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+            let up = simd_cross(right, forward)
+            let d = p - eye
+            var dir = SIMD2<Float>(simd_dot(d, right), -simd_dot(d, up))
+            if simd_length(dir) < 1e-4 { dir = SIMD2(0, 1) }
+            return SIMD2(width / 2, height / 2) + simd_normalize(dir) * (width + height) * 4
+        }
+
         /// The distance along the view direction to `p`, and where it lands on screen.
         public func depthAndPoint(_ p: SIMD3<Float>, width: Float, height: Float) -> (depth: Float, point: SIMD2<Float>)? {
             let forward = simd_normalize(look - eye)
@@ -472,11 +486,16 @@ public enum SpoonBallFraming {
         /// Whether this is the moving camera following play (`aim`), which the rig keeps within
         /// `SpoonBallCamera.maxSlide` and `maxZoom` a frame, rather than one of the kinds' fixed shots.
         public var follows: Bool
+        /// The play is over (a live play put on the board, `RunPlay.done`): the rig holds the framing it was
+        /// going to as the play ended, on the bag where it ended, until the next phase's aim
+        /// (`SpoonBallCamera.follow`), rather than drifting after the board's changes.
+        public var holds: Bool
 
-        public init(kind: ShotKind, shot: Shot, follows: Bool = true) {
+        public init(kind: ShotKind, shot: Shot, follows: Bool = true, holds: Bool = false) {
             self.kind = kind
             self.shot = shot
             self.follows = follows
+            self.holds = holds
         }
 
         public init(_ kind: ShotKind) {
@@ -536,12 +555,13 @@ public enum SpoonBallFraming {
         // pitcher's included: the shot the pitch was watched in holds until the ball is in play (on the batter's
         // own phone until the play arrives), then the camera cuts straight onto the play's own framing, so there
         // is nothing to ease out of (and no raised `pitching` view on the way).
+        let over = view.phase == .play && view.run?.done != nil
         if cutsAtContact {
             guard kind.behindPlate == 0 else { return CameraAim(kind) }
-            return CameraAim(kind: kind, shot: shot)
+            return CameraAim(kind: kind, shot: shot, holds: over)
         }
         let close = pitchShot(for: client) == .plateSide ? plateSide : pitching
-        return CameraAim(kind: kind, shot: mix(close, shot, share * ease(play.playTime / leaveSeconds)))
+        return CameraAim(kind: kind, shot: mix(close, shot, share * ease(play.playTime / leaveSeconds)), holds: over)
     }
 
     /// Whether every phone, the pitcher's included, cuts at contact from the shot the pitch was watched in
@@ -584,10 +604,17 @@ public enum SpoonBallFraming {
         /// The running play (base running), so the camera knows the bases a live play's throw can go to before
         /// the pick comes (`throwBases`).
         var run: Baseball.RunPlay?
+        /// The pick open now (`Baseball.openPick`: the first throw's, or the throw on from a bag), which the
+        /// decision framing holds still under (`decisionFraming`).
+        var pick: Baseball.ThrowChoice?
+        /// The throw on from a bag being picked (`Baseball.relayPickBase`): its bases are framed as the targets.
+        var relay: Baseball.ThrowChoice?
 
         init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
             hit = view.hit
             run = view.run
+            pick = Baseball.openPick(view)
+            relay = Baseball.relayPickBase(view) != nil ? view.run?.relayPick : nil
             // A foul pop-up nobody caught (`PublicView.foul`) stays framed where it was played.
             chance = client.drawnChance(view.chance) ?? view.hit?.chance ?? view.foul
             route = client.drawnRoute
@@ -667,8 +694,17 @@ public enum SpoonBallFraming {
             let spot = pickupChance(hit)
             var pickup = play
             pickup.chance = spot
-            let at = liveChanceShot(pickup, run, spot)
-            return mix(followed, at, ease((play.time - (spot.time - pullSeconds)) / pullSeconds))
+            // A loose ball: one decision framing from contact (or from the miss, which eases into it,
+            // `liveChanceShot`) to the pick-up and on: the ball, the fielder running it down, the runners (on an
+            // outfield ball the lead runner and the base he goes for) and the bases a throw from there could go
+            // to, the same framing the pick-up's own carries on with. So the Run and Back calls made while it
+            // rolls are made with the runners in the picture, and the camera is already out when the pick opens
+            // (it used to hold on the ball until a second before the pick-up the hit predicted, then had to sweep
+            // out under the pad when the pick-up came sooner). At the toy scale the camera cuts onto it at
+            // contact; today's eases over `pullSeconds`.
+            let decision = decisionFraming(pickup, run, chance: spot, targets: liveThrowBases(run, spot),
+                                           chased: chases(spot), loose: hit)
+            return cutsAtContact || play.chance != nil ? decision : mix(followed, decision, ease(play.time / pullSeconds))
         }
         guard play.choice == nil, hit.throwTo == nil, hit.kind != .homeRun, hit.fielded != true,
               let run = play.run, run.done == nil else { return followed }
@@ -703,6 +739,11 @@ public enum SpoonBallFraming {
     /// play's bases instead (`liveThrowBases`): the ones runners are running for, so the camera is already framing
     /// what the pick will offer.
     static func throwBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
+        if let relay = play.relay {
+            var targets = 0
+            for base in relay.targets { targets |= 1 << (base - 1) }
+            return targets
+        }
         if let choice = play.choice {
             var targets = 0
             for base in choice.targets { targets |= 1 << (base - 1) }
@@ -825,7 +866,8 @@ public enum SpoonBallFraming {
         }
         if pickup {
             let decision = decisionFraming(play, run, chance: chance, targets: targets, chased: chased)
-            guard chased else { return decision }
+            // A pick-up in the outfield carries on with the decision framing `looseFraming` has been in all along.
+            guard chased, !isDeep(play, chance: chance, loose: nil) else { return decision }
             // A pick-up's at-glove framing is the moment it is picked up (`looseFraming` has followed the ball and
             // the fielder there), so it is the same before the pick-up as after, when the view carries it.
             let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: chance.time, nearest: tagUpNearest, play: play)
@@ -889,13 +931,14 @@ public enum SpoonBallFraming {
     /// Looking out along the bearing of a point half way between the ball and the middle of the runners and the
     /// bases, `chased` (a deep catch's tag-up) 35 degrees down, otherwise 40.
     static func decisionFraming(_ play: Play, _ run: Baseball.RunPlay, chance: Baseball.FieldChance, targets: Int,
-                                chased: Bool) -> Shot {
+                                chased: Bool, loose: Baseball.HitRecord? = nil) -> Shot {
         let time = play.time
-        let gathered = time >= chance.time || chance.window == 0
-        let thrown = play.hit.flatMap { $0.throwTo == nil ? nil : $0 }
+        let gathered = loose == nil && (time >= chance.time || chance.window == 0)
+        let thrown = loose == nil ? play.hit.flatMap { $0.throwTo == nil ? nil : $0 } : nil
         let released = thrown.flatMap { Baseball.throwTimeline($0) }.map { time >= $0.start } ?? false
         let covers = run.covers
         func ball(_ t: Double) -> (ground: Vec2, top: Float) {
+            if let loose { return trackedBall(hit: loose, chance: nil, at: t) }
             if let thrown {
                 let (p, h) = Baseball.ballInPlay(thrown, covers: covers, at: t)
                 return (p, drawnHeight(h) + ballRadius + ballMargin)
@@ -906,20 +949,49 @@ public enum SpoonBallFraming {
             return trackedBall(hit: nil, chance: chance, at: t)
         }
         let subject = Followed(ball: ball,
-                               fielder: { gathered ? chance.point
-                                   : Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, route: play.route, at: $0) },
+                               fielder: { t in
+                                   if let loose { return Baseball.fielderPosition(loose.fielder, hit: loose, at: t) }
+                                   return gathered ? chance.point
+                                       : Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, route: play.route, at: t)
+                               },
                                at: time)
-        // The middle of the runners and the bases that matter.
         let t = play.playTime
+        // While a pick is open and the ball not yet thrown, the runners are framed over the whole pick (where they
+        // are as it opens, or now if sooner, and where they will be as it closes), so the picture holds still
+        // under the thumb while the pad is up rather than sliding after the runners toward the bases.
+        let pick = play.relay ?? (released ? nil : play.pick)
+        let deep = isDeep(play, chance: chance, loose: loose)
+        let lead = deep ? leadRunner(run, at: t) : nil
+        // After the throw the runners are kept as far on as the pick reached (where they would be as it closed),
+        // so the picture doesn't pull back in as the ball leaves the hand.
+        let picked = play.choice?.closes
+        func span(_ r: Baseball.LiveRunner) -> (from: Double, to: Double) {
+            if let pick { return (min(t, pick.opens), max(t, pick.closes)) }
+            return (t, max(t + followLead, picked ?? 0))
+        }
+        // The runners that matter: every runner still running in the infield; on a ball in the outfield the lead
+        // runner alone (and the base he goes for), at a size that reads, the rest shown by their edge arrows.
+        // The bases where runners were put out stay in the picture, so the camera settles on the bag where the
+        // play ended rather than drifting off it.
         var middle = Vec2(0, 0), count = 0.0
         for base in 1...4 where targets & 1 << (base - 1) != 0 {
             middle = middle + Baseball.basePosition(base)
             count += 1
         }
-        for leg in run.runners {
+        var outs = 0
+        for event in run.events ?? [] where event.out && event.at <= t + 1e-9 && (1...4).contains(event.base) {
+            outs |= 1 << (event.base - 1)
+        }
+        if deep, lead != nil { outs = 0 }
+        for base in 1...4 where outs & 1 << (base - 1) != 0 && targets & 1 << (base - 1) == 0 {
+            middle = middle + Baseball.basePosition(base)
+            count += 1
+        }
+        for (i, leg) in run.runners.enumerated() {
+            if let lead, lead != i { continue }
             let r = leg.advanced(to: t)
             guard r.inPlay else { continue }
-            middle = middle + Baseball.basePath(r.spot(at: t))
+            middle = middle + Baseball.basePath(r.spot(at: span(r).from))
             count += 1
             if (1...4).contains(r.goal) {
                 middle = middle + Baseball.basePosition(r.goal)
@@ -927,25 +999,68 @@ public enum SpoonBallFraming {
             }
         }
         let focus = count == 0 ? subject.focus : Vec2.lerp(subject.focus, middle * (1 / count), 0.5)
-        var framer = Framer(focus: focus, elevation: chased ? followElevation : infieldFollowElevation)
-        framer.addSafeBall(subject.ball)
-        framer.addSafeBall(subject.ballAhead)
+        var framer = Framer(focus: focus, elevation: chased || deep ? followElevation : infieldFollowElevation)
+        framer.addSafeBall(subject.ball, top: decisionTop)
+        framer.addSafeBall(subject.ballAhead, top: decisionTop)
         if !released {
-            framer.addSafeFigure(subject.fielder)
-            framer.addSafeFigure(subject.fielderAhead)
-            if chance.window > 0 {
+            framer.addSafeFigure(subject.fielder, top: decisionTop)
+            framer.addSafeFigure(subject.fielderAhead, top: decisionTop)
+            if chance.window > 0, loose == nil {
                 framer.addGloveRing(chance.point, radius: gloveRingRadius + (chance.flight != nil ? flightGloveRoom : 0))
             }
         }
-        for leg in run.runners {
+        for (i, leg) in run.runners.enumerated() {
+            if let lead, lead != i { continue }
             let r = leg.advanced(to: t)
             guard r.inPlay else { continue }
-            framer.addSafeFigure(Baseball.basePath(r.spot(at: t)))
-            framer.addSafeFigure(Baseball.basePath(r.spot(at: t + followLead)))
+            // Along the way as well as at the ends: the thumbs' corners aren't convex, so a runner between two
+            // points clear of them could still cross one.
+            let (from, to) = span(r)
+            let steps = to - from > followLead + 1e-6 ? runnerSamples : 1
+            for k in 0...steps {
+                framer.addSafeFigure(Baseball.basePath(r.spot(at: from + (to - from) * Double(k) / Double(steps))))
+            }
             if (1...4).contains(r.goal) { framer.addSafeBase(r.goal) }
+        }
+        for base in 1...4 where outs & 1 << (base - 1) != 0 {
+            framer.addSafeFigure(Baseball.basePosition(base))
+            framer.addSafeBase(base)
         }
         for base in 1...4 where targets & 1 << (base - 1) != 0 { framer.addSafeBase(base, target: true) }
         return framer.shot(focus: focus, nearest: infieldFollowNearest)
+    }
+
+    /// How many steps a runner's span is framed in at a decision (`decisionFraming`) when it is longer than
+    /// `followLead`: the pick's span.
+    static let runnerSamples = 4
+
+    /// Where the fielder with the ball and the ball itself may sit at a decision (a share of the half-height above
+    /// the middle): lower than the follow box's top, so the thrower stands clear of the play line in the top slot
+    /// (on the SE their cap no higher than y 79, the slot's pill ending at y 48).
+    public static let decisionTop: Float = 0.58
+
+    /// Whether a live play's decision is framed as an outfield one (`decisionFraming`): the ball played in the
+    /// outfield, where taking in every runner and every base would leave the pieces a few points tall. Then the
+    /// ball, its fielder, the lead runner and the base he goes for (`leadRunner`), and the bases a throw can go to.
+    static func isDeep(_ play: Play, chance: Baseball.FieldChance, loose: Baseball.HitRecord?) -> Bool {
+        let spot = loose.map { Vec2($0.fieldX, $0.fieldY) } ?? chance.point
+        return spot.length >= chaseFrom
+    }
+
+    /// The lead runner on a live play at play time `t`: the one furthest round the bases still running them (the
+    /// index into `run.runners`), nil with nobody left on.
+    static func leadRunner(_ run: Baseball.RunPlay, at t: Double) -> Int? {
+        var best: Int?, furthest = -Double.infinity
+        for (i, leg) in run.runners.enumerated() {
+            let r = leg.advanced(to: t)
+            guard r.inPlay else { continue }
+            let s = r.spot(at: t)
+            if s > furthest + 1e-9 {
+                furthest = s
+                best = i
+            }
+        }
+        return best
     }
 
     /// The fixed shot after a quick catch with `bases` occupied: the diamond for a ball fielded on the ground or
@@ -1494,15 +1609,15 @@ public enum SpoonBallFraming {
         }
 
         /// A piece at `p` (foot and head) kept clear of the thumbs' corners.
-        mutating func addSafeFigure(_ p: Vec2, margin: Float = safeFigureMargin) {
-            addSafe(world(p, height: 0), margin: margin)
-            addSafe(world(p, height: figureHeight + 0.5), margin: margin)
+        mutating func addSafeFigure(_ p: Vec2, margin: Float = safeFigureMargin, top: Float = followTop) {
+            addSafe(world(p, height: 0), margin: margin, top: top)
+            addSafe(world(p, height: figureHeight + 0.5), margin: margin, top: top)
         }
 
         /// The ball (its shadow and the room above it) kept clear of the thumbs' corners.
-        mutating func addSafeBall(_ ball: (ground: Vec2, top: Float)) {
-            addSafe(world(ball.ground, height: 0), margin: safeBallMargin)
-            addSafe(world(ball.ground, height: ball.top), margin: safeBallMargin)
+        mutating func addSafeBall(_ ball: (ground: Vec2, top: Float), top: Float = followTop) {
+            addSafe(world(ball.ground, height: 0), margin: safeBallMargin, top: top)
+            addSafe(world(ball.ground, height: ball.top), margin: safeBallMargin, top: top)
         }
 
         /// A base's middle kept clear of the thumbs' corners; a throw target's (`target`) with room for its marker
@@ -2130,6 +2245,8 @@ public struct SpoonBallCamera: Sendable {
     private var lookVelocity = SIMD3<Float>(repeating: 0)
     private var fovVelocity: Float = 0
     private var behindPlateVelocity: Float = 0
+    /// The moving camera's last wanted shot before an aim that holds (`CameraAim.holds`): what it keeps going to.
+    private var held: SpoonBallFraming.Shot?
 
     /// Angular frequency of the spring (per second).
     public static let stiffness: Float = 9
@@ -2148,6 +2265,7 @@ public struct SpoonBallCamera: Sendable {
         look = aim.shot.look
         fieldOfView = aim.shot.fieldOfView
         behindPlate = aim.kind.behindPlate
+        held = aim.follows ? aim.shot : nil
     }
 
     /// Steps `dt` seconds toward `kind`'s shot; `cut` jumps straight there (Reduce Motion, the first frame).
@@ -2162,7 +2280,12 @@ public struct SpoonBallCamera: Sendable {
     /// other move out of those shots (to the field shot after a third out on a strikeout, or as the game ends)
     /// eases, as today.
     public mutating func follow(_ aim: SpoonBallFraming.CameraAim, dt: Double, cut: Bool = false) {
-        let shot = aim.shot
+        var shot = aim.shot
+        if aim.follows, aim.holds, !cut, let held {
+            shot = held
+        } else {
+            held = aim.follows ? shot : nil
+        }
         let leavesPlate = SpoonBallFraming.cutsAtContact && (aim.follows || aim.kind == .infield)
             && behindPlate >= 0.999 && aim.kind.behindPlate == 0
         if cut || leavesPlate || Self.turnsRound(from: self.shot, to: shot) {

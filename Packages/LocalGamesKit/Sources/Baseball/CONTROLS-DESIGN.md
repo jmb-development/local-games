@@ -448,8 +448,31 @@ screen until "Out". Fixed in the camera, not with a mini-map:
   far back and high to keep the ball, still by the plate, in the box with a deep fielder; the fielder and the
   glove ring keep their boxes.
 
-`BaseballFollowCameraTests.checkTheRunnersAreClearOfTheThumbsAtEveryDecision` checks every runner and the ball are
-on screen and clear of the thumbs through every throw pick (once the camera has had a moment to get there), on the
+Second playtest (video and match log), and what changed:
+
+- **Outfield balls** (`isDeep`: the ball played 50 or more out): on outfield hits the camera stayed tight on the
+  ball and the fielder for 2 to 3 s with the runners off screen, then cut out to the whole tabletop, runners 3 to
+  5 px tall. Now one decision framing from contact (`looseFraming`, the ball loose in the outfield) through the
+  pick-up and the throw: the ball, the fielder running it down, the lead runner (`leadRunner`, furthest round) and
+  the base he goes for, and the bases a throw can go to. The other runners are left to their edge arrows. A
+  catch is still followed to the glove as before, then eases out to the same framing.
+- **Edge arrows**: they never showed on those plays because a runner behind the camera (by home, the camera out in
+  the outfield) projects to nothing and was dropped. `Shot.projectForEdge` puts such a point far off the screen in
+  the direction it lies, so the arrow points at him from the bottom edge.
+- **Holding still under the pad**: while a pick is open (`Baseball.openPick`, the throw on from a bag included) the
+  runners are framed over the whole pick (where they are as it opens and where they will be as it closes), so the
+  picture no longer slides toward the target under the tap; after the throw they are kept as far on as the pick
+  reached, so the picture doesn't pull back in as the ball leaves.
+- **Settling** after an out at first: the bases where runners were put out stay in the framing, and once the play
+  is on the board (`RunPlay.done`) the rig holds the framing it had as the play ended (`CameraAim.holds`) until
+  the next phase, so first base no longer slides away.
+- **The throw on from a bag** (`relayPickBase`): framed with the bag the ball is on and the relay's targets.
+- **The thrower under the play line**: the fielder with the ball and the ball keep below `decisionTop` (0.58 of
+  the half-height, SE y 79 and down) at a decision, clear of the top slot's pill.
+
+`BaseballFollowCameraTests.checkTheRunnersAreClearOfTheThumbsAtEveryDecision` checks every runner (on an outfield
+ball the lead runner; the others off screen with their arrows or clear) and the ball are on screen and clear of
+the thumbs through every throw pick (once the camera has had a moment to get there), on the
 SE and a wide phone, on the fielder's phone and a batting player's; the throw targets' check now keeps the base
 clear of the throw pad and the column's place (its marker of the app's circles and the scoreboard). No runner
 chip on the pads was needed.
