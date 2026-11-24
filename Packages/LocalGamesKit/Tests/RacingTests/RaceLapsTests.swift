@@ -29,8 +29,13 @@ final class RaceLapsTests: XCTestCase {
         Racing.startRace(&s, on: .classic(0))   // Setting Up, a 5,650 lap
         XCTAssertEqual(s.laps, 4)
         XCTAssertEqual(Racing.publicView(s).laps, 4)
-        Racing.startRace(&s, on: .classic(2))   // Cookie Jar Valley, the longest
-        XCTAssertEqual(s.laps, 3)
-        XCTAssertEqual(Racing.publicView(s).laps, 3)
+        // A circuit raced over a different number of laps (every classic slot is a 4-lap scene now; the generated
+        // circuits vary).
+        let other = try XCTUnwrap((1...40).lazy.map { RaceTrackID.generated(seed: UInt32($0) &* 2_654_435_761) }
+            .map { ($0, Racing.laps(lapLength: RaceCourse.course(for: RaceCircuit.local($0)).track.length)) }
+            .first { $0.1 != 4 })
+        Racing.startRace(&s, on: other.0)
+        XCTAssertEqual(s.laps, other.1)
+        XCTAssertEqual(Racing.publicView(s).laps, other.1)
     }
 }

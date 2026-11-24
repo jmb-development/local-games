@@ -14,7 +14,7 @@ import RealtimeKit
 /// 2. **Pitch** (`Phase.pitch`): every phone animates the same deterministic flight (`PitchRecord`) from when the
 ///    view arrived, with a frame closing on the strike zone as the ball comes in. Before and during the pitch the
 ///    batter moves the spoon over the strike zone (the left thumb) and picks a swing (`SwingKind`: Swing, Power,
-///    or Bunt); one tap swings (a squared bunt goes by itself as the ball arrives): the **batter's phone judges
+///    or Bunt, a toggle that stays on for the at-bat); one tap swings (a squared bunt goes by itself as the ball arrives): the **batter's phone judges
 ///    contact** against the moment of the tap (latency-free on a call) and sends `.swing(Swing)` with the seconds
 ///    since the pitch arrived, the spoon's spot and the kind. The ball's middle has to meet the spoon (its bowl,
 ///    or its neck for a jammed hit; Power's bowl is smaller, the bunt's wide and flat) and the swing has to be in
@@ -261,14 +261,19 @@ public enum Baseball: GameDefinition {
         public var y: Double
         public var accuracy: Double
         public var release: Double?
-        enum CodingKeys: String, CodingKey { case kind = "k", x, y, accuracy = "a", release = "r" }
+        /// A computer pitcher's level (`BotSkill.level`, 0...1), so the host knows how steady that computer's
+        /// fielders are (`State.computerLevels`, `computerLevel`). Nil (left out of the message) from a phone.
+        public var level: Double?
+        enum CodingKeys: String, CodingKey { case kind = "k", x, y, accuracy = "a", release = "r", level = "lv" }
 
-        public init(kind: PitchKind, x: Double, y: Double, accuracy: Double, release: Double? = nil) {
+        public init(kind: PitchKind, x: Double, y: Double, accuracy: Double, release: Double? = nil,
+                    level: Double? = nil) {
             self.kind = kind
             self.x = x
             self.y = y
             self.accuracy = accuracy
             self.release = release.map { Baseball.round($0, 3) }
+            self.level = level.map { Baseball.round(min(max($0, 0), 1), 3) }
         }
     }
 
@@ -311,10 +316,17 @@ public enum Baseball: GameDefinition {
         public var aimY: Double
         /// How the wind-up went (nil for a pitch thrown for a pitcher who ran out of time).
         public var grade: PitchGrade?
-        enum CodingKeys: String, CodingKey { case number = "n", kind = "k", x, y, aimX = "ax", aimY = "ay", grade = "g" }
+        /// Thrown from the third-base side of the mound (`Baseball.pitchesFromThird`: a right-handed pitcher):
+        /// the hand, the wind-up and the release are the mirror of the first-base side's (`releaseWorld(third:)`).
+        /// Where and when it crosses the zone, and how it breaks, are the same. Nil: the first-base side, as every
+        /// pitch before handedness.
+        public var third: Bool? = nil
+        enum CodingKeys: String, CodingKey {
+            case number = "n", kind = "k", x, y, aimX = "ax", aimY = "ay", grade = "g", third = "tb"
+        }
 
         public init(number: Int, kind: PitchKind, x: Double, y: Double, aimX: Double, aimY: Double,
-                    grade: PitchGrade? = nil) {
+                    grade: PitchGrade? = nil, third: Bool = false) {
             self.number = number
             self.kind = kind
             self.x = x
@@ -322,7 +334,11 @@ public enum Baseball: GameDefinition {
             self.aimX = aimX
             self.aimY = aimY
             self.grade = grade
+            self.third = third ? true : nil
         }
+
+        /// Thrown from the third-base side (`third`).
+        public var fromThird: Bool { third == true }
 
         /// Seconds from release to the plate (a perfect wind-up is quicker, a hanging one slower).
         public var flight: Double { kind.flight * (grade?.flightScale ?? 1) }
@@ -350,21 +366,30 @@ public enum Baseball: GameDefinition {
         public var x: Double?
         /// Swing, Power or Bunt (nil: an older phone's swing, judged by `power`).
         public var kind: SwingKind?
+        /// Batted from the left batter's box (`AvatarLook.bats`): the spoon's handle is on the other side of the
+        /// bowl and early pulls the ball to right field (`Baseball.contact` judges the mirror). Nil: right-handed,
+        /// as every swing before. The host sets it from the batter (`State.leftBatters`) whatever a phone sent.
+        public var left: Bool? = nil
 
         /// How this swing meets the ball (`Baseball.swingShape`).
         public var shape: SwingShape { Baseball.swingShape(kind: kind, power: power) }
-        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p", x, kind = "k" }
+        /// Batted left-handed.
+        public var isLeft: Bool { left == true }
+        enum CodingKeys: String, CodingKey {
+            case pitch = "n", time = "t", height = "h", power = "p", x, kind = "k", left = "l"
+        }
 
         /// Values are rounded (ms / thousandths) so the batter's preview and the host compute the same contact.
         /// With a `kind`, the power sent is the kind's (`SwingKind.power`).
         public init(pitch: Int, time: Double, height: Double = 0, power: Double = 0.5, x: Double? = nil,
-                    kind: SwingKind? = nil) {
+                    kind: SwingKind? = nil, left: Bool = false) {
             self.pitch = pitch
             self.time = Baseball.round(time, 3)
             self.height = Baseball.round(height, 3)
             self.power = Baseball.round(kind?.power ?? power, 3)
             self.x = x.map { Baseball.round($0, 3) }
             self.kind = kind
+            self.left = left ? true : nil
         }
     }
 
@@ -494,7 +519,7 @@ public enum Baseball: GameDefinition {
         /// off the spoon flies, bounces and rolls (`BallFlight`) and the fielders' reach decides the play
         /// (`flightPlay`). Off: the rules table decides it, exactly as before.
         public var realFlightOn = false
-        /// Computer players (a child on a side fields ahead of a computer teammate).
+        /// Computer players (they take their turns at both defensive jobs like anyone, `whoDefends`).
         public var bots: Set<PlayerID> = []
         /// Who runs the fielder on every fielding chance this half (`chooseFieldBy`); copied into `FieldChance.by`.
         public var fieldBy: PlayerID?
@@ -535,6 +560,24 @@ public enum Baseball: GameDefinition {
         /// The steal on this pitch as first decided, and the pitch clock its call started at (`applyStealThrow`).
         public var stealSettled: StealSettled?
         public var stealCallClock: Double?
+        /// The people who bat left-handed (`AvatarLook.batsLeft`, from the players' looks at the start). The batter's
+        /// side goes out in the view (`PublicView.batsLeft`) and onto every swing (`Swing.left`).
+        public var leftBatters: Set<PlayerID> = []
+        /// A computer's side at the plate is a lineup, not one person: the hands of the generated teammates who take
+        /// its turns (`Baseball.batterBatsLeft`), per team, dealt like every generated lineup's (three batters in
+        /// ten bat left). Without it a computer who bats right sent every one of its at-bats up right-handed.
+        public var lineupLefties: [[Bool]] = [[], []]
+        /// The people who throw left-handed (`AvatarLook.throwsLeft`): a pitcher's hand decides the side of the
+        /// mound the pitch leaves from (`Baseball.pitchesFromThird`).
+        public var leftArms: Set<PlayerID> = []
+        /// A computer on the mound stands for its side's pitching staff, not one arm: the hands of the pitchers who
+        /// take its turns on the mound (`Baseball.pitchesFromThird`), per team, one a half-inning, dealt like every
+        /// generated lineup's throwers (one in four throws left, so about three matches in four against a computer
+        /// see a left-hander on its mound). Without it a right-handed computer pitched every inning right-handed.
+        public var staffLefties: [[Bool]] = [[], []]
+        /// Each computer's level (`BotSkill.level`), as its pitches say it (`Aim.level`): how steady its fielders
+        /// are (`computerLevel`). Host only; empty until a computer has pitched.
+        public var computerLevels: [PlayerID: Double] = [:]
     }
 
     /// What every phone sees. Changes only at events (no per-tick fields), so it is re-sent rarely.
@@ -600,13 +643,26 @@ public enum Baseball: GameDefinition {
         /// While the pitcher gets ready (`.aim`): the runners a batter who runs their own runners has sent to steal
         /// on the coming pitch (`State.stealArm`, bits 1...3 by base; nil: none). `stealBy` names that batter then.
         public var stealArm: Int? = nil
+        /// The batter bats left-handed (`State.leftBatters`): every phone stands them in the left batter's box and
+        /// mirrors the swing, and the batter's phone puts it on the swing (`Swing.left`). Nil: right-handed (and
+        /// from a host before handedness).
+        public var batsLeft: Bool? = nil
+        /// The pitcher throws from the third-base side of the mound (`Baseball.pitchesFromThird`: right-handed), so
+        /// every phone draws the tomato in that hand and the wind-up mirrored. Nil: the first-base side, as before.
+        public var pitcherThird: Bool? = nil
+        /// Who runs the batting side's bases (`Baseball.chooseRunBy`: on a side of two the one not batting, a
+        /// person before a computer), so their phone can say it ("You run the bases"). Nil with base running off,
+        /// and from a host before it.
+        public var runner: PlayerID? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
             case fielder = "fb", realFlight = "rf", foul = "fl"
-            case run = "rp", steal = "sl", stealBy = "sb", pace = "pc", stealArm = "sa"
+            case run = "rp", steal = "sl", stealBy = "sb", pace = "pc", stealArm = "sa", batsLeft = "bl"
+            case pitcherThird = "p3"
+            case runner = "rb"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -671,13 +727,16 @@ public enum Baseball: GameDefinition {
          Stealing: while the pitch is on its way, the one running the runners can pick runners and tap Steal \
         (Run, at the pitch): they lean and go the moment the pitcher lets go. If you bat and run the runners \
         too, tap Steal before the pitch instead (tap it again to stay). The catcher throws to the base: get there first and it's yours. A \
-        foul sends them back, and if the batter hits it they have a head start.
+        foul sends them back, and if the batter hits it they have a head start. When the other side steals, tap \
+        Throw! as soon as your catcher has the ball: the quicker the tap, the quicker the throw.
         """ : ""
         let fielding = chase ? """
-        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. \(who) \
-        Hold to run your fielder to the ball, let go to \
-        catch: let go when the rings meet. Just out of reach, it says Dive: let go to dive for it. Miss, and it \
-        drops for a hit.
+        Fielding: \(who) A ball in the air: your fielder runs under it and catches it by himself; push the \
+        stick on the left to steer him. If he is coming up just short, the button on the right says Dive: tap \
+        it to dive for the ball. A ground ball, or a hit that drops in where nobody can catch it: its path is \
+        drawn on the field and your fielder starts toward it by himself, enough for a ball hit at him. Push the \
+        stick to take over and run him to the path before the ball gets there; he scoops it up by himself. Miss \
+        it, and it rolls on past him for a hit.
         """ : """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. Anyone on the \
         fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit.
@@ -690,11 +749,12 @@ public enum Baseball: GameDefinition {
         screen to move the spoon over the box: the middle of the stick is the middle of the box. A ring closes on \
         the tomato as it comes in: tap the right side of the screen to swing as it reaches the box. The middle \
         of the tomato has to meet the spoon: the bowl, or the handle end, which only bloops it. There are three \
-        swings. Swing is the normal one: line drives and grounders, and a home run only when it is just right. \
-        Tap Power first for a big swing: the spoon is smaller and the timing tighter, so it misses more, but \
-        when you hit it, it goes a long way. Tap Bunt to hold the spoon flat in the box: it pushes the tomato \
-        softly in front of the plate by itself when the tomato meets the spoon, to move your runners up (tap Bunt \
-        again to pull it back). Right on time with the ball in the middle of the spoon is Perfect. A little early \
+        swings, and two buttons side by side. Swing is the normal one: line drives and grounders, and a home run \
+        only when it is just right. Power is a big swing: the spoon is smaller and the timing tighter, so it misses \
+        more, but when you hit it, it goes a long way. Turn on Toggle bunt, above them, to hold the spoon flat in \
+        the box: it pushes the tomato softly in front of the plate by itself when the tomato meets the spoon, to \
+        move your runners up. While it is on, Swing and Power are greyed out; it stays on for the at-bat until you \
+        turn it off. Right on time with the ball in the middle of the spoon is Perfect. A little early \
         pulls the ball to the left, a little late pushes it to the right. The top of the spoon lifts it into the \
         air (too high and it pops up), the bottom hits it along the ground. Leave a pitch outside the box alone \
         for a ball.
@@ -706,7 +766,7 @@ public enum Baseball: GameDefinition {
 
         \(fielding) When a throw can get someone out, a throw pad comes up under your right thumb with a \
         button for each base, laid out like the diamond: second at the top, first on the right, third on the \
-        left, home at the bottom. Tap the base to throw to; the best throw is lit with a star. \(meterWords)Throw to the base \
+        left, home at the bottom. Tap a base and the ball goes there at once; the best throw is lit with a star. \(meterWords)Throw to the base \
         the lead runner is running to for a force out, or to first for the batter. On a deep catch with \
         a runner on third, throw home to race them in. If you don't pick, the throw goes to the usual base.\(runningText)\(stealingText)
 
@@ -742,6 +802,16 @@ public enum Baseball: GameDefinition {
         state.runOn = running
         state.stealOn = running && stealing
         state.bots = Set(players.filter(\.isBot).map(\.id))
+        state.leftBatters = Set(players.filter(Self.batsLeft).map(\.id))
+        state.lineupLefties = teams.indices.map { t in
+            AvatarLook.lineup(seed: "spoonball-hands-\(t)-" + teams[t].map(\.rawValue).sorted().joined(separator: ","),
+                              count: lineupSize - 1, match: seed).map(\.batsLeft)
+        }
+        state.leftArms = Set(players.filter(Self.throwsLeft).map(\.id))
+        state.staffLefties = teams.indices.map { t in
+            AvatarLook.lineup(seed: "spoonball-arms-\(t)-" + teams[t].map(\.rawValue).sorted().joined(separator: ","),
+                              count: lineupSize, match: seed).map(\.throwsLeft)
+        }
         if teams.contains(where: \.isEmpty) {
             state.finished = true
             state.phase = .over
@@ -764,8 +834,11 @@ public enum Baseball: GameDefinition {
             switch action {
             case let .pitch(aim):
                 try validatePitch(state, aim, from: player)
+                if let level = aim.level, state.bots.contains(player) { state.computerLevels[player] = level }
                 return throwPitch(&state, aim, accuracy: state.difficulty.tuning.pitchAccuracy)
-            case let .swing(swing):
+            case var .swing(swing):
+                // The batter's side is the host's to say, whatever the phone sent.
+                swing.left = batterBatsLeft(state) ? true : nil
                 let pitch = try validateBatterAction(state, pitchNumber: swing.pitch, from: player)
                 try validateSwing(state, swing, pitch: pitch)
                 return resolveSwing(&state, swing, pitch: pitch)
@@ -777,6 +850,8 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
+                // A grounder being cut off has no try: it is scooped when the fielder gets to its path (`cutCatch`).
+                if isCut(chance, route: state.route) { return [] }
                 noteSteeredMisplay(&state, attempt, chance: chance, by: player)
                 if let toward = attempt.diveToward, !isTargetRoute(state.route) {
                     // A dive on the stick: from its moment the fielder flies out that way (every phone draws it
@@ -1017,7 +1092,8 @@ public enum Baseball: GameDefinition {
         let y = min(max(landed.y, -pitchLimit), pitchLimit)
         state.pitchNumber += 1
         state.pitch = PitchRecord(number: state.pitchNumber, kind: aim.kind, x: round(x, 2), y: round(y, 2),
-                                  aimX: round(aim.x, 2), aimY: round(aim.y, 2), grade: grade)
+                                  aimX: round(aim.x, 2), aimY: round(aim.y, 2), grade: grade,
+                                  third: pitchesFromThird(state))
         state.call = nil
         state.hit = nil
         state.steal = nil
@@ -1136,10 +1212,12 @@ public enum Baseball: GameDefinition {
             return callFoul(&state)
         }
         let auto: HitRecord
-        let play: (chance: FieldChance, fielded: HitRecord, missed: HitRecord)?
+        var play: (chance: FieldChance, fielded: HitRecord, missed: HitRecord)?
         if real {
             (auto, play) = flightPlay(ball, bases: state.bases, outs: state.outs, difficulty: state.difficulty,
                                       rng: &state.rng)
+            // A ground ball through for a hit, to a person's fielders: theirs to cut off too (`groundHitChance`).
+            if play == nil { play = groundHitChance(ball, auto: auto, state: state) }
         } else {
             auto = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
             play = fieldingChance(ball, auto: auto, bases: state.bases, outs: state.outs,
@@ -1151,12 +1229,14 @@ public enum Baseball: GameDefinition {
             state.hit = nil
             var chance = contest.chance
             chance.by = state.fieldBy
+            // A person's grounder: theirs to cut off on the stick (`cutsOff`), the path open a beat past the spot.
+            if cutsOff(state, chance) { chance.cutUntil = round(chance.time + cutLate, 2) }
             state.chance = chance
             state.route = []
             state.ifFielded = contest.fielded
             state.ifMissed = contest.missed
-            beginPhase(&state, .play, seconds: contest.chance.time
-                       + catchLate(contest.chance, window: contest.chance.window) + fieldGrace)
+            beginPhase(&state, .play, seconds: max(contest.chance.time
+                       + catchLate(contest.chance, window: contest.chance.window), chance.cutUntil ?? 0) + fieldGrace)
             openRun(&state, chance: chance)
             return stealIntoPlay(&state, swing: swing)
         }
@@ -1379,6 +1459,10 @@ public enum Baseball: GameDefinition {
             if let effects = stepHomeRun(&state, at: elapsed) { return effects }
             // A live play (base running): the runners run and the throws are called every step.
             let live = stepLive(&state) ?? []
+            // A person's grounder is scooped where they cut it off, or rolls through (`cutCatch`).
+            if let cut = cutCatch(&state, at: elapsed) { return live + cut }
+            // A routine ball the fielder is under is caught as it gets there, no press (`autoCatch`).
+            if let caught = autoCatch(&state, at: elapsed) { return live + caught }
             guard state.step - state.phaseStep >= state.phaseSteps else { return live }
             // Nobody tapped in time: the ball drops or gets through.
             if state.chance != nil, state.throwChoice == nil { return live + resolveCatch(&state, fielded: false) }
@@ -1556,7 +1640,62 @@ public enum Baseball: GameDefinition {
                    pace: pace == 1 ? nil : pace,
                    stealArm: stealArmBy(state) == nil ? nil : state.stealArm.flatMap {
                        $0.pitch == state.pitchNumber + 1 ? $0.runners : nil
-                   })
+                   },
+                   batsLeft: batterBatsLeft(state) ? true : nil,
+                   pitcherThird: pitchesFromThird(state) ? true : nil,
+                   runner: state.finished ? nil : chooseRunBy(state))
+    }
+
+    /// The people a side shows at the plate in turn (its players' own characters, then generated teammates).
+    public static let lineupSize = 9
+
+    /// Whether the batter at the plate now bats left. A person bats from their own side every time. A computer
+    /// stands for its side's whole lineup: its turns go round nine people (its own character first, then the
+    /// generated teammates whose hands `State.lineupLefties` holds), so a computer's side sends up a realistic mix
+    /// of lefties and righties, and every phone draws the teammate whose hand matches (`PublicView.batsLeft`).
+    static func batterBatsLeft(_ state: State) -> Bool {
+        guard let batter = state.batter else { return false }
+        guard state.bots.contains(batter) else { return state.leftBatters.contains(batter) }
+        let turn = max(state.battingOrder[state.half] - 1, 0) % lineupSize
+        let hands = state.lineupLefties.indices.contains(state.half) ? state.lineupLefties[state.half] : []
+        guard turn > 0, turn - 1 < hands.count else { return state.leftBatters.contains(batter) }
+        return hands[turn - 1]
+    }
+
+    /// Whether `player` bats left-handed: their own character's choice (`AvatarLook.bats`), or for a computer
+    /// player the seeded look's (a realistic share bat left). A person who never made a character bats right.
+    public static func batsLeft(_ player: PlayerInfo) -> Bool {
+        player.look?.batsLeft ?? (player.isBot && player.displayLook.batsLeft)
+    }
+
+    /// The hand the pitcher has always been drawn throwing with: the left (the tomato held on the first-base side
+    /// of the mound, the mitt on the right hand). A pitcher who throws with the other hand is drawn as its mirror.
+    public static let drawnPitcherThrowsLeft = true
+
+    /// Whether the pitcher throws from the third-base side of the mound: a right-handed one (`AvatarLook.throwing`,
+    /// `State.leftArms`), the mirror of the left-hander every pitcher used to be drawn as.
+    public static func pitchesFromThird(_ state: State) -> Bool {
+        state.pitcher != nil && pitcherThrowsLeft(state) != drawnPitcherThrowsLeft
+    }
+
+    /// Whether the pitcher on the mound now throws left. A person always pitches with their own hand. A computer
+    /// stands for its side's staff: each of its turns on the mound (one a half-inning, `State.pitchingOrder`) goes
+    /// to the next pitcher of the staff `State.staffLefties` holds, so a computer's side sends out a realistic mix
+    /// of left- and right-handers, and every phone draws a teammate who throws with that hand
+    /// (`PublicView.pitcherThird`).
+    static func pitcherThrowsLeft(_ state: State) -> Bool {
+        guard let pitcher = state.pitcher else { return false }
+        let side = 1 - state.half
+        guard state.bots.contains(pitcher), state.staffLefties.indices.contains(side),
+              !state.staffLefties[side].isEmpty else { return state.leftArms.contains(pitcher) }
+        let staff = state.staffLefties[side]
+        let turn = max(state.pitchingOrder[side] - 1, 0) % staff.count
+        return staff[turn]
+    }
+
+    /// Whether `player` throws left-handed, the same way (`AvatarLook.throwing`).
+    public static func throwsLeft(_ player: PlayerInfo) -> Bool {
+        player.look?.throwsLeft ?? (player.isBot && player.displayLook.throwsLeft)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

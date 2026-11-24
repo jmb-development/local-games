@@ -50,6 +50,13 @@ extension Baseball {
         SpoonBallFraming.onMound(SIMD3<Double>(3.3, 6.2, Double(-17 as Float)))
     }
 
+    /// Where the pitcher lets go from either side of the mound: `releaseWorld`, or its mirror across the mound's
+    /// middle for a pitch thrown from the third-base side (`PitchRecord.third`, a right-handed pitcher).
+    public static func releaseWorld(third: Bool) -> SIMD3<Double> {
+        let r = releaseWorld
+        return third ? SIMD3(-r.x, r.y, r.z) : r
+    }
+
     /// The world point where `pitch` crosses the zone plane: its record's `x`, `y` (zone units) at z = 0.
     public static func plateCrossing(_ pitch: PitchRecord) -> SIMD3<Double> {
         let s = Double(SpoonBallFraming.zoneScale)
@@ -94,6 +101,8 @@ extension Baseball {
         public var duration: Double
         /// The path's own velocity at the plate (the parabola run at a steady time, before `progress`).
         public var pathPlateVelocity: SIMD3<Double>
+        /// Where it leaves the hand (`Baseball.releaseWorld(third:)`).
+        public var release: SIMD3<Double>
 
         public init(_ pitch: PitchRecord) {
             let t = pitch.flight
@@ -102,7 +111,8 @@ extension Baseball {
                 * Double(SpoonBallProportions.figure)
             duration = t
             // From release + v0 t + a t^2 / 2 = plate, written from the plate end.
-            pathPlateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t
+            release = Baseball.releaseWorld(third: pitch.fromThird)
+            pathPlateVelocity = (plate - release + acceleration * (0.5 * t * t)) / t
             plateVelocity = pathPlateVelocity * Self.plateSpeedShare
         }
 
@@ -139,7 +149,7 @@ extension Baseball {
         /// x across and y up): the bend a batter sees. Gravity's part is in `y`.
         public var midwayBend: SIMD2<Double> {
             let mid = plate + pathOffset(-duration / 2)
-            let chord = (Baseball.releaseWorld + plate) * 0.5
+            let chord = (release + plate) * 0.5
             return SIMD2(mid.x - chord.x, mid.y - chord.y)
         }
 
@@ -190,6 +200,11 @@ public enum SpoonBallPitchPath {
     /// Where the hand draws the ball back to during the wind-up, and when (a fraction of `Baseball.windup`, as the
     /// pitcher piece rocks back): behind and above the resting `SpoonBallFraming.handSpot`, still beside the piece.
     public static var cock: SIMD3<Float> { F.onMound([4.4, 6.6, -20.0]) }
+    /// `cock` on either side of the mound (`PitchRecord.third`: mirrored across its middle).
+    public static func cock(third: Bool) -> SIMD3<Float> {
+        let c = cock
+        return third ? SIMD3(-c.x, c.y, c.z) : c
+    }
     public static let cockAt = 0.7
 
     /// The pitch's drawn floor is reached smoothly over this much height either side of it (world units), so a
@@ -246,10 +261,12 @@ public enum SpoonBallPitchPath {
     /// back, then whipped forward to the release, arriving there at the flight's own release velocity.
     static func handPath(_ flight: Baseball.PitchFlight, at time: Double) -> SIMD3<Float> {
         let back = Baseball.windup * cockAt
-        if time <= 0 { return F.handSpot }
+        let third = flight.release.x < 0
+        let hand = F.handSpot(third: third), cock = cock(third: third)
+        if time <= 0 { return hand }
         if time <= back {
             let u = Float(time / back)
-            return F.handSpot + (cock - F.handSpot) * (u * u * (3 - 2 * u))
+            return hand + (cock - hand) * (u * u * (3 - 2 * u))
         }
         let span = Baseball.windup - back
         let s = Float(min((time - back) / span, 1))
@@ -346,24 +363,24 @@ public enum SpoonBallPitchPreview {
     public static func shown(view: Baseball.PublicView, me: PlayerID, kind: Baseball.PitchKind,
                              target: Vec2?) -> [SIMD3<Float>] {
         guard view.pitcher == me, view.phase == .aim, let target else { return [] }
-        return points(kind: kind, aim: target)
+        return points(kind: kind, aim: target, third: view.pitcherThird == true)
     }
     /// The share of the flight before the first dot: clear of the pitcher's hand and the tomato held in it.
     public static let from = 0.14
 
     /// The pitch the preview draws: `kind` at the target `aim` (zone units, clamped to where a pitch may be aimed),
     /// with no grade (a Good release's break and flight time).
-    public static func pitch(kind: Baseball.PitchKind, aim: Vec2) -> Baseball.PitchRecord {
+    public static func pitch(kind: Baseball.PitchKind, aim: Vec2, third: Bool = false) -> Baseball.PitchRecord {
         let limit = Baseball.aimLimit
         let x = min(max(aim.x, -limit), limit), y = min(max(aim.y, -limit), limit)
-        return Baseball.PitchRecord(number: 0, kind: kind, x: x, y: y, aimX: x, aimY: y)
+        return Baseball.PitchRecord(number: 0, kind: kind, x: x, y: y, aimX: x, aimY: y, third: third)
     }
 
     /// The dots' middles in the world, evenly spaced in time from `from` of the flight to the plate (the last one
     /// on the target, where the pitch crosses as drawn: resting on the plate for one aimed in the dirt), drawn as
     /// the ball is (`SpoonBallPitchPath`).
-    public static func points(kind: Baseball.PitchKind, aim: Vec2) -> [SIMD3<Float>] {
-        let record = pitch(kind: kind, aim: aim)
+    public static func points(kind: Baseball.PitchKind, aim: Vec2, third: Bool = false) -> [SIMD3<Float>] {
+        let record = pitch(kind: kind, aim: aim, third: third)
         let flight = Baseball.PitchFlight(record)
         return (0..<dots).map { k in
             let u = from + (1 - from) * Double(k) / Double(dots - 1)

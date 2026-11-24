@@ -169,6 +169,9 @@ extension Baseball {
     public static func flightSpeed(_ speed: Double) -> Double {
         max(speed * flightSpeedGain - flightSpeedLoss, speed / 2) * ballTempo
     }
+    /// A foul sprayed this far round (degrees from centre) or more went back over the plate into the net
+    /// (`Baseball.edgeFoul`): no fielder plays it (`flightFoulPlay`).
+    public static let foulIntoNet = 95.0
     /// Contact this weak just ticks the ball (a foul, as with the rules table).
     public static let foulTipQuality = 0.12
 
@@ -682,8 +685,9 @@ extension Baseball {
         let launch = BallLaunch(speed: ball.speed, launch: ball.launch, spray: ball.spray)
         let flight = ballFlight(launch)
         // Foul by its flight, not a tip, and in the air.
-        guard ball.isFoul, quality >= foulTipQuality, flight.isFoul, launch.launch > flightLaunch(airborneLaunch)
-        else { return nil }
+        // A ball popped back over the plate (`edgeFoul`) goes into the net behind it: nobody plays it.
+        guard ball.isFoul, quality >= foulTipQuality, flight.isFoul, launch.launch > flightLaunch(airborneLaunch),
+              abs(launch.spray) < foulIntoNet else { return nil }
         guard let grab = firstReach(flight, starts: homeStarts, from: airReady, until: flight.firstContact - 1e-9,
                                     foulGround: true) else { return nil }
         // As on a fair ball (`flightPlay`): a liner run down deep is caught like a fly.

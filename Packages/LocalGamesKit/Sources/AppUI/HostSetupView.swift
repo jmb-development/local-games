@@ -60,7 +60,7 @@ struct HostSetupView: View {
             Section {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                     if isInCall {
-                        StepRow(number: 1, text: "Tap Play on FaceTime below.", systemImage: "shareplay")
+                        StepRow(number: 1, text: "Tap Play on the call below.", systemImage: "shareplay")
                         StepRow(number: 2, text: "Everyone on your call gets a prompt to join, wherever they are.")
                         StepRow(number: 3, text: "When they're in, tap Start.")
                     } else {
@@ -81,7 +81,7 @@ struct HostSetupView: View {
                 if !isInCall {
                     Label("Keep your devices close, with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
                         .creamListRow()
-                    Label("Playing with someone far away? Start a FaceTime call first, then come back here.",
+                    Label("Playing with someone far away? Start a phone or FaceTime call first, then come back here.",
                           systemImage: "video.fill")
                         .creamListRow()
                 }
@@ -106,7 +106,7 @@ struct HostSetupView: View {
                         Button {
                             Task { await sharePlay.startOnCall(sessionName: sessionName, gameID: chosenGameID) }
                         } label: {
-                            Label(sharePlay.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
+                            Label(sharePlay.isStarting ? "Starting\u{2026}" : "Play on the call", systemImage: "shareplay")
                         }
                         .buttonStyle(.bigPrimary(tint: AppTheme.Accent.sage))
                         .disabled(sharePlay.isStarting)
@@ -134,7 +134,7 @@ struct HostSetupView: View {
                 hostAfterPrimer = true
                 showingPrimer = false
             }
-            .presentationDetents([.large])
+            .shellSheetSizing()
         }
         .onAppear {
             guard !didLoad else { return }

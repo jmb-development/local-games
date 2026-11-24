@@ -176,6 +176,57 @@ final class ToyFigureTests: XCTestCase {
         XCTAssertEqual(Fig.pose(still), Fig.standing)
     }
 
+    /// A figure's shoes never go into the table, at any moment of the stride, at any amount of run, at the
+    /// shared run's reach and a sprint's (Spoon Ball's runners, `strideReach` 1.45), leaning in or crouching or
+    /// not: the shoe used to be square to the shin, so the foot behind dug its toe in (0.26 under at a sprint) and
+    /// a bent knee over a planted foot did too. Now it turns at the ankle (`footOnTable`). The foot down still
+    /// touches the table (the run doesn't float), and nothing snaps from one moment to the next.
+    func testAFiguresShoesStayOutOfTheTable() {
+        // The shoe's mesh: a box round its middle on the foot, its edges rounded by `shoeCorner`, so its lowest
+        // point is the lowest of the rounding's centres, less the rounding.
+        let r = Fig.shoeCorner, y = -Fig.shoeDrop - Fig.shoe.y / 2 + r, x = Fig.shoe.x / 2 - r
+        func shoeBottom(_ foot: Fig.Joint) -> Float {
+            min(foot.point([Fig.shoeAhead + x, y, 0]).y, foot.point([Fig.shoeAhead - x, y, 0]).y) - r
+        }
+        for reach in [Float(1), 1.2, 1.45] {
+            for run in [Float(0), 0.3, 0.6, 1] {
+                for (lean, crouch) in [(Float(0), Float(0)), (0.16, 0), (0.2, 0.4)] {
+                    var lowest: Float = .infinity
+                    var previous: Fig.Pose?
+                    for k in 0..<96 {
+                        var d = Fig.Drive()
+                        d.run = run
+                        d.lean = lean
+                        d.crouch = crouch
+                        d.strideReach = reach
+                        d.stride = Float(k) / 96 * 2 * .pi
+                        let p = Fig.pose(d)
+                        let low = min(shoeBottom(p.footLeft), shoeBottom(p.footRight))
+                        let what = "reach \(reach) run \(run) crouch \(crouch) phase \(k)"
+                        XCTAssertGreaterThan(low, -0.005, what)
+                        lowest = min(lowest, low)
+                        // Each foot at its shin's end.
+                        XCTAssertLessThan(simd_distance(p.footLeft.position, p.shinLeft.point([0, -Fig.shin, 0])), 1e-4)
+                        // Nothing snaps (96 steps a stride is under a frame at a sprint). (Not with a deep crouch
+                        // at a sprint, a pose no game runs in: there the shared leg's knee swings through in a step,
+                        // with or without the foot's turn.)
+                        if let previous, crouch == 0 {
+                            XCTAssertLessThan(simd_distance(previous.soleLeft, p.soleLeft), 0.3, what)
+                            let turn = abs(simd_dot(previous.footLeft.rotation.act([1, 0, 0]), p.footLeft.rotation.act([1, 0, 0])))
+                            XCTAssertGreaterThan(turn, 0.95, what)
+                        }
+                        previous = p
+                    }
+                    XCTAssertLessThan(lowest, 0.03, "a foot is down on the table (reach \(reach) run \(run))")
+                }
+            }
+        }
+        // Standing, the shoe is (all but) square to the shin, as it always was.
+        let square = Fig.footFollowing(shin: Fig.standing.shinLeft)
+        XCTAssertGreaterThan(simd_dot(Fig.standing.footLeft.rotation.act([1, 0, 0]), square.rotation.act([1, 0, 0])), 0.995,
+                             "within a few degrees: the standing shin leans a touch, its toe was 0.02 under")
+    }
+
     // MARK: In the scene
 
     /// A point taken into a figure's body frame and back comes out where it went in, for any turn, tip, lift and

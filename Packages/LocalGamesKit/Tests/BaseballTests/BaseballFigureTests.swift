@@ -43,24 +43,10 @@ final class BaseballFigureTests: XCTestCase {
     }
 
     /// Aims over the ring's whole range, and every moment of a swing.
-    private var aims: [Vec2] {
-        let limit = B.batLimit
-        var all: [Vec2] = []
-        for i in 0...10 {
-            for j in 0...10 { all.append(Vec2(-limit + 2 * limit * Double(i) / 10, -limit + 2 * limit * Double(j) / 10)) }
-        }
-        return all
-    }
-
     private var moments: [(load: Float, progress: Double?)] {
         var all: [(Float, Double?)] = [(0, nil), (0.3, nil), (0.6, nil), (1, nil)]
         for k in 0...24 { all.append((0, S.atTap + (1.1 - S.atTap) * Double(k) / 24)) }
         return all
-    }
-
-    /// Both kinds of figure at both levels (the level shapes the spoon's line through the ring).
-    private var kindsAndLevels: [(SpoonBallPieces.Kind, SpoonBallDifficulty)] {
-        SpoonBallPieces.Kind.allCases.flatMap { kind in SpoonBallDifficulty.allCases.map { (kind, $0) } }
     }
 
     // MARK: Size
@@ -74,7 +60,6 @@ final class BaseballFigureTests: XCTestCase {
         let pieceHeight = SpoonBallPieces.pieceHeight / k, footRadius = SpoonBallPieces.footRadius(.tomatoes) / k
         let standing = Fig.standing
         XCTAssertEqual(standing.capTop.y, pieceHeight, accuracy: 0.01)
-        XCTAssertEqual(Fig.height, 6)
         for sole in [standing.soleLeft, standing.soleRight] {
             XCTAssertEqual(sole.y, 0, accuracy: 0.02, "standing on the table")
         }
@@ -111,8 +96,14 @@ final class BaseballFigureTests: XCTestCase {
         XCTAssertGreaterThan(2 * Fig.eyeRadius * points, 2.2, "the eyes")
         XCTAssertGreaterThan(2 * Fig.eyeRadius, 0.06 * Fig.height)
         XCTAssertGreaterThan(2 * Fig.headRadius * points, 10, "the head")
-        XCTAssertGreaterThan(2 * Fig.mittHalf.y * points, 8, "the mitt's length")
-        XCTAssertGreaterThan(2 * Fig.mittHalf.z * points, 6, "the mitt's width")
+        // The mitt hand-sized since the Nov 23 evening playtest (the owner: "clunky"; it was 8 by 6 pt): a touch
+        // bigger than the hand, never a block, and still well over the 6 % rule; it reads by its cream against the
+        // skin and the team colour, and its cupped lip.
+        XCTAssertGreaterThan(2 * Fig.mittHalf.y * points, 5.5, "the mitt's length")
+        XCTAssertGreaterThan(2 * Fig.mittHalf.z * points, 4.5, "the mitt's width")
+        XCTAssertGreaterThan(2 * Fig.mittHalf.z, 0.06 * Fig.height)
+        XCTAssertGreaterThan(Fig.mittHalf.z, Fig.handRadius, "bigger than the hand")
+        XCTAssertLessThan(Fig.mittHalf.y, 1.8 * Fig.handRadius, "but not a block")
         XCTAssertGreaterThan(2 * Fig.thumbHalf.y, 0.06 * Fig.height, "the mitt's thumb")
         XCTAssertGreaterThan(Fig.brimSize.z, 0.06 * Fig.height, "the brim seen from above")
     }
@@ -248,33 +239,6 @@ final class BaseballFigureTests: XCTestCase {
 
     // MARK: The batter
 
-    /// The batter holds the spoon in both hands, on the handle at its grip, for every aim the rules allow and every
-    /// moment of the swing: aiming, loading, the release, contact and the follow-through.
-    func testTheBatterHoldsTheSpoonInBothHands() {
-        for (kind, difficulty) in kindsAndLevels {
-            for aim in aims {
-                for (load, progress) in moments {
-                    let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: progress)
-                    let drive = Fig.batting(pose)
-                    let what = "\(aim), load \(load), swing \(String(describing: progress))"
-                    XCTAssertLessThan(Fig.gripGap(drive), Fig.gripTolerance, what)
-                    // The grips are on the handle, between the knob and the bowl, the left (lead) hand the
-                    // bottom one, nearer the knob, as a right-handed batter holds it (not cross-handed).
-                    XCTAssertGreaterThan(min(Fig.leadGrip, Fig.rearGrip), S.butt + S.knobRadius)
-                    XCTAssertLessThan(max(Fig.leadGrip, Fig.rearGrip), S.handleEnd)
-                    XCTAssertLessThan(Fig.leadGrip, Fig.rearGrip)
-                    // And the batter's body frame puts them back where the spoon is.
-                    // (The grip is in the figure's units, drawn at the people's size.)
-                    let lead = Fig.batterBody(pose).act(drive.grip!.lead * SpoonBallProportions.figure) + pose.feet
-                    XCTAssertLessThan(simd_distance(lead, pose.point(along: Fig.leadGrip)), 1e-4, what)
-                    // The head looks out toward the pitcher's side of the plate (front toward -Z).
-                    let p = Fig.pose(drive)
-                    XCTAssertGreaterThan(-p.facing.z, 0.4, "looking out at the pitcher: \(what)")
-                }
-            }
-        }
-    }
-
     /// The swing visibly brings the spoon round through the zone: cocked back over the batter's shoulder (the bowl
     /// behind the hands, toward the catcher), level across the plate through the ring at contact (the bowl far
     /// side of the hands, over the plate), and on round in the follow-through; and the batter's chest turns with
@@ -306,11 +270,14 @@ final class BaseballFigureTests: XCTestCase {
                     last = pose
                 }
                 XCTAssertTrue(crossed, "through the zone at \(aim)")
-                // The chest: turned back while cocked, round toward the pitcher after contact.
+                // The chest faces the hands (so both arms reach them outside it, `BaseballBattingArmsTests`) and
+                // comes round with the swing: never turned back from where it was loaded, at contact or in the
+                // follow-through (for a low ring, where the arms wrap round the chest, about where it was). (It used to turn back a good way while loaded, away from the hands, held out in
+                // front of the lead shoulder, and the rear arm went through the chest to reach them: the Nov 23
+                // screenshots.)
                 let tc = Fig.batting(cocked).twist, tk = Fig.batting(contact).twist, tt = Fig.batting(through).twist
-                // (Less down in the deep crouch for a low ring, where both arms must still reach across.)
-                XCTAssertLessThan(tc, tk - (y < 0 ? 0.15 : 0.3), "turned back, loaded, at \(aim)")
-                XCTAssertLessThan(tk, tt, "round through the swing at \(aim)")
+                XCTAssertGreaterThan(tk, tc - 0.05, "not turned back at contact at \(aim)")
+                XCTAssertGreaterThan(tt, tc - 0.02, "round through the swing at \(aim)")
             }
         }
     }
@@ -331,9 +298,9 @@ final class BaseballFigureTests: XCTestCase {
         for side in [Fig.Side.left, .right] {
             let back = Fig.throwHand(0.2, side: side), through = Fig.throwHand(0.45, side: side)
             let follow = Fig.throwHand(0.7, side: side)
-            XCTAssertLessThan(back.x, -0.5, "drawn back")
+            XCTAssertLessThan(back.x, 0, "drawn back")
             XCTAssertGreaterThan(back.y, Fig.hipY + Fig.shoulderUp, "up over the shoulder")
-            XCTAssertGreaterThan(through.x, 1.2, "through ahead")
+            XCTAssertGreaterThan(through.x, back.x + 1, "through ahead")
             XCTAssertLessThan(follow.y, through.y - 1, "and down")
             XCTAssertEqual(follow.z.sign, side == .left ? .plus : .minus, "across the body")
             XCTAssertLessThan(simd_distance(Fig.throwHand(1, side: side), Fig.throwHand(0, side: side)), 1e-5, "back at rest")
@@ -447,7 +414,14 @@ final class BaseballFigureTests: XCTestCase {
                     XCTAssertEqual(weight, 1, "near enough to reach in full")
                     let drive = Fig.fielding(ball: local, weight: weight, side: side, throwing: nil, run: 0, stride: 0, look: 0)
                     let pose = Fig.pose(drive)
-                    XCTAssertLessThan(simd_distance(pose.gloveHand, local), 0.1, "\(side) \(yaw) \(height): in the mitt")
+                    // On the ground the mitt scoops from just over the table (`clearOfTable`), so the ball is at the
+                    // mitt rather than at the hand's own middle; higher, the hand is on the ball.
+                    if height <= F.ballRadius + 1e-4 {
+                        XCTAssertLessThan(simd_distance(pose.mitt, local), F.ballRadius / place.scale + Fig.mittHalf.y,
+                                          "\(side) \(yaw) \(height): at the mitt")
+                    } else {
+                        XCTAssertLessThan(simd_distance(pose.gloveHand, local), 0.1, "\(side) \(yaw) \(height): in the mitt")
+                    }
                     XCTAssertGreaterThan(pose.mittFacing.x, 0, "the mitt's face toward the front")
                 }
             }

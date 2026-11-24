@@ -3,6 +3,7 @@ import SwiftUI
 import RealityKit
 import GameCore
 import AppUI
+import RealtimeKit
 
 /// The camera choices the player made: `zoomOverride` nil for the automatic camera, else a zoom from 0 (the
 /// automatic shot) to 1 (the whole board), set by a pinch or the whole-board button; `pan` how far they slid the
@@ -77,8 +78,9 @@ struct BoardSceneInput: Equatable {
 /// match (the board screen comes and goes around minigames; this object and its entities stay). A linen placemat
 /// lies on a wooden table with crockery round it; the spaces are glazed tiles, each kind in its own shape and
 /// colour with its symbol printed on top; the Cutlery Bridge is a table knife, the Sugar Bowl and the Tip Jar
-/// stand by their spaces and a toaster by its own. Pieces are peg figurines in the players' colours and avatar
-/// skin, moved (never rebuilt) every rendered frame: they hop space by space along the host's path, glide
+/// stand by their spaces and a toaster by its own. Pieces are the players' own characters (`BoardPiece3D`: the
+/// kitchen games' toy person on a stand in their colour with their mark), moved (never rebuilt) every rendered
+/// frame: they hop space by space along the host's path, glide
 /// aside when they share a space, and squash a little as they land. The die tumbles over the mover's head before
 /// they set off, clear of it, then docks in the status row (`BoardStatusRow`) for the move.
 ///
@@ -172,6 +174,8 @@ final class Board3DScene {
     private var zoomTurn: PlayerID?
 
     private var pieces: [PlayerID: PieceRig] = [:]
+    /// A piece is waiting for its person, or someone's look changed (`dressPieces`).
+    private var needsDressing = false
     private var tiles: [Int: Entity] = [:]
     private lazy var dieRoot = Entity()
     private var dieFaces: [Entity] = []
@@ -203,9 +207,15 @@ final class Board3DScene {
 
     private struct PieceRig {
         let root: Entity
-        /// The figurine (turned to face its hop, stretched, leaned and squashed: `PieceBounce`).
+        /// The piece: stand and person (turned to face its hop, stretched, leaned and squashed: `PieceBounce`).
         let figure: Entity
         let shadow: Entity
+        /// Who the piece is: the look its person was built from (nil until dressed, `dressPieces`), its person
+        /// entity and its joints, and whether it is in its leap pose.
+        var person: AvatarLook?
+        var personEntity: Entity?
+        var rig: ToyFigureRig?
+        var leaping = false
         var position: SIMD3<Double>
         var plan: HopPlan?
         var landedHops = 0
@@ -412,6 +422,7 @@ final class Board3DScene {
         if old?.players != new.players {
             badgeCache.removeAll()
             badgeFor = nil
+            needsDressing = true
         }
         // Pieces: create each seat's once; hide anyone who left.
         for seat in new.seats where pieces[seat.id] == nil {
@@ -542,6 +553,7 @@ final class Board3DScene {
         let dt = min(max(delta, 0), 0.1)
         time += dt
         guard let input else { return }
+        if needsDressing { dressPieces(input) }
 
         // Who stands where (pieces in the air don't count), so pieces sharing a space spread round it. At rest
         // they face the camera as it turns.
@@ -596,6 +608,13 @@ final class Board3DScene {
             if let u = flight, !reduceMotion {
                 height *= PieceBounce.stretch(progress: u)
                 lean = PieceBounce.lean(progress: u)
+            }
+            // In the air the person leaps (mid-stride, arms swinging); landed, they stand looking up at the player.
+            // Only on the change.
+            let leaping = flight != nil
+            if leaping != rig.leaping, let joints = rig.rig {
+                joints.apply(leaping ? BoardPiece3D.airPose : BoardPiece3D.restPose)
+                rig.leaping = leaping
             }
             let width = Float(PieceBounce.width(forHeight: height))
             rig.figure.scale = [width, Float(height), width]
@@ -933,10 +952,14 @@ final class Board3DScene {
         let player = partyPlayer(id, in: players)
         let root = Entity()
         root.name = "piece"
-        let figure = KitchenProps.figure(player: player.colorIndex, skin: Self.skin(player.displayLook.skin),
-                                         unit: Float(BoardLayout3D.figureUnit))
+        // The stand now; the person goes on it from the frame loop (`dressPieces`), once the board's view has
+        // prewarmed the figures, so building a piece never waits on a figure's meshes.
+        let figure = Entity()
+        figure.name = "pieceFigure"
+        figure.addChild(BoardPiece3D.stand(player))
         figure.orientation = simd_quatf(angle: Float(BoardLayout3D.restYaw), axis: [0, 1, 0])
         root.addChild(figure)
+        needsDressing = true
         let shadow = KitchenProps.contactShadow(radius: Float(BoardLayout3D.figureBaseRadius) * 1.5)
         root.addChild(shadow)
         root.position = Self.float(BoardLayout3D.centre)
@@ -944,10 +967,25 @@ final class Board3DScene {
         return PieceRig(root: root, figure: figure, shadow: shadow, position: BoardLayout3D.centre, ground: BoardLayout3D.matTop)
     }
 
-    /// The figurine's head colour from the player's avatar skin (the same eight tones as the avatar painter).
-    static func skin(_ index: Int) -> HexColor {
-        let tones: [UInt32] = [0xFFDEC4, 0xFACCA8, 0xEDB88C, 0xD69E73, 0xB88057, 0x946342, 0x734A30, 0x543624]
-        return HexColor(tones[min(max(index, 0), tones.count - 1)])
+    /// Puts each player's person on their stand, and swaps it when their look changed (a player edited their
+    /// character, or the seat changed hands). Runs from the frame loop, which starts once the view's prewarm
+    /// (`ToyFigureLook.prewarm`, `BoardPiece3D.requests`) has built every figure, so this only clones.
+    private func dressPieces(_ input: BoardSceneInput) {
+        needsDressing = false
+        for (id, piece) in pieces {
+            let player = partyPlayer(id, in: input.players)
+            let look = player.displayLook
+            guard piece.person != look else { continue }
+            var rig = piece
+            rig.personEntity?.removeFromParent()
+            let person = BoardPiece3D.person(player)
+            rig.figure.addChild(person)
+            rig.personEntity = person
+            rig.rig = ToyFigureRig(person)
+            rig.person = look
+            rig.leaping = false
+            pieces[id] = rig
+        }
     }
 
     private func badgeCard(_ id: PlayerID, players: [PlayerInfo]) -> ModelEntity? {
@@ -1266,8 +1304,12 @@ struct Board3DView: View {
 
     var body: some View {
         let scene = self.scene, owner = self.owner
+        let players = input.players
         RealityView { [scene] content in
             content.camera = .virtual
+            // Every player's person built ahead (meshes off the main thread), so putting them on their stands
+            // only clones.
+            await ToyFigureLook.prewarm(BoardPiece3D.requests(players))
             scene.setUp()
             // The board hangs from this view's own anchor, so tearing down an earlier view never takes it along.
             let anchor = Entity()

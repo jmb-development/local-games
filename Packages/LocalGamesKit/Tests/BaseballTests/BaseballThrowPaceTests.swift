@@ -73,9 +73,10 @@ final class BaseballThrowPaceTests: XCTestCase {
         let covers = try XCTUnwrap(run.covers)
         let ball = B.ballInPlay(hit, covers: covers, at: plan.arrive)
         let pitcher = try XCTUnwrap(covers.position(0, at: plan.arrive))
-        XCTAssertLessThan((ball.position - pitcher).length, 1e-6, "in the pitcher's glove as it lands")
+        // In the pitcher's glove, reached out toward the throw (`gloveReach`), as it lands and on the bag.
+        XCTAssertEqual((ball.position - pitcher).length, B.gloveReach, accuracy: 1e-6, "in the pitcher's glove as it lands")
         let onTheBag = B.ballInPlay(hit, covers: covers, at: plan.caught + 0.05)
-        XCTAssertLessThan((onTheBag.position - B.coverSpot(1)).length, 1e-6, "and on the bag with them")
+        XCTAssertEqual((onTheBag.position - B.coverSpot(1)).length, B.gloveReach, accuracy: 1e-6, "and on the bag with them")
     }
 
     /// A straight throw to a cover already there ends at their glove, a step off the bag's middle.
@@ -90,8 +91,11 @@ final class BaseballThrowPaceTests: XCTestCase {
         let plan = try XCTUnwrap(B.throwTimeline(hit))
         let covers = B.LiveCovers(ball: 7, pickup: nil, pickupFrom: 0)
         let landed = B.ballInPlay(hit, covers: covers, at: plan.arrive + 0.1)
-        XCTAssertEqual(landed.position, B.coverSpot(2))
-        XCTAssertGreaterThan((landed.position - B.basePosition(2)).length, 0.5)
+        // In the glove of the fielder on the bag (`coverSpot`), reached out toward the throw (`gloveReach`, Nov 23),
+        // up at glove height: never down on the bag's middle.
+        XCTAssertEqual((landed.position - B.coverSpot(2)).length, B.gloveReach, accuracy: 1e-6)
+        XCTAssertGreaterThan(landed.position.y, B.coverSpot(2).y, "toward the throw from centre field")
+        XCTAssertEqual(landed.height, B.gloveHeight, accuracy: 1e-9)
     }
 
     // MARK: The throw in

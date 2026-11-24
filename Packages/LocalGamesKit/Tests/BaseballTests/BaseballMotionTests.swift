@@ -33,9 +33,9 @@ final class BaseballMotionTests: XCTestCase {
 
     /// Over many swings: every kind of play happens, a good share hangs on a fielding tap, and the hit rate
     /// depends on the fielders (all taps made versus none) while staying in a sensible range.
-    /// The longest a settled play lasts: a triple's batter on third (`batterReaches(3)`, 3.4 + 2 * 2.6 game
-    /// seconds after the crack), then the beat after (`trotSettle`).
-    static let longestPlay = 9.05
+    /// The longest a settled play lasts: a triple's batter on third (`batterReaches(3)`), then the beat after
+    /// (`trotSettle`).
+    static var longestPlay: Double { Baseball.batterReaches(3) + Baseball.trotSettle }
 
     /// A settled play's length: more than a moment, never under the ball's own play (`baseDuration`), and never
     /// past `longestPlay`; its animation stays finite and ends where the record says. `ballRunDown`: a real
@@ -191,7 +191,6 @@ final class BaseballMotionTests: XCTestCase {
         }
         XCTAssertGreaterThan(flightPlays, 1000)
         XCTAssertLessThan(ranDown, 5, "a ball run down that long is rare")
-        XCTAssertEqual(B.batterReaches(3) + B.trotSettle, Self.longestPlay, accuracy: 1e-9)
         let caughtRate = Double(hitsIfFielded) / Double(fair), droppedRate = Double(hitsIfMissed) / Double(fair)
         print("Spoon Ball outcomes: \(kinds.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }), fouls=\(fouls), chances \(Double(chances) / Double(fair)) (dives \(dives)), hit rate \(caughtRate) if every chance is taken, \(droppedRate) if none")
         for kind in [B.HitKind.single, .double, .homeRun, .groundOut, .flyOut, .lineOut] {

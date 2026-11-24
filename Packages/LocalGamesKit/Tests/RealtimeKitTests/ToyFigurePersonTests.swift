@@ -14,40 +14,57 @@ final class ToyFigurePersonTests: XCTestCase {
     typealias Fig = ToyFigure
 
     private let joints: Set<String> = ["chest", "head", "upperLeft", "foreLeft", "upperRight", "foreRight",
-                                       "thighLeft", "shinLeft", "thighRight", "shinRight"]
+                                       "thighLeft", "shinLeft", "thighRight", "shinRight", "footLeft", "footRight"]
 
-    /// Every head and hair under a team cap and bare, with each extra that has a shape, and every build and
-    /// height on one head.
+    /// Every head and hair under a team cap and bare, with each extra that has a shape, every cut of every hair
+    /// on two heads, and every build, height and shape on one head.
     private var people: [Fig.Person] {
         var all: [Fig.Person] = []
         for head in 0..<4 {
             for hair in 0..<9 {
-                for extra in [0, 1, 4, 5] { all.append(Fig.Person(head: head, hair: hair, extra: extra)) }
+                for extra in [0, 1, 4, 5, 6, 7] { all.append(Fig.Person(head: head, hair: hair, extra: extra)) }
+            }
+        }
+        for head in [1, 3] {
+            for hair in 0..<9 {
+                for cut in 1..<AvatarLook.cutCount {
+                    all.append(Fig.Person(head: head, hair: hair, extra: 1, cut: cut, undershirt: true))
+                }
             }
         }
         for build in 0..<3 {
-            for height in 0..<3 { all.append(Fig.Person(head: 2, hair: 3, extra: 1, build: build, height: height)) }
+            for height in 0..<3 {
+                for shape in 0..<3 {
+                    all.append(Fig.Person(head: 2, hair: 3, extra: 1, build: build, height: height, shape: shape))
+                }
+            }
         }
         return all
+    }
+
+    /// Every hair style and cut (`AvatarLook.cutNames`), for the hair checks.
+    private var haircuts: [(hair: Int, cut: Int)] {
+        (1..<9).flatMap { hair in (0..<AvatarLook.cutNames(hair: hair).count).map { (hair, $0) } }
     }
     private let outfits = [Fig.Outfit(cap: true, band: true, mitt: .left), Fig.Outfit(cap: false, band: false, mitt: nil)]
 
     func testStillTenDrawsTwoShadowsAndFewTriangles() {
-        var most = 0
+        var most = 0, busiest = ""
         for person in people {
             for outfit in outfits {
                 let models = Fig.models(outfit, person: person)
-                XCTAssertEqual(Fig.drawn(models, mitt: true), 10)
-                XCTAssertEqual(Fig.drawn(models, mitt: false), 10)
+                XCTAssertEqual(Fig.drawn(models, mitt: true), 12)
+                XCTAssertEqual(Fig.drawn(models, mitt: false), 12)
                 XCTAssertEqual(Set(models.map(\.joint)), joints)
                 XCTAssertEqual(Set(models.filter(\.castsShadow).map(\.joint)), ["chest", "head"])
                 let triangles = models.filter { $0.showing != .bare }.reduce(0) { $0 + Fig.mesh($1, atlas: true).triangles }
-                most = max(most, triangles)
+                if triangles > most { (most, busiest) = (triangles, "\(person) cap \(outfit.cap)") }
             }
         }
-        // The plain figure is about 4,400 triangles; the busiest person (long hair, glasses, the cap) about 7,400:
-        // eighteen of them are about 130,000, a small share of what a phone draws a frame.
-        XCTAssertLessThan(most, 7500, "the busiest person")
+        // The plain figure is about 4,400 triangles; the busiest person (coils under a cap, glasses, hands, shoes
+        // and socks) under 9,500: eighteen of them are about 170,000, a small share of what a phone draws a frame
+        // (and the draws, which cost far more, are still ten a figure).
+        XCTAssertLessThan(most, 9500, "the busiest person: \(busiest)")
     }
 
     /// Every vertex samples the atlas where it should: the face's from inside the face square's circle, every
@@ -145,8 +162,8 @@ final class ToyFigurePersonTests: XCTestCase {
     /// a bun show the most.
     func testHairShowsUnderATeamCap() {
         for head in 0..<4 {
-            for hair in 1..<9 {
-                let person = Fig.Person(head: head, hair: hair)
+            for (hair, cut) in haircuts {
+                let person = Fig.Person(head: head, hair: hair, cut: cut)
                 let parts = Fig.headParts(person, outfit: outfits[0], torsoTop: Fig.torsoTop)
                 let crown = parts.first { $0.name == "crown" }!
                 let H = person.headHalf, c = SIMD3<Float>(0, Fig.headUp + person.lift, 0)
@@ -159,18 +176,38 @@ final class ToyFigurePersonTests: XCTestCase {
                         if !inCrown, !inHead { showing += 1 }
                     }
                 }
-                XCTAssertGreaterThan(showing, 40, "hair \(hair) head \(head)")
+                XCTAssertGreaterThan(showing, 40, "hair \(hair) cut \(cut) head \(head)")
             }
         }
     }
 
-    /// The painted eyes read at a deep fielder's 34 pt (about 2.4 pt across, over the art direction's 6 % of the
-    /// figure), and from the game's 26 and 35 degree cameras most of each eye shows under the brim and the crown,
-    /// on every head shape, facing the camera or turned 30 degrees from it.
-    func testThePaintedEyesShowUnderTheBrim() {
+    /// The painted face reads like the portrait's on a toy head: each eye at least a pixel or so across at a deep
+    /// fielder's 34 pt, but small and well spaced (the gap between the eyes at least half an eye, so arcs and dots never
+    /// merge into one band), under the brows and over the mouth without touching them, and a pair of glasses'
+    /// lens wider than the eye with skin round it (wire rims, not goggles).
+    func testThePaintedFaceIsSmallAndWellSpaced() {
         let points: Float = 34 / Fig.height
-        XCTAssertGreaterThan(2 * Fig.paintedEyeRadius * Fig.headRadius * points, 2.2)
-        XCTAssertGreaterThan(2 * Fig.paintedEyeRadius * Fig.headRadius, 0.06 * Fig.height)
+        let eye = Fig.paintedEyeRadius
+        XCTAssertGreaterThan(2 * eye * Fig.headRadius * points, 1.2, "an eye at a deep fielder's size, in points")
+        // The portrait's eye is 11 % of its head's width; the figure's may be a little bolder, never a goggle.
+        XCTAssertLessThan(eye, 0.15, "an eye's width in the head's")
+        for head in 0..<4 {
+            let placed = Fig.face(head: head)
+            // An eye's dot is 2.3 radii tall (`AvatarPainter.face`), its arcs 2.6 radii wide.
+            let eyeTop = placed.eye.y + eye * 1.15, eyeBottom = placed.eye.y - eye * 1.15
+            // The gap between the eyes (their arcs' inner ends) at least half an eye wide: two eyes, never one band.
+            XCTAssertGreaterThan(2 * placed.eye.x - 2.6 * eye, 1.3 * eye, "head \(head): the gap between the eyes")
+            XCTAssertGreaterThan(placed.brow - eyeTop, 0.05, "head \(head): brows clear of the eyes")
+            XCTAssertGreaterThan(eyeBottom - placed.mouth, 0.15, "head \(head): room for the nose")
+            XCTAssertLessThan(placed.eye.x * placed.eye.x + eyeBottom * eyeBottom, 1, "head \(head): on the face")
+        }
+        XCTAssertGreaterThan(Fig.glassesLensRadius - Fig.glassesRimTube, eye * 1.15 * 1.4, "skin inside the lens")
+        XCTAssertLessThan(Fig.glassesRimTube, 0.4 * eye, "wire rims")
+    }
+
+    /// From the game's 26 and 35 degree cameras most of each eye shows under the brim and the crown, on every head
+    /// shape, facing the camera or turned 30 degrees from it.
+    func testThePaintedEyesShowUnderTheBrim() {
         for head in 0..<4 {
             let person = Fig.Person(head: head)
             let parts = Fig.headParts(person, outfit: outfits[0], torsoTop: Fig.torsoTop)
@@ -178,6 +215,13 @@ final class ToyFigurePersonTests: XCTestCase {
             let H = person.headHalf, c = SIMD3<Float>(0, Fig.headUp + person.lift, 0)
             func blocked(_ p: SIMD3<Float>, _ d: SIMD3<Float>) -> Bool {
                 let o = brim.turn.conjugate.act(p - brim.centre), v = brim.turn.conjugate.act(d)
+                if brim.shape == .ball {
+                    // A rounded brim: the ray against the ellipsoid it is.
+                    let ob = o / brim.half, vb = v / brim.half
+                    let qa = simd_dot(vb, vb), qb = 2 * simd_dot(ob, vb), qc = simd_dot(ob, ob) - 1
+                    let disc = qb * qb - 4 * qa * qc
+                    if disc >= 0, (-qb + disc.squareRoot()) / (2 * qa) > 1e-4 { return true }
+                } else {
                 var near: Float = 1e-4, far = Float.greatestFiniteMagnitude, inBox = true
                 for k in 0..<3 {
                     if abs(v[k]) < 1e-7 {
@@ -190,6 +234,7 @@ final class ToyFigurePersonTests: XCTestCase {
                     }
                 }
                 if inBox, near <= far { return true }
+                }
                 let oc = (p - crown.centre) / crown.half, vc = d / crown.half
                 let qa = simd_dot(vc, vc), qb = 2 * simd_dot(oc, vc), qc = simd_dot(oc, oc) - 1
                 let disc = qb * qb - 4 * qa * qc
@@ -241,9 +286,9 @@ final class ToyFigurePersonTests: XCTestCase {
                 let models = Fig.models(outfits[0], person: person)
                 XCTAssertEqual(models.map(\.joint), Fig.models(outfits[0]).map(\.joint))
                 // Shoes and leg lengths unchanged (the soles stay on the table).
-                for model in models where model.joint.hasPrefix("shin") {
+                for model in models where model.joint.hasPrefix("foot") {
                     let shoe = model.parts.first { $0.name == "shoe" }!
-                    XCTAssertEqual(shoe.centre, [Fig.shoeAhead, -Fig.shin - 0.12, 0])
+                    XCTAssertEqual(shoe.centre, [Fig.shoeAhead, -Fig.shoeDrop, 0])
                 }
                 // The head and the torso meet: the neck (or the head itself) reaches down into the torso.
                 let chest = models.first { $0.joint == "chest" }!.parts.first { $0.name == "torso" }!
@@ -280,8 +325,8 @@ extension ToyFigurePersonTests {
     /// inside it (seen on a phone: a wide head's short hair showed through the cap).
     func testNoHairThroughTheCap() {
         for head in 0..<4 {
-            for hair in 1..<9 {
-                let person = ToyFigure.Person(head: head, hair: hair)
+            for (hair, cut) in haircuts {
+                let person = ToyFigure.Person(head: head, hair: hair, cut: cut)
                 let parts = ToyFigure.headParts(person, outfit: ToyFigure.Outfit(cap: true), torsoTop: ToyFigure.torsoTop)
                 let crown = parts.first { $0.name == "crown" }!
                 for part in parts where part.swatch == .hair && part.name == "hair" {
@@ -291,7 +336,7 @@ extension ToyFigurePersonTests {
                     used = used.filter { m.positions[Int($0)].y > crown.centre.y }
                     for i in used {
                         XCTAssertLessThan(simd_length((m.positions[Int(i)] - crown.centre) / crown.half), 1,
-                                          "head \(head) hair \(hair)")
+                                          "head \(head) hair \(hair) cut \(cut)")
                     }
                 }
             }
@@ -320,9 +365,9 @@ extension ToyFigurePersonTests {
         }
         for build in 0..<3 {
             for height in 0..<3 {
-                for hair in [1, 2, 3, 4, 5, 6] {
+                for (hair, cut) in haircuts where hair < 7 {
                     for cap in [true, false] {
-                        let person = ToyFigure.Person(head: 3, hair: hair, build: build, height: height)
+                        let person = ToyFigure.Person(head: 3, hair: hair, build: build, height: height, cut: cut)
                         let outfit = ToyFigure.Outfit(cap: cap)
                         let models = ToyFigure.models(outfit, person: person)
                         let torso = models.first { $0.joint == "chest" }!.parts.first { $0.name == "torso" }!
@@ -346,7 +391,7 @@ extension ToyFigurePersonTests {
                                 if inside.x > 0, inside.y > 0, inside.z > 0 { worst = min(worst, -min(inside.x, inside.y, inside.z)) }
                             }
                             XCTAssertGreaterThan(worst, -0.03,
-                                                 "hair \(hair) cap \(cap) build \(build) height \(height) look \(drive.look)")
+                                                 "hair \(hair) cut \(cut) cap \(cap) build \(build) height \(height) look \(drive.look)")
                         }
                     }
                 }

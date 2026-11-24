@@ -42,8 +42,7 @@ final class BaseballStealingTests: XCTestCase {
     // MARK: The gate
 
     func testTheGateIsOnInEveryBuild() {
-        XCTAssertTrue(B.baseStealingInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
-        XCTAssertTrue(B.baseStealingOn(testBuild: false), "App Store builds steal too")
+        XCTAssertEqual(B.baseStealingOn(testBuild: false), B.baseStealingInAppStoreBuilds, "App Store builds follow the gate")
         XCTAssertTrue(B.baseStealingOn(testBuild: true), "Xcode and Labs builds steal")
         XCTAssertTrue(B.rules(chase: true, running: true, stealing: true).contains("Steal"))
         XCTAssertFalse(B.rules(chase: true, running: true, stealing: false).contains("Steal"))
@@ -161,7 +160,7 @@ final class BaseballStealingTests: XCTestCase {
                     XCTAssertEqual(F.shotKind(for: phone, at: t.arrive + 0.2), .infield, "held through the call")
                 }
                 // The rig cuts there from the low camera (and round from the pitcher's view).
-                for from in [F.ShotKind.batting, .plateSide, .moundSide] {
+                for from in [F.ShotKind.batting, .plateSide, .moundSide, .moundThird] {
                     var rig = SpoonBallCamera(F.CameraAim(from))
                     rig.follow(F.CameraAim(.infield), dt: 1.0 / 60)
                     XCTAssertEqual(rig.eye, F.infield.eye, "cut from \(from)")
@@ -557,6 +556,8 @@ final class BaseballStealingTests: XCTestCase {
             if !missed {
                 missed = true
                 var dead = sim
+                // Out of reach but for a dive nobody makes (a routine pop-up is caught by itself, `autoCatch`).
+                dead.state.chance?.dive = true
                 var steps = 0
                 while dead.state.chance != nil, dead.state.phase == .play, steps < 900 {
                     try dead.tick(B.dt)
@@ -636,7 +637,7 @@ final class BaseballStealingTests: XCTestCase {
         let steal = try XCTUnwrap(sim.state.steal)
         XCTAssertEqual(B.stealStart(steal), B.windup)
         // At the lead-off as the Go lands; leaned out (not running) through the wind-up; leaning forward.
-        XCTAssertEqual(B.stealSpot(steal, base: 2, at: 0.1).s, 2 + B.leadOff(base: 2), accuracy: 1e-9)
+        XCTAssertEqual(B.stealSpot(steal, base: 2, at: 0.1).s, 2 + B.standingLead(base: 2), accuracy: 1e-9)
         XCTAssertEqual(B.stealSpot(steal, base: 2, at: B.windup).s, B.stealFrom(base: 2), accuracy: 1e-9)
         XCTAssertEqual(B.stealFrom(base: 2), 2 + B.stealLead, accuracy: 1e-9)
         XCTAssertEqual(B.stealFrom(base: 1), 1 + B.leadOff(base: 1), accuracy: 1e-9, "first: the lead-off already")

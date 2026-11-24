@@ -211,24 +211,6 @@ enum BumperLook {
         return tag
     }
 
-    /// A player's avatar printed on a chalk disc (the sticker on top of their toy), drawn once per player. Unlit and
-    /// see-through outside the disc. Nil if rendering fails.
-    static func avatarSticker(for player: PlayerInfo) -> (any RealityKit.Material)? {
-        let content = ZStack {
-            Circle().fill(KitchenPalette.chalk.color)
-            PlayerAvatarView(player: player, size: 112)
-        }
-        .frame(width: 128, height: 128)
-        .environment(\.colorScheme, .light)
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = 2
-        guard let image = renderer.cgImage, let texture = KitchenTextures.texture(image) else { return nil }
-        var material = UnlitMaterial()
-        material.color = .init(tint: .white, texture: .init(texture))
-        material.blending = .transparent(opacity: .init(floatLiteral: 1))
-        return material
-    }
-
     // MARK: Meshes
 
     static func mesh(_ key: String, _ build: () -> MeshResource?) -> MeshResource? {
@@ -415,9 +397,10 @@ enum BumperLook {
 
     /// One player's wind-up toy, at its collision size (the scene draws it `BumperStage.toyDrawScale` larger),
     /// facing +X with its centre on the origin and its skirt on y = 0: a rubbery bumper
-    /// skirt in the player's deep colour, a lacquered dome in their bright colour, a cream nose at the front and a
+    /// skirt in the player's deep colour, a lacquered tub in their bright colour (a rounded rim rolling in to an
+    /// open well, `wellRadius`, where the player's character rides, `BumperRider`), a cream nose at the front and a
     /// steel winding key at the back (child "key", turned about +X as it rolls). The parts that turn with the
-    /// heading are under "heading"; the avatar sticker goes on top separately so it stays upright.
+    /// heading are under "heading".
     static func toy(colorIndex: Int) -> (heading: Entity, key: Entity, ironBand: Entity, jellyRing: Entity) {
         let heading = Entity()
         heading.name = "heading"
@@ -425,8 +408,12 @@ enum BumperLook {
         let skirt: [SIMD2<Float>] = [[0, 0.5], [r - 4, 0.5], [r - 1, 1.5], [r, 4], [r, 8], [r - 1.5, 10], [0, 10]]
         heading.addChild(KitchenProps.model(mesh("toy-skirt") { KitchenMeshes.lathe(profile: skirt, segments: 32) },
                                             KitchenMaterial.toyPaintDeep(player: colorIndex), name: "skirt"))
-        let dome: [SIMD2<Float>] = [[r - 2, 9], [r - 2.4, 14], [r - 4.5, 19], [r - 8, 22], [r - 11, 22.9], [0, 23.2]]
-        heading.addChild(KitchenProps.model(mesh("toy-dome") { KitchenMeshes.lathe(profile: dome, segments: 32) },
+        // The tub: up the side, over a rounded rim (its top at 17.3) and down into the well, whose floor (14.4)
+        // the rider's hips sit just above.
+        let w = Self.wellRadius
+        let dome: [SIMD2<Float>] = [[r - 2, 9], [r - 2.4, 13.5], [r - 3.6, 16.4], [r - 5.4, 17.3], [w + 0.8, 16.7],
+                                    [w + 0.2, 15], [w - 0.4, 14.4], [0, 14.4]]
+        heading.addChild(KitchenProps.model(mesh("toy-tub") { KitchenMeshes.lathe(profile: dome, segments: 32) },
                                             KitchenMaterial.toyPaint(player: colorIndex), name: "dome"))
         let nose = KitchenProps.model(mesh("toy-nose") { .generateSphere(radius: 4) },
                                       KitchenMaterial.enamel(tint: KitchenPalette.ceramic), name: "nose")
@@ -463,9 +450,7 @@ enum BumperLook {
         return (heading, key, ironBand, jellyRing)
     }
 
-    /// The sticker plane for the top of a toy (22 across, lying flat, image top toward -Z).
-    static func stickerMesh() -> MeshResource? {
-        mesh("toy-sticker") { .generatePlane(width: 23, height: 23) }
-    }
+    /// The radius of the tub's open well (collision size), where the rider sits.
+    static let wellRadius: Float = 14
 }
 #endif

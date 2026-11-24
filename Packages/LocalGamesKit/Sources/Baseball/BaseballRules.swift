@@ -50,6 +50,9 @@ extension Baseball {
         public var height: Double
         /// Swing, Power or Bunt (nil: an older phone's swing, judged by `power`).
         public var kind: SwingKind? = nil
+        /// Batted left-handed (`Swing.left`): `side` (and so the spoon's handle and tip) is in the batter's own
+        /// terms, the mirror of the screen's, and the ball's spray is mirrored (`ballPreview`).
+        public var left = false
 
         /// How this swing meets the ball (`Baseball.swingShape`).
         public var shape: SwingShape { Baseball.swingShape(kind: kind, power: power) }
@@ -59,7 +62,8 @@ extension Baseball {
     /// slightly wider window, faster ones a narrower one; a light swing widens it, a fully loaded one narrows it.
     public static let timingWindow = 0.17
     /// Inside this fraction of the window a swing is Perfect, inside `goodFraction` Good; beyond, Early or Late.
-    public static let perfectFraction = 0.3
+    /// (Perfect was 0.3: +-51 ms at Swing on a 1 s pitch on Easy, now +-60.)
+    public static let perfectFraction = 0.35
     public static let goodFraction = 0.65
     /// Half-height and half-width (zone units) of the spoon ring at half power: the ball has to cross inside
     /// this oval to be hit. The zone is 2 wide and 2 tall, so the ring covers roughly a fifth of it and has to be
@@ -179,6 +183,25 @@ extension Baseball {
         return u * u * (3 - 2 * u)
     }
 
+    /// How far past the bowl's drawn edge (zone units, all round) the ball's middle may cross and still be met:
+    /// the rules' ball radius, so a ball with half of itself over the bowl is on the spoon. The drawn tomato at the
+    /// plate is about 0.24 zone units round at the toy scale, half the bowl's width, and the hit used to need its
+    /// middle inside the bowl: a ball plainly overlapping the bowl's edge was a miss (the Nov 23 playtest: "the hit
+    /// box felt weird"). The bowl as drawn is unchanged, and so is every contact with the ball's middle on it; a
+    /// ball only touching the edge like that is met on the edge (`touchesBowlEdge`): weak, often foul.
+    public static let ballOverlap = ballRadius
+
+    /// Whether the ball, its middle outside the bowl, still has half of itself over it: the bowl grown by
+    /// `ballOverlap` all round. Met there, it is met on the bowl's very edge (`Contact.spot` 1): weak, and off
+    /// the top or bottom edge a foul (`edgeFoul`).
+    static func touchesBowlEdge(pitch: PitchRecord, swing: Swing, difficulty: SpoonBallDifficulty) -> Bool {
+        guard let x = swing.x else { return false }
+        let radii = reachRadii(swing.shape, difficulty: difficulty)
+        let up = (swing.height - pitch.y) / (radii.y + ballOverlap)
+        let across = (x - pitch.x) / (radii.x + ballOverlap)
+        return up * up + across * across <= 1
+    }
+
     /// Where the spoon ring was against the ball: (up-down in ring half-heights, side to side in zone units, the
     /// distance from the ring's middle in ring radii). A swing without an aim (an older phone that only tapped)
     /// counts as aimed right at the ball.
@@ -198,6 +221,18 @@ extension Baseball {
     /// `difficulty`: the match's level (`PublicView.level`, `State.difficulty`); every phone and the host must pass
     /// the same one.
     public static func contact(pitch: PitchRecord, swing: Swing, difficulty: SpoonBallDifficulty) -> Contact? {
+        // A left-handed batter is judged as the mirror of a right-handed one: the ball and the spoon across the
+        // zone mirrored (x to -x), so the spoon's neck is on the batter's side of the bowl (the right, on screen)
+        // and the contact's `side` is in the batter's terms. Everything up and down, and the timing, is the same.
+        if swing.isLeft {
+            var mirroredPitch = pitch, mirroredSwing = swing
+            mirroredPitch.x = -pitch.x
+            mirroredSwing.x = swing.x.map { -$0 }
+            mirroredSwing.left = nil
+            guard var c = contact(pitch: mirroredPitch, swing: mirroredSwing, difficulty: difficulty) else { return nil }
+            c.left = true
+            return c
+        }
         let power = min(max(swing.power, 0), 1)
         let window = timingWindow(flight: pitch.flight, shape: swing.shape, difficulty: difficulty)
         let late = swing.time - pitch.plateTime
@@ -205,7 +240,9 @@ extension Baseball {
         var (under, side, spot) = spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
         // Past the bowl toward the batter's hands, on the spoon's neck: met, but jammed (`neckHit`).
         let neck = spot > 1 ? neckHit(pitch: pitch, swing: swing, difficulty: difficulty) : nil
-        if neck != nil { spot = 1 }
+        // Half the ball over the bowl's edge: met on the edge (`ballOverlap`).
+        let edge = spot > 1 && neck == nil && touchesBowlEdge(pitch: pitch, swing: swing, difficulty: difficulty)
+        if neck != nil || edge { spot = 1 }
         guard off <= 1, spot <= 1 else { return nil }
         if swing.kind == .bunt {
             // Nothing to time: the ball met the squared spoon. Off the middle of the bowl it is a poorer bunt, and
@@ -375,21 +412,73 @@ extension Baseball {
     /// air; over it: on the ground), and so does the pitch's height; quality and power drive it (a big swing goes
     /// further, weak contact tops it into the ground or pops it up).
     public static func ballPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty) -> BattedBall {
+        // A left-handed batter's ball is the mirror of a right-handed one's: early pulls it to right field, late
+        // pushes it to left, a bunt off the handle goes up the first-base line.
+        if c.left {
+            var righty = c
+            righty.left = false
+            var ball = ballPreview(righty, pitch: pitch, difficulty: difficulty)
+            ball.spray = -ball.spray
+            return ball
+        }
         // A bunt is pushed, not swung (`buntBall`).
         if c.kind == .bunt { return buntBall(c, pitch: pitch) }
         let shape = c.shape
         let window = timingWindow(flight: pitch.flight, shape: shape, difficulty: difficulty)
-        let spray = c.timing / window * 50
+        var spray = timingSpray(c.timing / window)
         let weak = max(0, 0.6 - c.quality) / 0.45
         // A Power swing lifts the ball (`powerLift`): squared up it carries, mistimed it pops up.
         var launch = 12 + 11 * c.height - 26 * c.under + shape.lift
         // Weak contact: topped when the spoon was over the ball (or on a low pitch), popped up when under it.
         let topped = c.under > 0.15 || (abs(c.under) <= 0.15 && c.height < 0)
         launch += topped ? -22 * weak : 34 * weak
+        // Off the bowl's top or bottom edge (`edgeFoul`): under the ball it is popped straight up and back into the
+        // net, over it chopped down off the plate, foul either way.
+        let edge = edgeFoul(under: c.under)
+        if edge > 0 {
+            let side: Double = c.timing < 0 ? -1 : 1
+            if c.under < 0 {
+                launch = max(launch, 58 + 12 * edge)
+                spray = side * (100 + 30 * edge)
+            } else {
+                launch = min(launch, -8)
+                spray = side * (58 + 20 * edge)
+            }
+        }
         launch = min(max(launch, -12), 70)
         let speed = exitSpeed(c, kind: pitch.kind, launch: launch)
         return BattedBall(speed: speed, launch: launch, spray: spray,
                           isFoul: abs(spray) > foulAngle || c.quality < 0.12)
+    }
+
+    // MARK: Fouls (the Nov 23 playtest: "it feels like in play or not")
+
+    /// Where timing starts pulling (early) or pushing (late) the ball hard toward the line: inside it the spray is
+    /// `sprayPerWindow` degrees a window, as before (a Perfect ball goes up the middle, a Good one into the gaps);
+    /// past it the spray climbs `pullSteep` degrees a window more, so it crosses the foul line (`foulAngle`, with the
+    /// host's +-4 spread) from about 0.62 of the window, Early and Late contact. It used to cross only at 0.9:
+    /// 2 to 4 % of contacted balls went foul at the timing spreads people swing with.
+    public static let pullFrom = 0.4
+    public static let sprayPerWindow = 50.0
+    public static let pullSteep = 105.0
+
+    /// The spray (degrees, + right field) for contact `off` windows late (- early): see `pullFrom`.
+    public static func timingSpray(_ off: Double) -> Double {
+        let o = abs(off)
+        let degrees = o <= pullFrom ? sprayPerWindow * o : sprayPerWindow * pullFrom + (sprayPerWindow + pullSteep) * (o - pullFrom)
+        return off < 0 ? -degrees : degrees
+    }
+
+    /// Past this much of the bowl's half-height off the ball's middle (`Contact.under`), the ball is met on the
+    /// bowl's top or bottom edge and goes foul (`edgeFoul`): a foul tip back into the net (spoon under the ball) or
+    /// chopped off the plate (spoon over it).
+    public static let edgeFoulFrom = 0.85
+
+    /// How far onto the bowl's top or bottom edge the ball was met, 0 (not on the edge) ... 1 (as far out as a hit
+    /// goes, half the ball over the bowl, `ballOverlap`), from `Contact.under`.
+    public static func edgeFoul(under: Double) -> Double {
+        let most = 1 + ballOverlap / reachHeight
+        return min(max((abs(under) - edgeFoulFrom) / (most - edgeFoulFrom), 0), 1)
     }
 
     static func battedBall(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty,
@@ -475,6 +564,11 @@ extension Baseball {
         public var misplayX: Double?
         public var misplayY: Double?
         public var misplayTouch: Double?
+        /// A ground ball a person cuts off on the stick (`Baseball.cutsOff`, set by the host with the chance): the
+        /// play-clock second the ball's path stops being theirs to reach (`Baseball.cutLate` after the glove spot the
+        /// game made the chance for). Their fielder goes only where the stick sends them; reaching the ball's path in
+        /// time scoops it (`Baseball.cutRun`), missing it lets it roll through. nil for every other chance.
+        public var cutUntil: Double?
 
         /// A live play's pick-up of a loose ball (`Baseball.stepLive`), not a chance to catch it: no window, no
         /// hang, no dive. Drawn from where the ball lies, never along the batted ball's flight.
@@ -482,7 +576,7 @@ extension Baseball {
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
             case difficulty = "df", flight = "bl", foul = "fo", layoutX = "lx", layoutY = "ly"
-            case misplayX = "mx", misplayY = "my", misplayTouch = "mt"
+            case misplayX = "mx", misplayY = "my", misplayTouch = "mt", cutUntil = "cu"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
@@ -520,6 +614,26 @@ extension Baseball {
     }
 
     /// A ball in play and everything that happened, enough for every phone to animate it the same way.
+    /// One throw on a live play after the throw on (`HitRecord.onward`): to base `to`, leaving at `at` (play
+    /// clock), `flight` seconds in the air, the cover on the bag with it at `held` (nil: as it lands), and whether it
+    /// went wild (`wide`: past the bag, nobody out there, loose for `wideRecover`).
+    public struct OnwardThrow: Codable, Sendable, Hashable {
+        public var to: Int
+        public var at: Double
+        public var flight: Double
+        public var held: Double?
+        public var wide: Bool?
+        enum CodingKeys: String, CodingKey { case to = "b", at = "t", flight = "f", held = "h", wide = "w" }
+
+        public init(to: Int, at: Double, flight: Double, held: Double? = nil, wide: Bool? = nil) {
+            self.to = to
+            self.at = at
+            self.flight = flight
+            self.held = held
+            self.wide = wide
+        }
+    }
+
     public struct HitRecord: Codable, Sendable, Hashable {
         public var kind: HitKind
         /// Exit speed, launch angle (deg), spray (deg, + = right field).
@@ -581,12 +695,20 @@ extension Baseball {
         /// A missed chance on a side a person fields: the fielder picks the loose ball up in a beat
         /// (`Baseball.fumbleRecover`) rather than a computer's scramble (`computerFumbleRecover`). Nil otherwise.
         public var quickPickup: Bool? = nil
+        /// A live play's first throw, how it came off the hand (`Baseball.ThrowGrade`: a person's timed tap, or a
+        /// computer's roll): nil for an ordinary good throw (and every throw before the check).
+        public var throwGrade: Baseball.ThrowGrade? = nil
+        /// A live play's throws after the throw on (`relayTo`), in order, each from the base the one before went to
+        /// (`Baseball.makeRelay`): the play goes on while someone can still be put out (John, Nov 23: "it
+        /// effectively stops after the first throw"). Nil on every other play (and on every phone from before it).
+        public var onward: [Baseball.OnwardThrow]? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
             case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd", slow = "sw"
             case realFlight = "rf", relayTo = "rb", relayAt = "ra", throwFlight = "tf", throwHeld = "th"
-            case relayFlight = "qf", relayHeld = "qh", carried = "cy", quickPickup = "qp"
+            case relayFlight = "qf", relayHeld = "qh", carried = "cy", quickPickup = "qp", throwGrade = "tg"
+            case onward = "ow"
         }
 
         /// Outs made on the play.
@@ -836,9 +958,12 @@ extension Baseball {
             let landing = dir * auto.distance
             let (diver, gap) = nearestFielder(to: landing, outfieldOnly: auto.distance > 45)
             let reach = fielderReach + fielderSpeed * max(0, auto.hang - 0.35)
+            // (Since routine balls catch themselves, Nov 23, a third of the rules table's chances are dives against
+            // real flight's under a quarter: its window, `tableDiveWindow`, is set so the two take as many chances,
+            // `BaseballFlightBalanceTests`.)
             guard gap <= reach + diveRange else { return nil }
             var chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang,
-                                     window: diveWindow * catchScale, hang: auto.hang, dive: true)
+                                     window: tableDiveWindow * catchScale, hang: auto.hang, dive: true)
             chance.difficulty = difficulty
             var fielded = auto
             fielded.kind = auto.launch < 18 ? .lineOut : .flyOut
@@ -863,6 +988,8 @@ extension Baseball {
     public static let grounderWindow = 0.26
     public static let hardGrounderWindow = 0.22
     public static let diveWindow = 0.18
+    /// A dive's window with the rules table (real flight's is `diveWindow`): see `fieldingChance`.
+    public static let tableDiveWindow = 0.26
 
     /// A tap this long before a chance's window opens is too early to be a try: it is ignored (the fielder can
     /// still tap again in time) instead of spending the one try on a nervous early tap. Kept short, so tapping
@@ -977,7 +1104,11 @@ extension Baseball {
         /// The hold began too late for the needle to reach the green (`SpoonBallThrowMeter.reachesGreen`): judged
         /// slow, never wide (`isLateHold`). nil (left out) otherwise, and always without the meter.
         public var late: Bool?
-        enum CodingKeys: String, CodingKey { case pitch = "n", base = "b", time = "t", release = "r", late = "lt" }
+        // (Builds of Nov 23-24 chose the base first and then timed a press on a meter, sending the choice with
+        // "pk": true. That key is no longer read, so such a choice is now the throw itself: a tap throws at once.)
+        enum CodingKeys: String, CodingKey {
+            case pitch = "n", base = "b", time = "t", release = "r", late = "lt"
+        }
 
         public init(pitch: Int, base: Int, time: Double, release: Double? = nil, late: Bool? = nil) {
             self.pitch = pitch

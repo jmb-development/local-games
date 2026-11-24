@@ -27,12 +27,16 @@ final class BumperStageTests: XCTestCase {
     }
 
     /// At every live radius the camera frames, a toy anywhere on the safe surface (up to its rim) is fully on
-    /// screen, below the top chrome row's middle and above the bottom edge.
+    /// screen, its tub below the top chrome row's middle and above the bottom edge. The rider's head may rise
+    /// higher, between the side rails where no chrome is (the Leave capsule and the score card sit on the rails,
+    /// `BumperHUD`), but stays on screen with a few points of air.
     func testThePlayAreaFitsAtEveryRadius() {
         for phone in phones {
             for r in stride(from: Bumper.minRadius, through: Bumper.panRadius, by: 4) {
+                let tub = BumperStage.playBounds(liveRadius: r, viewSize: phone, riders: false)
+                XCTAssertGreaterThanOrEqual(tub.minY, phone.y * 0.075, "far rim toy on screen at radius \(r) on \(phone)")
                 let b = BumperStage.playBounds(liveRadius: r, viewSize: phone)
-                XCTAssertGreaterThanOrEqual(b.minY, phone.y * 0.075, "far rim toy on screen at radius \(r) on \(phone)")
+                XCTAssertGreaterThanOrEqual(b.minY, 4, "far rim rider's head on screen at radius \(r) on \(phone)")
                 XCTAssertLessThanOrEqual(b.maxY, phone.y - 1, "near rim toy on screen at radius \(r) on \(phone)")
                 XCTAssertGreaterThanOrEqual(b.minX, 0)
                 XCTAssertLessThanOrEqual(b.maxX, phone.x)
@@ -90,7 +94,9 @@ final class BumperStageTests: XCTestCase {
             XCTAssertLessThanOrEqual(b.maxX - b.minX, pad.x * BumperStage.maxPanWidthShare + 0.5, "\(pad)")
             for r in stride(from: Bumper.minRadius, through: Bumper.panRadius, by: 4) {
                 let p = BumperStage.playBounds(liveRadius: r, viewSize: pad)
-                XCTAssertGreaterThanOrEqual(p.minY, pad.y * 0.075, "far rim toy at radius \(r) on \(pad)")
+                let tub = BumperStage.playBounds(liveRadius: r, viewSize: pad, riders: false)
+                XCTAssertGreaterThanOrEqual(tub.minY, pad.y * 0.075, "far rim toy at radius \(r) on \(pad)")
+                XCTAssertGreaterThanOrEqual(p.minY, 4, "far rim rider's head at radius \(r) on \(pad)")
                 XCTAssertLessThanOrEqual(p.maxY, pad.y - 1, "near rim toy at radius \(r) on \(pad)")
             }
         }

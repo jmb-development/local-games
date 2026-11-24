@@ -286,6 +286,9 @@ public final class ClientSession: PlaySession {
         case let .kicked(reason):
             end(EndReason(kickReason: reason))
         case let .startGame(gameID, seed, players):
+            // Every phone in the match gets the same seed: the computer's teammates are new each match and the
+            // same on every phone (`AvatarLook.lineup`).
+            AvatarLook.currentMatch = seed
             startMatch(gameID: gameID, players: players)
             if players.contains(where: { $0.id == me.id }) {
                 currentMatchID = Self.matchID(gameID: gameID, seed: seed)

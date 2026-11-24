@@ -47,8 +47,10 @@ struct DuelArenaView: View {
                               safe: safeInsets, detail: detail, reduceMotion: reduceMotion)
             } symbols: {
                 ForEach(players) { player in
-                    PlayerAvatarView(player: player, size: DuelRenderer.avatarSymbolSize)
-                        .tag(DuelSymbol.avatar(player.id))
+                    // The character's head and face, without the portrait's disc (the fighters clip its shoulders).
+                    AvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex, showsDisc: false)
+                        .frame(width: DuelRenderer.headSymbolSize, height: DuelRenderer.headSymbolSize)
+                        .tag(DuelSymbol.head(player.id))
                     DuelNameTag(name: player.name)
                         .tag(DuelSymbol.name(player.id))
                     Image(systemName: PlayerTint.markSymbol(forIndex: player.colorIndex))
@@ -65,7 +67,7 @@ struct DuelArenaView: View {
 
 /// Canvas symbol tags.
 enum DuelSymbol: Hashable {
-    case avatar(PlayerID)
+    case head(PlayerID)
     case name(PlayerID)
     case mark(PlayerID)
 }
@@ -115,6 +117,12 @@ enum DuelInk {
     /// Player colours by palette index: bright (fills) and deep (edges, bars). Fixed shades.
     static let bright: [Color] = (0..<PlayerPalette.count).map { Color(paletteIndex: $0) }
     static let deep: [Color] = (0..<PlayerPalette.count).map { Color(buttonPaletteIndex: $0) }
+    /// The characters' skin tones, as the 3D figures and the portrait paint them (`ToyFigurePalette.person`).
+    static let skins: [Color] = (0..<AvatarLook.skinCount).map { i in
+        var look = AvatarLook()
+        look[.skin] = i
+        return ToyFigurePalette(key: "duel", paint: KitchenPalette.chalk, deep: KitchenPalette.chalk).person(look).skin.color
+    }
     static let brightHex: [HexColor] = (0..<PlayerPalette.count).map { PlayerTint(index: $0).hex }
     /// The lacquered body of a figure: light top-left to deep bottom-right, per palette index.
     static let lacquer: [Gradient] = (0..<PlayerPalette.count).map { i in
@@ -149,7 +157,9 @@ enum DuelInk {
 /// clocks, pop and splat ages, and the bitmaps for the current map. Touched only from the canvas's drawing on
 /// the main thread.
 final class DuelRenderer {
-    static let avatarSymbolSize: CGFloat = 40
+    /// The fighters' heads are drawn 22.6 u across (`headRect`): about 34 to 45 pt at the arena's zooms, so the
+    /// symbol is laid out a little larger and drawn down.
+    static let headSymbolSize: CGFloat = 48
     static let seats = 16
 
     /// The timeline tick this frame is drawn for (see `DuelArenaView`).
@@ -188,6 +198,10 @@ final class DuelRenderer {
     var flickAt = [Double](repeating: -10, count: DuelRenderer.seats)
     /// Palette index of each seat this frame (-1 = nobody).
     var paletteOfSeat = [Int](repeating: -1, count: DuelRenderer.seats)
+    /// Each seat's character's skin tone (`AvatarLook.skin`), for the hands.
+    var skinOfSeat = [Int](repeating: 0, count: DuelRenderer.seats)
+    /// Computer players' generated looks' skin tones, worked out once (`PlayerInfo.displayLook` builds the look).
+    var generatedSkin: [PlayerID: Int] = [:]
 
     // Pops and splats.
     var popKeys: [Int] = []
@@ -352,11 +366,21 @@ final class DuelRenderer {
             let seat = view.seatList[k]
             guard seat >= 0, seat < DuelRenderer.seats else { continue }
             var palette = seat
+            var skin = 0
             for p in players where p.id == f.id {
                 palette = p.colorIndex
+                if let look = p.look {
+                    skin = look.skin
+                } else if let known = generatedSkin[p.id] {
+                    skin = known
+                } else {
+                    skin = p.displayLook.skin
+                    generatedSkin[p.id] = skin
+                }
                 break
             }
             paletteOfSeat[seat] = palette
+            skinOfSeat[seat] = min(max(skin, 0), DuelInk.skins.count - 1)
             // My own figure moves by the prediction, so its landings and rolls are read from the predicted body.
             let body = seat == mySeat ? myBody : nil
             let grounded = body?.grounded ?? f.isGrounded

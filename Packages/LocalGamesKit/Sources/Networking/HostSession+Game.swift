@@ -142,6 +142,9 @@ extension HostSession {
         endMatch()
         if lobby.selectedGameID != game.id { lobby.selectedGameID = game.id }   // play again after picking another
         let players = lobby.players
+        // The same seed every client is sent (`ClientSession`): this match's generated teammates
+        // (`AvatarLook.lineup`).
+        AvatarLook.currentMatch = seed
         let runtime = game.makeHostRuntime(players: players, seed: seed, settings: lobby.settings(for: game))
         let m = HostMatch(game: game, runtime: runtime, players: players, seed: seed)
         let local: any ClientGameRuntime

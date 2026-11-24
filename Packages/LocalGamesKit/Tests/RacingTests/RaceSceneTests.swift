@@ -396,15 +396,18 @@ final class RaceSceneTests: XCTestCase {
         XCTAssertEqual(Set(RaceScenes.slots(for: .cookout)), Set(RaceCups.classicCups[1].tracks.compactMap {
             if case let .classic(i) = $0 { return i } else { return nil }
         }))
-        XCTAssertEqual(RaceTracks.all.count, RaceTracks.classics.count, "a cup never loses a track")
+        XCTAssertEqual(RaceTracks.all.count, RaceTracks.classics.count + RaceScenes.slots(for: .bakeSale).count,
+                       "a cup never loses a track; the Bake Sale Cup's slots come after the classics")
+        XCTAssertEqual(RaceScenes.slots(for: .bakeSale), Array(RaceTracks.classics.count..<RaceTracks.count))
         for scene in RaceScenes.all {
             XCTAssertEqual(RaceTracks.all[scene.slot].name, scene.name)
             XCTAssertNotNil(RaceCourse.course(.classic(scene.slot)).scene, "\(scene.name) races as a scene")
         }
         // A classic slot nobody has taken races exactly as before.
-        let free = (0..<RaceTracks.count).first { RaceScenes.scene(slot: $0) == nil }!
-        XCTAssertNil(RaceCourse.course(.classic(free)).scene)
-        XCTAssertEqual(RaceTracks.all[free].name, RaceTracks.classics[free].name)
+        if let free = (0..<RaceTracks.classics.count).first(where: { RaceScenes.scene(slot: $0) == nil }) {
+            XCTAssertNil(RaceCourse.course(.classic(free)).scene)
+            XCTAssertEqual(RaceTracks.all[free].name, RaceTracks.classics[free].name)
+        }
     }
 
     // MARK: Every real scene

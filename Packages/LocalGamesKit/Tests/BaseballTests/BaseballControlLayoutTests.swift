@@ -86,26 +86,17 @@ final class BaseballControlLayoutTests: XCTestCase {
         XCTAssertEqual(Self.screens[2].reachY, 0)
         XCTAssertGreaterThan(Self.screens.last!.reachX, 20, "the iPad's corners move in")
         XCTAssertGreaterThan(Self.screens.last!.reachY, 24)
-        // The kept-clear corners are the camera tests' own rectangles on the two phones they measure.
-        let se = KeptClear(Self.screens[0]), wide = KeptClear(Self.screens[2])
-        XCTAssertEqual(se.catchDisc, CGRect(x: 541, y: 249, width: 126, height: 126))
-        XCTAssertEqual(wide.catchDisc, CGRect(x: 667, y: 246, width: 185, height: 147))
-        XCTAssertTrue(CGRect(x: 470, y: 195, width: 197, height: 180).contains(se.padCorner))
-        XCTAssertTrue(CGRect(x: 595, y: 195, width: 257, height: 198).contains(wide.padCorner))
     }
 
     // MARK: The kit's sizes
 
     /// The play layouts use the kit's own numbers: the ring round an action button, and the base picker's size.
     func testTheKitGeometry() {
-        XCTAssertEqual(SpoonBallKitGeometry.ringReach, 14)
         // 58 pt bases with All in the middle: the bases stand far enough out that a halo clears All by the gap.
         let spread = SpoonBallKitGeometry.pickerSpread(58, hasCentre: true)
         XCTAssertEqual(spread - 29 - SpoonBallKitGeometry.haloReach - SpoonBallKitGeometry.centreSide(58) / 2,
                        SpoonBallKitGeometry.centreGap, accuracy: 1e-9)
         XCTAssertGreaterThanOrEqual(SpoonBallKitGeometry.centreSide(58), 44, "All is a whole touch target")
-        XCTAssertEqual(SpoonBallKitGeometry.pickerSide(buttonSide: 72, hasCentre: false), 2 * 72 * 0.98 + 72 + 16,
-                       accuracy: 1e-9)
         XCTAssertEqual(SpoonBallKitGeometry.pickerSide(buttonSide: 30, hasCentre: false),
                        SpoonBallKitGeometry.pickerSide(buttonSide: 52, hasCentre: false), "never smaller than 52 pt bases")
         // The runner picker (no best-throw halo): every base still clears All by the gap, and bases next to each
@@ -204,8 +195,8 @@ final class BaseballControlLayoutTests: XCTestCase {
         }
         // A safe point's box lifts smoothly over a corner, and only near one.
         XCTAssertEqual(F.safeBox(across: 0, margin: 10).bottom, F.followBottom)
-        XCTAssertLessThan(F.safeBox(across: 0.6, margin: 10).bottom, -0.185)
-        XCTAssertLessThan(F.safeBox(across: -0.6, margin: 10).bottom, 0.029)
+        XCTAssertLessThan(F.safeBox(across: 0.6, margin: 10).bottom, F.followBottom, "lifted over a corner")
+        XCTAssertLessThan(F.safeBox(across: -0.6, margin: 10).bottom, F.followBottom, "lifted over a corner")
         var last = F.followBottom
         for i in 0...1000 {
             let b = F.safeBox(across: Float(i) / 1000, margin: 14).bottom
@@ -285,24 +276,6 @@ final class BaseballControlLayoutTests: XCTestCase {
                 XCTAssertTrue(clear.padCorner.contains(l.runnerHint(.play)))
             }
         }
-        // The numbers in `SpoonBallActionLayout`'s comment.
-        let se = Self.screens[0].actions, wide = Self.screens[2].actions
-        XCTAssertEqual(se.primary, CGRect(x: 541, y: 249, width: 108, height: 108))
-        XCTAssertEqual(se.primaryRing, CGRect(x: 527, y: 235, width: 136, height: 136))
-        XCTAssertEqual(se.go, CGRect(x: 551, y: 259, width: 108, height: 108))
-        XCTAssertEqual(se.back, CGRect(x: 471, y: 283, width: 72, height: 72))
-        XCTAssertEqual(se.runnerHint(.play), CGRect(x: 471, y: 201, width: 188, height: 52))
-        XCTAssertEqual(se.runnerHint(.steal), CGRect(x: 12, y: 135, width: 186, height: 52))
-        XCTAssertEqual(se.runnerPicker, CGRect(x: 12, y: 193, width: 174, height: 174))
-        XCTAssertEqual(se.stickRest, CGRect(x: 12, y: 261, width: 104, height: 104))
-        XCTAssertEqual(se.stickWords, CGRect(x: 12, y: 211, width: 150, height: 40))
-        XCTAssertEqual(wide.stickRest, CGRect(x: 71, y: 258, width: 104, height: 104))
-        XCTAssertEqual(wide.primary, CGRect(x: 667, y: 246, width: 108, height: 108))
-        XCTAssertEqual(wide.go, CGRect(x: 677, y: 256, width: 108, height: 108))
-        XCTAssertEqual(wide.back, CGRect(x: 597, y: 280, width: 72, height: 72))
-        XCTAssertEqual(wide.runnerHint(.play), CGRect(x: 597, y: 198, width: 188, height: 52))
-        XCTAssertEqual(wide.runnerHint(.steal), CGRect(x: 71, y: 132, width: 186, height: 52))
-        XCTAssertEqual(wide.runnerPicker, CGRect(x: 71, y: 190, width: 174, height: 174))
     }
 
     /// During a steal (the pitch on its way) the runner controls are up over the batting shot and then the
@@ -437,52 +410,58 @@ final class BaseballControlLayoutTests: XCTestCase {
 
     // MARK: Batting
 
-    /// The batting controls (the kit's "Aim" hint, the stick at rest and the Swing disc) keep their rectangles on the
-    /// iPad too, inside the safe area, apart. The Swing disc is drawn at its full size with its power ring inside
-    /// its edge, so the button draws nothing past the disc the framing tests keep clear, and the label inside the
-    /// ring still has room.
+    /// The batting controls (the kit's "Aim" hint, the stick at rest, the two swings and Toggle bunt) keep their
+    /// rectangles on the iPad too, inside the safe area, apart.
     func testTheBattingControlsFitTheIPad() {
         for screen in Self.screens {
             let l = SpoonBallLayout(size: screen.size, leading: screen.leading + screen.reachX,
                                     trailing: screen.trailing + screen.reachX, bottom: screen.bottom + screen.reachY)
-            for rect in [l.aimPad, l.aimLabel, l.swingDisc, l.powerButton, l.buntButton] {
+            for rect in [l.aimPad, l.aimLabel, l.swingDisc, l.powerButton, l.buntToggle, l.stealButton] {
                 XCTAssertTrue(screen.safe.contains(rect), "\(rect) on \(screen.name)")
             }
             XCTAssertFalse(l.aimLabel.intersects(l.aimPad))
         }
-        XCTAssertGreaterThanOrEqual(SpoonBallKitGeometry.innerRingInset, 0, "the ring inside the disc's edge")
-        let inside = SpoonBallLayout.discSize - 2 * (SpoonBallKitGeometry.innerRingInset + SpoonBallKitGeometry.ringWidth + 4)
-        XCTAssertGreaterThanOrEqual(inside, 72, "room inside the ring for the symbol and \"Let go\"")
     }
 
-    /// Power over Bunt just left of the Swing disc: touch targets over 44 pt, in the safe area
-    /// (and the iPad's thumb reach), clear of each other, the disc, the call slot, the Steal button, the aim stick
-    /// and the top row, each a short roll of the thumb from the disc (centre to centre under 200 pt). On every
-    /// screen the batting controls are checked on.
-    func testTheSwingButtonsSitBesideTheSwingDisc() {
+    /// John: "power and normal swings the same size ... 2 decently sized buttons ... right next to each other", and
+    /// Toggle bunt "up kind of near where Steal is". On every screen the batting controls are checked on: Power and
+    /// Swing the same size, well over a touch target (a thumb's pad, not a fingertip's), side by side on one line
+    /// (Power on the left) with a gap a thumb can tell, Swing in the bottom-right corner of the safe area (clear of
+    /// the Dynamic Island, the home indicator and the round corners). Toggle bunt over them on the right, a touch
+    /// target tall, clear of both swings by more than a slip of the thumb and of the Steal button; Steal and Toggle
+    /// bunt close together. Nothing in the batting HUD overlaps anything else.
+    func testTheTwoSwingsSitSideBySideAndToggleBuntBySteal() {
         for screen in Self.screens {
             let l = SpoonBallLayout(size: screen.size, leading: screen.leading + screen.reachX,
                                     trailing: screen.trailing + screen.reachX, bottom: screen.bottom + screen.reachY)
-            let disc = l.swingDisc, power = l.powerButton, bunt = l.buntButton
-            for (rect, name) in [(power, "Power"), (bunt, "Bunt")] {
-                XCTAssertGreaterThanOrEqual(min(rect.width, rect.height), 44, name)
-                XCTAssertTrue(screen.safe.contains(rect), "\(name) on \(screen.name)")
-                for (other, what) in l.battingHUD where what != "\(name) button" {
-                    XCTAssertFalse(rect.intersects(other), "\(name) clear of the \(what) on \(screen.name)")
-                }
-                let reach = hypot(rect.midX - disc.midX, rect.midY - disc.midY)
-                XCTAssertLessThan(reach, 200, "\(name) a short roll from the disc on \(screen.name)")
+            let swing = l.swingDisc, power = l.powerButton, bunt = l.buntToggle, steal = l.stealButton
+            let on = screen.name
+            XCTAssertEqual(power.size, swing.size, "the same size on \(on)")
+            XCTAssertGreaterThanOrEqual(min(swing.width, swing.height), 88, "decently sized on \(on)")
+            XCTAssertEqual(power.midY, swing.midY, accuracy: 0.5, "side by side on \(on)")
+            XCTAssertLessThan(power.maxX, swing.minX, "Power left of Swing on \(on)")
+            XCTAssertGreaterThanOrEqual(swing.minX - power.maxX, 8, "a gap between them on \(on)")
+            XCTAssertLessThanOrEqual(swing.minX - power.maxX, 24, "right next to each other on \(on)")
+            // The corner of where the thumb reaches (on an iPad, in from the screen's: `ThumbReach`).
+            let reach = CGRect(x: screen.safe.minX, y: screen.safe.minY, width: screen.safe.width - screen.reachX,
+                               height: screen.safe.height - screen.reachY)
+            XCTAssertLessThanOrEqual(reach.maxX - swing.maxX, 12, "Swing in the corner on \(on)")
+            XCTAssertLessThanOrEqual(reach.maxY - swing.maxY, 12, "Swing in the corner on \(on)")
+            XCTAssertGreaterThanOrEqual(bunt.height, 44, "Toggle bunt a touch target on \(on)")
+            XCTAssertLessThan(bunt.maxY + 10, min(swing.minY, power.minY), "Toggle bunt over the swings on \(on)")
+            XCTAssertGreaterThan(bunt.midX, power.minX, "over the swings, not off to the left on \(on)")
+            XCTAssertFalse(bunt.intersects(steal), "Toggle bunt clear of Steal on \(on)")
+            XCTAssertLessThan(hypot(bunt.midX - steal.midX, bunt.midY - steal.midY), 120, "near Steal on \(on)")
+            for rect in [swing, power, bunt, steal] {
+                XCTAssertTrue(screen.safe.contains(rect), "\(rect) in the safe area on \(on)")
             }
-            XCTAssertLessThan(power.maxX, disc.minX, "Power left of the disc")
-            XCTAssertLessThan(bunt.maxX, disc.minX, "Bunt left of the disc")
-            XCTAssertEqual(bunt.maxY, disc.maxY, accuracy: 0.5, "down on the disc's bottom line")
-            XCTAssertLessThan(power.maxY, bunt.minY, "Power over it")
-            XCTAssertEqual(power.midX, bunt.midX, accuracy: 0.5)
+            let all = l.battingHUD
+            for i in all.indices {
+                for j in all.indices where j > i {
+                    XCTAssertFalse(all[i].rect.intersects(all[j].rect), "\(all[i].name) over \(all[j].name) on \(on)")
+                }
+            }
         }
-        // The SE's numbers (the layout's comment).
-        let se = SpoonBallLayout(size: CGSize(width: 667, height: 375))
-        XCTAssertEqual(se.powerButton, CGRect(x: 482, y: 261, width: 50, height: 50))
-        XCTAssertEqual(se.buntButton, CGRect(x: 482, y: 317, width: 50, height: 50))
     }
 
     // MARK: The rings

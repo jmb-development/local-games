@@ -63,8 +63,8 @@ struct RaceSetupView: View {
     static func stacks(_ size: CGSize) -> Bool { size.width < size.height }
 
     /// The garage column's width beside the vote column, from the width inside the side margins.
-    static func garageWidth(inside width: CGFloat) -> CGFloat {
-        CGFloat(RaceSetupLayout.garageWidth(inside: Double(width)))
+    static func garageWidth(inside width: CGFloat, big: Bool) -> CGFloat {
+        CGFloat(RaceSetupLayout.garageWidth(inside: Double(width), big: big))
     }
 
     /// The header row's leading inset that clears the Leave and menu circles (measured from the safe area's edge,
@@ -83,6 +83,10 @@ struct RaceSetupView: View {
         GeometryReader { geo in
             let bottomInset = geo.safeAreaInsets.bottom
             let inside = geo.size.width - 2 * AppTheme.Spacing.m
+            // An iPad (never a phone): a wider garage with its chips wrapped, and both columns at their content's
+            // height (top-aligned, so the header stays put when the Cup / Single race switch changes the list),
+            // instead of a phone's two full-height scrolling panels.
+            let big = ScreenLayout.isBig(width: Double(geo.size.width), height: Double(geo.size.height))
             Group {
                 if Self.stacks(geo.size) {
                     stacked(view, myVote: myVote, pins: pins, bottomInset: bottomInset,
@@ -90,9 +94,9 @@ struct RaceSetupView: View {
                                 inside: Double(inside))))
                 } else {
                     sideBySide(view, myVote: myVote, pins: pins, bottomInset: bottomInset,
-                               garageWidth: Self.garageWidth(inside: inside),
+                               garageWidth: Self.garageWidth(inside: inside, big: big), big: big,
                                headerLeading: Self.headerLeading(offset: RaceSetupLayout.sideBySideOffset(
-                                   inside: Double(inside))))
+                                   inside: Double(inside), big: big)))
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.m)
@@ -115,20 +119,47 @@ struct RaceSetupView: View {
     /// at a readable width and the pair sits centred (the frame below it centres it; see `RaceSetupLayout`); a
     /// phone's vote column is always narrower than that cap, so it still takes all the width the garage leaves.
     private func sideBySide(_ view: Racing.PublicView, myVote: RaceChoice?, pins: Bool, bottomInset: CGFloat,
-                            garageWidth: CGFloat, headerLeading: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
-            VStack(spacing: AppTheme.Spacing.xs) {
-                if pins { header(view, myVote: myVote, leading: headerLeading) }
-                voteList(bottomInset: bottomInset) {
-                    if !pins { header(view, myVote: myVote, leading: headerLeading) }
-                    choices(view, myVote: myVote)
+                            garageWidth: CGFloat, big: Bool, headerLeading: CGFloat) -> some View {
+        let scrollingVote = VStack(spacing: AppTheme.Spacing.xs) {
+            if pins { header(view, myVote: myVote, leading: headerLeading) }
+            voteList(bottomInset: bottomInset) {
+                if !pins { header(view, myVote: myVote, leading: headerLeading) }
+                choices(view, myVote: myVote)
+            }
+        }
+        return HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
+            Group {
+                if big {
+                    // Everything at its own height when it fits (the usual case on an iPad), the scrolling list
+                    // otherwise (a long track list, big text, a short window).
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: AppTheme.Spacing.xs) {
+                            header(view, myVote: myVote, leading: headerLeading)
+                            VStack(spacing: AppTheme.Spacing.xs) { choices(view, myVote: myVote) }
+                                .padding(.top, AppTheme.Spacing.xxs)
+                        }
+                        .padding(.bottom, AppTheme.Spacing.m)
+                        scrollingVote
+                    }
+                } else {
+                    scrollingVote
                 }
             }
             .frame(maxWidth: CGFloat(RaceSetupLayout.maxVoteWidth), maxHeight: .infinity, alignment: .top)
 
-            garagePanel(pinsSummary: pins, bottomInset: bottomInset)
-                .frame(width: garageWidth)
-                .frame(maxHeight: .infinity, alignment: .top)
+            Group {
+                if big {
+                    ViewThatFits(in: .vertical) {
+                        garageCard
+                            .padding(.vertical, AppTheme.Spacing.xs)
+                        garagePanel(pinsSummary: pins, bottomInset: bottomInset, wrapsChips: true)
+                    }
+                } else {
+                    garagePanel(pinsSummary: pins, bottomInset: bottomInset, wrapsChips: false)
+                }
+            }
+            .frame(width: garageWidth)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -292,7 +323,7 @@ struct RaceSetupView: View {
 
     /// Beside the vote column: my kart, its picture and stat bars pinned at the top while the part rows (one
     /// sideways row per slot) and steering scroll under them. The card runs to 8 above the screen's bottom edge.
-    private func garagePanel(pinsSummary: Bool, bottomInset: CGFloat) -> some View {
+    private func garagePanel(pinsSummary: Bool, bottomInset: CGFloat, wrapsChips: Bool) -> some View {
         let build = KartBuild(code: savedBuild) ?? .standard
         return VStack(alignment: .leading, spacing: 0) {
             if pinsSummary {
@@ -307,7 +338,7 @@ struct RaceSetupView: View {
                     if !pinsSummary {
                         KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
                     }
-                    KartGarageOptions(context: context, savedBuild: $savedBuild, wrapsChips: false,
+                    KartGarageOptions(context: context, savedBuild: $savedBuild, wrapsChips: wrapsChips,
                                       edgeInset: AppTheme.Spacing.s)
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
@@ -329,7 +360,8 @@ struct RaceSetupView: View {
         .padding(.vertical, AppTheme.Spacing.xs)
     }
 
-    /// Under the vote list when stacked: the whole garage in one card, the chips wrapped onto rows.
+    /// Under the vote list when stacked, and beside it on an iPad when it fits: the whole garage in one card, the
+    /// chips wrapped onto rows.
     private var garageCard: some View {
         let build = KartBuild(code: savedBuild) ?? .standard
         return VStack(alignment: .leading, spacing: 0) {
@@ -683,7 +715,7 @@ struct CupStandingsCard: View {
                     }
                 }
             }
-            .presentationDetents([.large])
+            .shellSheetSizing()
         }
     }
 

@@ -38,7 +38,6 @@ final class BaseballTopSlotTests: XCTestCase {
     /// A toast in the slot is a full touch target (it dismisses on tap): at least 44 pt tall, centred on the slot,
     /// still clear of the app's circles and the scoreboard and above the now-batting band and the pitcher's card.
     func testAToastInTheSlotIsAFullTouchTarget() {
-        XCTAssertEqual(Slot.toastHeight, 44)
         for (layout, name) in Self.screens {
             let toast = Slot.toastRect(in: layout.topSlot)
             XCTAssertGreaterThanOrEqual(toast.height, 44, name)
@@ -92,7 +91,6 @@ final class BaseballTopSlotTests: XCTestCase {
     /// The card is up for `SpoonBallSwingCard.seconds` from my tap, for a hit as for a miss, then gone; never for
     /// someone else's swing or before I swing.
     func testTheSwingCardIsUpForASecondAndAHalf() throws {
-        XCTAssertEqual(SpoonBallSwingCard.seconds, 1.5)
         var sim = GameSimulator<Baseball>(playerCount: 2, seed: 4)
         let batter = BaseballClient(me: sim[0])
         let pitcher = BaseballClient(me: sim[1])
@@ -104,8 +102,8 @@ final class BaseballTopSlotTests: XCTestCase {
         XCTAssertFalse(SpoonBallSwingCard.isUp(batter, at: at), "not before the swing")
         XCTAssertNotNil(batter.swing(at: at))
         XCTAssertTrue(SpoonBallSwingCard.isUp(batter, at: at))
-        XCTAssertTrue(SpoonBallSwingCard.isUp(batter, at: at + 1.49))
-        XCTAssertFalse(SpoonBallSwingCard.isUp(batter, at: at + 1.5))
+        XCTAssertTrue(SpoonBallSwingCard.isUp(batter, at: at + SpoonBallSwingCard.seconds - 0.01))
+        XCTAssertFalse(SpoonBallSwingCard.isUp(batter, at: at + SpoonBallSwingCard.seconds))
         XCTAssertFalse(SpoonBallSwingCard.isUp(pitcher, at: at + 0.1), "the pitcher has no swing card")
         XCTAssertTrue(Slot.holdsAgainstToasts(homeRun: false, swingCard: true), "a toast waits for it")
         XCTAssertFalse(Slot.holdsAgainstToasts(homeRun: false, swingCard: true, paused: true))

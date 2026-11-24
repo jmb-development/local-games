@@ -1,31 +1,39 @@
 import Foundation
 import RealtimeKit
 
-/// Every scene track, and where each one goes: the Dinner Cup's four take over the Breakfast Cup's classic slots
-/// and the Cookout Cup's four the Tidy-Up Cup's, one slot at a time as each is finished (`slots`). A slot with no
-/// scene yet keeps its classic circuit, so a cup always has four tracks.
+/// Every scene track, and where each one goes: the Dinner Cup's four take over the Breakfast Cup's classic slots,
+/// the Cookout Cup's four the Tidy-Up Cup's and the Midnight Snack Cup's four the classic Midnight Snack Cup's, one
+/// slot at a time as each is finished (`slots`). A slot with no scene yet keeps its classic circuit, so a cup
+/// always has four tracks.
 ///
-/// Each cup's scenes live in that cup's own file (`DinnerCup.scenes`, `CookoutCup.scenes`) and its 3D art in
-/// its own art file (`DinnerCupArt`, `CookoutCupArt`), so the two cups can be built side by side.
+/// Each cup's scenes live in that cup's own file (`DinnerCup.scenes`, `CookoutCup.scenes`,
+/// `MidnightSnackCup.scenes`) and its 3D art in its own art file (`DinnerCupArt`, `CookoutCupArt`,
+/// `MidnightSnackCupArt`), so the cups can be built side by side.
 public enum RaceScenes {
     /// The classic slots each cup's scenes take, in story order.
     public static func slots(for cup: RaceScene.Cup) -> [Int] {
         switch cup {
         case .dinner: return [0, 10, 6, 5]
         case .cookout: return [3, 7, 11, 4]
+        case .midnight: return [8, 9, 2, 1]
+        // Slots of its own after the twelve classics (`RaceTracks.all` lists them after the classics).
+        case .bakeSale: return [12, 13, 14, 15]
         }
     }
 
-    /// Which `RaceCups.all` cup each scene cup takes over.
+    /// Which cup (by id, `RaceCups.cup(_:)`) each scene cup is.
     public static func cupIndex(for cup: RaceScene.Cup) -> Int {
         switch cup {
         case .dinner: return 0
         case .cookout: return 1
+        case .midnight: return 2
+        case .bakeSale: return RaceCups.bakeSaleCupID
         }
     }
 
     /// Every finished scene.
-    public static let all: [RaceScene] = DinnerCup.scenes + CookoutCup.scenes
+    public static let all: [RaceScene] = DinnerCup.scenes + CookoutCup.scenes + MidnightSnackCup.scenes
+        + BakeSaleCup.scenes
 
     /// The scenes by the classic slot they take.
     static let bySlot: [Int: RaceScene] = Dictionary(all.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
@@ -85,6 +93,8 @@ public enum RaceScenes {
         switch cup {
         case .dinner: return ("Dinner Cup", "fork.knife.circle.fill", "From the shopping bags to the washing up")
         case .cookout: return ("Cookout Cup", "flame.fill", "Picnic table, grill, garden and dessert")
+        case .midnight: return ("Midnight Snack Cup", "moon.stars.fill", "Fridge, freezer, pantry and the counter by night")
+        case .bakeSale: return ("Bake Sale Cup", "birthday.cake.fill", "Flour, dough, icing and the sale table")
         }
     }
 

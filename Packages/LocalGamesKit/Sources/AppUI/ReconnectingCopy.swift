@@ -26,7 +26,7 @@ enum ReconnectingCopy {
     static func message(hostName: String?, isOnSharePlay: Bool, match: Match) -> String {
         let stay: String
         if isOnSharePlay {
-            stay = "Keep KTG open and stay on the FaceTime call."
+            stay = "Keep KTG open and stay on the call."
         } else if let hostName, !hostName.isEmpty {
             stay = "Stay close to \(hostName)."
         } else {

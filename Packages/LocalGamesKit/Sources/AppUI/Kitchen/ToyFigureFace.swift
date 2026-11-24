@@ -41,8 +41,9 @@ public enum ToyFigureFace {
               let texture = try? TextureResource(image: image, withName: key, options: .init(semantic: .color))
         else { return KitchenMaterial.toyPaint(palette.paint) }
         let material = KitchenMaterial.palette(texture,
-                                               roughness: cellValues("rough", ToyFigurePalette.roughness),
-                                               clearcoat: cellValues("coat", ToyFigurePalette.clearcoat), key: key)
+                                               roughness: cellValues("rough", ToyFigurePalette.personRoughness),
+                                               clearcoat: cellValues("coat", ToyFigurePalette.personClearcoat),
+                                               key: key)
         materials[key] = material
         return material
     }

@@ -133,3 +133,16 @@ extension Baseball.HitRecord {
         return Baseball.BallLaunch(speed: speed, launch: launch, spray: spray)
     }
 }
+
+// MARK: - The drawn ball on the ground
+
+extension SpoonBallFraming {
+    /// How far to raise a ball in play drawn at `scale` times its size (`ballScale`: the far boost and, at the toy
+    /// scale, `ballMinimumScreen`) so its bottom stays where an unscaled ball's is: on the surface for a ball on
+    /// the ground. The scene scales the tomato about its middle, which the field maths sets one unscaled
+    /// `ballRadius` up. At the toy scale the tomato is 0.16 round and drawn 4.6 to 8 times that across the
+    /// outfield (40 to 120 from the camera), so a rolling ball sank 0.6 to 1.1 into the cloth, most of it under
+    /// the field (the Nov 23 playtest: "the ball sometimes glitches into the ground"). Negative in the batting shot,
+    /// where the tomato is drawn smaller, so it sits on the board there too.
+    public static func drawnBallLift(scale: Float) -> Float { ballRadius * (scale - 1) }
+}

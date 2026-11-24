@@ -126,11 +126,24 @@ public enum SpoonBallFraming {
         public var eye: SIMD3<Float>
         public var look: SIMD3<Float>
         public var fieldOfView: Float
+        /// How much of the widening on a screen squarer than a phone's (an iPad) this shot takes
+        /// (`SpoonBallNarrowScreen`): 1, as wide as on a phone, for the shots of the field; none for the shots
+        /// along the pitch (`SpoonBallNarrowScreen.alongThePitch`), which keep the phone's vertical framing.
+        /// Nothing changes on a phone.
+        public var widening: Float
 
-        public init(eye: SIMD3<Float>, look: SIMD3<Float>, fieldOfView: Float) {
+        public init(eye: SIMD3<Float>, look: SIMD3<Float>, fieldOfView: Float, widening: Float = 1) {
             self.eye = eye
             self.look = look
             self.fieldOfView = fieldOfView
+            self.widening = widening
+        }
+
+        /// This shot taking none of the widening on an iPad (`SpoonBallNarrowScreen.alongThePitch`).
+        var alongThePitch: Shot {
+            var s = self
+            s.widening = SpoonBallNarrowScreen.alongThePitch
+            return s
         }
 
         /// Degrees below the horizontal.
@@ -174,7 +187,8 @@ public enum SpoonBallFraming {
             let z = simd_dot(d, forward)
             guard z > 0.01 else { return nil }
             // Widened on a screen squarer than a phone's (an iPad), as the scene's camera is: `SpoonBallNarrowScreen`.
-            let t = tan(fieldOfView / 2 * .pi / 180) * SpoonBallNarrowScreen.tangentScale(width: width, height: height)
+            let t = tan(fieldOfView / 2 * .pi / 180)
+                * SpoonBallNarrowScreen.tangentScale(width: width, height: height, widening: widening)
             let aspect = width / height
             let u = simd_dot(d, right) / z / (t * aspect)
             let v = simd_dot(d, up) / z / t
@@ -187,8 +201,11 @@ public enum SpoonBallFraming {
         case field, batting, pitching
         /// While a pitch is on its way, on every phone but the pitcher's: behind the plate (`plateSide`).
         case plateSide
-        /// The pitcher's own phone while aiming and throwing: behind the mound, looking in (`moundSide`).
+        /// The pitcher's own phone while aiming and throwing: behind the mound, looking in (`moundSide`), from over
+        /// the glove-side shoulder: a left-hander's (`moundSide`, the first-base side's pitcher), or a right-hander's
+        /// (`moundThird`, throwing from the third-base side: the mirror), so the throwing arm never blocks the view.
         case moundSide
+        case moundThird
         /// The diamond, for a throw picked on a ground ball: `infield`.
         case infield
         /// Closer in on a fielding chance in the outfield, at the glove spot (field units): `chase(at:)`.
@@ -202,6 +219,7 @@ public enum SpoonBallFraming {
             case .pitching: return SpoonBallFraming.pitching
             case .plateSide: return SpoonBallFraming.plateSide
             case .moundSide: return SpoonBallFraming.moundSide
+            case .moundThird: return SpoonBallFraming.moundSide(third: true)
             case let .chase(x, y): return SpoonBallFraming.chase(at: Vec2(x, y))
             }
         }
@@ -214,7 +232,11 @@ public enum SpoonBallFraming {
         /// Whether this shot looks in at home from the outfield side, so the picture is the mirror of the views
         /// from behind the plate: first base on the left, and a pitch aimed at the zone's right (the batter's left,
         /// +x) seen on the left. Controls laid out for the view from behind the plate flip with it.
-        public var mirrored: Bool { self == .moundSide }
+        public var mirrored: Bool { isMound }
+        /// The pitcher's own view from behind the mound, either hand.
+        public var isMound: Bool { self == .moundSide || self == .moundThird }
+        /// The pitcher's own view for a pitcher throwing from the third-base side or not (`PublicView.pitcherThird`).
+        public static func mound(third: Bool) -> ShotKind { third ? .moundThird : .moundSide }
     }
 
     // MARK: Two sizes of people
@@ -266,7 +288,7 @@ public enum SpoonBallFraming {
     /// the grammar's elevation (the owner's view along the pitch); the lens is inside it.
     public static var batting: Shot {
         designed(Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42),
-                 toy: toyBatting)
+                 toy: toyBatting).alongThePitch
     }
     /// The batting shot's toy design (`batting`).
     static let toyBatting = Shot(eye: [0, 1.7, 3.6], look: [0, 1.5, -20], fieldOfView: 42)
@@ -287,7 +309,7 @@ public enum SpoonBallFraming {
     /// wind-up and the pitch. The ball is not drawn once it is past the plate (`drawsBall`): the catcher it
     /// would land on is put away.
     public static var plateSide: Shot {
-        designed(Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37), toy: toyBatting)
+        designed(Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37), toy: toyBatting).alongThePitch
     }
     /// The pitcher's own view (`ShotKind.moundSide`) while aiming and until contact or the call: from behind and
     /// above the mound, a little out past the throwing (first-base) shoulder, looking in at the plate, so the
@@ -307,7 +329,16 @@ public enum SpoonBallFraming {
     /// counter.
     public static var moundSide: Shot {
         designed(Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40),
-                 toy: Shot(eye: [-3, 22, -110], look: [0.3, -0.3, 0], fieldOfView: 4))
+                 toy: Shot(eye: [-3, 22, -110], look: [0.3, -0.3, 0], fieldOfView: 4)).alongThePitch
+    }
+    /// `moundSide` for a pitcher on either side of the mound: a right-hander, throwing from the third-base side
+    /// (`PitchRecord.third`), gets its mirror across the plate's middle, so the camera is still out over the glove
+    /// side and the throwing arm and the ball's release are in the open on the other side, as for a left-hander.
+    public static func moundSide(third: Bool) -> Shot {
+        guard third else { return moundSide }
+        let s = moundSide
+        return Shot(eye: SIMD3(-s.eye.x, s.eye.y, s.eye.z), look: SIMD3(-s.look.x, s.look.y, s.look.z),
+                    fieldOfView: s.fieldOfView, widening: s.widening)
     }
     /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
     /// ball (the bases big enough to be the tap targets).
@@ -404,7 +435,7 @@ public enum SpoonBallFraming {
     /// steal's throw cuts every phone to the diamond (`showsStealThrow`).
     public static func shotKind(for client: BaseballClient, at now: Double) -> ShotKind {
         guard let view = client.view, !view.finished else { return .field }
-        let close: ShotKind = view.pitcher == client.me ? .moundSide : .batting
+        let close: ShotKind = view.pitcher == client.me ? .mound(third: view.pitcherThird == true) : .batting
         let thrown = pitchShot(for: client)
         switch view.phase {
         case .aim:
@@ -467,7 +498,7 @@ public enum SpoonBallFraming {
     /// plate on every other (the batter, the fielders and anyone watching).
     public static func pitchShot(for client: BaseballClient) -> ShotKind {
         guard let view = client.view else { return .plateSide }
-        return view.pitcher == client.me ? .moundSide : .plateSide
+        return view.pitcher == client.me ? .mound(third: view.pitcherThird == true) : .plateSide
     }
 
     /// Whether the shot this phone wants now is mirrored (`ShotKind.mirrored`: the pitcher's own view from behind
@@ -609,12 +640,16 @@ public enum SpoonBallFraming {
         var pick: Baseball.ThrowChoice?
         /// The throw on from a bag being picked (`Baseball.relayPickBase`): its bases are framed as the targets.
         var relay: Baseball.ThrowChoice?
+        /// A live play's missed ball, once the view is the pick-up that followed it (which no longer carries it,
+        /// `BaseballClient.missedBeforePickup`): the pick-up is framed on from the miss as the loose ball was.
+        var missed: Baseball.HitRecord?
 
         init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
             hit = view.hit
             run = view.run
             pick = Baseball.openPick(view)
             relay = Baseball.relayPickBase(view) != nil ? view.run?.relayPick : nil
+            missed = client.missedBeforePickup
             // A foul pop-up nobody caught (`PublicView.foul`) stays framed where it was played.
             chance = client.drawnChance(view.chance) ?? view.hit?.chance ?? view.foul
             route = client.drawnRoute
@@ -717,6 +752,21 @@ public enum SpoonBallFraming {
         return mix(followed, at, ease((play.time - (spot.time - pullSeconds)) / pullSeconds))
     }
 
+    /// After a miss, how long the camera holds on the catch and then pulls out to the loose ball: `chanceHoldOnMiss`
+    /// and `pullSeconds`, shortened so the pull is done before the throw pick on the pick-up opens
+    /// (`Baseball.livePickup` plus `steeredThrowDelay`, with `missPullSpare` to settle). The play doesn't wait on the
+    /// camera (`Baseball.fumbleRecover`, 0.75 s): the camera keeps up with the play.
+    static func missPull(_ chance: Baseball.FieldChance, _ hit: Baseball.HitRecord) -> (hold: Double, seconds: Double) {
+        let opens = Baseball.loosePickOpens(hit) - chance.time
+        let hold = min(chanceHoldOnMiss, max(0, opens * 0.15))
+        return (hold, max(missPullShortest, min(pullSeconds, opens - hold - missPullSpare)))
+    }
+    static let missPullSpare = 0.1
+    /// How much sooner than that a late call's pull out of a miss is done (`liveMissEase`): the camera, held to
+    /// `SpoonBallCamera.maxZoom`, trails what it is asked for by about this on a pull out to the whole diamond.
+    static let missPullLead = 0.25
+    static let missPullShortest = 0.45
+
     /// The fielder having a loose live ball, as the host opens its throw pick on it (`Baseball.stepLive`).
     static func pickupChance(_ hit: Baseball.HitRecord) -> Baseball.FieldChance {
         Baseball.FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: Baseball.livePickup(hit), window: 0,
@@ -740,8 +790,10 @@ public enum SpoonBallFraming {
     /// what the pick will offer.
     static func throwBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
         if let relay = play.relay {
+            // With the first throw's bases (the bag the ball is on among them), so the framing doesn't jump in and
+            // back out as the throw on is offered and then made.
             var targets = 0
-            for base in relay.targets { targets |= 1 << (base - 1) }
+            for base in relay.targets + (play.choice?.targets ?? []) { targets |= 1 << (base - 1) }
             return targets
         }
         if let choice = play.choice {
@@ -819,14 +871,15 @@ public enum SpoonBallFraming {
                 shot = mix(atGlove, shot, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
             }
             guard missed, let hit = play.hit else { return shot }
-            return mix(shot, looseFraming(play, hit), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+            let pull = missPull(chance, hit)
+            return mix(shot, looseFraming(play, hit), ease((play.time - chance.time - pull.hold) / pull.seconds))
         }
         if missed {
             // Off the glove: the catch's framing a moment longer, then eased on to follow the ball (`hitFraming`).
             guard let hit = play.hit else { return chanceFraming(chance, hit: nil, route: play.route, at: play.time) }
-            let held = chanceFraming(chance, hit: hit, route: play.route,
-                                     at: min(play.time, chance.time + chanceHoldOnMiss))
-            return mix(held, looseFraming(play, hit), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+            let pull = missPull(chance, hit)
+            let held = chanceFraming(chance, hit: hit, route: play.route, at: min(play.time, chance.time + pull.hold))
+            return mix(held, looseFraming(play, hit), ease((play.time - chance.time - pull.hold) / pull.seconds))
         }
         // In to the glove, then held there (the ball sits in it while the call comes): a catch with no throw to
         // pick stays on the catch, or, with runners on, eases out just far enough to take in the bases they
@@ -860,11 +913,28 @@ public enum SpoonBallFraming {
         let missed = !pickup && (play.hit.map { $0.fielded == false } ?? (play.myCatch == false))
         if missed {
             guard let hit = play.hit else { return chanceFraming(chance, hit: nil, route: play.route, at: play.time, play: play) }
-            let held = chanceFraming(chance, hit: hit, route: play.route, at: min(play.time, chance.time + chanceHoldOnMiss),
+            let pull = missPull(chance, hit)
+            let held = chanceFraming(chance, hit: hit, route: play.route, at: min(play.time, chance.time + pull.hold),
                                      play: play)
-            return mix(held, looseFraming(play, hit), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+            return mix(held, looseFraming(play, hit), liveMissEase(play, chance, hit))
         }
         if pickup {
+            // The pick-up of a missed ball: framed as the loose ball was until the view of the pick-up came
+            // (`looseFraming`, from the miss's own framing, `missPull`): the ball and the fielder running it down
+            // until it is in the glove, and the ease out of the miss going on where it was. (It used to start
+            // fresh from the pick-up, the ball and the fielder already at it, and the wanted shot leapt as the
+            // view came, 180 units on a miss in left a late view behind.)
+            if let miss = play.missed, let first = miss.chance {
+                let decision = decisionFraming(play, run, chance: chance, targets: targets, chased: chased,
+                                               loose: play.hit == nil ? miss : nil)
+                let pull = missPull(first, miss)
+                var before = play
+                before.chance = first
+                before.hit = miss
+                let held = chanceFraming(first, hit: miss, route: miss.route ?? [],
+                                         at: min(play.time, first.time + pull.hold), play: before)
+                return mix(held, decision, liveMissEase(play, first, miss))
+            }
             let decision = decisionFraming(play, run, chance: chance, targets: targets, chased: chased)
             // A pick-up in the outfield carries on with the decision framing `looseFraming` has been in all along.
             guard chased, !isDeep(play, chance: chance, loose: nil) else { return decision }
@@ -895,18 +965,49 @@ public enum SpoonBallFraming {
             return mix(atGlove, flyOutShot, decisionEase(play, chance, hold: flyOutHold))
         }
         let decision = decisionFraming(play, run, chance: chance, targets: targets, chased: chased)
-        return mix(atGlove, decision, decisionEase(play, chance, hold: infieldHold))
+        // A deep catch eases out from the call itself, and quicker: from the chase shot close on the fielder to
+        // the lead runner and the base he goes for is a zoom out of about five times, and the camera, held to
+        // `SpoonBallCamera.maxZoom`, needs well over a second for it at its best pace. Eased over a second from a
+        // moment after the call, it was still zooming (the runners sliding through the thumbs' corners) a second
+        // after the pick had opened. The fielder still reads at the catch: the moving camera is in closer than
+        // the chase shot (`followScale`), and only starts out once the call is in.
+        let deep = chased && targets == 0
+        let out = decisionEase(play, chance, hold: deep ? 0 : infieldHold, seconds: deep ? deepPullSeconds : pullSeconds)
+        return mix(atGlove, decision, out)
+    }
+
+    /// Seconds over which a deep catch's camera eases out to the decision (`liveChanceShot`): short of what the
+    /// camera can follow, so it pulls out at its own best pace from the start.
+    static let deepPullSeconds = 0.6
+
+    /// How far a live play's camera has eased out of a missed catch to the loose ball (0 ... 1, only ever going
+    /// up): `missPull` on the drawn clock, which a late call holds back at the glove and then catches up, and
+    /// at least as far as the same pull from the call coming in on the play clock (or the miss's hold, if later),
+    /// over what is left (less `missPullLead`) before the pick on the pick-up opens (`Baseball.loosePickOpens`, on the play clock), so a
+    /// late call doesn't leave the camera still pulling out (and the runners under the pad) as the pick opens.
+    /// The camera keeps up with the play: the play doesn't wait for it.
+    static func liveMissEase(_ play: Play, _ chance: Baseball.FieldChance, _ hit: Baseball.HitRecord) -> Double {
+        let pull = missPull(chance, hit)
+        let drawn = ease((play.time - chance.time - pull.hold) / pull.seconds)
+        guard let called = play.calledAt else { return drawn }
+        // The hold runs from the miss: a call that comes later has had it already. Easing out (at full pace from
+        // the start: the camera, held to its own pace, smooths the start) so the camera sets off at once.
+        let start = max(called, chance.time + pull.hold)
+        let seconds = max(missPullShortest, Baseball.loosePickOpens(hit) - start - missPullSpare - missPullLead)
+        let u = min(max((play.playTime - start) / seconds, 0), 1)
+        return max(drawn, 1 - (1 - u) * (1 - u) * (1 - u))
     }
 
     /// How far a live catch's camera has eased out to what comes next (0 ... 1, only ever going up): from `hold`
     /// after the call is in on this phone (and the catch's window has closed, so the fielder reads big through
-    /// it), over `pullSeconds`. Not held to the end of a quick ball's wait in the glove (`catchPullTime`): once the
+    /// it), over `seconds` (`pullSeconds` unless given). Not held to the end of a quick ball's wait in the glove (`catchPullTime`): once the
     /// call is in, the ball is caught and the decision is on. A phone whose call is lost eases out on
     /// `catchPullTime` all the same.
-    static func decisionEase(_ play: Play, _ chance: Baseball.FieldChance, hold: Double) -> Double {
-        var x = (play.pullTime - chance.time - hold) / pullSeconds
+    static func decisionEase(_ play: Play, _ chance: Baseball.FieldChance, hold: Double,
+                             seconds: Double = pullSeconds) -> Double {
+        var x = (play.pullTime - chance.time - hold) / seconds
         if let called = play.calledAt {
-            x = max(x, (play.playTime - max(called, chance.time + chance.window) - hold) / pullSeconds)
+            x = max(x, (play.playTime - max(called, chance.time + chance.window) - hold) / seconds)
         }
         return ease(x)
     }
@@ -933,12 +1034,17 @@ public enum SpoonBallFraming {
     static func decisionFraming(_ play: Play, _ run: Baseball.RunPlay, chance: Baseball.FieldChance, targets: Int,
                                 chased: Bool, loose: Baseball.HitRecord? = nil) -> Shot {
         let time = play.time
-        let gathered = loose == nil && (time >= chance.time || chance.window == 0)
+        // A loose ball is the fielder's from its pick-up on (`chance` is the pick-up): framed from then exactly as
+        // the pick-up's own decision is once its pick opens (the loose ball's tracked path would go on to the old
+        // play's throw to first, and the framing handed over from twice as wide: `BaseballFollowCameraTests`, the
+        // batter's camera).
+        let pickedUp = loose != nil && time >= chance.time
+        let gathered = (loose == nil || pickedUp) && (time >= chance.time || chance.window == 0)
         let thrown = loose == nil ? play.hit.flatMap { $0.throwTo == nil ? nil : $0 } : nil
         let released = thrown.flatMap { Baseball.throwTimeline($0) }.map { time >= $0.start } ?? false
         let covers = run.covers
         func ball(_ t: Double) -> (ground: Vec2, top: Float) {
-            if let loose { return trackedBall(hit: loose, chance: nil, at: t) }
+            if let loose, t < chance.time { return trackedBall(hit: loose, chance: nil, at: t) }
             if let thrown {
                 let (p, h) = Baseball.ballInPlay(thrown, covers: covers, at: t)
                 return (p, drawnHeight(h) + ballRadius + ballMargin)
@@ -950,7 +1056,9 @@ public enum SpoonBallFraming {
         }
         let subject = Followed(ball: ball,
                                fielder: { t in
-                                   if let loose { return Baseball.fielderPosition(loose.fielder, hit: loose, at: t) }
+                                   if let loose, t < chance.time {
+                                       return Baseball.fielderPosition(loose.fielder, hit: loose, at: t)
+                                   }
                                    return gathered ? chance.point
                                        : Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, route: play.route, at: t)
                                },
@@ -959,14 +1067,29 @@ public enum SpoonBallFraming {
         // While a pick is open and the ball not yet thrown, the runners are framed over the whole pick (where they
         // are as it opens, or now if sooner, and where they will be as it closes), so the picture holds still
         // under the thumb while the pad is up rather than sliding after the runners toward the bases.
-        let pick = play.relay ?? (released ? nil : play.pick)
+        // (Not the throw on from a bag, `play.relay`: its pick can be cut short by the host's own throw, and
+        // framing the runners over it moved the camera out and straight back in.)
+        let pick = released ? nil : play.pick
         let deep = isDeep(play, chance: chance, loose: loose)
         let lead = deep ? leadRunner(run, at: t) : nil
         // After the throw the runners are kept as far on as the pick reached (where they would be as it closed),
         // so the picture doesn't pull back in as the ball leaves the hand.
-        let picked = play.choice?.closes
+        // So too after the throw on from a bag that was offered to a person (`RunPlay.relayOffered`): when the host
+        // throws it for them before its pick closes, the picture stays out rather than coming back in to the catch.
+        let picked = [play.choice?.closes, run.relayOffered.map { $0 + Baseball.relayWindow }].compactMap { $0 }.max()
+        // Once the throw is away the runners are framed from where they are now rather than from where they were
+        // as the pick opened, eased over `pullSeconds` from the release on the drawn clock (which a late throw
+        // view holds back at the release, `BaseballClient.motionTime`), so the picture doesn't jump as the throw
+        // arrives on a phone that was still showing the pick open past its close.
+        let settle = play.choice.flatMap { _ in
+            thrown.flatMap { Baseball.throwTimeline($0) }.map { ease((time - $0.start) / pullSeconds) }
+        } ?? 1
         func span(_ r: Baseball.LiveRunner) -> (from: Double, to: Double) {
             if let pick { return (min(t, pick.opens), max(t, pick.closes)) }
+            if settle < 1, let choice = play.choice {
+                let held = min(t, choice.opens)
+                return (held + (t - held) * settle, max(t + followLead * settle, picked ?? 0))
+            }
             return (t, max(t + followLead, picked ?? 0))
         }
         // The runners that matter: every runner still running in the infield; on a ball in the outfield the lead
@@ -978,14 +1101,31 @@ public enum SpoonBallFraming {
             middle = middle + Baseball.basePosition(base)
             count += 1
         }
+        // A runner put out leaves the play at once (`LiveRunner.out`, which the view can carry before the call's
+        // event): framed on where he was put out, and the base there, just as he was framed a moment before (where
+        // he was, and the base he was going for), so nothing jumps as the out comes in.
+        var putOut: [(spot: Vec2, base: Int)] = []
+        for leg in run.runners {
+            guard let out = leg.out else { continue }
+            let at = leg.advanced(to: out).spot(at: out)
+            putOut.append((Baseball.basePath(at), min(max(Int(at.rounded()), 1), 4)))
+        }
         var outs = 0
-        for event in run.events ?? [] where event.out && event.at <= t + 1e-9 && (1...4).contains(event.base) {
+        for event in run.events ?? [] where event.out && event.at <= t + 1e-9 && (1...4).contains(event.base)
+            && !putOut.contains(where: { $0.base == event.base }) {
             outs |= 1 << (event.base - 1)
         }
-        if deep, lead != nil { outs = 0 }
+        if deep, lead != nil {
+            outs = 0
+            putOut = []
+        }
         for base in 1...4 where outs & 1 << (base - 1) != 0 && targets & 1 << (base - 1) == 0 {
             middle = middle + Baseball.basePosition(base)
             count += 1
+        }
+        for out in putOut {
+            middle = middle + out.spot + Baseball.basePosition(out.base)
+            count += 2
         }
         for (i, leg) in run.runners.enumerated() {
             if let lead, lead != i { continue }
@@ -1010,28 +1150,42 @@ public enum SpoonBallFraming {
             }
         }
         for (i, leg) in run.runners.enumerated() {
-            if let lead, lead != i { continue }
+            if let lead, lead != i {
+                // On a ball in the outfield the others needn't be in the picture (their edge arrows show them), but
+                // one who is must never be under a thumb: where they are now, kept clear of the corners.
+                let r = leg.advanced(to: t)
+                if r.inPlay { framer.addSafeFigure(Baseball.basePath(r.spot(at: t))) }
+                continue
+            }
             let r = leg.advanced(to: t)
             guard r.inPlay else { continue }
             // Along the way as well as at the ends: the thumbs' corners aren't convex, so a runner between two
             // points clear of them could still cross one.
             let (from, to) = span(r)
-            let steps = to - from > followLead + 1e-6 ? runnerSamples : 1
+            // Always the same number of steps, so a span that grows or shrinks past a length moves the camera
+            // smoothly rather than adding or dropping points.
+            let steps = runnerSamples
             for k in 0...steps {
                 framer.addSafeFigure(Baseball.basePath(r.spot(at: from + (to - from) * Double(k) / Double(steps))))
             }
-            if (1...4).contains(r.goal) { framer.addSafeBase(r.goal) }
+            // With room for its throw marker: the fielders read a runner's call a beat after it is made
+            // (`Baseball.fielderReaction`), so the base they head for may light a moment into the pick, and the
+            // camera, still easing, used to have it under the throw pad as it did.
+            if (1...4).contains(r.goal) { framer.addSafeBase(r.goal, target: true) }
         }
         for base in 1...4 where outs & 1 << (base - 1) != 0 {
             framer.addSafeFigure(Baseball.basePosition(base))
             framer.addSafeBase(base)
         }
+        for out in putOut {
+            framer.addSafeFigure(out.spot)
+            framer.addSafeBase(out.base, target: true)
+        }
         for base in 1...4 where targets & 1 << (base - 1) != 0 { framer.addSafeBase(base, target: true) }
         return framer.shot(focus: focus, nearest: infieldFollowNearest)
     }
 
-    /// How many steps a runner's span is framed in at a decision (`decisionFraming`) when it is longer than
-    /// `followLead`: the pick's span.
+    /// How many steps a runner's span is framed in at a decision (`decisionFraming`).
     static let runnerSamples = 4
 
     /// Where the fielder with the ball and the ball itself may sit at a decision (a share of the half-height above
@@ -1136,7 +1290,8 @@ public enum SpoonBallFraming {
         let dir = SIMD3<Float>(sin(bearing) * cos(e), -sin(e), -cos(bearing) * cos(e))
         let eye = a.eye + (b.eye - a.eye) * w
         return Shot(eye: eye, look: eye + dir * (la + (lb - la) * w),
-                    fieldOfView: a.fieldOfView + (b.fieldOfView - a.fieldOfView) * w)
+                    fieldOfView: a.fieldOfView + (b.fieldOfView - a.fieldOfView) * w,
+                    widening: a.widening + (b.widening - a.widening) * w)
     }
 
     /// The moving shot for a fielding chance at drawn time `time`: the ball and the fielder going for it, closing
@@ -1631,48 +1786,54 @@ public enum SpoonBallFraming {
         func shot(focus: Vec2, nearest: Float) -> Shot {
             let centre = world(focus, height: 0)
             let fx = simd_dot(centre, right), fy = simd_dot(centre, up), fz = simd_dot(centre, forward)
-            var eye = solve(fx, fy, fz, nearest: nearest, around: nil)
-            // A safe point's box depends on where it lands across the screen (over a corner it must stand above
-            // it), so the shot is worked out again round where the last pass put them: every pass is continuous in
-            // every point, so the camera still moves smoothly, and three settle it.
-            if !safe.isEmpty {
-                for _ in 0..<3 { eye = solve(fx, fy, fz, nearest: nearest, around: eye) }
-            }
+            let eye = safe.isEmpty ? solve(fx, fy, fz, nearest: nearest) : solveSafe(fx, fy, fz, nearest: nearest)
             let at = right * eye.x + up * eye.y + forward * eye.z
             return Shot(eye: at, look: at + forward * max(fz - eye.z, 1), fieldOfView: fieldOfView)
         }
 
-        /// Every box with its points: the four shared ones, then one for each safe point, laid out for an eye at
-        /// `around` (along the camera's axes; nil: each point as if in the middle of the screen).
-        private func eachBox(around: SIMD3<Float>?, _ body: (Extent) -> Void) {
-            body(subject)
-            body(targets)
-            body(glove)
-            body(wide)
-            for p in safe {
-                var u: Float = 0
-                if let e = around, p.pz - e.z > 0.1 { u = (p.px - e.x) / ((p.pz - e.z) * tangent * followAspect) }
-                var extent = Extent(safeBox(across: u, margin: p.margin, top: p.top, target: p.target), tangent: tangent)
-                extent.add(p.px, p.py, p.pz)
-                body(extent)
+        /// The shared boxes in use.
+        private var shared: [Extent] { [subject, targets, glove, wide].filter(\.used) }
+
+        /// The furthest forward (`ez`, from `cap` down) that keeps every point of `boxes` in its box one way: the
+        /// eye at `ez` must sit above every box's `low` and below every box's `high` (across: right of
+        /// `right * ez - r` and left of `l - left * ez`; up and down the same). The gap between the two is convex
+        /// and rising in `ez`, so stepping to where the pair binding now would meet (`meet`) comes down onto the
+        /// furthest forward allowed from above in a few steps: the least over every pair, without trying every
+        /// pair (a decision frames 50 points and more).
+        private static func furthest(_ cap: Float, _ boxes: [Extent], low: (Extent, Float) -> Float,
+                                     high: (Extent, Float) -> Float, meet: (Extent, Extent) -> Float) -> Float {
+            var ez = cap
+            for _ in 0..<32 {
+                var lo = -Float.greatestFiniteMagnitude, hi = Float.greatestFiniteMagnitude
+                var g = 0, h = 0
+                for (i, box) in boxes.enumerated() {
+                    let a = low(box, ez), b = high(box, ez)
+                    if a > lo { lo = a; g = i }
+                    if b < hi { hi = b; h = i }
+                }
+                guard lo > hi + 1e-5 * max(1, abs(ez)) else { break }
+                let next = meet(boxes[g], boxes[h])
+                guard next < ez else { break }
+                ez = next
             }
+            return ez
         }
 
-        /// The eye along the camera's axes (`shot`): the furthest forward every pair of boxes allows, then across
+        private static func across(_ cap: Float, _ boxes: [Extent]) -> Float {
+            furthest(cap, boxes, low: { $0.right * $1 - $0.r }, high: { $0.l - $0.left * $1 },
+                     meet: { ($0.r + $1.l) / ($0.right + $1.left) })
+        }
+
+        /// The eye along the camera's axes with no safe points: the furthest forward every box allows, then across
         /// and up to put the focus where it should be, clamped to what keeps every point in its box.
-        private func solve(_ fx: Float, _ fy: Float, _ fz: Float, nearest: Float, around: SIMD3<Float>?) -> SIMD3<Float> {
-            var ez = min(fz - nearest, near - followClosest)
-            eachBox(around: around) { g in
-                guard g.used else { return }
-                eachBox(around: around) { h in
-                    guard h.used else { return }
-                    ez = min(ez, (g.r + h.l) / (g.right + h.left), (g.t + h.b) / (g.top + h.bottom))
-                }
-            }
+        private func solve(_ fx: Float, _ fy: Float, _ fz: Float, nearest: Float) -> SIMD3<Float> {
+            let boxes = shared
+            var ez = Self.across(min(fz - nearest, near - followClosest), boxes)
+            ez = Self.furthest(ez, boxes, low: { $0.top * $1 - $0.t }, high: { $0.b - $0.bottom * $1 },
+                               meet: { ($0.t + $1.b) / ($0.top + $1.bottom) })
             var xLow = -Float.greatestFiniteMagnitude, xHigh = Float.greatestFiniteMagnitude
             var yLow = xLow, yHigh = xHigh
-            eachBox(around: around) { g in
-                guard g.used else { return }
+            for g in boxes {
                 xLow = max(xLow, g.right * ez - g.r)
                 xHigh = min(xHigh, g.l - g.left * ez)
                 yLow = max(yLow, g.top * ez - g.t)
@@ -1681,6 +1842,76 @@ public enum SpoonBallFraming {
             let ex = min(max(fx, xLow), xHigh)
             let ey = min(max(fy - followFocus * tangent * (fz - ez), yLow), yHigh)
             return SIMD3(ex, ey, ez)
+        }
+
+        /// The eye with safe points (a decision): each kept in its own box, which depends on where it lands across
+        /// the screen (over a thumb's corner it must stand above it, `safeBox`). Every safe box is as wide as the
+        /// follow box wherever it lands, so how far forward the eye may come across, and where it then sits across
+        /// at each distance, don't depend on that; and with the eye across known, where each safe point lands,
+        /// and so its box, is too. So at each distance whether every point fits up and down is a direct check,
+        /// and the eye comes as far forward as passes it: found by halving between the furthest forward the boxes
+        /// allow across and a distance back that passes (`safePullStep`, doubled until one does). No pass is laid
+        /// out round where an earlier one put the points (that went back and forth between too near and too far,
+        /// and the wanted shot jumped 10 units or more from frame to frame as a runner ran home or a throw crossed
+        /// the diamond), so the shot moves smoothly with every point, and every point is clear of the corners.
+        private func solveSafe(_ fx: Float, _ fy: Float, _ fz: Float, nearest: Float) -> SIMD3<Float> {
+            let boxes = shared
+            let k = tangent * followAspect
+            let width = Extent(Box(left: followAcross, right: followAcross, top: 0, bottom: 0), tangent: tangent)
+            var r = Float.greatestFiniteMagnitude, l = r
+            for p in safe {
+                r = min(r, width.right * p.pz - p.px)
+                l = min(l, width.left * p.pz + p.px)
+            }
+            var all = boxes
+            var safeAcross = width
+            safeAcross.r = r
+            safeAcross.l = l
+            safeAcross.used = true
+            all.append(safeAcross)
+            let cap = Self.across(min(fz - nearest, near - followClosest), all)
+            // The eye at distance `ez`, and how far (up and down, along the camera's axes) the points overrun
+            // their boxes there (0 or less: every one fits).
+            func place(_ ez: Float) -> (eye: SIMD3<Float>, over: Float) {
+                var xLow = -Float.greatestFiniteMagnitude, xHigh = Float.greatestFiniteMagnitude
+                var yLow = xLow, yHigh = xHigh
+                for g in all {
+                    xLow = max(xLow, g.right * ez - g.r)
+                    xHigh = min(xHigh, g.l - g.left * ez)
+                }
+                for g in boxes {
+                    yLow = max(yLow, g.top * ez - g.t)
+                    yHigh = min(yHigh, g.b - g.bottom * ez)
+                }
+                let ex = min(max(fx, xLow), xHigh)
+                for p in safe {
+                    let dz = p.pz - ez
+                    let u = dz > 0.1 ? (p.px - ex) / (dz * k) : 0
+                    let box = safeBox(across: u, margin: p.margin, top: p.top, target: p.target)
+                    yLow = max(yLow, p.py - box.top * tangent * dz)
+                    yHigh = min(yHigh, p.py + box.bottom * tangent * dz)
+                }
+                let ey = min(max(fy - followFocus * tangent * (fz - ez), yLow), yHigh)
+                return (SIMD3(ex, ey, ez), yLow - yHigh)
+            }
+            let fits: Float = 1e-4
+            var high = cap
+            var best = place(high)
+            guard best.over > fits else { return best.eye }
+            var step = safePullStep, low = cap - step
+            best = place(low)
+            while best.over > fits, step < safeSearch {
+                high = low
+                step *= 2
+                low = cap - step
+                best = place(low)
+            }
+            for _ in 0..<safeHalvings {
+                let mid = (low + high) / 2
+                let m = place(mid)
+                if m.over <= fits { low = mid; best = m } else { high = mid }
+            }
+            return best.eye
         }
     }
 
@@ -1721,6 +1952,12 @@ public enum SpoonBallFraming {
     /// be any size.
     public static let safeTargetTop: Float = 0.62
     public static let safeBallMargin: Float = 6
+    /// Where a decision's shot starts looking back for a distance every safe point fits at (`Framer.solveSafe`,
+    /// world units along the camera's axis behind the furthest forward its boxes allow across), the furthest it
+    /// looks, and how many halvings then find the nearest (to well under a hundredth of a unit).
+    public static let safePullStep: Float = 2
+    static let safeSearch: Float = 512
+    static let safeHalvings = 16
 
     /// The box a safe point `across` the screen (a share of the SE's half-width, + right) keeps to: the follow
     /// box, its bottom lifted over a thumb's corner (`thumbCorners`) to `margin` SE points above it. A throw
@@ -1889,7 +2126,28 @@ public enum SpoonBallFraming {
         abs(x) + abs(z - boardCentreZ) <= side / 2 * Float(2).squareRoot()
     }
     /// Half the batter's box (a flour rectangle round the batter's feet).
-    public static var boxHalf: SIMD2<Float> { SpoonBallProportions.person(SIMD2<Float>(2.8, 3.2)) }
+    /// (A little shorter than it was, 3.2 long each way, so it needs moving less to clear the foul line.)
+    public static var boxHalf: SIMD2<Float> { SpoonBallProportions.person(SIMD2<Float>(2.8, 2.7)) }
+    /// How wide the flour lines are: the baselines (and so the foul lines from home) and the box's outline.
+    public static let baselineWidth: Float = 0.45
+    public static let boxLineWidth: Float = 0.3
+    /// The right-handed batter's box (world x, z of its middle; the left-handed one is its mirror across x = 0):
+    /// round the batter's feet, but moved out and back from them as far as it takes for the whole outline to sit
+    /// in foul territory, clear of the third-base line by `boxLineClearance` (a box centred on the feet put its
+    /// front corner across the line). The feet stay inside it (`BaseballFramingTests`).
+    public static var batterBox: SIMD2<Float> {
+        let feet = SIMD2(batterSpot.x, batterSpot.z)
+        // The third-base line runs from home along x = z; a point's distance off it, into foul ground, is
+        // (z - x) / sqrt(2). The box's nearest point to it is its front corner on the plate's side.
+        let reach = boxHalf.x + boxHalf.y + boxLineWidth   // (z - x) from the box's middle to that corner's outer edge
+        let needed = (baselineWidth / 2 + boxLineClearance) * Float(2).squareRoot() + reach
+        let short = max(0, needed - (feet.y - feet.x))
+        // Out from the plate and back toward the catcher about evenly: the side-on stance is wider along the
+        // pitch's line than across it, so the feet stay inside both ways.
+        return feet + SIMD2(-0.55 * short, 0.45 * short)
+    }
+    /// Bare board between the foul line's edge and the box's outline.
+    public static var boxLineClearance: Float { SpoonBallProportions.person(0.4) }
     /// Home plate is a plate: its radius, the top of its rim and of its well, and the well's radius (the pitch's
     /// shadow rides on the well while it is over it). As wide as the zone and drawn in its terms (`zoneUnit`), so a
     /// pitch at the bottom of the zone still rests in its well, under the spoon's lowest line.
@@ -2037,10 +2295,14 @@ public enum SpoonBallFraming {
     public static func drawsBall(at p: SIMD3<Float>, eye: SIMD3<Float>) -> Bool {
         !hidesCatcher(eye: eye) || p.z <= plateRadius
     }
-    /// The catcher's oven mitt (its middle; it is 1.6 wide and 2.0 tall): at rest beside the plate, and where it
-    /// slides to under a pitch crossing at world x (a pitch let go by, or missed, ends up in it).
+    /// The catcher's oven mitt (its middle; it is `catcherMittSize` of the 1.6 wide, 2.0 tall mitt it was): at rest
+    /// beside the plate, and where it slides to under a pitch crossing at world x (a pitch let go by, or missed,
+    /// ends up in it).
     public static var mittRest: SIMD3<Float> { SpoonBallProportions.about([0, boardTop, 0], [1.5, 2.0, 3.6]) }
-    public static var mittHalf: SIMD2<Float> { SpoonBallProportions.person(SIMD2<Float>(0.8, 1.0)) }
+    public static var mittHalf: SIMD2<Float> { SpoonBallProportions.person(SIMD2<Float>(0.8, 1.0) * catcherMittSize) }
+    /// The catcher's mitt against the one it was (John, Nov 23: "catcher's mitt still giant"): a little bigger
+    /// than a fielder's own mitt (a catcher's mitt is), no longer twice its size on a smaller person.
+    public static let catcherMittSize: Float = 0.6
     public static func mittCatch(_ x: Float) -> SIMD3<Float> {
         let reach = SpoonBallProportions.person(2.6)
         return SpoonBallProportions.about([0, boardTop, 0], [0, 1.7, 2.6]) + [min(max(x, -reach), reach), 0, 0]
@@ -2058,6 +2320,12 @@ public enum SpoonBallFraming {
     /// pitch camera sees it, never over the head), on the first-base side. The pitch leaves from here and blends
     /// onto its true line over the first `handBlend` of the flight.
     public static var handSpot: SIMD3<Float> { onMound([3.9, 5.2, -19]) }
+    /// `handSpot` on either side of the mound (`PitchRecord.third`, a right-handed pitcher: mirrored across its
+    /// middle).
+    public static func handSpot(third: Bool) -> SIMD3<Float> {
+        let h = handSpot
+        return third ? SIMD3(-h.x, h.y, h.z) : h
+    }
     public static let handBlend: Double = 0.18
 
     /// The lowest a pitch (or its crossing mark) is drawn at ball scale `scale`: resting on the plate's well, so a
@@ -2211,10 +2479,42 @@ public enum SpoonBallFraming {
 
     /// The scale to draw the ball at: the far boost, times the batting shot's smaller size as that shot comes in
     /// (`behindPlate` 0 ... 1), never less than `minimum` allows at `distance` from the eye (its smallest radius per
-    /// unit of distance, `SpoonBallCamera.ballMinimum`; 0, the default, for none).
+    /// unit of distance, `SpoonBallCamera.ballMinimum`; 0, the default, for none), up to `ballHeldFully` times its
+    /// size; past that the minimum gives way smoothly (`ballHeld`), so it never draws the ball more than
+    /// `ballHeldMost` times its size.
     public static func ballScale(distance: Float, behindPlate: Float, minimum: Float = 0) -> Float {
         let scale = ballBoost(distance: distance) * (1 + (plateBallScale - 1) * min(max(behindPlate, 0), 1))
-        return max(scale, minimum * distance / ballRadius)
+        return max(scale, ballHeld(minimum * distance / ballRadius))
+    }
+
+    /// The scale the readable minimum asks for (`wanted`), as drawn: all of it up to `ballHeldFully` (every pitch
+    /// in the batting and plate-side shots, 23 or so from the eye at the release, asks 1.3 to 1.6), then easing
+    /// toward `ballHeldMost` (the same slope at the knee, so the ball never visibly jumps as it flies away).
+    ///
+    /// The Nov 23 playtest: "the tomato gets really large when in play". Held to a tenth of an inch on screen
+    /// however far off, a ball in play was drawn 4.6 to 8 times its size across the outfield (40 to 120 from the
+    /// camera), bigger than a fielder's head beside the 34 pt deep fielder it was hit to. Now 2.1 at 40, 2.7 at 80,
+    /// 2.8 at 120 (the field of view 38): about 9 pt across beside that deep fielder (it was 10), the size of the
+    /// fielder's head and no more. Past that it reads by its chalk ring (`SpoonBallScene`'s halo, which keeps more of
+    /// the readable minimum than the tomato does) and its shadow, not by size.
+    public static func ballHeld(_ wanted: Float) -> Float {
+        guard wanted > ballHeldFully else { return wanted }
+        let room = ballHeldMost - ballHeldFully
+        return ballHeldFully + room * (1 - exp(-(wanted - ballHeldFully) / room))
+    }
+    /// Up to this scale the readable minimum is drawn in full; the most it ever draws the ball at.
+    public static let ballHeldFully: Float = 1.6
+    public static let ballHeldMost: Float = 2.8
+    /// How much bigger than the drawn tomato its chalk ring is drawn far out, at most: the ring keeps this much more
+    /// of the readable minimum (`ballHeld`), so a far ball is found by its ring, not by a big tomato.
+    public static let ballRingHeldMost: Float = 1.6
+
+    /// The chalk ring's scale against the tomato's for a ball `distance` from the eye: 1 while the minimum is drawn
+    /// in full, growing to `ballRingHeldMost` as the tomato's size gives way.
+    public static func ballRingScale(distance: Float, behindPlate: Float, minimum: Float = 0) -> Float {
+        let drawn = ballScale(distance: distance, behindPlate: behindPlate, minimum: minimum)
+        let wanted = minimum * distance / ballRadius
+        return min(max(wanted / drawn, 1), ballRingHeldMost)
     }
 
     /// The tomato's smallest size on screen in every shot: its radius as a share of the screen's height. The
@@ -2241,10 +2541,13 @@ public struct SpoonBallCamera: Sendable {
     public private(set) var fieldOfView: Float
     /// 0 ... 1: how far the batting shot has come in (`ShotKind.behindPlate`).
     public private(set) var behindPlate: Float
+    /// How much of the iPad's widening the picture takes (`Shot.widening`), eased with the move between shots.
+    public private(set) var widening: Float
     private var eyeVelocity = SIMD3<Float>(repeating: 0)
     private var lookVelocity = SIMD3<Float>(repeating: 0)
     private var fovVelocity: Float = 0
     private var behindPlateVelocity: Float = 0
+    private var wideningVelocity: Float = 0
     /// The moving camera's last wanted shot before an aim that holds (`CameraAim.holds`): what it keeps going to.
     private var held: SpoonBallFraming.Shot?
 
@@ -2265,6 +2568,7 @@ public struct SpoonBallCamera: Sendable {
         look = aim.shot.look
         fieldOfView = aim.shot.fieldOfView
         behindPlate = aim.kind.behindPlate
+        widening = aim.shot.widening
         held = aim.follows ? aim.shot : nil
     }
 
@@ -2296,13 +2600,15 @@ public struct SpoonBallCamera: Sendable {
         let before = (eye: eye, look: look, fieldOfView: fieldOfView)
         Self.spring(&eye, &eyeVelocity, toward: shot.eye, dt: h)
         Self.spring(&look, &lookVelocity, toward: shot.look, dt: h)
-        var fov = SIMD3<Float>(fieldOfView, behindPlate, 0)
-        var fovV = SIMD3<Float>(fovVelocity, behindPlateVelocity, 0)
-        Self.spring(&fov, &fovV, toward: SIMD3(shot.fieldOfView, aim.kind.behindPlate, 0), dt: h)
+        var fov = SIMD3<Float>(fieldOfView, behindPlate, widening)
+        var fovV = SIMD3<Float>(fovVelocity, behindPlateVelocity, wideningVelocity)
+        Self.spring(&fov, &fovV, toward: SIMD3(shot.fieldOfView, aim.kind.behindPlate, shot.widening), dt: h)
         fieldOfView = fov.x
         behindPlate = min(max(fov.y, 0), 1)
+        widening = min(max(fov.z, 0), 1)
         fovVelocity = fovV.x
         behindPlateVelocity = fovV.y
+        wideningVelocity = fovV.z
         if aim.follows, h > 0 { keepPace(from: before, dt: h) }
         if h > 0 {
             stepRate = Step(eye: (eye - before.eye) / h, look: (look - before.look) / h,
@@ -2393,7 +2699,7 @@ public struct SpoonBallCamera: Sendable {
 
     /// The camera as a shot (for projection).
     public var shot: SpoonBallFraming.Shot {
-        SpoonBallFraming.Shot(eye: eye, look: look, fieldOfView: fieldOfView)
+        SpoonBallFraming.Shot(eye: eye, look: look, fieldOfView: fieldOfView, widening: widening)
     }
 
     /// Whether it has arrived at `kind`'s shot (within a hundredth of a unit).
@@ -2414,10 +2720,11 @@ public struct SpoonBallCamera: Sendable {
 ///     scoreboard         x 479 to 655, y 4 to 46       x 605 to 781
 ///     aim stick at rest  x 12 to 116, y 261 to 365     x 71 to 175, y 258 to 362
 ///     "Aim" hint         x 12 to 104, y 211 to 251     x 71 to 163, y 208 to 248
-///     (call slot, unused) x 475 to 655, y 197 to 257 x 601 to 781, y 194 to 254 (kept for the Steal button)
-///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
-///     Power button       x 482 to 532, y 261 to 311    x 608 to 658, y 258 to 308
-///     Bunt button        x 482 to 532, y 317 to 367    x 608 to 658, y 314 to 364
+///     Steal button       x 583 to 655, y 135 to 207    x 709 to 781, y 132 to 204
+///     call slot          x 475 to 655, y 213 to 273    x 601 to 781, y 210 to 270 (holds Toggle bunt)
+///     Toggle bunt        x 499 to 655, y 217 to 263    x 625 to 781, y 214 to 260
+///     Power button       x 467 to 559, y 275 to 367    x 593 to 685, y 272 to 364
+///     Swing disc         x 567 to 659, y 275 to 367    x 693 to 785, y 272 to 364
 public struct SpoonBallLayout: Sendable, Hashable {
     public var size: CGSize
     public var leading: CGFloat
@@ -2454,13 +2761,16 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// playtest video).
     public static let padLabelSize = CGSize(width: 92, height: 40)
     public static let padLabelGap: CGFloat = 10
-    /// The Swing disc and its margin from the corner of the safe area. The swing's power is shown top-right in
-    /// the meter card (`meterCard`), where no thumb covers it, not round the disc: the ring that was just inside
-    /// the disc's edge hid under the thumb (and a ring outside would reach into the call slot just above).
-    public static let discSize: CGFloat = 108
+    /// The two swing buttons (`Baseball.SwingKind`): Swing in the corner of the safe area and Power just left of
+    /// it, both this big (John: "power and normal swings the same size ... 2 decently sized buttons ... right next
+    /// to each other"), `discMargin` in from the corner and `swingGap` apart, on one bottom line, so the right thumb
+    /// rolls from one to the other without the hand moving. Swing keeps the name `swingDisc`.
+    public static let discSize: CGFloat = 92
     public static let discMargin: CGFloat = 8
-    /// The space just over the Swing disc where the batting call slot was. Nothing to read goes there now (the
-    /// right thumb covers it: the call and the swing card are in the top slot); it only places the Steal button.
+    public static let swingGap: CGFloat = 8
+    /// The space just over the swing buttons where the batting call slot was. Nothing to read goes there (the
+    /// right thumb covers it: the call and the swing card are in the top slot); it holds the Toggle bunt control,
+    /// and the Steal button sits just above it. The framing tests keep the zone, the spoon and the pitch out of it.
     public static let callSlotSize = CGSize(width: 180, height: 60)
     public static var callSlotBottom: CGFloat { discMargin + discSize + 2 }
     /// The gap from the scoreboard down to the pitch's timing meter (`SpoonBallPitchingLayout.timingMeter`), and
@@ -2503,10 +2813,29 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.discMargin - Self.discSize, y: floor - Self.discMargin - Self.discSize,
                width: Self.discSize, height: Self.discSize)
     }
+    /// Power, as big as Swing, just left of it on the same bottom line. Anything further left stands over the
+    /// spoon's far-corner reach and the low outside pitch in the batting shot (`BaseballFramingTests`,
+    /// `BaseballSwingTests`, `BaseballPitchFlightTests`).
+    public var powerButton: CGRect {
+        swingDisc.offsetBy(dx: -(Self.discSize + Self.swingGap), dy: 0)
+    }
+    /// Toggle bunt (`BaseballClient.toggleBunt`): a capsule switch on the right edge in the call slot, `buntGap`
+    /// over the swing buttons and just under the Steal button, so the pre-pitch calls (bunt, steal) sit together
+    /// up there and the two swings stay alone under the thumb. Bunt on greys both swings out.
+    public static let buntToggleSize = CGSize(width: 156, height: 46)
+    public static let buntGap: CGFloat = 12
+    /// Swing and Power while Toggle bunt is on: the kit's oat disabled look, faded to this.
+    public static let buntOffOpacity: Double = 0.55
+    public var buntToggle: CGRect {
+        CGRect(x: right - Self.sideMargin - Self.buntToggleSize.width,
+               y: swingDisc.minY - Self.buntGap - Self.buntToggleSize.height,
+               width: Self.buntToggleSize.width, height: Self.buntToggleSize.height)
+    }
     /// The Steal button for a batter who runs their own runners (`BaseballClient.armsSteal`, before the pitch):
     /// the kit's secondary size, on the right edge just above the call slot (its right edge on the slot's), so the
-    /// right thumb reaches it from the Swing disc while the pitcher gets ready. Not on the left: the batter and
-    /// their cocked spoon fill the upper left, and the aim stick the lower left. No hint pill goes with it.
+    /// right thumb reaches it from the swing buttons while the pitcher gets ready, clear of Toggle bunt under it.
+    /// Not on the left: the batter and their cocked spoon fill the upper left, and the aim stick the lower left.
+    /// No hint pill goes with it.
     public static let stealSide: CGFloat = 72
     public static let stealGap: CGFloat = 6
     /// From the safe area's bottom to the Steal button's.
@@ -2515,33 +2844,13 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.sideMargin - Self.stealSide, y: floor - Self.stealBottom - Self.stealSide,
                width: Self.stealSide, height: Self.stealSide)
     }
-    /// The two other swings (`Baseball.SwingKind`): two small round kit buttons (`typeSide`, over the 44 pt touch
-    /// target), one over the other just left of the Swing disc, Power on top and Bunt on the disc's bottom line,
-    /// so the right thumb rolls onto either without the hand moving. They fill the one free pocket there: the call
-    /// slot is above them, and anything further left (tried: Bunt beyond Power, at 72 and 56 pt) stood over the
-    /// spoon's far-corner reach and the low outside pitch in the batting shot (`BaseballFramingTests`,
-    /// `BaseballSwingTests`, `BaseballPitchFlightTests`); anything over Power, over the call slot.
-    /// SE: Power x 482 to 532, y 261 to 311; Bunt x 482 to 532, y 317 to 367. (The swing's old power meter, a bar
-    /// over the turn strip, is gone with the hold.)
-    public static let typeSide: CGFloat = 50
-    public static let typeGap: CGFloat = 6
-    /// The pocket's width left of the disc (the kit's Back-sized column), the buttons centred in it.
-    public static let typePocket: CGFloat = 72
-    public static let typePocketGap: CGFloat = 8
-    public var buntButton: CGRect {
-        CGRect(x: swingDisc.minX - Self.typePocketGap - (Self.typePocket + Self.typeSide) / 2,
-               y: swingDisc.maxY - Self.typeSide, width: Self.typeSide, height: Self.typeSide)
-    }
-    public var powerButton: CGRect {
-        buntButton.offsetBy(dx: 0, dy: -(Self.typeSide + Self.typeGap))
-    }
     /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base).
     /// The turn strip also holds the batting call while it is up; my swing card (`swingCard`, 1.5 s after a swing,
     /// a little taller) is not in this list: for that moment it may cover the centre fielder or a follow-through.
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
          (aimLabel, "aim label"), (swingDisc, "Swing disc"), (powerButton, "Power button"),
-         (buntButton, "Bunt button"), (stealButton, "Steal button")]
+         (buntToggle, "Toggle bunt"), (stealButton, "Steal button")]
     }
 
     /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone

@@ -27,6 +27,12 @@ public struct ToyFigurePalette: Hashable, Sendable {
     public var hat: HexColor = KitchenPalette.ceramic
     public var hatDeep: HexColor = KitchenPalette.rubber
     public var gold: HexColor = ToyFigurePalette.crownGold
+    /// The person's kit below the team's (`person(_:)`): undershirt sleeves, socks, shoes and their soles. Until a
+    /// look sets them they are the colours those parts always had: skin, the legs' deep, rubber.
+    public var under: HexColor = KitchenPalette.skin
+    public var sock: HexColor?
+    public var shoe: HexColor = KitchenPalette.rubber
+    public var sole: HexColor = KitchenPalette.rubber
 
     public init(key: String, paint: HexColor, deep: HexColor, skin: HexColor = KitchenPalette.skin,
                 rubber: HexColor = KitchenPalette.rubber, cream: HexColor = KitchenPalette.ceramic,
@@ -62,7 +68,18 @@ public struct ToyFigurePalette: Hashable, Sendable {
         let hat = AvatarPalettes.shirt(AvatarPalettes.hatIndex(look))
         p.hat = hat
         p.hatDeep = hat.mixed(with: KitchenPalette.rubber, amount: 0.3)
+        // The kit: "Team" is the team's own deep (sleeves) or colour (socks); "None" what the part always was.
+        let n = AvatarLook.undershirtNames.count - 1
+        p.under = look.undershirt == 0 ? p.skin
+            : look.undershirt == n ? deep : AvatarPalettes.hex(AvatarPalettes.undershirtRGB[look.undershirt - 1])
+        let m = AvatarLook.socksNames.count - 1
+        p.sock = look.socks == 0 ? nil
+            : look.socks == m ? paint : AvatarPalettes.hex(AvatarPalettes.socksRGB[look.socks - 1])
+        p.shoe = look.shoes == 0 ? rubber : AvatarPalettes.hex(AvatarPalettes.shoesRGB[look.shoes - 1])
+        p.sole = look.shoes == 0 ? rubber.mixed(with: KitchenPalette.ceramic, amount: 0.12)
+            : AvatarPalettes.hex(AvatarPalettes.soleRGB)
         p.key = key + "-s\(look.skin)-c\(look.hairColor)-k\(AvatarPalettes.hatIndex(look))"
+            + "-u\(look.undershirt)-o\(look.socks)-e\(look.shoes)"
         return p
     }
 
@@ -88,6 +105,10 @@ public struct ToyFigurePalette: Hashable, Sendable {
         case .hat: return hat
         case .hatDeep: return hatDeep
         case .gold: return gold
+        case .under: return under
+        case .sock: return sock ?? deep
+        case .shoe: return shoe
+        case .sole: return sole
         }
     }
 
@@ -105,10 +126,14 @@ public struct ToyFigurePalette: Hashable, Sendable {
         case .paint, .skin, .cream, .hat, .hatDeep: return 0.5
         case .deep: return 0.6
         case .rubber: return 0.75
-        case .linen: return 0.95
-        case .cuff: return 0.85
+        // The mitt a soft satin (a quilted cotton with a sheen), its cuff a little duller.
+        case .linen: return 0.62
+        case .cuff: return 0.7
         case .hair: return 0.7
         case .gold: return 0.3
+        case .under, .sock: return 0.85
+        case .shoe: return 0.6
+        case .sole: return 0.75
         }
     }
 
@@ -118,7 +143,34 @@ public struct ToyFigurePalette: Hashable, Sendable {
         case .paint, .skin, .cream, .hat, .hatDeep, .gold: return 0.6
         case .deep: return 0.4
         case .hair: return 0.2
-        case .rubber, .linen, .cuff: return 0
+        case .linen: return 0.15
+        case .rubber, .cuff, .under, .sock, .sole: return 0
+        case .shoe: return 0.25
+        }
+    }
+
+    /// A person figure's finish, cell by cell (`ToyFigureFace`): the same toy, but each material reads as itself
+    /// up close. Skin a soft satin vinyl; hair a glossier sculpted plastic, so its locks catch the light; the
+    /// jersey and trousers cloth (duller, barely lacquered); the hats, gold and shoe uppers lacquered plastic;
+    /// rubber, socks, sleeves and the mitt matte. The plain figure keeps `roughness` and `clearcoat`.
+    public static func personRoughness(_ swatch: ToyFigure.Swatch) -> Float {
+        switch swatch {
+        case .skin: return 0.55
+        case .hair: return 0.38
+        case .paint: return 0.66
+        case .deep: return 0.72
+        case .hat, .hatDeep, .cream: return 0.5
+        default: return roughness(swatch)
+        }
+    }
+
+    public static func personClearcoat(_ swatch: ToyFigure.Swatch) -> Float {
+        switch swatch {
+        case .skin: return 0.25
+        case .hair: return 0.55
+        case .paint: return 0.12
+        case .deep: return 0.05
+        default: return clearcoat(swatch)
         }
     }
 

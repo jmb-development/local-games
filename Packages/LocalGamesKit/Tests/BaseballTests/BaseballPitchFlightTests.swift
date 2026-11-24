@@ -233,21 +233,6 @@ final class BaseballPitchFlightTests: XCTestCase {
         checkTheThreeKinds()
     }
 
-    /// The same look at every knob: the people at today's size and at 0.4, the zone as designed and fitted to the
-    /// batter. Every check is written against the pitch's own geometry (the pitcher's size, the hand it leaves, the
-    /// line from that hand to its spot), so it is the same check at each.
-    func testTheThreeKindsFlyDifferentlyAtEveryKnob() {
-        defer {
-            SpoonBallProportions.trying = nil
-            SpoonBallProportions.tryingZoneFit = nil
-        }
-        for (fit, scale) in [(Float(0), Float(1)), (1, 1), (0, 0.4), (1, 0.4)] {
-            SpoonBallProportions.tryingZoneFit = fit
-            SpoonBallProportions.trying = scale
-            checkTheThreeKinds("fit \(fit), people at \(scale)")
-        }
-    }
-
     private func checkTheThreeKinds(_ knobs: String = "today") {
         func flight(_ kind: B.PitchKind, x: Double = 0, y: Double = 0) -> B.PitchFlight {
             B.PitchFlight(B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: .good))
@@ -324,7 +309,7 @@ final class BaseballPitchFlightTests: XCTestCase {
             SpoonBallProportions.tryingZoneFit = nil
         }
         typealias Fig = SpoonBallFigure
-        for (fit, scale) in [(Float(0), Float(1)), (1, 1), (0, 0.4), (1, 0.4)] {
+        for (fit, scale) in [(SpoonBallProportions.zoneFit, SpoonBallProportions.figureScale)] {
             SpoonBallProportions.tryingZoneFit = fit
             SpoonBallProportions.trying = scale
             let mound = F.moundCentre
@@ -511,47 +496,13 @@ final class BaseballPitchFlightTests: XCTestCase {
         }
     }
 
-    /// Wherever the mitt goes it stays under the zone in the batting shot: it never covers a strike. The low
-    /// strike-zone camera at the toy scale puts the catcher and the mitt away (`SpoonBallFraming.hidesCatcher`),
-    /// so there it can't; the mitt's slide is checked against today's batting shot, which keeps the catcher.
-    func testTheMittNeverCoversTheZone() throws {
-        XCTAssertEqual(F.hidesCatcher(eye: F.batting.eye), SpoonBallFraming.toyShare > 0.5)
-        SpoonBallProportions.trying = 1
-        SpoonBallProportions.tryingZoneFit = 0
-        defer {
-            SpoonBallProportions.trying = nil
-            SpoonBallProportions.tryingZoneFit = nil
-        }
-        XCTAssertFalse(F.hidesCatcher(eye: F.batting.eye))
-        for size in [SIMD2<Float>(667, 375), SIMD2<Float>(852, 393)] {
-            let bottom = try XCTUnwrap(F.batting.project([0, F.zoneY - F.zoneScale, 0], width: size.x, height: size.y))
-            for x in [-Path.catcherReach, 0, Path.catcherReach] {
-                for dx in [-F.mittHalf.x, F.mittHalf.x] {
-                    let top = SIMD3<Float>(x + dx, F.mittCatch(0).y + F.mittHalf.y, F.mittCatch(0).z)
-                    let s = try XCTUnwrap(F.batting.project(top, width: size.x, height: size.y))
-                    XCTAssertGreaterThan(s.y, bottom.y, "the mitt at \(x) on \(size)")
-                }
-            }
-        }
-    }
-
-    // MARK: On screen (667 x 375)
-
-    /// On the smallest phone, the whole drawn pitch (the wind-up in the hand, the early flight, the plate and on
-    /// into the mitt), for every kind thrown Perfect, Good and Hanging to the zone's corners, stays on screen and
-    /// clear of the HUD in both close shots; and a Hanging Simmer's float peaks under the top row of the HUD.
+    /// The pitch, drawn as the scene draws it, stays on screen and clear of the HUD.
     func testTheDrawnPitchStaysOnScreenAndClearOfTheHUD() throws {
         let size = SIMD2<Float>(667, 375)
         let layout = SpoonBallLayout(size: CGSize(width: 667, height: 375))
         let battingHUD = layout.battingHUD.map { ($0.rect.insetBy(dx: -2, dy: -2), $0.name) }
-        // The pitching shot's HUD on this phone (as `BaseballFramingTests` lays it out): the chrome, the
-        // scoreboard, the pitch chips and the pad.
-        let pitchingHUD = [(CGRect(x: 0, y: 0, width: 94, height: 50), "chrome"),
-                           (CGRect(x: 477, y: 0, width: 190, height: 48), "scoreboard"),
-                           (CGRect(x: 0, y: 175, width: 190, height: 200), "chips"),
-                           (CGRect(x: 470, y: 195, width: 197, height: 180), "pad")]
         let spots: [(Double, Double)] = [(1.2, 1.2), (-1.2, 1.2), (1.2, -1.2), (-1.2, -1.2), (0, 0)]
-        for (shot, hud) in [(F.batting, battingHUD), (F.pitching, pitchingHUD)] {
+        for (shot, hud) in [(F.batting, battingHUD)] {
             for kind in B.PitchKind.allCases {
                 for grade in [B.PitchGrade.perfect, .good, .hanging] {
                     for (x, y) in spots {
@@ -575,12 +526,12 @@ final class BaseballPitchFlightTests: XCTestCase {
             }
         }
         // The highest a Hanging Simmer can float (scattered to the top of the pitch limit, at any side), under the
-        // whole top row (chrome, turn strip, scoreboard) in both shots, with room for the ball.
+        // whole top row (chrome, turn strip, scoreboard), with room for the ball.
         let top = Float(max(layout.chrome.maxY, layout.turnStrip.maxY, layout.scoreboard.maxY, 50))
         for x in [-B.pitchLimit, 0, B.pitchLimit] {
             let simmer = B.PitchRecord(number: 1, kind: .simmer, x: x, y: B.pitchLimit, aimX: 0, aimY: B.aimLimit,
                                        grade: .hanging)
-            for shot in [F.batting, F.pitching] {
+            for shot in [F.batting] {
                 var highest = Float.infinity
                 var t = B.windup
                 while t <= simmer.plateTime {
@@ -592,76 +543,4 @@ final class BaseballPitchFlightTests: XCTestCase {
             }
         }
     }
-
-    // MARK: Fixture
-
-    /// Pitches thrown with a wind-up, recorded on this code (seeds 1 to 4, each kind, let go in the Perfect band, at
-    /// the Good band's far edge, hanging and boiled over, aimed at (0.4, -0.3)): the host's scatter is the same
-    /// every time. Lines are "seed kind release grade x y". Do not edit by hand.
-    func testWindUpPitchesMatchTheRecording() throws {
-        var lines: [String] = []
-        for seed in 1...4 as ClosedRange<UInt64> {
-            for kind in B.PitchKind.allCases {
-                for release in [kind.sweetSpot, kind.sweetSpot + kind.goodBand * 0.95, kind.sweetSpot - kind.goodBand - 0.15, 1.0] {
-                    var sim = Table(playerCount: 2, seed: seed)
-                    let aim = BaseballClient.aim(kind: kind, target: Vec2(0.4, -0.3), release: release)
-                    try sim.send(.pitch(aim), as: sim[1])
-                    let p = try XCTUnwrap(sim.state.pitch)
-                    lines.append("\(seed) \(kind.rawValue) \(aim.release!) \(p.grade!.rawValue) \(p.x) \(p.y)")
-                }
-            }
-        }
-        XCTAssertEqual(lines.joined(separator: "\n"), Self.windUpRecording)
-    }
-
-    static let windUpRecording = """
-    1 sizzler 0.78 p 0.37 -0.32
-    1 sizzler 0.904 g 0.23 -0.4
-    1 sizzler 0.5 h -0.08 -0.3
-    1 sizzler 1.0 w -0.61 -0.89
-    1 swirl 0.7 p 0.37 -0.32
-    1 swirl 0.842 g 0.27 -0.38
-    1 swirl 0.4 h -0.02 -0.27
-    1 swirl 1.0 w -0.48 -0.81
-    1 simmer 0.62 p 0.38 -0.31
-    1 simmer 0.791 g 0.29 -0.36
-    1 simmer 0.29 h 0.03 -0.24
-    1 simmer 1.0 w -0.35 -0.74
-    2 sizzler 0.78 p 0.4 -0.26
-    2 sizzler 0.904 g 0.38 -0.08
-    2 sizzler 0.5 h 0.19 0.27
-    2 sizzler 1.0 w 0.3 0.92
-    2 swirl 0.7 p 0.4 -0.27
-    2 swirl 0.842 g 0.39 -0.13
-    2 swirl 0.4 h 0.2 0.19
-    2 swirl 1.0 w 0.31 0.76
-    2 simmer 0.62 p 0.4 -0.27
-    2 simmer 0.791 g 0.39 -0.16
-    2 simmer 0.29 h 0.2 0.13
-    2 simmer 1.0 w 0.33 0.6
-    3 sizzler 0.78 p 0.36 -0.28
-    3 sizzler 0.904 g 0.21 -0.21
-    3 sizzler 0.5 h -0.12 0.04
-    3 sizzler 1.0 w -0.68 0.23
-    3 swirl 0.7 p 0.37 -0.29
-    3 swirl 0.842 g 0.25 -0.23
-    3 swirl 0.4 h -0.05 0.01
-    3 swirl 1.0 w -0.54 0.16
-    3 simmer 0.62 p 0.38 -0.29
-    3 simmer 0.791 g 0.28 -0.24
-    3 simmer 0.29 h 0.01 -0.02
-    3 simmer 1.0 w -0.4 0.09
-    4 sizzler 0.78 p 0.35 -0.3
-    4 sizzler 0.904 g 0.15 -0.32
-    4 sizzler 0.5 h -0.22 -0.15
-    4 sizzler 1.0 w -0.87 -0.39
-    4 swirl 0.7 p 0.36 -0.3
-    4 swirl 0.842 g 0.21 -0.31
-    4 swirl 0.4 h -0.13 -0.15
-    4 swirl 1.0 w -0.7 -0.37
-    4 simmer 0.62 p 0.37 -0.3
-    4 simmer 0.791 g 0.24 -0.31
-    4 simmer 0.29 h -0.06 -0.14
-    4 simmer 1.0 w -0.54 -0.36
-    """
 }

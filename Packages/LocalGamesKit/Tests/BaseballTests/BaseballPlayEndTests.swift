@@ -94,7 +94,7 @@ final class BaseballPlayEndTests: XCTestCase {
     func testAHomeRunIsShorter() {
         XCTAssertLessThan(B.homeRunLength, 6.5)
         XCTAssertLessThan(B.trotJog, Follower.trot.top)
-        XCTAssertEqual(Follower.runner.top, 1.35 * B.runnerSpeed, accuracy: 1e-9, "other runners as before")
+        XCTAssertGreaterThanOrEqual(Follower.runner.top, B.runnerSpeed, "the drawn runners keep up with the rules' ones")
     }
 
     // MARK: The put-out runner

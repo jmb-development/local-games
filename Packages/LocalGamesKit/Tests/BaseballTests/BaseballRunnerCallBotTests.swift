@@ -78,8 +78,10 @@ final class BaseballRunnerCallBotTests: XCTestCase {
                     if plan.start < release - 1e-6 {
                         note("throw away at \(plan.start), before the release \(release)")
                     }
-                    // Computers never hold the ball: away at the release (a step and the round-up aside).
-                    if taps == 0, plan.start > B.liveRelease(chance) + 0.1 {
+                    // Computers never hold the ball: away at the release (a step and the round-up aside; a poor throw,
+                    // `ThrowGrade.poor`, `poorThrowLate` after it).
+                    let poor = hit.throwGrade == .poor ? B.poorThrowLate : 0
+                    if taps == 0, plan.start > B.liveRelease(chance) + poor + 0.1 {
                         note("throw held: away at \(plan.start), release \(B.liveRelease(chance))")
                     }
                     if let relay = plan.relayCaught, hit.relayTo.map({ $0 > 0 }) == true,

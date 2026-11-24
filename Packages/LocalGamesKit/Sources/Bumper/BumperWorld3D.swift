@@ -7,8 +7,8 @@ import RealtimeKit
 
 /// The arena as a 3D scene: a big seasoned cast-iron frying pan on a steel hob, set into a stone worktop with a
 /// few kitchen things round it, seen by a fixed tabletop camera (`BumperStage`). The players are little wind-up
-/// toys (deep bumper skirt, lacquered dome in their colour, their avatar as a sticker on top, a winding key that
-/// turns as they roll) with soft contact shadows. Heat shows as a terracotta-to-butter glow round the shrinking
+/// toys (deep bumper skirt, a lacquered tub in their colour with the player's own character riding in it,
+/// `BumperRider`, a winding key that turns as they roll) with soft contact shadows. Heat shows as a terracotta-to-butter glow round the shrinking
 /// safe surface, with a dashed chalk line where the edge goes next.
 ///
 /// Drawn from `BumperFrame`s on RealityKit's own update event (others interpolated, my toy predicted), so toys move
@@ -25,8 +25,11 @@ struct BumperWorld3DView: View {
 
     var body: some View {
         let scene = self.scene, client = self.client, clock = self.clock
+        let players = self.players
         RealityView { [scene] content in
             content.camera = .virtual
+            // Every rider built ahead (meshes off the main thread), so a toy's first frame only clones.
+            await ToyFigureLook.prewarm(BumperRider.requests(players))
             scene.setUp()
             content.add(scene.root)
             // Weak: the scene owns the subscription. Driven by RealityKit's own render loop.
@@ -66,8 +69,9 @@ final class Bumper3DScene {
     static let worktopY: Float = Float(BumperStage.hobTop) - 8
     /// Dashes in the "edge goes here next" line.
     static let dashCount = 40
-    /// The pointer floating over my toy (clear of the drawn toy's dome, `BumperStage.toyDrawScale`).
-    static let pointerHeight: Float = 54
+    /// The pointer floating over my toy: its tip (9 under its middle) clear of the rider's head, which tops out
+    /// at 46 x 1.18 = 54 over the surface (`BumperStage.toyHeight`, `toyDrawScale`).
+    static let pointerHeight: Float = 68
     /// The drawn toy's scale over its collision size.
     static let drawScale = Float(BumperStage.toyDrawScale)
 
@@ -314,14 +318,9 @@ final class Bumper3DScene {
 
         let rig = ToyRig(heading: parts.heading, key: parts.key, ironBand: parts.ironBand, jellyRing: parts.jellyRing,
                          shadow: shadow, trails: trails, marker: marker, isMine: isMine)
+        // The player's character riding in the tub, turning with the toy.
+        parts.heading.addChild(BumperRider.make(player, castsShadows: profile.castsKeyShadows))
         rig.body.addChild(parts.heading)
-        if let mesh = BumperLook.stickerMesh(), let sticker = BumperLook.avatarSticker(for: player) {
-            let e = ModelEntity(mesh: mesh, materials: [sticker])
-            e.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])   // flat on top, image top away from me
-            e.position = [0, Float(BumperStage.toyHeight) - 0.05, 0]
-            e.components.set(DynamicLightShadowComponent(castsShadow: false))
-            rig.body.addChild(e)
-        }
         rig.root.addChild(rig.body)
         if let marker { rig.root.addChild(marker) }
         root.addChild(rig.root)

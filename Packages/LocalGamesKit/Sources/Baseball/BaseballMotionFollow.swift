@@ -166,12 +166,14 @@ extension BaseballClient {
             // Stopped by the play off the bag (and off their lead-off), not out: waiting, leaning toward where
             // they are headed.
             let base = Int(runner.s.rounded(.down))
+            let lead = runner.s - Double(base)
             let offBag = abs(runner.s - runner.s.rounded()) > 0.04
-                && abs(runner.s - Double(base) - Baseball.leadOff(base: base)) > 0.04
+                && !(lead >= Baseball.standingLead(base: base) - 0.04 && lead <= Baseball.leadOff(base: base) + 0.04)
             let waiting = runner.visible && runner.fade >= 1 && offBag && dt > 0 && f.spotSpeed.length < 1e-4
                 && (f.position - target).length < 0.05
             f.ease(waiting: waiting || runner.holding, dt: dt)
             drawn[i].s = f.position.x
+            drawn[i].pace = f.velocity.x
             drawn[i].id = f.id
             if f.lean > 0 {
                 drawn[i].holding = drawn[i].holding || waiting
@@ -208,5 +210,73 @@ extension BaseballClient {
         f.step(to: spot, dt: dt, limits: Follower.fielder)
         follow.fielders[index] = f
         return f.position
+    }
+
+    /// How fast fielder `index` was drawn running at the last `followedFielder` (field units a second).
+    public func followedFielderSpeed(_ index: Int) -> Double {
+        follow.fielders[index]?.velocity.length ?? 0
+    }
+
+    /// Puts fielder `index`'s drawn spot at `spot`, standing (the scene placed them there itself: the pitcher
+    /// brought onto the rubber for a pitch that came before he got back, `SpoonBallReturn`).
+    public func placeFielder(_ index: Int, at spot: Vec2) {
+        follow.fielders[index] = Follower(at: spot)
+    }
+}
+
+// MARK: - Runners round other figures, and out of the box (drawing only, tested in BaseballRunnerMotionTests)
+
+extension Baseball {
+    /// How far along the line (bases) the batter-runner takes to come from where they stood in the box onto the
+    /// line to first: the first few strides angle out of the box, so the batter never jumps onto the plate.
+    public static let boxLeave = 0.3
+
+    /// How far apart (field units) a runner keeps his feet from a fielder's (`runnerSidestep`): a body and a
+    /// reaching mitt's width (3.5 at the people's size, 1.4 field units), so the two don't pass through each other
+    /// or stand one behind the other as one blob. The cover stands a unit inside the bag (`coverSpot`), so a runner
+    /// stepping round him is still on the plate (`SpoonBallPieces.baseRadius`).
+    public static var runnerClear: Double { Double(SpoonBallProportions.person(3.5)) }
+
+    /// Where the batter-runner is drawn off the line at `s` (field units, added to `basePath(s)`), `box` being where
+    /// the batter's feet were in the box less the plate: all of it at the plate, none from `boxLeave` on, eased so
+    /// the run out of the box bends smoothly onto the line.
+    public static func boxOffset(s: Double, box: Vec2) -> Vec2 {
+        let u = min(max(s / boxLeave, 0), 1)
+        let w = u * u * (3 - 2 * u)
+        return box * (1 - w)
+    }
+
+    /// How far to the side of the base path (field units, along the normal: positive to the left of `along`) a
+    /// runner at `spot` running along `along` (unit) steps to keep at least `clear` from each fielder in `fielders`, and the
+    /// side they went (+1 left, -1 right). A runner on a bag the cover stands on stands beside him, and one running
+    /// past a fielder in the way goes round him, instead of the two figures passing through each other. A fielder
+    /// right on the line is passed on `prefer`'s side (the side taken last time, so the runner does not swap sides).
+    /// Drawing only: the rules' runner is where `spot` is.
+    public static func runnerSidestep(spot: Vec2, along: Vec2, fielders: [Vec2], clear: Double,
+                                      prefer: Double) -> (offset: Double, side: Double) {
+        let normal = Vec2(-along.y, along.x)
+        var offset = 0.0
+        var side = prefer
+        for fielder in fielders {
+            let rel = fielder - spot
+            let a = rel.dot(along)
+            let b = rel.dot(normal)
+            // How far to the side of him to be, `a` short of or past him: all of `clear` level with him, easing to
+            // none two clears away (`(1 - t²/4)²` is never under `√(1 - t²)`, so he is always `clear` away), so
+            // the step aside starts early and gently rather than as a swerve at the last moment.
+            let t = a / clear
+            guard abs(t) < 2 else { continue }
+            let k = 1 - t * t / 4
+            let wide = clear * k * k
+            guard abs(b) < wide else { continue }
+            // Away from the fielder's side of the line; right on it, the side already taken.
+            let away: Double = abs(b) > 0.1 * clear ? (b > 0 ? -1 : 1) : prefer
+            let x = b + away * wide
+            if abs(x) > abs(offset) {
+                offset = x
+                side = away
+            }
+        }
+        return (offset, side)
     }
 }

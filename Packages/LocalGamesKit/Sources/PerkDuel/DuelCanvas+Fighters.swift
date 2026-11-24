@@ -4,22 +4,36 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-// The figures (spec 7.4): side-on toy pegs, 20 x 28 u. A deep base disc, a lacquered capsule body in the
-// player's colour with their mark on the chest, a round head wearing their avatar, and a wooden spoon held out
-// along the aim that snaps forward on a flick. They squash on landing, stretch when fast, lean into a run, turn
+// The figures (spec 7.4): the kitchen games' toy person in 2D, 20 x 28 u, as the player's own character: rubber
+// shoes, legs in the player's deep colour, a lacquered torso in their colour with their mark on the chest, arms
+// with hands in the character's skin, and the character's own head (skin, hair, face and extras painted by the 2D
+// portrait, `AvatarPortrait`, so the fighter and the HUD's portrait are clearly the same person; a computer
+// player wears the look generated from its name). One hand holds a wooden spoon out along the aim that snaps
+// forward on a flick; the other swings as they run. They squash on landing, stretch when fast, lean into a run, turn
 // over in a roll and tilt back when stunned (`DuelMotion.pose`). Statuses are drawn on the figure so colour is
 // never the only cue: a frost block, flames, syrup drips, a soap bubble, a napkin, a pepper puff. Health bars,
 // reload rings, name tags and my chevron are drawn afterwards in screen points (my peas sit by my right thumb).
 
 extension DuelRenderer {
     // Shapes in figure space: feet at the origin, up is negative y. Built once.
-    static let baseDisc = Path(ellipseIn: CGRect(x: -10, y: -3, width: 20, height: 5))
-    static let bodyShape = Path(roundedRect: CGRect(x: -7.5, y: -20, width: 15, height: 18.5), cornerRadius: 6.5)
-    static let bodyBand = Path(roundedRect: CGRect(x: -7.5, y: -7, width: 15, height: 3), cornerRadius: 1.2)
-    static let headCircle = Path(ellipseIn: CGRect(x: -6.8, y: -28, width: 13.6, height: 13.6))
-    static let headRect = CGRect(x: -6.8, y: -28, width: 13.6, height: 13.6)
-    static let markRect = CGRect(x: -3.4, y: -16, width: 6.8, height: 6.8)
-    static let figureGloss = Path(ellipseIn: CGRect(x: -5.5, y: -18.5, width: 4, height: 9))
+    // The person, feet to head: shoes 0 to -2.6, legs to -8.5, the torso -16.5 to -7, the head from the chin at
+    // about -15 to its crown at -28 (the old peg's height, so the hitbox and every status drawn round the figure
+    // still fit). The head is the portrait's (`DuelSymbol.head`) drawn `headSymbol` across, its head about 13 u
+    // wide (the portrait's head is 0.575 of its square), clipped at `headClip` so its shoulders don't show.
+    static let shoeLeft = Path(ellipseIn: CGRect(x: -6.2, y: -2.6, width: 5.4, height: 2.8))
+    static let shoeRight = Path(ellipseIn: CGRect(x: 0.8, y: -2.6, width: 5.4, height: 2.8))
+    static let legLeft = Path(roundedRect: CGRect(x: -5.2, y: -9, width: 4.2, height: 7.4), cornerRadius: 2)
+    static let legRight = Path(roundedRect: CGRect(x: 1, y: -9, width: 4.2, height: 7.4), cornerRadius: 2)
+    static let bodyShape = Path(roundedRect: CGRect(x: -6.6, y: -16.5, width: 13.2, height: 9.5), cornerRadius: 4)
+    static let headRect = CGRect(x: -11.3, y: -31, width: 22.6, height: 22.6)
+    static let headClip = Path(CGRect(x: -16, y: -40, width: 32, height: 40 - 14.05))
+    /// The head's outline (for the hit flash and a knocked-out figure).
+    static let headCircle = Path(ellipseIn: CGRect(x: -6.6, y: -28.2, width: 13.2, height: 13.4))
+    static let markRect = CGRect(x: -3.1, y: -15.2, width: 6.2, height: 6.2)
+    static let figureGloss = Path(ellipseIn: CGRect(x: -5.2, y: -15.6, width: 3.2, height: 6.5))
+    /// The free arm's shoulder (on the side away from the aim) and the spoon arm's, in figure space.
+    static let shoulderY: Double = -14.6
+    static let shoulderX: Double = 5.4
     static let frostBlock = Path(roundedRect: CGRect(x: -12.5, y: -31, width: 25, height: 33), cornerRadius: 4)
     static let bubbleRing = Path(ellipseIn: CGRect(x: -19, y: -33, width: 38, height: 38))
     static let napkin: Path = {
@@ -150,24 +164,41 @@ extension DuelRenderer {
             c.fill(DuelRenderer.napkin, with: .color(DuelInk.chalk))
             c.stroke(DuelRenderer.napkin, with: .color(DuelInk.ink.opacity(0.35)), lineWidth: 0.7)
         }
-        // The base, the body, a band, the mark, the head with the avatar.
-        c.fill(DuelRenderer.baseDisc, with: .color(deep))
-        c.fill(DuelRenderer.bodyShape, with: .linearGradient(DuelInk.lacquer[index], startPoint: CGPoint(x: -7, y: -20),
-                                                             endPoint: CGPoint(x: 8, y: -1)))
+        let skin = seat < DuelRenderer.seats ? DuelInk.skins[skinOfSeat[seat]] : DuelInk.skins[0]
+        // Running on the ground: the legs step and the free arm swings (still under Reduce Motion).
+        let runs = grounded && !rolling && abs(velocity.x) > 30 && !s.reduceMotion
+        let step = runs ? sin(t * 14) : 0
+        // Shoes and legs, the back leg a step behind the front one.
+        var legs = c
+        legs.translateBy(x: step * 1.2, y: 0)
+        legs.fill(DuelRenderer.legLeft, with: .color(deep))
+        legs.fill(DuelRenderer.shoeLeft, with: .color(DuelInk.ink))
+        legs = c
+        legs.translateBy(x: -step * 1.2, y: 0)
+        legs.fill(DuelRenderer.legRight, with: .color(deep))
+        legs.fill(DuelRenderer.shoeRight, with: .color(DuelInk.ink))
+        // The free arm, on the side away from the aim, behind the torso: a sleeve and a hand.
+        let aimSide: Double = cos(f.aim) >= 0 ? 1 : -1
+        drawFreeArm(&c, side: -aimSide, swing: step, index: index, skin: skin)
+        // The torso, its gloss and edge, and the mark.
+        c.fill(DuelRenderer.bodyShape, with: .linearGradient(DuelInk.lacquer[index], startPoint: CGPoint(x: -7, y: -17),
+                                                             endPoint: CGPoint(x: 8, y: -6)))
         c.fill(DuelRenderer.figureGloss, with: .color(DuelInk.chalk.opacity(0.35)))
-        c.fill(DuelRenderer.bodyBand, with: .color(deep.opacity(0.55)))
         c.stroke(DuelRenderer.bodyShape, with: .color(deep), lineWidth: 1.1)
         let id = playerID(s, seat)
         if let id, let mark = c.resolveSymbol(id: DuelSymbol.mark(id)) {
             drawUpright(&c, mark, in: DuelRenderer.markRect)
         }
-        c.fill(DuelRenderer.headCircle, with: .color(DuelInk.chalk))
-        if let id, let avatar = c.resolveSymbol(id: DuelSymbol.avatar(id)) {
-            drawUpright(&c, avatar, in: DuelRenderer.headRect)
+        // The character's head, upright, its shoulders clipped away.
+        if let id, let head = c.resolveSymbol(id: DuelSymbol.head(id)) {
+            var h = c
+            h.clip(to: DuelRenderer.headClip)
+            drawUpright(&h, head, in: DuelRenderer.headRect)
+        } else {
+            c.fill(DuelRenderer.headCircle, with: .color(skin))
         }
-        c.stroke(DuelRenderer.headCircle, with: .color(deep), lineWidth: 1.1)
-        // The spoon along the aim, snapping forward on a flick.
-        drawSpoon(&c, s, f, seat: seat)
+        // The spoon along the aim in the other hand, snapping forward on a flick.
+        drawSpoon(&c, s, f, seat: seat, index: index, skin: skin)
         // Statuses.
         if f.isFrozen {
             c.fill(DuelRenderer.frostBlock, with: .color(DuelInk.frost.opacity(0.55)))
@@ -208,12 +239,29 @@ extension DuelRenderer {
         // The hit flash: the figure goes chalk for a moment.
         if flash > 0.01 {
             c.fill(DuelRenderer.bodyShape, with: .color(DuelInk.chalk.opacity(0.8 * flash)))
+            c.fill(DuelRenderer.legLeft, with: .color(DuelInk.chalk.opacity(0.7 * flash)))
+            c.fill(DuelRenderer.legRight, with: .color(DuelInk.chalk.opacity(0.7 * flash)))
             c.fill(DuelRenderer.headCircle, with: .color(DuelInk.chalk.opacity(0.6 * flash)))
         }
     }
 
-    /// The wooden spoon from the shoulder along the aim; on a flick it is drawn pulled back, then swings through.
-    func drawSpoon(_ c: inout GraphicsContext, _ s: DuelScene, _ f: PerkDuel.FighterView, seat: Int) {
+    /// The arm that does not hold the spoon: a sleeve in the player's colour from the shoulder on `side` (+1 right,
+    /// -1 left), hanging and swinging with the run (`swing` -1...1), ending in a hand in the character's skin.
+    func drawFreeArm(_ c: inout GraphicsContext, side: Double, swing: Double, index: Int, skin: Color) {
+        let shoulder = CGPoint(x: side * DuelRenderer.shoulderX, y: DuelRenderer.shoulderY)
+        let hand = CGPoint(x: shoulder.x + side * 1.6 + swing * 2.2, y: shoulder.y + 7)
+        var arm = Path()
+        arm.move(to: shoulder)
+        arm.addLine(to: hand)
+        c.stroke(arm, with: .color(DuelInk.deep[index]), style: StrokeStyle(lineWidth: 4.2, lineCap: .round))
+        c.stroke(arm, with: .color(DuelInk.bright[index]), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+        c.fill(Path(ellipseIn: CGRect(x: hand.x - 1.9, y: hand.y - 1.9, width: 3.8, height: 3.8)), with: .color(skin))
+    }
+
+    /// The wooden spoon from the shoulder along the aim, in the hand at the end of a sleeve; on a flick it is drawn
+    /// pulled back, then swings through.
+    func drawSpoon(_ c: inout GraphicsContext, _ s: DuelScene, _ f: PerkDuel.FighterView, seat: Int, index: Int,
+                   skin: Color) {
         var angle = f.aim
         if seat < DuelRenderer.seats, !s.reduceMotion {
             let age = s.now - flickAt[seat]
@@ -223,6 +271,17 @@ extension DuelRenderer {
                 angle -= side * 0.9 * k * k
             }
         }
+        // The sleeve from the shoulder on the aim's side to the hand gripping the handle (4.6 along it from the
+        // spoon's pivot in the middle of the chest).
+        let grip = 4.6
+        let side: Double = cos(f.aim) >= 0 ? 1 : -1
+        let shoulder = CGPoint(x: side * DuelRenderer.shoulderX, y: DuelRenderer.shoulderY)
+        let hand = CGPoint(x: cos(angle) * grip, y: -12 + sin(angle) * grip)
+        var arm = Path()
+        arm.move(to: shoulder)
+        arm.addLine(to: hand)
+        c.stroke(arm, with: .color(DuelInk.deep[index]), style: StrokeStyle(lineWidth: 4.2, lineCap: .round))
+        c.stroke(arm, with: .color(DuelInk.bright[index]), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
         var sp = c
         sp.translateBy(x: 0, y: -12)
         sp.rotate(by: .radians(angle))
@@ -234,6 +293,8 @@ extension DuelRenderer {
         let bowl = CGRect(x: 12, y: -2.4, width: 6.5, height: 4.8)
         sp.fill(Path(ellipseIn: bowl), with: .color(DuelInk.wood))
         sp.stroke(Path(ellipseIn: bowl), with: .color(DuelInk.woodEdge), lineWidth: 0.7)
+        // The hand round the handle.
+        sp.fill(Path(ellipseIn: CGRect(x: grip - 2, y: -2, width: 4, height: 4)), with: .color(skin))
         if f.has(PerkDuel.FighterFlag.parryReady) {
             let glint = 1.6 + (s.reduceMotion ? 0 : 0.6 * sin(s.now * 8))
             var star = Path()
@@ -282,10 +343,17 @@ extension DuelRenderer {
         c.translateBy(x: f.position.x, y: f.feet.y)
         c.rotate(by: .degrees(f.facing < 0 ? -90 : 90))
         c.translateBy(x: 4, y: 0)
+        c.fill(DuelRenderer.legLeft, with: .color(DuelInk.deep[index]))
+        c.fill(DuelRenderer.legRight, with: .color(DuelInk.deep[index]))
         c.fill(DuelRenderer.bodyShape, with: .color(DuelInk.bright[index]))
         c.stroke(DuelRenderer.bodyShape, with: .color(DuelInk.deep[index]), lineWidth: 1)
-        c.fill(DuelRenderer.headCircle, with: .color(DuelInk.chalk))
-        c.stroke(DuelRenderer.headCircle, with: .color(DuelInk.deep[index]), lineWidth: 1)
+        if let id = playerID(s, seat), let head = c.resolveSymbol(id: DuelSymbol.head(id)) {
+            var h = c
+            h.clip(to: DuelRenderer.headClip)
+            h.draw(head, in: DuelRenderer.headRect)
+        } else {
+            c.fill(DuelRenderer.headCircle, with: .color(DuelInk.skins[seat < DuelRenderer.seats ? skinOfSeat[seat] : 0]))
+        }
     }
 
     func playerID(_ s: DuelScene, _ seat: Int) -> PlayerID? {

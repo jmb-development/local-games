@@ -228,7 +228,7 @@ public enum Racing: GameDefinition {
 
     /// Where a cup has got to. Scores ride along only on the standings and at the end (not while racing).
     public struct CupView: Codable, Sendable, Equatable {
-        /// `RaceCups.all` index.
+        /// The cup's id (`RaceCups.cup(_:)`).
         public var id: Int
         /// The race being run (or just run), 0-based.
         public var race: Int

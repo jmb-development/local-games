@@ -68,10 +68,12 @@ extension Baseball {
 
     /// How far off the bag a stealer leans out before going (bases): a quarter of the way, the lead-off at first and
     /// third (`leadOff`); at second they lean out to it from their eighth.
-    public static let stealLead = 0.25
+    /// (It was 0.25, from a quarter-base lead-off; with the shorter leads, `standingLead`, it is 0.2, and the
+    /// getaway below is 0.105 s quicker to match: every steal race comes out exactly as before.)
+    public static let stealLead = 0.2
     /// A stealer goes from a standing start, up to full stride (`runnerSpeed`) over `2 * stealGetaway` seconds at an
     /// even pace of speeding up, so they reach the base `stealGetaway` later than a runner already in stride would.
-    public static let stealGetaway = 0.77
+    public static let stealGetaway = 0.77 - (0.25 - stealLead) * tagUpSeconds
     /// How hard the catcher throws on a steal (field units a second): a snap throw from the crouch, harder than a
     /// fielder's (`throwSpeed`).
     public static let stealThrowSpeed = 65.0
@@ -164,22 +166,18 @@ extension Baseball {
     // MARK: Defending a steal (the fielding side's one tap)
     //
     // A steal used to be thrown on by the host with no say from the fielding side. Now, when a person fields, it is
-    // one clear beat: the view says a steal is on (`Steal.catcher` is me: "Stealing!" up top), one tap on Throw!
-    // throws down, its release timed like a short ring from the catch (`stealTapRelease`: a tap right as the ball
-    // reaches the mitt is the quickest throw there is, one well off it slower than the computer's average), and with
-    // no tap the throw goes by itself as before (the rolled `Steal.release`).
+    // one clear beat: the view says a steal is on (`Steal.catcher` is me: "Stealing!" up top), and Throw! lights
+    // the moment the catcher has the ball. One tap throws down at once, the same as every throw on the pad (John,
+    // Nov 24: no timing check on throws): the quickest throw there is if the tap comes as the ball reaches the
+    // mitt, a slower one the longer the tap waits (`stealTapRelease`). Reacting quickly is the skill, as on the pad.
+    // No tap before the computer's own rolled release (`Steal.release`), and the throw goes by itself as before.
 
-    /// The best moment to tap, after the pitch reaches the mitt (pitch clock), and how far either side of it is
-    /// still the best throw.
-    public static let stealTapIdeal = 0.05
-    public static let stealTapPerfect = 0.06
-    /// How early before the catch a tap counts (pitch clock seconds before `plateTime`).
+    /// How early before the catch a tap is still taken (pitch clock seconds before `plateTime`): the button is lit
+    /// only from the catch, but a phone from before Nov 24 could tap from here (it is taken as a tap at the catch).
     public static let stealTapEarliest = 0.35
-    /// The quickest release (seconds after the catch), how much each second off the best moment adds, and the
-    /// slowest (a tap well off: still a throw).
+    /// The quickest release: catch, up out of the crouch and throw, for a tap as the ball reaches the mitt
+    /// (seconds after the catch). A later tap's throw leaves that much later.
     public static let stealTapBest = 0.45
-    public static let stealTapSlope = 0.9
-    public static let stealTapWorst = 0.85
 
     /// A steal's race as it was first decided (host only): the bases and outs before it, the pitch's ending, and
     /// the pitch clock it was decided at (the call's clock starts there).
@@ -191,10 +189,9 @@ extension Baseball {
         public var clock: Double
     }
 
-    /// The catcher's release for a tap `off` seconds from the best moment (`stealTapIdeal` after the catch).
-    public static func stealTapRelease(off: Double) -> Double {
-        min(stealTapWorst, stealTapBest + max(0, abs(off) - stealTapPerfect) * stealTapSlope)
-    }
+    /// The catcher's release (seconds after the catch) for a tap `after` seconds after it: the throw leaves on the
+    /// tap, after the quickest release (`stealTapBest`).
+    public static func stealTapRelease(after: Double) -> Double { stealTapBest + max(0, after) }
 
     /// The person who throws on a steal for the fielding side: whoever runs its fielders (`fieldBy`), else its
     /// pitcher, if a person. Nil: a computer throws (rolled).
@@ -220,7 +217,7 @@ extension Baseball {
         return state.phase == .pitch || state.phase == .play
     }
 
-    /// The throw down on a steal (`isStealThrow`): its release from the tap's moment (`stealTapRelease`), never
+    /// The throw down on a steal (`isStealThrow`): its release from the tap (`stealTapRelease`), never
     /// before the tap reached the host, and only while the rolled throw hasn't gone yet (then it is too late, and the
     /// throw is as it went). Made before the race is decided, it is the race's release; made just after (the call on
     /// a swing and a miss can come first), the race is run again and the board put right (never on ball four, whose
@@ -231,7 +228,7 @@ extension Baseball {
         let auto = pitch.plateTime + stealRelease(steal)
         let t = min(attempt.time, now)
         guard t >= pitch.plateTime - stealTapEarliest, now < auto else { return [] }
-        let release = max(stealTapRelease(off: t - pitch.plateTime - stealTapIdeal), now - pitch.plateTime)
+        let release = max(stealTapRelease(after: t - pitch.plateTime), now - pitch.plateTime)
         steal.tap = round(t, 3)
         steal.release = round(release, 3)
         guard let ends = steal.ends, let settled = state.stealSettled else {
@@ -362,7 +359,7 @@ extension Baseball {
     /// out by then): at their lead-off until the Go, leaning out to `stealLead` (`stealLeanOut`), and running from
     /// a standing start once they go (on the release, or at once after it).
     public static func stealSpot(_ steal: Steal, base: Int, at time: Double) -> (s: Double, out: Bool) {
-        let lead = Double(base) + leadOff(base: base)
+        let lead = Double(base) + standingLead(base: base)
         func spot(_ t: Double) -> Double {
             let lean = (stealFrom(base: base) - lead) * stealLeanOut(steal, at: t)
             return min(Double(base + 1), lead + lean + stealRunDistance(steal, at: t))
@@ -662,23 +659,17 @@ extension BaseballClient {
         return true
     }
 
-    /// The Throw! ring at `now`: how far through the tap's window it is (0 ... 1), the gold window's span (the best
-    /// throws), and whether a tap now counts. Nil when the throw isn't mine (`stealThrowIsMine`).
-    public func stealThrowRing(at now: Double) -> (progress: Double, gold: ClosedRange<Double>, live: Bool)? {
-        guard stealThrowIsMine, let view, let pitch = view.pitch, let steal = view.steal else { return nil }
-        let start = pitch.plateTime - Baseball.stealTapEarliest
-        let end = pitch.plateTime + Baseball.stealRelease(steal)
-        let span = max(end - start, 0.1)
+    /// Whether a tap on Throw! throws now: the throw is mine, the catcher has the ball (the pitch is in the mitt),
+    /// and the computer's own throw hasn't gone (`Baseball.stealRelease`). Before the catch the button waits.
+    public func stealThrowLive(at now: Double) -> Bool {
+        guard stealThrowIsMine, let view, let pitch = view.pitch, let steal = view.steal else { return false }
         let t = pitchTime(at: now)
-        let best = pitch.plateTime + Baseball.stealTapIdeal
-        let lo = min(max((best - Baseball.stealTapPerfect - start) / span, 0), 1)
-        let hi = max(lo, min((best + Baseball.stealTapPerfect - start) / span, 1))
-        return (min(max((t - start) / span, 0), 1), lo...hi, t >= start && t < end)
+        return t >= pitch.plateTime && t < pitch.plateTime + Baseball.stealRelease(steal)
     }
 
     /// A tap on Throw!: the throw down to send (once a steal), or nil when it isn't mine or doesn't count now.
     public func throwOnSteal(at now: Double) -> Baseball.Action? {
-        guard let ring = stealThrowRing(at: now), ring.live, let view, let steal = view.steal,
+        guard stealThrowLive(at: now), let view, let steal = view.steal,
               let lead = (1...3).last(where: { steal.has($0) }) else { return nil }
         let t = pitchTime(at: now)
         myStealThrow = (steal.pitch, t)

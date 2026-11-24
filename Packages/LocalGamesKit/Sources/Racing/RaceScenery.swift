@@ -570,13 +570,65 @@ public enum RaceFraming {
                                     shown: Bool, margin: Double = 8) -> Bool {
         let m = shown ? 0 : margin
         let top = y - halfHeight, bottom = y + halfHeight, left = x - halfWidth, right = x + halfWidth
-        // Fully off screen.
-        if right < 0 || left > v.width || bottom < 0 || top > v.height { return false }
+        // Wholly on screen, or not at all: a card cut by the screen's side edge read as a fragment. One already
+        // showing may slide a quarter of its width off before it goes, so a card on the edge doesn't flicker.
+        let slack = shown ? halfWidth * 0.5 : 0
+        if left < -slack || right > v.width + slack { return false }
+        if bottom < 0 || top > v.height { return false }
         if top < v.top + hudBand + m { return false }
         if bottom > v.height - v.bottom - lowBand - m { return false }
         let cornerX = v.width - v.trailing - controlsWidth, cornerY = v.height - v.bottom - controlsHeight
         if right > cornerX - m && bottom > cornerY - m { return false }
         return true
+    }
+
+    /// The tallest a name card gets on screen, in points: about its size at full distance on a landscape phone
+    /// (33 pt), so a rival close to the camera, or any rival on an iPad's wider screen (more points per unit),
+    /// wears a card the size of a phone's rather than one a fifth of the screen wide.
+    public static let maxNameCardHeight: Double = 34
+
+    /// The scale for a name card `worldHeight` units tall at `depth` from the camera: `distanceScale` (the shrink
+    /// near the camera), made smaller still where the card would draw taller than `maxNameCardHeight`.
+    public static func nameCardScale(distanceScale: Double, worldHeight: Double, depth: Double,
+                                     pointsPerUnit k: Double) -> Double {
+        guard depth > 0, worldHeight > 0, k > 0 else { return distanceScale }
+        let tall = worldHeight * distanceScale * k / depth
+        guard tall > maxNameCardHeight else { return distanceScale }
+        return distanceScale * maxNameCardHeight / tall
+    }
+
+    /// One name card on screen, for `visibleNameCards`.
+    public struct NameCardRect: Equatable, Sendable {
+        public var x: Double, y: Double, halfWidth: Double, halfHeight: Double
+        /// Distance from the camera: nearer cards win.
+        public var depth: Double
+
+        public init(x: Double, y: Double, halfWidth: Double, halfHeight: Double, depth: Double) {
+            self.x = x
+            self.y = y
+            self.halfWidth = halfWidth
+            self.halfHeight = halfHeight
+            self.depth = depth
+        }
+
+        func overlaps(_ o: NameCardRect, gap: Double) -> Bool {
+            abs(x - o.x) < halfWidth + o.halfWidth + gap && abs(y - o.y) < halfHeight + o.halfHeight + gap
+        }
+    }
+
+    /// Which of `cards` show so no two overlap: the nearest first, then each farther card only where it is
+    /// `gap` clear of every card already showing. Karts bunched in a pack showed a pile of cards on top of one
+    /// another; now the nearest of them is named and the others wait until they spread out.
+    public static func visibleNameCards(_ cards: [NameCardRect], gap: Double = 4) -> [Bool] {
+        var shown = Array(repeating: false, count: cards.count)
+        var placed: [NameCardRect] = []
+        for i in cards.indices.sorted(by: { cards[$0].depth < cards[$1].depth }) {
+            let card = cards[i]
+            if placed.contains(where: { $0.overlaps(card, gap: gap) }) { continue }
+            placed.append(card)
+            shown[i] = true
+        }
+        return shown
     }
 
     // MARK: Other karts

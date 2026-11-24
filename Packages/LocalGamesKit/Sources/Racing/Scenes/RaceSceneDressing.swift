@@ -176,14 +176,26 @@ enum RaceSceneDressing {
         case .gravy: return KitchenMaterial.glazedFood(KitchenPalette.syrup.mixed(with: KitchenPalette.chocolate,
                                                                                    amount: 0.4))
         case .iceCream: return KitchenMaterial.matteFood(KitchenPalette.cookie)
+        // A fridge shelf's moulded white lip; the freezer drawer's frosted edge; a puddle's own rim; a cardboard box.
+        case .frost: return KitchenMaterial.ceramic(tint: KitchenPalette.chalk)
+        case .snow: return KitchenMaterial.matteFood(RaceSurfacePatterns.base(.snow))
+        case .milk: return KitchenMaterial.glazedFood(RaceSurfacePatterns.base(.milk))
+        case .cereal: return KitchenMaterial.matteFood(KitchenPalette.woodRaw.mixed(with: KitchenPalette.chalk, amount: 0.3))
+        // A drift of flour's soft edge; dough's rolled edge; a run of icing; the sprinkles' cream; the rack's frame.
+        case .flour: return KitchenMaterial.matteFood(KitchenPalette.chalk)
+        case .dough: return KitchenMaterial.matteFood(BakeSaleSurfaces.base(.dough).mixed(with: KitchenPalette.crust,
+                                                                                         amount: 0.3))
+        case .icing: return KitchenMaterial.glazedFood(BakeSaleSurfaces.base(.icing))
+        case .sprinkles: return KitchenMaterial.glazedFood(BakeSaleSurfaces.base(.sprinkles))
+        case .rack: return KitchenMaterial.steel
         }
     }
 
     /// Which rail a stretch made of `look` has (stretches that share one share its geometry's draw).
     private static func railKey(_ look: RaceScene.Surface.Look) -> String {
         switch look {
-        case .steel, .foil, .grate: return "steel"
-        case .ceramic, .suds: return "glaze"
+        case .steel, .foil, .grate, .rack: return "steel"
+        case .ceramic, .suds, .frost, .snow, .milk: return "glaze"
         case .plastic: return "plastic"
         default: return "wood"
         }
@@ -243,6 +255,16 @@ enum RaceSceneDressing {
             return [(.tuft, 0.55), (.clover, 0.2), (.daisy, 0.1), (.pebble, 0.15)]
         case .suds, .gravy, .iceCream:
             return [(.droplet, 0.5), (.crumb, 0.5)]
+        case .frost, .snow, .milk:
+            return [(.droplet, 0.55), (.salt, 0.45)]
+        case .cereal:
+            return [(.crumb, 0.45), (.cookie, 0.35), (.salt, 0.2)]
+        case .flour, .dough:
+            return [(.salt, 0.45), (.crumb, 0.35), (.cookie, 0.2)]
+        case .icing, .sprinkles:
+            return [(.droplet, 0.35), (.crumb, 0.35), (.salt, 0.3)]
+        case .rack:
+            return [(.crumb, 0.6), (.cookie, 0.4)]
         }
     }
 

@@ -113,8 +113,9 @@ extension Baseball {
     /// Who pitches and who runs the fielders for a side this half. `side`: the side's players still in the match,
     /// in seat order. `turn`: the side's pitching turn (`State.pitchingOrder`: one a half it fields, so `inning - 1`
     /// while nobody has left), so the pitcher goes round the side an inning at a time and the teammate fields. A
-    /// computer teammate never fields for a child who is pitching (the child does both), and a side of one does
-    /// both jobs. Nobody left: nobody.
+    /// computer teammate takes its turn at both jobs like anyone (it used to leave a child pitching to field too, so
+    /// a child beside a computer fielded every inning and the jobs never swapped: John's Nov 23 playtest). A side of
+    /// one does both jobs. Nobody left: nobody.
     public static func whoDefends(side: [PlayerID], turn: Int, bots: Set<PlayerID>) -> DefenseRoles {
         guard !side.isEmpty else { return DefenseRoles(pitcher: nil, fielder: nil) }
         let count = side.count
@@ -122,22 +123,19 @@ extension Baseball {
         return DefenseRoles(pitcher: pitcher, fielder: fielder(side: side, pitcher: pitcher, bots: bots))
     }
 
-    /// Who runs the fielders on `side` when `pitcher` pitches: the teammate who isn't pitching, unless that's a
-    /// computer and the pitcher isn't; on a side of one, the pitcher. A pitcher who isn't on the side (or none)
-    /// leaves it to the side's first player.
+    /// Who runs the fielders on `side` when `pitcher` pitches: the teammate who isn't pitching (a computer too);
+    /// on a side of one, the pitcher. A pitcher who isn't on the side (or none) leaves it to the side's first player.
     static func fielder(side: [PlayerID], pitcher: PlayerID?, bots: Set<PlayerID>) -> PlayerID? {
         guard !side.isEmpty else { return nil }
         let pitcher = pitcher.flatMap { side.contains($0) ? $0 : nil }
-        guard let other = side.first(where: { $0 != pitcher }) else { return pitcher }
-        if let pitcher, bots.contains(other), !bots.contains(pitcher) { return pitcher }
-        return other
+        return side.first(where: { $0 != pitcher }) ?? pitcher
     }
 }
 
 extension Baseball.PublicView {
     /// `player`'s job on defense this half when their side splits the jobs (`Baseball.defenseRoles`): nil when
-    /// they're batting, when one player does both jobs (a side of one, or a child with a computer teammate while
-    /// the child pitches), and when the host doesn't name a fielder (gate off, or run-to-the-ball off).
+    /// they're batting, when one player does both jobs (a side of one), and when the host doesn't name a fielder
+    /// (gate off, or run-to-the-ball off).
     public func defenseRole(of player: PlayerID) -> Baseball.DefenseRole? {
         guard !finished, isFielding(player), let fielder, let pitcher, fielder != pitcher else { return nil }
         if pitcher == player { return .pitch }

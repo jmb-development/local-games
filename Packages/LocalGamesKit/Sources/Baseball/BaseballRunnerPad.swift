@@ -9,6 +9,11 @@ import RealtimeKit
 /// thumb. Where each piece sits is `SpoonBallActionLayout`'s, for the moment (`RunnerMoment`: a steal during the
 /// pitch, in the batting shot; or a ball in play, in the field shot):
 ///
+/// **Since the Nov 23 evening playtest, a live play has one button and nothing else**: the one runner button
+/// (`BaseballClient.runToggle`) where Run sits, for the focus runner alone, saying what a tap does now ("Go to
+/// 3rd", "Back to 2nd", "Go!" on a tag-up) and flipping with each tap, no timer; everyone else runs on auto. The
+/// picker and Back below are the steal's (the pitch) only; the dots on the field and the edge arrows stay.
+///
 /// - **Left thumb**: the kit's base picker (`BasePicker`, the kit's smallest 52 pt bases, no best-throw halo),
 ///   laid out like the field from home, each base the button for the runner who started the play there (the
 ///   batter at home, "Bat") for the whole play, with **All** in the middle. Nothing picked, the buttons are for the
@@ -52,29 +57,30 @@ struct RunnerPad: View {
         TimelineView(.animation(minimumInterval: 1 / 15)) { _ in
             let now = clock.now()
             let moment = L.RunnerMoment(client.view?.phase ?? .play)
-            let picks = client.runnerPicks(at: now)
-            let go = client.runButton(go: true, at: now)
-            let back = client.runButton(go: false, at: now)
-            let canAct = go.enabled || back.enabled
             let headline = client.runnerHeadline(at: now)
+            // A live play: one button for one runner (`BaseballClient.runToggle`), no picker, no Back beside it.
+            // A steal: the picker (who goes) and Steal, as before.
+            let toggle = moment == .play ? client.runToggle(at: now) : nil
+            let go = moment == .play
+                ? toggle?.button ?? RunnerButton(enabled: false, title: "Run", urgent: false)
+                : client.runButton(go: true, at: now)
             ZStack {
                 if moment == .play { RunnerEdgeArrows(client: client, clock: clock, tint: tint) }
-                VStack(alignment: .leading, spacing: L.hintGap) {
-                    if moment == .steal {
+                if moment == .steal {
+                    VStack(alignment: .leading, spacing: L.hintGap) {
                         hint(headline, urgent: go.urgent, width: L.stealHintWidth, alignment: .leading)
+                        picker(client.runnerPicks(at: now))
+                            .opacity(go.enabled ? 1 : 0.7)
                     }
-                    picker(picks)
-                        .opacity(canAct ? 1 : 0.7)
+                    .padding(.leading, SpoonBallLayout.sideMargin)
+                    .padding(.bottom, L.pickerBottom)
+                    .spoonBallThumbReach(.bottomLeading)
                 }
-                .padding(.leading, SpoonBallLayout.sideMargin)
-                .padding(.bottom, L.pickerBottom)
-                .spoonBallThumbReach(.bottomLeading)
+                // On a live play the words are up top only (`SpoonBallHUD`'s runner line), not in a pill over the
+                // button in the thumb's corner, where it hid the runners the camera frames there.
                 VStack(alignment: .trailing, spacing: L.hintGap) {
-                    if moment == .play {
-                        hint(headline, urgent: go.urgent, width: L.primarySide + L.runGap + L.backSide,
-                             alignment: .trailing)
-                    }
-                    rightThumb(go: go, back: moment == .play ? back : nil, now: now)
+                    rightThumb(go: go, back: nil, now: now, toggles: moment == .play)
+                        .opacity(moment == .play && toggle == nil ? 0 : 1)
                 }
                 .padding(.trailing, L.runMargin)
                 .padding(.bottom, L.runMargin)
@@ -150,7 +156,7 @@ struct RunnerPad: View {
     }
 
     /// Run, and Back beside it (a little higher, along the thumb's arc) when it is shown.
-    private func rightThumb(go: RunnerButton, back: RunnerButton?, now: Double) -> some View {
+    private func rightThumb(go: RunnerButton, back: RunnerButton?, now: Double, toggles: Bool) -> some View {
         let pulse: CGFloat = go.urgent && !reduceMotion ? 1 + 0.06 * CGFloat(sin(now * 8)) : 1
         return HStack(alignment: .bottom, spacing: L.runGap) {
             if let back {
@@ -168,17 +174,24 @@ struct RunnerPad: View {
             // still sends them).
             SpoonBallKit.ActionButton(go.word,
                                       systemImage: go.urgent ? "figure.run" : go.waiting ? "hourglass"
-                                          : go.warning != nil ? "exclamationmark.triangle.fill" : "arrow.right",
+                                          : go.warning != nil ? "exclamationmark.triangle.fill"
+                                          : go.word.hasPrefix("Back") ? "arrow.left" : "arrow.right",
                                       emphasis: go.waiting || go.warning != nil ? .secondary : .primary,
                                       tint: go.urgent ? SpoonBallKit.Palette.best : tint.color, size: L.primarySide,
                                       spoken: go.title) {
-                send(go: true)
+                if toggles { sendToggle() } else { send(go: true) }
             }
             .disabled(!go.enabled)
             .scaleEffect(pulse)
             .sensoryFeedback(trigger: go.urgent) { _, on in on ? SensoryFeedback.impact(weight: .heavy) : nil }
             .animation(AppTheme.Motion.state, value: go.urgent)
         }
+    }
+
+    /// The one runner button on a live play: whatever it says now (`BaseballClient.sendRunToggle`).
+    private func sendToggle() {
+        guard !clock.isPaused else { return }   // paused: touches don't count
+        if let action = client.sendRunToggle(at: clock.now()) { onAction(action) }
     }
 
     private func send(go: Bool) {
@@ -282,9 +295,9 @@ struct StealArmButton: View {
     }
 }
 
-/// Defending a steal: one tap throws down (`BaseballClient.throwOnSteal`), its ring closing on the catch with the
-/// gold where the quickest throw is (`stealThrowRing`). Where the Steal button sits, under the right thumb; it goes
-/// once the throw has gone (tapped, or by itself).
+/// Defending a steal: one tap throws down at once (`BaseballClient.throwOnSteal`), lit from the moment the catcher
+/// has the ball (`stealThrowLive`; quiet before it). Where the Steal button sits, under the right thumb; it goes once
+/// the throw has gone (tapped, or by itself).
 struct StealThrowButton: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -295,14 +308,14 @@ struct StealThrowButton: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
-            let ring = client.stealThrowRing(at: clock.now())
+            let live = client.stealThrowLive(at: clock.now())
             SpoonBallKit.ActionButton("Throw!", systemImage: "arrow.up.forward", tint: tint.color,
-                                      progress: ring?.progress, window: ring?.gold,
-                                      spoken: "Throw them out: tap as the ball reaches the catcher") {
+                                      progress: nil, window: nil,
+                                      spoken: "Throw them out: tap as soon as the catcher has the ball") {
                 guard !clock.isPaused, let action = client.throwOnSteal(at: clock.now()) else { return }
                 onAction(action)
             }
-            .disabled(ring?.live != true)
+            .disabled(!live)
         }
         .padding(.trailing, L.sideMargin)
         .padding(.bottom, L.stealBottom)

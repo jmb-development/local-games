@@ -107,10 +107,11 @@ public enum ScreenLayout {
     /// The widest a sheet's or a card's content gets on a big screen.
     public static let sheetWidth: Double = 560
 
-    /// How many game cards sit side by side on Home for a content width (phone: 2; a wide iPad column: 3).
-    /// Accessibility text sizes always get one column.
+    /// How many game cards sit side by side on Home for a content width (phone: 2; an iPad: 3, lined up with the
+    /// three Featured cards above; four across cut the taglines short). Accessibility text sizes get one column,
+    /// two in a wide iPad column.
     public static func homeColumns(contentWidth: Double, accessibilityText: Bool) -> Int {
-        if accessibilityText { return 1 }
+        if accessibilityText { return contentWidth >= 900 ? 2 : 1 }
         return contentWidth >= 600 ? 3 : 2
     }
 }

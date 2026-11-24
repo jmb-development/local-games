@@ -221,7 +221,7 @@ struct LobbyView: View {
     private var inviteSteps: [String]? {
         guard host != nil, host?.isVsComputer != true, lobby.players.count < lobby.maxPlayers else { return nil }
         if model.isOnSharePlay {
-            return ["Everyone on the call can join from the SharePlay prompt, or by tapping SharePlay at the top of FaceTime."]
+            return ["Everyone on the call can join from the SharePlay prompt, or by tapping SharePlay at the top of the call."]
         }
         return ["Friends nearby open KTG and tap Join.",
                 "They pick \u{201C}\(lobby.sessionName)\u{201D} from the list."]
@@ -609,7 +609,7 @@ private struct CallInviteCard: View {
     var body: some View {
         InfoCard(systemImage: "shareplay", tint: AppTheme.Accent.sage,
                  title: waitingAlone ? "Waiting for the others on the call" : "More people can join",
-                 message: "They tap Join at the top of FaceTime, or the SharePlay prompt. Each person needs KTG on their device.") {
+                 message: "They tap Join at the top of the call, or the SharePlay prompt. Each person needs KTG on their device.") {
             InviteShareButton(title: "Send KTG to someone")
         }
     }
@@ -784,7 +784,7 @@ struct GamePickerSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .shellSheetSizing([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 }

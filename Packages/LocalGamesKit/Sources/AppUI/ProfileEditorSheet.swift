@@ -119,7 +119,7 @@ struct ProfileEditorSheet: View {
                 .textRole(.display)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
-            Text("Party games for friends in the same room or on a FaceTime call. Everyone plays on their own device.")
+            Text("Party games for friends in the same room or on a phone or FaceTime call. Everyone plays on their own device.")
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .multilineTextAlignment(.center)
@@ -129,8 +129,8 @@ struct ProfileEditorSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The character as the 3D toy person the games put on the field, slowly turning, with the round portrait the
-    /// small icons use beside it.
+    /// The character as the 3D toy person the games put on the field, facing front (a sideways drag turns it), with
+    /// the round portrait the small icons use beside it.
     private var avatarPreview: some View {
         let size: CGFloat = isWelcome ? 200 : 240
         return AvatarFigurePreview(look: look)
@@ -146,7 +146,11 @@ struct ProfileEditorSheet: View {
             }
             .overlay(alignment: .bottomLeading) {
                 Button {
-                    look = AvatarLook.random()
+                    // A new look, the same hands: how someone bats and throws is theirs, not a look.
+                    var shuffled = AvatarLook.random()
+                    shuffled[.bats] = look.bats
+                    shuffled[.throwing] = look.throwing
+                    look = shuffled
                     picks += 1
                 } label: {
                     Image(systemName: "shuffle")

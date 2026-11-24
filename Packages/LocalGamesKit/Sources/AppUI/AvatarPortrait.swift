@@ -52,13 +52,15 @@ struct AvatarPainter {
 
     // MARK: Geometry (unit space)
 
-    /// The head's box for the chosen head shape.
+    /// The head's box for the chosen head shape, in the 3D head's proportions (`ToyFigure.Person.headHalf`), so
+    /// each shape reads as itself even under a cap: a round ball, a blocky soft square, a long oval, a broad flat
+    /// head.
     var headRect: CGRect {
         let (w, h): (CGFloat, CGFloat) = {
             switch look.head {
-            case 1: return (0.48, 0.47)   // soft square
-            case 2: return (0.44, 0.53)   // tall
-            case 3: return (0.56, 0.46)   // wide
+            case 1: return (0.52, 0.48)   // soft square
+            case 2: return (0.42, 0.58)   // tall
+            case 3: return (0.60, 0.44)   // wide
             default: return (0.50, 0.50)  // round
             }
         }()
@@ -66,7 +68,7 @@ struct AvatarPainter {
     }
 
     func headPath(_ r: CGRect) -> Path {
-        look.head == 1 ? Path(roundedRect: u(r), cornerRadius: u(0.17), style: .continuous) : Path(ellipseIn: u(r))
+        look.head == 1 ? Path(roundedRect: u(r), cornerRadius: u(0.12), style: .continuous) : Path(ellipseIn: u(r))
     }
 
     // MARK: Painting
@@ -89,7 +91,7 @@ struct AvatarPainter {
         let hair = AvatarPalettes.hairRGB[look.hairColor]
         let skin = AvatarPalettes.skinRGB[look.skin]
 
-        if look.hair == 3 { longHairBack(&inner, head, hair) }
+        hairBack(&inner, head, hair)
         shoulders(&inner, head)
         neck(&inner, head, skin)
         if look.extra == 4 { headphonesBand(&inner, head) }
@@ -170,16 +172,25 @@ struct AvatarPainter {
         var midX: CGFloat { (left.x + right.x) / 2 }
     }
 
-    /// The portrait's face on head `h`.
+    /// The portrait's face on head `h`, laid out like the 3D figure's (`ToyFigure.paintedEye`, `face(head:)`):
+    /// the eyes a little below the head's middle and the same distance apart on every head, the mouth below them
+    /// with room for a nose, all measured from the head's middle, so a tall head has a long chin and a wide one a
+    /// broad face round the same features.
     func layout(_ h: CGRect) -> FaceLayout {
-        let eyeY = h.minY + h.height * 0.54
-        let dx = h.width * 0.19
+        let eyeY = h.midY + Self.eyeDrop
+        let dx: CGFloat = 0.095
         return FaceLayout(left: CGPoint(x: h.midX - dx, y: eyeY), right: CGPoint(x: h.midX + dx, y: eyeY),
-                          eyeR: h.width * 0.055, mouth: CGPoint(x: h.midX, y: h.minY + h.height * 0.77),
-                          mw: h.width * 0.16, lineW: h.width * 0.035, cheekY: h.minY + h.height * 0.66,
-                          cheekDX: h.width * 0.31, cheekR: h.width * 0.085, browY: eyeY - h.height * 0.12,
+                          eyeR: 0.0275, mouth: CGPoint(x: h.midX, y: h.midY + Self.mouthDrop),
+                          mw: 0.08, lineW: 0.0175, cheekY: h.midY + 0.085,
+                          cheekDX: h.width * 0.31, cheekR: 0.0425, browY: eyeY - 0.068,
                           outline: headPath(h), unit: h.width)
     }
+
+    /// How far below the head's middle the eyes and the mouth sit (unit space; the round head is 0.5 across).
+    /// The 3D face's (`ToyFigure.paintedEye`, `paintedMouth`) on the portrait's round head (radius 0.25): the
+    /// eyes just below the middle, the mouth about half way from there to the chin.
+    static let eyeDrop = CGFloat(-ToyFigure.paintedEye.y) * 0.25
+    static let mouthDrop = CGFloat(-ToyFigure.paintedMouth) * 0.25
 
     private func face(_ ctx: inout GraphicsContext, _ h: CGRect) {
         face(&ctx, layout(h))
@@ -217,6 +228,42 @@ struct AvatarPainter {
                 dot(CGPoint(x: c.x, y: c.y + r * 0.15), eyeR * 0.95)
             }
         case 4: dot(left, eyeR); arc(right, up: true)
+        case 6:
+            // Dots with two lashes flicking up from each eye's outer corner.
+            for (c, out) in [(left, CGFloat(-1)), (right, CGFloat(1))] {
+                dot(c, eyeR)
+                var lashes = Path()
+                for (k, tilt) in [(CGFloat(0), CGFloat(0.55)), (CGFloat(1), CGFloat(0.95))] {
+                    let a = CGPoint(x: c.x + out * eyeR * (0.55 + k * 0.3), y: c.y - eyeR * (1.0 - k * 0.35))
+                    lashes.move(to: up(a.x, a.y))
+                    lashes.addLine(to: up(a.x + out * eyeR * 0.7 * tilt, a.y - eyeR * 0.7 * (1.2 - tilt)))
+                }
+                ctx.stroke(lashes, with: .color(ink),
+                           style: StrokeStyle(lineWidth: u(eyeR * (f.figure ? 0.45 : 0.35)), lineCap: .round))
+            }
+        case 7:
+            // Tall bean eyes, a toy's classic, each with a catch-light.
+            for c in [left, right] {
+                let w = eyeR * 1.4, hh = eyeR * 3.0
+                ctx.fill(Path(roundedRect: u(CGRect(x: c.x - w / 2, y: c.y - hh / 2, width: w, height: hh)),
+                              cornerRadius: u(w / 2)), with: .color(ink))
+                ctx.fill(Path(ellipseIn: u(CGRect(x: c.x - w * 0.12, y: c.y - hh * 0.36, width: w * 0.42, height: w * 0.42))),
+                         with: .color(.white.opacity(0.9)))
+            }
+        case 8:
+            // Focused: the dot with a straight lid across its top, level and steady.
+            let skin = color(AvatarPalettes.skinRGB[look.skin])
+            for c in [left, right] {
+                dot(CGPoint(x: c.x, y: c.y + eyeR * 0.15), eyeR)
+                let lid = c.y - eyeR * 0.3
+                ctx.fill(Path(u(CGRect(x: c.x - eyeR * 1.3, y: lid - eyeR * 1.4, width: eyeR * 2.6, height: eyeR * 1.4))),
+                         with: .color(skin))
+                var line = Path()
+                line.move(to: up(c.x - eyeR * 1.25, lid))
+                line.addLine(to: up(c.x + eyeR * 1.25, lid))
+                ctx.stroke(line, with: .color(ink),
+                           style: StrokeStyle(lineWidth: u(eyeR * (f.figure ? 0.7 : 0.55)), lineCap: .round))
+            }
         case 5:
             let w = min(eyeR * 4.5, (right.x - left.x) * 0.92), hh = eyeR * 2.4
             var shades = Path()
@@ -236,6 +283,14 @@ struct AvatarPainter {
         }
 
         brows(&ctx, f)
+
+        // A small nose between the eyes and the mouth, a shade of the skin (the figure's is a 3D bump instead).
+        if !f.figure {
+            let skin = AvatarPalettes.skinRGB[look.skin]
+            let ny = eyeY + (f.mouth.y - eyeY) * 0.42, nw = eyeR * 1.4, nh = eyeR * 1.0
+            ctx.fill(Path(ellipseIn: u(CGRect(x: f.midX - nw / 2, y: ny - nh / 2, width: nw, height: nh))),
+                     with: .color(color(mix(skin, (0, 0, 0), 0.12))))
+        }
 
         // Mouth.
         let mx = f.mouth.x, my = f.mouth.y
@@ -286,6 +341,24 @@ struct AvatarPainter {
                      with: .color(Color(red: 0.98, green: 0.45, blue: 0.48).opacity(cheek)))
         }
         if look.extra == 2 { freckles(&ctx, f) }
+        if look.extra == 8 { plaster(&ctx, f) }
+    }
+
+    /// A sticking plaster across one cheek: a cream strip, a darker pad in its middle and two dots each side.
+    private func plaster(_ ctx: inout GraphicsContext, _ f: FaceLayout) {
+        var c = ctx
+        let centre = up(f.midX - f.cheekDX * 0.95, f.cheekY - f.cheekR * 0.4)
+        c.translateBy(x: centre.x, y: centre.y)
+        c.rotate(by: .degrees(-24))
+        let w = u(f.cheekR * 2.6), h = u(f.cheekR * 0.95)
+        c.fill(Path(roundedRect: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), cornerRadius: h * 0.45),
+               with: .color(Color(red: 0.96, green: 0.87, blue: 0.72)))
+        c.fill(Path(roundedRect: CGRect(x: -w * 0.16, y: -h * 0.34, width: w * 0.32, height: h * 0.68), cornerRadius: h * 0.2),
+               with: .color(Color(red: 0.88, green: 0.74, blue: 0.58)))
+        for x in [-w * 0.34, w * 0.34] {
+            c.fill(Path(ellipseIn: CGRect(x: x - h * 0.07, y: -h * 0.07, width: h * 0.14, height: h * 0.14)),
+                   with: .color(Color(red: 0.78, green: 0.62, blue: 0.48)))
+        }
     }
 
     private func freckles(_ ctx: inout GraphicsContext, _ f: FaceLayout) {
@@ -344,6 +417,15 @@ struct AvatarPainter {
                 let gap = CGRect(x: mx - mw * 1.1, y: my - mw * 0.45, width: mw * 2.2, height: mw * 0.95)
                 ctx.fill(Path(ellipseIn: u(gap)), with: .color(color(AvatarPalettes.skinRGB[look.skin])))
             }
+        case 4:
+            // A goatee: a rounded tuft on the chin and a thin line from it up to the lip.
+            let tint = color(mix(hair, Self.ink, 0.1))
+            ctx.fill(Path(roundedRect: u(CGRect(x: mx - mw * 0.42, y: my + mw * 0.45, width: mw * 0.84, height: mw * 0.75)),
+                          cornerRadius: u(mw * 0.36)), with: .color(tint))
+            var line = Path()
+            line.move(to: up(mx, my + mw * 0.2))
+            line.addLine(to: up(mx, my + mw * 0.55))
+            ctx.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: u(mw * 0.22), lineCap: .round))
         default:
             var p = Path()
             for s in [CGFloat(-1), 1] {
@@ -356,13 +438,40 @@ struct AvatarPainter {
 
     // MARK: Hair
 
-    private func longHairBack(_ ctx: inout GraphicsContext, _ h: CGRect, _ hair: RGB) {
-        let r = CGRect(x: h.minX - h.width * 0.08, y: h.minY + h.height * 0.05, width: h.width * 1.16, height: h.height * 1.05)
-        ctx.fill(Path(roundedRect: u(r), cornerRadius: u(h.width * 0.4), style: .continuous),
-                 with: shaded(hair, in: r, light: 0.15, dark: 0.25))
+    /// Hair behind the head and shoulders: long hair's fall (shorter for a bob), a ponytail out to one side, big
+    /// curls' round mass, a low bun.
+    private func hairBack(_ ctx: inout GraphicsContext, _ h: CGRect, _ hair: RGB) {
+        let cut = look.cutIndex
+        switch (look.hair, cut) {
+        case (3, 0), (3, 3):
+            let deep: CGFloat = cut == 3 ? 0.78 : 1.05
+            let r = CGRect(x: h.minX - h.width * 0.08, y: h.minY + h.height * 0.05, width: h.width * 1.16,
+                           height: h.height * deep)
+            ctx.fill(Path(roundedRect: u(r), cornerRadius: u(h.width * (cut == 3 ? 0.3 : 0.4)), style: .continuous),
+                     with: shaded(hair, in: r, light: 0.15, dark: 0.25))
+        case (3, 1):
+            // A ponytail swinging out from behind to the viewer's right.
+            var p = Path()
+            p.move(to: up(h.maxX - h.width * 0.1, h.minY + h.height * 0.25))
+            p.addQuadCurve(to: up(h.maxX + h.width * 0.12, h.maxY + h.height * 0.05),
+                           control: up(h.maxX + h.width * 0.28, h.minY + h.height * 0.35))
+            p.addQuadCurve(to: up(h.maxX - h.width * 0.04, h.minY + h.height * 0.45),
+                           control: up(h.maxX + h.width * 0.02, h.midY + h.height * 0.2))
+            p.closeSubpath()
+            ctx.fill(p, with: shaded(hair, in: h, light: 0.2, dark: 0.25))
+        case (2, 1):
+            let r = h.insetBy(dx: -h.width * 0.2, dy: -h.height * 0.14).offsetBy(dx: 0, dy: h.height * 0.08)
+            ctx.fill(Path(ellipseIn: u(r)), with: shaded(hair, in: r, light: 0.2, dark: 0.25))
+        case (4, 3):
+            let r = h.width * 0.17
+            let bun = CGRect(x: h.maxX - r * 1.3, y: h.maxY - h.height * 0.38 - r, width: r * 2, height: r * 2)
+            ctx.fill(Path(ellipseIn: u(bun)), with: shaded(hair, in: bun, light: 0.25, dark: 0.22))
+        default:
+            break
+        }
     }
 
-    /// The hair (or hat) over the top of the head, clipped so it never covers the face.
+    /// The hair (or hat) over the top of the head and its cut, clipped so it never covers the face.
     private func hairFront(_ ctx: inout GraphicsContext, _ h: CGRect, _ hair: RGB) {
         let cap = CGRect(x: h.minX - h.width * 0.04, y: h.minY - h.height * 0.05, width: h.width * 1.08, height: h.height * 1.02)
         func topClip(_ fraction: CGFloat) -> GraphicsContext {
@@ -371,31 +480,75 @@ struct AvatarPainter {
             return c
         }
         let fill = shaded(hair, in: cap, light: 0.25, dark: 0.22)
-        switch look.hair {
-        case 1, 3, 4: // short, long (front), bun
-            let c = topClip(0.36)
-            c.fill(headPathScaled(cap), with: fill)
-            fringe(&ctx, h, hair)
-            if look.hair == 4 {
-                let r = h.width * 0.2
-                let bun = CGRect(x: h.midX - r, y: h.minY - r * 1.45, width: r * 2, height: r * 2)
-                ctx.fill(Path(ellipseIn: u(bun)), with: shaded(hair, in: bun, light: 0.25, dark: 0.22))
-            }
-        case 2: // curly: a ring of puffs over the top
-            let r = h.width * 0.15
-            let count = 7
+        let cut = look.cutIndex
+        func puffs(_ count: Int, radius r: CGFloat, ring: CGFloat, from a0: Double = 1, to a1: Double = 2) {
             for i in 0..<count {
-                let a = Double.pi * (1.0 + Double(i) / Double(count - 1))
-                let cx = h.midX + CGFloat(cos(a)) * h.width * 0.46
-                let cy = h.minY + h.height * 0.36 + CGFloat(sin(a)) * h.height * 0.42
+                let a = Double.pi * (a0 + (a1 - a0) * Double(i) / Double(max(count - 1, 1)))
+                let cx = h.midX + CGFloat(cos(a)) * h.width * ring
+                let cy = h.minY + h.height * 0.36 + CGFloat(sin(a)) * h.height * (ring - 0.04)
                 let puff = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
                 ctx.fill(Path(ellipseIn: u(puff)), with: shaded(hair, in: puff, light: 0.3, dark: 0.2))
             }
+        }
+        func bun(_ centre: CGPoint, _ r: CGFloat) {
+            let b = CGRect(x: centre.x - r, y: centre.y - r, width: r * 2, height: r * 2)
+            ctx.fill(Path(ellipseIn: u(b)), with: shaded(hair, in: b, light: 0.25, dark: 0.22))
+        }
+        switch look.hair {
+        case 1, 3, 4: // short, long (front), bun, and their cuts
+            if look.hair == 1, cut == 2 {
+                // Crop: close over the top, no fringe.
+                topClip(0.27).fill(headPathScaled(cap.insetBy(dx: h.width * 0.02, dy: 0)), with: fill)
+                return
+            }
+            let c = topClip(0.36)
+            c.fill(headPathScaled(cap), with: fill)
+            if look.hair == 1, cut == 1 {
+                sweptFringe(&ctx, h, hair)
+            } else if (look.hair == 1 || look.hair == 3) && cut == 3 {
+                bangs(&ctx, h, hair)
+            } else if look.hair == 4 {
+                switch cut {
+                case 1:
+                    bun(up(h.minX + h.width * 0.12, h.minY + h.height * 0.04), h.width * 0.15)
+                    bun(up(h.maxX - h.width * 0.12, h.minY + h.height * 0.04), h.width * 0.15)
+                case 2: bun(up(h.midX, h.minY - h.width * 0.2), h.width * 0.14)
+                case 3: break
+                default: bun(up(h.midX, h.minY - h.width * 0.09), h.width * 0.2)
+                }
+            } else {
+                fringe(&ctx, h, hair)
+            }
+            if look.hair == 3, cut == 2 {
+                // Braids: a plait down each side beside the face.
+                for x in [h.minX - h.width * 0.02, h.maxX - h.width * 0.1] {
+                    for k in 0..<4 {
+                        let r = h.width * (0.07 - CGFloat(k) * 0.004)
+                        let y = h.minY + h.height * (0.42 + CGFloat(k) * 0.16)
+                        let seg = CGRect(x: x, y: y, width: r * 1.7, height: r * 2.1)
+                        ctx.fill(Path(ellipseIn: u(seg)), with: shaded(hair, in: seg, light: 0.25, dark: 0.22))
+                    }
+                }
+            }
+        case 2: // curly: a ring of puffs over the top, and its cuts
+            switch cut {
+            case 1: puffs(8, radius: h.width * 0.19, ring: 0.5, from: 0.95, to: 2.05)
+            case 2:
+                puffs(11, radius: h.width * 0.1, ring: 0.48, from: 0.95, to: 2.05)
+                puffs(7, radius: h.width * 0.1, ring: 0.34, from: 1.1, to: 1.9)
+            case 3:
+                topClip(0.27).fill(headPathScaled(cap.insetBy(dx: h.width * 0.02, dy: 0)), with: fill)
+                puffs(5, radius: h.width * 0.14, ring: 0.4, from: 1.2, to: 1.8)
+            default: puffs(7, radius: h.width * 0.15, ring: 0.46)
+            }
         case 5: // mohawk
-            let r = CGRect(x: h.midX - h.width * 0.09, y: h.minY - h.height * 0.2, width: h.width * 0.18, height: h.height * 0.45)
+            let tall: CGFloat = cut == 1 ? 0.3 : 0.45
+            if cut == 1 { topClip(0.25).fill(headPathScaled(cap.insetBy(dx: h.width * 0.03, dy: 0)), with: fill) }
+            let r = CGRect(x: h.midX - h.width * 0.09, y: h.minY - h.height * (tall - 0.25), width: h.width * 0.18,
+                           height: h.height * tall)
             ctx.fill(Path(roundedRect: u(r), cornerRadius: u(h.width * 0.09), style: .continuous),
                      with: shaded(hair, in: r, light: 0.3, dark: 0.2))
-        case 6: // spiky
+        case 6: // spiky, or messy
             let c = topClip(0.3)
             c.fill(headPathScaled(cap), with: fill)
             var spikes = Path()
@@ -404,12 +557,16 @@ struct AvatarPainter {
                 let x0 = h.minX + h.width * (0.1 + 0.8 * CGFloat(i) / CGFloat(n))
                 let x1 = x0 + h.width * 0.8 / CGFloat(n)
                 let base = h.minY + h.height * (i == 0 || i == n - 1 ? 0.14 : 0.06)
+                // Messy: shorter tufts leaning every which way.
+                let lean = cut == 1 ? h.width * [0.06, -0.05, 0.08, -0.07, 0.04][i] : 0
+                let tip = cut == 1 ? h.minY - h.height * [0.02, 0.08, 0.0, 0.06, 0.03][i] : h.minY - h.height * 0.14
                 spikes.move(to: up(x0, base))
-                spikes.addLine(to: up((x0 + x1) / 2, h.minY - h.height * 0.14))
+                spikes.addLine(to: up((x0 + x1) / 2 + lean, tip))
                 spikes.addLine(to: up(x1, base))
                 spikes.closeSubpath()
             }
             ctx.fill(spikes, with: fill)
+            if cut == 1 { sweptFringe(&ctx, h, hair) }
         case 7: // cap: crown in the shirt color, brim pointing forward
             let shirt = AvatarPalettes.shirtRGB[AvatarPalettes.hatIndex(look)]
             let c = topClip(0.34)
@@ -431,6 +588,33 @@ struct AvatarPainter {
         default:
             break
         }
+    }
+
+    /// A side part: a long lock swept from the viewer's right across the forehead.
+    private func sweptFringe(_ ctx: inout GraphicsContext, _ h: CGRect, _ hair: RGB) {
+        var p = Path()
+        p.move(to: up(h.maxX - h.width * 0.08, h.minY + h.height * 0.18))
+        p.addQuadCurve(to: up(h.minX + h.width * 0.1, h.minY + h.height * 0.42),
+                       control: up(h.midX + h.width * 0.05, h.minY + h.height * 0.2))
+        p.addQuadCurve(to: up(h.midX + h.width * 0.25, h.minY + h.height * 0.3),
+                       control: up(h.midX - h.width * 0.05, h.minY + h.height * 0.42))
+        p.closeSubpath()
+        ctx.fill(p, with: shaded(hair, in: h, light: 0.3, dark: 0.15))
+    }
+
+    /// A straight fringe of locks across the forehead, its edge scalloped.
+    private func bangs(_ ctx: inout GraphicsContext, _ h: CGRect, _ hair: RGB) {
+        var p = Path()
+        let top = h.minY + h.height * 0.18, n = 5
+        p.move(to: up(h.minX + h.width * 0.1, top))
+        for i in 0..<n {
+            let x0 = h.minX + h.width * (0.1 + 0.8 * CGFloat(i) / CGFloat(n))
+            let x1 = x0 + h.width * 0.8 / CGFloat(n)
+            p.addQuadCurve(to: up(x1, h.minY + h.height * 0.38), control: up((x0 + x1) / 2, h.minY + h.height * 0.46))
+        }
+        p.addLine(to: up(h.maxX - h.width * 0.1, top))
+        p.closeSubpath()
+        ctx.fill(p, with: .color(color(hair)))
     }
 
     private func fringe(_ ctx: inout GraphicsContext, _ h: CGRect, _ hair: RGB) {
@@ -459,21 +643,35 @@ struct AvatarPainter {
 
     private func extras(_ ctx: inout GraphicsContext, _ h: CGRect) {
         switch look.extra {
-        case 1: // glasses
-            let r = h.width * 0.12
-            let y = h.minY + h.height * 0.54
+        case 1: // glasses, centred on the eyes (`layout`), the bridge just above their line, over the nose
+            let f = layout(h)
+            let r: CGFloat = 0.06
+            let y = f.left.y
             var p = Path()
-            for x in [h.midX - h.width * 0.19, h.midX + h.width * 0.19] {
-                p.addEllipse(in: u(CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)))
+            for c in [f.left, f.right] {
+                p.addEllipse(in: u(CGRect(x: c.x - r, y: y - r, width: r * 2, height: r * 2)))
             }
-            p.move(to: up(h.midX - h.width * 0.07, y))
-            p.addLine(to: up(h.midX + h.width * 0.07, y))
-            ctx.stroke(p, with: .color(Color(white: 0.15)), style: StrokeStyle(lineWidth: u(h.width * 0.03)))
+            p.move(to: up(f.left.x + r, y - r * 0.2))
+            p.addQuadCurve(to: up(f.right.x - r, y - r * 0.2), control: up(f.midX, y - r * 0.55))
+            ctx.stroke(p, with: .color(Color(white: 0.15)), style: StrokeStyle(lineWidth: u(0.015)))
         case 4: // headphone cups
             for x in [h.minX - h.width * 0.06, h.maxX - h.width * 0.12] {
                 let cup = CGRect(x: x, y: h.midY - h.height * 0.12, width: h.width * 0.18, height: h.height * 0.26)
                 ctx.fill(Path(roundedRect: u(cup), cornerRadius: u(h.width * 0.07)),
                          with: shaded((0.22, 0.22, 0.25), in: cup, light: 0.3, dark: 0.2))
+            }
+        case 6: // headband across the forehead, in the hat colour
+            let tint = AvatarPalettes.shirtRGB[AvatarPalettes.hatIndex(look)]
+            var p = Path()
+            p.move(to: up(h.minX + h.width * 0.02, h.minY + h.height * 0.36))
+            p.addQuadCurve(to: up(h.maxX - h.width * 0.02, h.minY + h.height * 0.36),
+                           control: up(h.midX, h.minY + h.height * 0.25))
+            ctx.stroke(p, with: .color(color(tint)), style: StrokeStyle(lineWidth: u(h.height * 0.09), lineCap: .round))
+        case 7: // earrings: a gold bead under each ear
+            let r = h.width * 0.035
+            for x in [h.minX - h.width * 0.02, h.maxX + h.width * 0.02] {
+                let bead = CGRect(x: x - r, y: h.midY + h.height * 0.1, width: r * 2, height: r * 2)
+                ctx.fill(Path(ellipseIn: u(bead)), with: shaded((0.97, 0.78, 0.20), in: bead, light: 0.4, dark: 0.2))
             }
         case 5: // crown
             let w = h.width * 0.42, base = h.minY - h.height * 0.02, top = base - h.height * 0.2
@@ -521,8 +719,9 @@ extension AvatarPainter {
     /// The 3D figure's painted face (`ToyFigure.Atlas`): the same face as the portrait (`face(_:_:)`, the same
     /// eyes, brows, mouth, cheeks, freckles and facial hair) laid out on the front of the figure's head, drawn into
     /// the square of side `side` at `origin` (the atlas's face square). The head's front is seen straight on, so
-    /// the figure's right is the square's left. The features are bolder than the portrait's, sized to read on a
-    /// deep fielder (`ToyFigure.paintedEyeRadius`), and placed by `ToyFigure.face(head:)` so the brim clears the
+    /// the figure's right is the square's left. The features keep the portrait's proportions to the head (the eyes
+    /// a little bolder, `ToyFigure.paintedEyeRadius`, so a deep fielder's are still a few pixels; the lines a
+    /// touch thicker so they survive the texture's mipmaps), and are placed by `ToyFigure.face(head:)` so the brim clears the
     /// eyes on every head. The ground (skin) is the caller's.
     static func paintFigureFace(_ ctx: inout GraphicsContext, look: AvatarLook, origin: CGPoint, side: CGFloat) {
         let painter = AvatarPainter(look: look, disc: (0, 0, 0), showsDisc: false, side: side, origin: origin)
@@ -532,7 +731,7 @@ extension AvatarPainter {
         let eyeY = at(0, placed.eye.y).y, mouthY = at(0, placed.mouth).y
         let layout = FaceLayout(left: at(placed.eye.x, placed.eye.y), right: at(-placed.eye.x, placed.eye.y),
                                 eyeR: CGFloat(ToyFigure.paintedEyeRadius) * R, mouth: CGPoint(x: 0.5, y: mouthY),
-                                mw: 0.3 * R, lineW: 0.1 * R, cheekY: (eyeY + mouthY) / 2 + 0.03 * R,
+                                mw: 0.3 * R, lineW: 0.08 * R, cheekY: (eyeY + mouthY) / 2 + 0.03 * R,
                                 cheekDX: 0.62 * R, cheekR: 0.17 * R, browY: at(0, placed.brow).y,
                                 outline: Path(ellipseIn: painter.u(CGRect(x: 0.5 - R, y: 0.5 - R, width: 2 * R,
                                                                           height: 2 * R))),

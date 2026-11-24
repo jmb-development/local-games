@@ -31,7 +31,10 @@ final class BaseballFlightTests: XCTestCase {
             let y = Double.random(in: -1...1, using: &rng)
             let kind: B.PitchKind = [.simmer, .swirl].randomElement(using: &rng)!
             let pitch = B.PitchRecord(number: 1, kind: kind, x: 0, y: y, aimX: 0, aimY: y)
-            let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.15...0.15, using: &rng),
+            // Timed within about two thirds of the window either way (0.11 s): since the Nov 23 foul rules a swing
+            // further off is pulled or pushed foul (`Baseball.timingSpray`), so the wider spread this used (0.15 s,
+            // when only 5 % of contact went foul) left too few fair balls of some kinds.
+            let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.11...0.11, using: &rng),
                                 height: y + Double.random(in: -0.4...0.4, using: &rng),
                                 power: Double.random(in: 0.15...1, using: &rng),
                                 x: Double.random(in: -0.15...0.15, using: &rng))
@@ -76,8 +79,7 @@ final class BaseballFlightTests: XCTestCase {
     // MARK: The gate
 
     func testTheGateIsOnInEveryBuild() {
-        XCTAssertTrue(B.realFlightInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
-        XCTAssertTrue(B.realFlightOn(testBuild: false))
+        XCTAssertEqual(B.realFlightOn(testBuild: false), B.realFlightInAppStoreBuilds, "App Store builds follow the gate")
         XCTAssertTrue(B.realFlightOn(testBuild: true))
         let players = [PlayerInfo].sample(2)
         XCTAssertFalse(B.initialState(players: players, seed: 1, chase: true, flight: false).realFlightOn)

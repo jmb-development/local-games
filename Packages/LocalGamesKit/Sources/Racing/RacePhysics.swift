@@ -138,6 +138,30 @@ public enum RacePhysics {
                  features: course.obstacles, segment: segment, dt: dt, scene: course.scene, moment: moment)
     }
 
+    /// What a scene's road does to a kart beyond grip and drag (`RaceScene.Surface`), after a step from `car` to
+    /// `next` on it: on a skiddy surface (flour, icing) some of the sideways momentum the turn would have shed
+    /// carries on as a slide (knockback, so it decays as a shove does and the kart drifts wide of where it points);
+    /// on a bumpy one (sprinkles, a rack's wires) the nose shimmies either way over the bumps, more the faster it
+    /// goes. The shimmy is a function of where the kart is (it never builds up into a turn), so the host and my
+    /// phone agree on it exactly.
+    static func surfaceFeel(_ surface: RaceScene.Surface, from car: CarState, to next: inout CarState,
+                            kart k: inout KartState) {
+        if surface.slide > 0 {
+            let side = next.forward.perpendicular
+            let carried = (car.forward * car.speed).dot(side) * min(surface.slide, 0.9)
+            var push = k.push + side * carried
+            if push.length > RaceKart.maxPush { push = push.normalized * RaceKart.maxPush }
+            if push.isFinite { k.push = push }
+        }
+        if surface.shimmy > 0 {
+            let wave = 2 * Double.pi / surface.bumpSpacing
+            func bumps(_ p: Vec2) -> Double { 0.5 * (sin(p.x * wave) + sin(p.y * wave)) }
+            let pace = min(1, abs(next.speed) / params.maxSpeed)
+            let nudge = surface.shimmy * pace * (bumps(next.position) - bumps(car.position))
+            if nudge.isFinite { next.heading = AngleMath.wrap(next.heading + nudge) }
+        }
+    }
+
     /// One step of a fall (`KartState.fall`): no control, no motion; as the drop ends the tongs pick the kart up and
     /// carry it to where it goes back on the road (`RaceSceneCourse.respawn`), facing along it.
     static func fallStep(_ car: CarState, kart: KartState, track: Track, segment: Int?, scene: RaceSceneCourse?)
@@ -214,6 +238,7 @@ public enum RacePhysics {
             if onButter { tuned.turnRate *= RaceKart.butterGrip }
             tuned.turnRate *= surface.grip(lap: moment.lap)
             next = CarModel.step(car, input: RaceKart.effectiveInput(input, kart: k), params: tuned, dt: dt)
+            if k.rocket == 0 { surfaceFeel(surface, from: car, to: &next, kart: &k) }
         }
         if !next.position.isFinite || !next.speed.isFinite || !next.heading.isFinite {
             // Never let a bad number escape into a snapshot: put the car back on the road, stopped.

@@ -19,15 +19,18 @@ public enum BumperStage {
     public static let lipHeight: Double = 33
     /// Height of the safe cooking surface's top (the toys stand on it) above the pan's floor.
     public static let surfaceHeight: Double = 2.5
-    /// Height of a toy model (skirt to the top of its dome) before `toyDrawScale`.
-    public static let toyHeight: Double = 23.5
+    /// Height of a toy model (skirt to the top of its rider's head, `BumperRider`: the tallest look) before
+    /// `toyDrawScale`, and of the toy without its rider (skirt to the tub's rim).
+    public static let toyHeight: Double = 46
+    public static let tubHeight: Double = 17.3
     /// The toys are drawn this much larger than their collision circle (`Bumper.puckRadius`), so a toy in the
     /// middle of the full pan reads as a 32 pt silhouette on the smallest phone (see `framing` below). Kept small
     /// enough to stay honest: two toys touching overlap by under 4 scene units (about 2 pt) a side, which the bump
     /// squash hides. Physics never sees it.
     public static let toyDrawScale: Double = 1.18
-    /// Height of the name tag's centre above the surface (clear of the scaled toy's dome).
-    public static let badgeHeight: Double = 60
+    /// Height of the name tag's centre above the surface: its bottom edge (72 - 14 = 58) clear of the rider's head
+    /// (46 x 1.18 = 54).
+    public static let badgeHeight: Double = 72
     /// Height of the name tag, in scene units: about 17 pt on an SE at full framing, more as the camera closes in.
     public static let badgeSize: Double = 28
     /// Height of the hob's top plate below the pan's floor (where a toy lands after it hops out).
@@ -47,7 +50,7 @@ public enum BumperStage {
     /// 667 x 375 landscape SE; the fit is set by the height, every landscape phone is wider than 1.6 : 1):
     /// - full pan (radius 280): distance 820. The floor plus a toy standing at its far rim spans y 39...370; the
     ///   near lip runs a few points off the bottom edge (it is not playable). A toy in the middle is
-    ///   44 x 1.18 / 820 x 515 = 33 pt across, 36 pt tall; at the far rim 27 x 30 pt (was 22 x 24 at 880,
+    ///   44 x 1.18 / 820 x 515 = 33 pt across, 47 pt tall with its rider (36 without); at the far rim 27 pt across (was 22 at 880,
     ///   undrawn-scaled).
     /// - radius 240: distance 710, middle toy 38 pt.
     /// - radius 180 or less: distance 545, middle toy 50 pt, far-rim toy 42 pt; the floor plus a toy at the rim
@@ -163,11 +166,13 @@ public enum BumperStage {
     }
 
     /// The play area's on-screen box for the live safe radius `liveRadius`: the safe surface widened by a drawn
-    /// toy standing on its rim, from the surface up to the toy's top.
-    public static func playBounds(liveRadius: Double, viewSize: Vec2)
+    /// toy standing on its rim, from the surface up to the top of the rider's head (or, `riders` false, the
+    /// tub's rim).
+    public static func playBounds(liveRadius: Double, viewSize: Vec2, riders: Bool = true)
         -> (minX: Double, maxX: Double, minY: Double, maxY: Double) {
         circleBounds(radius: liveRadius + Bumper.puckRadius * toyDrawScale, low: surfaceHeight,
-                     high: surfaceHeight + toyHeight * toyDrawScale, viewSize: viewSize, framing: liveRadius)
+                     high: surfaceHeight + (riders ? toyHeight : tubHeight) * toyDrawScale, viewSize: viewSize,
+                     framing: liveRadius)
     }
 
     /// Landscape: the width of the narrower side rail between the screen edge and the pan's widest point, at the

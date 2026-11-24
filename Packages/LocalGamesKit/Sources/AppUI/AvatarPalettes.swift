@@ -15,11 +15,24 @@ enum AvatarPalettes {
     static let hairRGB: [RGB] = [
         (0.13, 0.11, 0.11), (0.30, 0.19, 0.12), (0.52, 0.33, 0.18), (0.62, 0.22, 0.14),
         (0.93, 0.76, 0.40), (0.86, 0.86, 0.84), (0.95, 0.50, 0.68), (0.20, 0.66, 0.70),
+        // Added at the end (an older build wraps them round to the first four): chestnut, dark blond, ash grey
+        // and strawberry blond.
+        (0.42, 0.25, 0.15), (0.74, 0.57, 0.33), (0.55, 0.53, 0.51), (0.82, 0.48, 0.30),
     ]
     static let shirtRGB: [RGB] = [
         (0.92, 0.33, 0.30), (0.98, 0.58, 0.20), (0.97, 0.80, 0.25), (0.35, 0.78, 0.42), (0.18, 0.68, 0.64),
         (0.27, 0.56, 0.92), (0.45, 0.38, 0.85), (0.92, 0.45, 0.70), (0.95, 0.95, 0.95), (0.22, 0.24, 0.30),
     ]
+
+    /// The kit's colours, quiet ones that sit with any team (a team's own colour is the "Team" option):
+    /// undershirt sleeves (cream, grey, charcoal, navy), socks (white, cream, grey, charcoal) and shoes (white,
+    /// grey, tan, brown, navy; 0 is the figure's black rubber).
+    static let undershirtRGB: [RGB] = [(0.94, 0.90, 0.82), (0.62, 0.62, 0.62), (0.27, 0.27, 0.29), (0.20, 0.25, 0.40)]
+    static let socksRGB: [RGB] = [(0.97, 0.96, 0.93), (0.92, 0.87, 0.77), (0.66, 0.66, 0.66), (0.28, 0.28, 0.30)]
+    static let shoesRGB: [RGB] = [(0.96, 0.95, 0.92), (0.62, 0.63, 0.66), (0.80, 0.64, 0.44), (0.45, 0.29, 0.19),
+                                  (0.22, 0.27, 0.43)]
+    /// A coloured shoe's sole and toe: a warm off-white.
+    static let soleRGB: RGB = (0.95, 0.92, 0.85)
 
     /// The shirt colour a look's own hat is in, as the 2D portrait paints it: the cap five along from the shirt,
     /// the beanie three.

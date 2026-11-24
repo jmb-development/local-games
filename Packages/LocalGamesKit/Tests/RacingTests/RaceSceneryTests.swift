@@ -251,6 +251,64 @@ final class RaceSceneryTests: XCTestCase {
         XCTAssertFalse(RaceFraming.nameCardFits(x: 655, y: 232, halfWidth: 63, halfHeight: 25, in: screens[1], shown: true))
     }
 
+    func testNameCardsShowWhole() {
+        for v in screens {
+            // Half off the leading edge (the near rival in the owner's iPad shot): hidden, even if it was showing a
+            // moment ago once it is more than a quarter off.
+            XCTAssertFalse(RaceFraming.nameCardFits(x: 10, y: v.height * 0.4, halfWidth: 50, halfHeight: 17, in: v,
+                                                    shown: false))
+            XCTAssertFalse(RaceFraming.nameCardFits(x: 10, y: v.height * 0.4, halfWidth: 50, halfHeight: 17, in: v,
+                                                    shown: true))
+            // Just inside the trailing edge, just under the HUD row and so above the controls: shows.
+            XCTAssertTrue(RaceFraming.nameCardFits(x: v.width - 60, y: v.top + RaceFraming.hudBand + 8 + 17 + 2,
+                                                   halfWidth: 50, halfHeight: 17, in: v, shown: false))
+        }
+    }
+
+    func testNameCardsNeverDrawTallerThanAPhonesOnAnyScreen() {
+        // From a phone to the 13-inch iPad (more points per unit), at every distance from just past the camera out.
+        for width in [667.0, 852, 956, 1133, 1376] {
+            let k = RaceFraming.pointsPerUnit(fov: 60, width: width)
+            for depth in stride(from: 20.0, through: 400, by: 10) {
+                let distanceScale = min(max(depth / 170, 0.38), 1)
+                let s = RaceFraming.nameCardScale(distanceScale: distanceScale, worldHeight: 12, depth: depth,
+                                                  pointsPerUnit: k)
+                XCTAssertLessThanOrEqual(12 * s * k / depth, RaceFraming.maxNameCardHeight + 1e-9)
+                XCTAssertLessThanOrEqual(s, distanceScale)
+                XCTAssertGreaterThan(s, 0)
+            }
+        }
+    }
+
+    func testNameCardsInAPackNeverOverlap() {
+        // Three karts bunched up (the owner's Sprocket / Pixel / Byte pile): the nearest card shows, the ones it
+        // would cover wait; a card well clear of it shows too.
+        let cards = [
+            RaceFraming.NameCardRect(x: 500, y: 300, halfWidth: 50, halfHeight: 17, depth: 120),
+            RaceFraming.NameCardRect(x: 560, y: 305, halfWidth: 50, halfHeight: 17, depth: 100),
+            RaceFraming.NameCardRect(x: 530, y: 290, halfWidth: 50, halfHeight: 17, depth: 140),
+            RaceFraming.NameCardRect(x: 200, y: 300, halfWidth: 50, halfHeight: 17, depth: 160),
+        ]
+        let shown = RaceFraming.visibleNameCards(cards)
+        XCTAssertEqual(shown, [false, true, false, true])
+        // Whatever the arrangement, no two shown cards overlap.
+        var rng = SystemRandomNumberGenerator()
+        for _ in 0..<50 {
+            let pile = (0..<6).map { _ in
+                RaceFraming.NameCardRect(x: Double.random(in: 0...600, using: &rng),
+                                         y: Double.random(in: 0...300, using: &rng),
+                                         halfWidth: 50, halfHeight: 17, depth: Double.random(in: 20...300, using: &rng))
+            }
+            let on = RaceFraming.visibleNameCards(pile)
+            for i in pile.indices where on[i] {
+                for j in pile.indices where j > i && on[j] {
+                    let a = pile[i], b = pile[j]
+                    XCTAssertFalse(abs(a.x - b.x) < 100 && abs(a.y - b.y) < 34)
+                }
+            }
+        }
+    }
+
     func testANameCardOnTheEdgeDoesNotFlicker() {
         let v = screens[1]
         // The HUD edge is at 100: a card whose top is 4 below it keeps showing but does not come back yet.

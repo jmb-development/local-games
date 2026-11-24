@@ -270,6 +270,7 @@ extension Baseball {
     /// old auto-run. A stick dive (`FieldChance.layoutToward`) ends the run at its moment (the dive itself is
     /// `layoutSlide`).
     public static func steeredPosition(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> Vec2 {
+        if isCut(chance, route: route) { return cutRun(route: route, fielder: fielder, chance: chance, at: time).position }
         let time = stickDiveStop(route: route, chance: chance, at: time)
         if isStickRoute(route) { return stickRun(route: route, fielder: fielder, chance: chance, at: time).position }
         return chaseTrace(route: route, fielder: fielder, chance: chance, at: time).position
@@ -460,6 +461,93 @@ extension Baseball {
         return chaseReaches(route: route, chance: chance) || laysOut(route: route, chance: chance)
     }
 
+    // MARK: Running under it (the Nov 23 playtest)
+
+    /// **Routine balls catch themselves.** John and a friend found the Catch timing confusing ("it might be better
+    /// if we make it just run underneath it"). Now the fielder runs to where the ball comes down by themselves (the
+    /// stick still steers, `stickRun`), and a ball they are under when it gets there is caught by the host without
+    /// a press (`autoCatch`), for a person and a computer alike: the same rule, the same misplay roll
+    /// (`routineMisplays`), so the two field a routine ball equally well. The one press left is Dive, for a ball
+    /// just out of reach (`diveIsTheTry`).
+
+    /// Whether the run was ever steered: a mark to a spot, or the stick pushed off its middle. A run nobody steered
+    /// (no marks, or only let-go marks) is the fielder's own.
+    public static func runSteered(_ route: [ChaseMark]) -> Bool {
+        route.contains { $0.target != nil || ($0.stick.map { $0.length > 1e-6 } ?? false) }
+    }
+
+    /// Whether the ball is caught without a press as it gets to the glove: the fielder is there (`chaseReaches`)
+    /// and it is not a ball they could only get by diving (`FieldChance.dive`, unless a steered run got them under
+    /// it), nor one already laid out for.
+    public static func catchesItself(_ chance: FieldChance, route: [ChaseMark]) -> Bool {
+        // A grounder cut off on the stick is scooped where the fielder meets its path (`cutCatch`).
+        guard chance.layout == nil, !isCut(chance, route: route) else { return false }
+        if chance.dive, !runSteered(route) { return false }
+        return chaseReaches(route: route, chance: chance)
+    }
+
+    /// Whether a Dive is the one thing that can get this ball: not one that catches itself, and either a dive
+    /// chance nobody steered or a run coming up just short (past the glove's reach, within a dive).
+    public static func diveIsTheTry(_ chance: FieldChance, route: [ChaseMark]) -> Bool {
+        guard chance.layout == nil, !isCut(chance, route: route), !catchesItself(chance, route: route) else {
+            return false
+        }
+        if chance.dive, !runSteered(route) { return true }
+        let gap = chaseGap(route: route, chance: chance)
+        return gap > fielderReach + 1e-6 && gap <= fielderReach + diveRange + 1e-6
+    }
+
+    /// The share of routine chances a fielder misplays at each level (a ball on the ground, a ball in the air):
+    /// a bobble or a ball through the legs (`misplayFlight`, the tap model's touch), so not every ball is an out.
+    /// About what the computers' tap timing gave before (`catchSpread` against the windows), the same for people.
+    /// A computer's fielders (`computerLevel`, its level) by that level instead: the youngest 8 in 100 on the
+    /// ground and 5 in the air, the best 2 and 1 (John, Nov 24: easier computers make more mistakes, harder ones
+    /// are steadier; a routine fly is still caught nearly every time at the bottom).
+    public static func routineMisplayShare(_ chance: FieldChance, computerLevel: Double? = nil) -> Double {
+        let level = chance.difficulty ?? .easy
+        let ground = chance.hang <= 0
+        if let computerLevel {
+            let l = min(max(computerLevel, 0), 1)
+            return ground ? 0.08 - 0.06 * l : 0.05 - 0.04 * l
+        }
+        switch level {
+        case .easy: return ground ? 0.07 : 0.04
+        case .pro: return ground ? 0.11 : 0.07
+        }
+    }
+
+    /// Whether the routine `chance` on pitch `pitch` is misplayed (`routineMisplayShare`): a hash of the chance's
+    /// own numbers, so it draws nothing from the RNG and the host's answer never depends on who is fielding.
+    public static func routineMisplays(_ chance: FieldChance, pitch: Int, computerLevel: Double? = nil) -> Bool {
+        let t: Int = Int((chance.time * 100).rounded()) &* 6_700_417
+        let x: Int = Int((chance.x * 10).rounded()) &* 2_147_483_647
+        let y: Int = Int((chance.y * 10).rounded()) &* 524_287
+        var h = UInt64(bitPattern: Int64(t &+ x &+ y &+ pitch &* 8191 &+ chance.fielder &* 131))
+        h = (h ^ (h >> 30)) &* 0xbf58476d1ce4e5b9
+        h = (h ^ (h >> 27)) &* 0x94d049bb133111eb
+        h ^= h >> 31
+        return Double(h % 10_000) / 10_000 < routineMisplayShare(chance, computerLevel: computerLevel)
+    }
+
+    /// How long after the ball gets to the glove the host settles a routine chance (`autoCatch`): a tenth of a
+    /// second in the glove, too short to see (the catch counts from the ball's arrival, `resolveLiveCatch`), which
+    /// leaves an older phone's Catch tap in time to be taken as it always was.
+    public static let autoCatchBeat = 0.1
+
+    /// The host settles a routine chance as the ball gets to the glove (`catchesItself`): caught, or misplayed
+    /// (`routineMisplays`). The catcher of record is the chance's runner, or the fielding side's pitcher (who a
+    /// computer side taps for). Nil: nothing to settle now.
+    static func autoCatch(_ state: inout State, at elapsed: Double) -> [GameEffect]? {
+        // Not yet settled: both endings still waiting (a live catch keeps the chance but drops the missed ending;
+        // a foul pop-up has no missed ending, and a live catch of one marks its catcher).
+        guard state.phase == .play, state.throwChoice == nil, let chance = state.chance, state.ifFielded != nil,
+              state.ifMissed != nil || (chance.foul == true && state.runCatcher == nil),
+              elapsed >= chance.time + autoCatchBeat - 1e-9, catchesItself(chance, route: state.route) else { return nil }
+        guard let player = chance.by ?? state.pitcher else { return nil }
+        let misplays = routineMisplays(chance, pitch: state.pitchNumber, computerLevel: computerLevel(state, player))
+        return resolveCatch(&state, fielded: !misplays, by: player)
+    }
+
     // MARK: Who fields
 
     /// The player who runs the fielder for the half: in two-a-side the one who isn't pitching, unless that's a
@@ -516,7 +604,7 @@ extension Baseball {
         let stick = mark.sx != nil
         guard state.route.count < (stick ? stickRouteCap : routeCap) else { return [] }
         let time = min(max(mark.time, state.route.last?.time ?? 0), phaseElapsed(state))
-        guard time < (stick ? chance.time : chaseBandOpens(chance)) else { return [] }
+        guard time < (stick ? steerUntil(chance) : chaseBandOpens(chance)) else { return [] }
         var kept = mark
         kept.time = round(time, 3)
         state.route.append(kept)
@@ -534,7 +622,7 @@ extension Baseball {
             // `validateChase` keeps every kept seq at most `maxChaseSeq`, so this can't overflow.
             state.route.append(ChaseMark(pitch: state.pitchNumber, seq: min(last.seq, maxChaseSeq) + 1,
                                          time: max(time, last.time)))
-        } else if let last = state.route.last, last.stick != nil, time < chance.time {
+        } else if let last = state.route.last, last.stick != nil, time < steerUntil(chance) {
             // On the stick: a mark with no stick, so from here they run on to the ball by themselves at full speed
             // on either level (`stickRun`), as a fielder nobody steers always has. It may take the place the stick
             // cap kept for nothing else: the player is gone, so no other mark comes.

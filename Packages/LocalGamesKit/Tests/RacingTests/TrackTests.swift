@@ -5,7 +5,8 @@ import RealtimeKit
 
 final class TrackTests: XCTestCase {
     func testEveryTrackIsSane() {
-        XCTAssertEqual(RaceTracks.count, 12)
+        // The twelve classic slots, and the Bake Sale Cup's four of its own after them.
+        XCTAssertEqual(RaceTracks.count, 16)
         for info in RaceTracks.all {
             let track = info.track
             let pts = track.centerline.points
@@ -22,8 +23,8 @@ final class TrackTests: XCTestCase {
             XCTAssertNotNil(track.bounds)
         }
         // Out-of-range ids wrap rather than crash.
-        XCTAssertEqual(RaceTracks.info(-1).id, 11)
-        XCTAssertEqual(RaceTracks.info(13).id, 1)
+        XCTAssertEqual(RaceTracks.info(-1).id, .classic(RaceTracks.count - 1))
+        XCTAssertEqual(RaceTracks.info(RaceTracks.count + 1).id, 1)
     }
 
     /// Every classic passes the same geometry rules as a generated circuit (`RaceTracks.violations(of:)`), has

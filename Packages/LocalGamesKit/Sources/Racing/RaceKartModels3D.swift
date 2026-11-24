@@ -14,16 +14,16 @@ import AppUI
 ///   food itself as the tyre (meatballs, donuts) with a cap, each with an off-centre detail (lug nuts, chocolate
 ///   chips, herbs, sprinkles) so the turning is visible. The front pair steer; every wheel rolls with speed.
 /// - **Body** (sprung: leans out of bends, squats on a boost, squashes on landing): the kitchen body in the
-///   driver's bright toy paint with deep trims, a peg driver in a deep-colour suit and a cream helmet with a stripe
-///   of their colour, a steering wheel that turns, and the topping.
+///   driver's bright toy paint with deep trims, a steering wheel that turns, and the topping. The driver (the
+///   player's own character, `KartDriver`) is seated on each clone at the body's `Seat`.
 ///
 /// The model's forward is +x (like a 2D kart at heading 0), +z is its right, it sits on y = 0; it is built about 28
 /// long and 18 wide over the wheels and drawn at `displayScale` (about 22 by 14 on the road; the physics' collision
 /// circle is `RacePhysics.carRadius`, 8.8). Wheels are 4 in radius (axles at y = 4), the
-/// tray's top is at 4.2, roofs top out between 12 and 17 and the driver's helmet clears every roof by about a
-/// helmet's height (`helmetClearance`), so the chase camera, behind and a little above, always sees the driver peg.
+/// tray's top is at 4.2, roofs top out between 12 and 17 and the driver's head clears every roof by about a
+/// head's height (`helmetClearance`), so the chase camera, behind and a little above, always sees the driver.
 /// Each body has its own shape from behind (a flat box with a folded handle, a tall toaster, a flared cup, a long
-/// boat with a loop handle, a plate under a dome), and anything mounted at the back stays below the helmet: from
+/// boat with a loop handle, a plate under a dome), and anything mounted at the back stays below the head: from
 /// the chase camera, a part 10 nearer the camera than the driver shows about 2 degrees lower on screen. Each build
 /// and colour is built once (merged geometry, `RaceBatch`: one mesh per material per part) and cloned for every
 /// kart that uses it.
@@ -46,6 +46,16 @@ enum KartModel {
         let fan: Entity?
         /// The top of the body (where syrup lands).
         let top: Float
+        /// Where the driver sits.
+        let seat: Seat
+    }
+
+    /// Where a body seats its driver (kart coordinates): the hips' middle along the kart and their height, and
+    /// whether there is a steering wheel to hold (its middle is (4.6, 4.9) x `driverScale` from the hips).
+    struct Seat {
+        let cx: Float
+        let hip: Float
+        let wheel: Bool
     }
 
     /// How big the karts draw: each is built at the sizes in this file and drawn this much smaller, so it reads as
@@ -57,11 +67,12 @@ enum KartModel {
     static let bodyBase: Float = 4.2
     /// Where the boost flames start (the exhaust tips), in the model's frame.
     static let exhausts: [SIMD3<Float>] = [[-15.0, 6.4, -5.8], [-15.0, 6.4, 5.8]]
-    /// The driver peg's scale (chunkier than the first karts' drivers) and how far the helmet's middle sits above
-    /// the roof: the helmet (radius 2.5) and the shoulders show over every body.
+    /// The old peg driver's scale, which still sets the seat and the steering wheel's place, and how far the
+    /// driver's head's middle sits above the roof: the head (radius 2.7, `KartDriver`) and the shoulders show
+    /// over every body.
     static let driverScale: Float = 1.15
     static let helmetClearance: Float = 3.4
-    /// The driver's hips for a body whose roof is at `top`: the helmet's middle is 7 x `driverScale` above them.
+    /// The driver's hips for a body whose roof is at `top`: the head's middle is 7 x `driverScale` above them.
     static func hip(forTop top: Float) -> Float { top + helmetClearance - 7 * driverScale }
     /// How far out the rear wheels sit (built size): where the drift sparks and skid marks start.
     static let rearTrack: Float = 7.9
@@ -72,6 +83,8 @@ enum KartModel {
     static let toastPop: Float = 3.4
 
     private static var prototypes: [String: Entity] = [:]
+    /// Each body's seat, noted as its first prototype is built.
+    private static var seats: [Int: Seat] = [:]
 
     /// A kart of `build` painted in palette colour `colorIndex`: built the first time, cloned after.
     static func make(build: KartBuild, colorIndex: Int) -> Rig {
@@ -89,7 +102,8 @@ enum KartModel {
         let pivots = ["pivotFL", "pivotFR"].compactMap(find)
         return Rig(model: model, body: find("kartBody") ?? model, spinners: spinners, pivots: pivots,
                    steeringWheel: find("steeringWheel"), toast: find("toast"), fan: find("fan"),
-                   top: topHeight(build.body))
+                   top: topHeight(build.body),
+                   seat: seats[build.body] ?? Seat(cx: -2.6, hip: hip(forTop: topHeight(build.body)), wheel: true))
     }
 
     /// Depth-first search by name (done once per kart, never per frame).
@@ -113,7 +127,6 @@ enum KartModel {
         let brushed: any RealityKit.Material
         let ceramic: any RealityKit.Material
         let chalk: any RealityKit.Material
-        let skin: any RealityKit.Material
 
         init(colorIndex: Int) {
             paint = KitchenMaterial.toyPaint(player: colorIndex)
@@ -123,7 +136,6 @@ enum KartModel {
             brushed = KitchenMaterial.steelBrushed
             ceramic = KitchenMaterial.ceramic()
             chalk = KitchenMaterial.enamel(tint: KitchenPalette.chalk)
-            skin = KitchenMaterial.toyPaint(KitchenPalette.skin)
         }
     }
 
@@ -169,7 +181,7 @@ enum KartModel {
         body.position = [0, bodyBase, 0]
         var shell = RaceBatch()
         let spot = addBody(build.body, &shell, m, model: body)
-        if spot.driver { addDriver(&shell, cx: spot.cx, hip: spot.hip, arms: spot.wheel, m) }
+        seats[build.body] = Seat(cx: spot.cx, hip: spot.hip, wheel: spot.wheel)
         addTopping(build.topping, &shell, bonnet: spot.bonnet, rear: spot.rear, m, body: body)
         shell.add(to: body)
         if spot.wheel {
@@ -350,7 +362,6 @@ enum KartModel {
         /// The bonnet (where the cherry sits) and the back (where a spoiler or whisk mounts).
         var bonnet: SIMD3<Float>
         var rear: SIMD3<Float>
-        var driver = true
         /// A steering wheel (and hands on it) is drawn.
         var wheel = true
     }
@@ -441,7 +452,7 @@ enum KartModel {
             b.add("paint", m.paint) { $0.box([12.5, 6.6, 11.0], corner: 3.2, place: at(5.2, 9.7)) }
             b.add("deep", m.deep) {
                 $0.box([12.9, 1.0, 11.4], corner: 0.5, place: at(5.2, 6.9))
-                // A low, rounded backrest: the driver's helmet stays clear over it.
+                // A low, rounded backrest: the driver's head stays clear over it.
                 $0.box([2.2, 4.2, 8.2], corner: 1.0, place: at(-8.8, 10.6))
             }
             return Spot(cx: -4.4, hip: hip(forTop: 13.0), bonnet: [9.8, 12.6, 0], rear: [-10.2, 12.6, 0])
@@ -467,41 +478,6 @@ enum KartModel {
                 }
             }
             return Spot(cx: -2.6, hip: hip(forTop: 11.8), bonnet: [7.2, 11.8, 0], rear: [-11, 11.8, 0])
-        }
-    }
-
-    // MARK: Driver
-
-    /// A chunky peg driver seated at `cx` with hips at `hip` (`driverScale` times the first drivers' size): a
-    /// deep-colour suit and round shoulders, a skin-tone head under a cream helmet with a broad stripe of the
-    /// driver's colour over the crown and down the back (what the chase camera sees of every kart ahead), and arms
-    /// reaching to the wheel when `arms`. About 10.5 tall; the shoulders and helmet show over every body.
-    private static func addDriver(_ b: inout RaceBatch, cx: Float, hip: Float, arms: Bool, _ m: Paints) {
-        let k = driverScale
-        b.add("deep", m.deep) {
-            $0.cylinder(radius: 2.3 * k, height: 4.4 * k, segments: 16, place: at(cx, hip + 2.2 * k))
-            $0.sphere(radius: 2.3 * k, segments: 16, rings: 8, place: at(cx, hip + 4.4 * k, scale: [1, 0.7, 1.15]))
-            if arms {
-                for z in [Float(-1), 1] {
-                    let path: [SIMD3<Float>] = [[cx + 0.3 * k, hip + 4.3 * k - bodyBase, z * 2.4 * k],
-                                                [cx + 2.6 * k, hip + 3.4 * k - bodyBase, z * 2.3 * k],
-                                                [cx + 4.0 * k, hip + 4.6 * k - bodyBase, z * 1.4 * k]]
-                    $0.tube(path, radius: 0.75 * k, sides: 8, reference: [0, 1, 0])
-                }
-            }
-        }
-        b.add("skin", m.skin) { $0.sphere(radius: 1.9 * k, segments: 14, rings: 10, place: at(cx + 0.35 * k, hip + 6.6 * k)) }
-        let helmet = hip + 7.0 * k, r = 2.15 * k
-        b.add("chalk", m.chalk) {
-            $0.sphere(radius: r, segments: 18, rings: 12, place: at(cx - 0.25 * k, helmet, scale: [1, 0.92, 1]))
-        }
-        b.add("paint", m.paint) {
-            // The stripe: a band over the crown from the brow to the nape, so it shows from behind too.
-            let band: [SIMD3<Float>] = (0...8).map { j in
-                let a = Float(j) / 8 * 1.9 * .pi / 2 - 0.25
-                return SIMD3<Float>(cx - 0.25 * k + cos(a + .pi / 2) * (r + 0.05), helmet - bodyBase + sin(a + .pi / 2) * (r * 0.92 + 0.05), 0)
-            }
-            $0.tube(band, radius: 0.55 * k, sides: 8, reference: [0, 0, 1], place: RaceGeometry.Place(scale: [1, 1, 1.6]))
         }
     }
 
@@ -531,7 +507,7 @@ enum KartModel {
                                    _ m: Paints, body: Entity) {
         switch topping {
         case 1:   // Spoon Spoiler: a spoon laid across the back on two short struts, like a wing, bowl to one side.
-            // Low (its top about 1.6 over the roof, under the helmet) and narrower than the wheels.
+            // Low (its top about 1.6 over the roof, under the driver's head) and narrower than the wheels.
             b.add("steel", m.steel) {
                 for z in [Float(-3.2), 3.2] {
                     $0.box([0.8, 1.6, 0.8], corner: 0.3, segments: 2, place: at(rear.x - 0.4, rear.y + 0.5, z))
@@ -559,7 +535,7 @@ enum KartModel {
                 $0.sphere(radius: 0.7, segments: 8, rings: 5, place: RaceGeometry.Place())
             }
             let whisk = fan.entity(name: "fan")
-            // Low behind the driver: the loops (2.1 across) stay under the helmet from the chase camera.
+            // Low behind the driver: the loops (2.1 across) stay under the driver's head from the chase camera.
             whisk.scale = [0.85, 0.85, 0.85]
             whisk.position = [rear.x - 2.4, rear.y + 1.0 - bodyBase, 0]
             body.addChild(whisk)

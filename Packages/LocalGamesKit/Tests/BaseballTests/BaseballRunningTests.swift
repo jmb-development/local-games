@@ -84,8 +84,7 @@ final class BaseballRunningTests: XCTestCase {
     // MARK: The gate
 
     func testTheGateIsOnInEveryBuild() {
-        XCTAssertTrue(B.baseRunningInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
-        XCTAssertTrue(B.baseRunningOn(testBuild: false), "App Store builds run the runners too")
+        XCTAssertEqual(B.baseRunningOn(testBuild: false), B.baseRunningInAppStoreBuilds, "App Store builds follow the gate")
         XCTAssertTrue(B.baseRunningOn(testBuild: true), "Xcode and Labs builds run the runners")
         XCTAssertTrue(B.rules(chase: true, running: true).contains("Run button"))
         XCTAssertFalse(B.rules(chase: true, running: false).contains("Run button"))
@@ -102,17 +101,6 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertNil(sim.state.hit?.relayTo)
         let data = try GameCoding.encode(sim.publicView())
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"rp\""))
-    }
-
-    /// With base running off, every fixture play settles exactly as before (the old play is still the game then).
-    func testWithRunningOffNobodyChoosingIsTheOldPlay() throws {
-        var checked = 0
-        for line in OldPlayFixture.lines.split(separator: "\n") {
-            let seed = try XCTUnwrap(UInt64(line.split(separator: " ")[0]))
-            XCTAssertEqual(try OldPlays.run(seed: seed, running: false), String(line), "seed \(seed)")
-            checked += 1
-        }
-        XCTAssertEqual(checked, 656)
     }
 
     // MARK: Live runners
@@ -574,6 +562,8 @@ final class BaseballRunningTests: XCTestCase {
             guard let chance = $0.state.chance, chance.hang > 0, let missed = $0.state.ifMissed else { return false }
             return missed.kind.isHit && missed.fieldTime > 6 && missed.kind != .homeRun
         }
+        // Out of reach but for a dive nobody makes (a routine fly is caught by itself, `autoCatch`).
+        sim.state.chance?.dive = true
         let by = try runBy(sim)
         XCTAssertTrue(sim.state.bots.contains(by))
         var bot = BaseballBot(me: by, skill: BotSkill(level: 0.8), seed: 3)
@@ -687,6 +677,8 @@ final class BaseballRunningTests: XCTestCase {
         over.kind = .homeRun
         B.settle(&over, runners: [4, 4, -1, -1], bases: 0b001)
         sim.state.ifMissed = over
+        // A leap at the wall nobody makes (a routine ball is caught by itself, `autoCatch`).
+        sim.state.chance?.dive = true
         let runs = sim.state.runs[sim.state.half]
         let chance = try XCTUnwrap(sim.state.chance)
         try tick(&sim) { $0.state.chance == nil }

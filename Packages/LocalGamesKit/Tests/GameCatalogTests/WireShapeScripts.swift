@@ -10,7 +10,7 @@ enum WireShapeScripts {
     static let plays: [String: () throws -> [(Data, String)]] = [
         "baseball": {
             try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() + spoonBallStick()
-                + spoonBallStickBobble()
+                + spoonBallStickBobble() + spoonBallRundown()
         },
         "splat-pack": { try splatPackFourAtTheTable() },
     ]
@@ -50,7 +50,8 @@ enum WireShapeScripts {
             try tick(to: pitch.plateTime + 0.02)
             try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime, height: pitch.y,
                                     power: Double.random(in: 0.3...1, using: &rng))), batter)
-            guard let chance = state.chance, let by = chance.by, B.chaseBandOpens(chance) > 0.6 else { continue }
+            guard let chance = state.chance, let by = chance.by, chance.cutUntil == nil,
+                  B.chaseBandOpens(chance) > 0.6 else { continue }
             var way = chance.point - B.fielderHomes[chance.fielder]
             if way.length < 1e-6 { way = Vec2(0, 1) }
             way = way * (1 / way.length)
@@ -102,7 +103,7 @@ enum WireShapeScripts {
             try tick(to: pitch.plateTime + 0.02)
             try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime, height: pitch.y,
                                     power: Double.random(in: 0.3...1, using: &rng))), batter)
-            guard let chance = state.chance, let by = chance.by, chance.foul != true, !chance.dive,
+            guard let chance = state.chance, let by = chance.by, chance.foul != true, !chance.dive, chance.cutUntil == nil,
                   B.chaseBandOpens(chance) > 1 else { continue }
             let at = chance.time - chance.window - 0.05
             try tick(to: at + 0.02)
@@ -151,7 +152,8 @@ enum WireShapeScripts {
             try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime + early,
                                     height: pitch.y + Double.random(in: -0.4...0.4, using: &rng),
                                     power: Double.random(in: 0.2...1, using: &rng))), batter)
-            guard let chance = state.chance, let by = chance.by, B.chaseBandOpens(chance) > 0.8 else { continue }
+            guard let chance = state.chance, let by = chance.by, chance.cutUntil == nil,
+                  B.chaseBandOpens(chance) > 0.8 else { continue }
             // Held 9 short of the glove spot on the fielder's side until the band opens.
             var back = B.fielderHomes[chance.fielder] - chance.point
             if back.length < 1e-6 { back = Vec2(0, -1) }
@@ -259,7 +261,8 @@ enum WireShapeScripts {
             guard let chance = state.chance, let by = chance.by else { continue }
             let waiting = try GameCoding.encoder.encode(B.publicView(state))
             try tick(to: chance.time)
-            try send(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)), by)
+            // (A grounder a person cuts off is scooped by itself, maybe before this: the tap is then turned away.)
+            try? send(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)), by)
             guard let choice = state.throwChoice, let base = choice.targets.last else { continue }
             let pick = B.ThrowAttempt(pitch: state.pitchNumber, base: base, time: choice.opens + 0.25)
             try tick(to: pick.time + 0.02)
@@ -274,6 +277,49 @@ enum WireShapeScripts {
                     (try GameCoding.encoder.encode(B.publicView(state)), "public")]
         }
         return []
+    }
+
+    /// Spoon Ball's rundown (`RunPlay.rundown`, `rp.rd`): a batter who rounded first, went for second and came
+    /// back, well short of first when the throw behind gets there, caught between the bags; the view as it starts
+    /// and once a rundown throw is in the air. Scripted because whether a recorded computer game happens to have one
+    /// depends on how its plays fall (pass 1 of Nov 24 lost it from the recorded game).
+    static func spoonBallRundown() throws -> [(Data, String)] {
+        typealias B = Baseball
+        let players = [PlayerInfo].sample(2)
+        var state = B.initialState(players: players, seed: 5, chase: true, running: true, flight: true)
+        state.half = 0
+        state.bases = 0
+        state.outs = 0
+        state.phase = .play
+        state.phaseStep = 0
+        state.step = Int((3.0 / B.dt).rounded())
+        var run = B.contactRun(bases: 0, hold: nil)
+        run.ballFielder = 3
+        run.runners[0] = B.LiveRunner(start: 0, s: 1.6, at: 3.0, target: 1, touched: 1)
+        state.run = run
+        state.chance = B.FieldChance(fielder: 3, x: 10, y: 30, time: 1, window: 0.3, hang: 0, dive: false)
+        state.ifFielded = B.HitRecord(kind: .groundOut, speed: 40, launch: -5, spray: -15, hang: 0, distance: 0,
+                                      fielder: 3, fieldX: 10, fieldY: 30, fieldTime: 1, runners: [1, -1, -1, -1],
+                                      runs: 0)
+        state.throwChoice = B.ThrowChoice(targets: [1], auto: 1, opens: 1.33, window: B.liveThrowWindow,
+                                          thrower: state.teams[1][0])
+        _ = B.resolveLiveThrow(&state, to: 1, at: 3.0)
+        guard let hit = state.hit, let plan = B.throwTimeline(hit), var caught = state.run else { return [] }
+        B.judgeArrival(&caught, base: 1, at: plan.caught, hit: hit)
+        guard caught.rundown != nil else { return [] }
+        state.run = caught
+        var out = [(try GameCoding.encoder.encode(B.publicView(state)), "public")]
+        // On until the first rundown throw is in the air (its flight and who has it are on the view then).
+        var t = plan.caught
+        while state.run?.rundown?.thrown == nil, t < plan.caught + 6 {
+            t += B.dt
+            if var r = state.run {
+                B.advanceRundown(&r, at: t, pitch: state.pitchNumber, difficulty: .easy)
+                state.run = r
+            }
+        }
+        out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
+        return out
     }
 
     /// Spoon Ball's base running (`Baseball.baseRunning`, on here whatever the build), with real flight on: a deep

@@ -14,15 +14,10 @@ class BaseballSwingTests: XCTestCase {
     typealias F = SpoonBallFraming
     typealias S = SpoonBallSwing
 
-    /// Today's look (`SpoonBallToday`); the toy scale's subclass sets its own.
+    /// The sizes the game ships at (`SpoonBallProportions`), whatever an earlier test left.
     override func setUp() {
         super.setUp()
-        SpoonBallToday.setUp()
-    }
-
-    override func tearDown() {
-        SpoonBallToday.tearDown()
-        super.tearDown()
+        SpoonBallShipped.setUp()
     }
 
     // MARK: The spoon drawn on the zone (`SpoonBallSpoonMark`)
@@ -50,10 +45,16 @@ class BaseballSwingTests: XCTestCase {
                         return B.contact(pitch: pitch, swing: s, difficulty: difficulty)
                     }
                     XCTAssertNotNil(swing(0.96), "just inside the bowl is a hit (\(difficulty), \(power), \(k))")
-                    XCTAssertNil(swing(1.04), "just outside the bowl is a miss (\(difficulty), \(power), \(k))")
+                    // Just outside, half the ball still over the bowl: met on its edge (`ballOverlap`).
+                    XCTAssertEqual(swing(1.04)?.spot ?? 0, 1, accuracy: 1e-9, "on the edge (\(difficulty), \(power), \(k))")
+                    let past = 1.04 * (1 + B.ballOverlap / min(radii.x, radii.y))
+                    XCTAssertNil(swing(past), "the ball clear of the bowl is a miss (\(difficulty), \(power), \(k))")
                 }
             }
         }
+        // The edge's allowance is no more than half the ball as drawn at the plate: what is on the bowl is what you
+        // see on it.
+        XCTAssertLessThanOrEqual(Float(B.ballOverlap), F.ballRadius * F.plateBallScale / F.zoneScale + 1e-4)
         // The ball's middle is marked small: a point, not a second ring.
         XCTAssertLessThan(M.ballPipRadius() / F.zoneScale, 0.08)
         XCTAssertGreaterThan(M.ballPipRadius(), 0)
@@ -214,14 +215,9 @@ class BaseballSwingTests: XCTestCase {
         XCTAssertGreaterThan(S.bowlHalf.y, 3 * S.handleRadius, "the bowl clearly wider than the handle")
         XCTAssertGreaterThan(S.bowlHalf.x, S.bowlHalf.y, "an oval, longer than wide")
         XCTAssertEqual(S.length, S.tip - S.butt + S.knobRadius, accuracy: 1e-6)
-        if SpoonBallProportions.fit == 0 {
-            XCTAssertGreaterThan(S.length, 1.2 * SpoonBallPieces.pieceHeight, "a spoon a piece can swing")
-            XCTAssertLessThan(S.length, 1.7 * SpoonBallPieces.pieceHeight, "never a pole")
-        } else {
-            // With the zone fitted to the batter, the spoon is sized to that zone: a bat's length.
-            XCTAssertGreaterThan(S.length, 0.5 * SpoonBallPieces.pieceHeight, "a bat's length")
-            XCTAssertLessThan(S.length, 0.75 * SpoonBallPieces.pieceHeight, "a bat's length")
-        }
+        // With the zone fitted to the batter, the spoon is sized to that zone: a bat's length.
+        XCTAssertGreaterThan(S.length, 0.5 * SpoonBallPieces.pieceHeight, "a bat's length")
+        XCTAssertLessThan(S.length, 0.75 * SpoonBallPieces.pieceHeight, "a bat's length")
     }
 
     /// The owner's "the spoon extends weirdly": the spoon the scene draws is its built parts (`SpoonBallLook.spoon`,
@@ -422,7 +418,11 @@ class BaseballSwingTests: XCTestCase {
                     // Measured on the spoon's own scale (its margins go with its size), the body on the people's.
                     let k = SpoonBallProportions.figure, unit = S.spoonUnit
                     let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position * k)
-                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + unit, "the bowl up over the shoulder: \(what)")
+                    // (0.85 of a unit: the chest faces the hands now, so both arms reach the spoon outside it,
+                    // `BaseballBattingArmsTests`, which lifts the rear shoulder a few hundredths of a unit in the
+                    // deepest low-corner load; it cleared by a whole unit before.)
+                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + 0.85 * unit,
+                                         "the bowl up over the shoulder: \(what)")
                     XCTAssertGreaterThan(pose.bowl.z, rear.z + unit, "and back toward the catcher: \(what)")
                     XCTAssertGreaterThan(pose.hands.y - pose.feet.y, (Fig.hipY + Fig.shoulderUp * 0.5) * k, "hands up: \(what)")
                     var points = [pose.buttPoint, pose.hands, pose.tipPoint]
@@ -540,7 +540,6 @@ class BaseballSwingTests: XCTestCase {
     /// stick and its label) may sit over it, as the frame's edge does, and the turn strip's end may cover only
     /// the very top of the cap (the ring at its full height), which the top edge is already cutting.
     func testTheSpoonAndTheBatterStayInTheBattingShot() throws {
-        let toy = SpoonBallToyScale.isOn
         for layout in layouts {
             let w = Float(layout.size.width), h = Float(layout.size.height)
             let floor = Float(layout.size.height - layout.bottom)
@@ -563,9 +562,9 @@ class BaseballSwingTests: XCTestCase {
                         for (name, p) in points {
                             let what = "\(name) of the \(kind)'s spoon at \(aim), \(load), \(String(describing: progress)) on \(w)"
                             let s = try XCTUnwrap(F.batting.project(p, width: w, height: h), what)
-                            // Cocked (toy scale, aiming or loading): may leave by the top edge only, and pass under
-                            // the top row's left end there; never over the zone.
-                            let cocked = toy && progress == nil && name != "hands"
+                            // Cocked (aiming or loading): may leave by the top edge only, and pass under the top
+                            // row's left end there; never over the zone.
+                            let cocked = progress == nil && name != "hands"
                             if cocked {
                                 XCTAssertLessThan(CGFloat(s.x), zone.minX, "\(what) clear of the zone at \(s)")
                             }
@@ -584,7 +583,7 @@ class BaseballSwingTests: XCTestCase {
                     let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: nil)
                     let piece = try silhouette(feet: pose.feet, kind: kind, width: w, height: h)
                     XCTAssertLessThan(piece.maxX, zone.minX - 12, "the batter clear of the zone at \(aim) on \(w)")
-                    if toy {
+                    do {
                         // Cut by the left edge: a good part showing right of the resting stick, and every point
                         // of the outline clear of the HUD but the left-edge pieces over that edge (and the turn
                         // strip's end over the cap's very top).
@@ -603,11 +602,6 @@ class BaseballSwingTests: XCTestCase {
                                 }
                             }
                         }
-                        continue
-                    }
-                    XCTAssertGreaterThan(piece.minX, layout.aimPad.maxX + 8, "right of the aim pad at \(aim) on \(w)")
-                    for (rect, hudName) in hud {
-                        XCTAssertFalse(piece.intersects(rect), "the batter under the \(hudName) at \(aim) on \(w)")
                     }
                 }
             }
@@ -646,5 +640,68 @@ class BaseballSwingTests: XCTestCase {
         }
         return CGRect(x: CGFloat(xs.min()!), y: CGFloat(ys.min()!), width: CGFloat(xs.max()! - xs.min()!),
                       height: CGFloat(ys.max()! - ys.min()!))
+    }
+}
+
+/// The batter's body moves smoothly through the swing as drawn (the Nov 23 playtest: the swing looked clunky, the
+/// batter leaning in or back and snapping into a crouch at the tap): the count-in carries the body part of the way to
+/// the contact, the body under the hands follows the pose rather than jumping, and after the swing the batter comes
+/// back to the stance instead of popping there.
+final class BaseballSwingFlowTests: XCTestCase {
+    typealias S = SpoonBallSwing
+    typealias Fig = SpoonBallFigure
+
+    /// Frame by frame at 60 a second from the count-in through the tap and the follow-through, drawn as the scene
+    /// draws it: the hips never drop, the chest never bends or turns, and the body never tilts more than a little in
+    /// one frame, for the corners and the middle; and both hands stay on the spoon every frame.
+    func testTheBodyFlowsThroughTheSwing() {
+        let limit = Baseball.batLimit, frame = 1.0 / 60
+        for aim in [Vec2(0, 0), Vec2(-limit, -limit), Vec2(limit, -limit), Vec2(-limit, limit), Vec2(limit, limit)] {
+            var drive: Fig.Drive?, lean: Float?
+            var worst = (crouch: Float(0), bend: Float(0), turn: Float(0), tilt: Float(0))
+            var moments: [(Float, Double?)] = (0...30).map { (Float($0) / 30, nil) }
+            var p = S.atTap
+            while p < 1.1 { moments.append((1, p)); p += frame / S.seconds }
+            for (load, progress) in moments {
+                var pose = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: load, progress: progress)
+                let bodyLean = S.easedBodyLean(lean, toward: pose.lean, delta: frame)
+                if let lean { worst.tilt = max(worst.tilt, abs(bodyLean - lean)) }
+                lean = bodyLean
+                pose.lean = bodyLean
+                let next = Fig.eased(drive, toward: Fig.batting(pose), delta: frame)
+                if let drive {
+                    worst.crouch = max(worst.crouch, abs(next.crouch - drive.crouch))
+                    worst.bend = max(worst.bend, abs(next.lean - drive.lean))
+                    worst.turn = max(worst.turn, abs(next.twist - drive.twist))
+                }
+                drive = next
+                // Both hands stay on the handle while the body comes round.
+                XCTAssertLessThan(Fig.gripGap(next), Fig.gripTolerance + 1e-4, "\(aim) load \(load) swing \(progress ?? -1)")
+            }
+            // (The low corners are the most: the tap is one frame from the load to contact, and the hands must stay
+            // on the spoon, so the chest still bends about 0.4 in it. Before the count-in crouched and the body was
+            // eased it bent 0.76, the hips dropped 0.93 and the body tilted 0.5 in that frame.)
+            XCTAssertLessThan(worst.crouch, 0.35, "the hips drop a little a frame at \(aim)")
+            XCTAssertLessThan(worst.bend, 0.45, "the chest bends a little a frame at \(aim)")
+            XCTAssertLessThan(worst.turn, 0.3, "the chest turns a little a frame at \(aim)")
+            XCTAssertLessThan(worst.tilt, 0.1, "the body tilts a little a frame at \(aim)")
+        }
+    }
+
+    /// After the swing the batter unwinds into the stance: from the follow-through at the start, to the stance at
+    /// the end, a small move each frame in between.
+    func testTheBatterUnwindsAfterTheSwing() {
+        let through = S.pose(aim: Vec2(0.4, -0.2), kind: .tomatoes, difficulty: .easy, load: 0, progress: 1.1)
+        let stance = S.pose(aim: .zero, kind: .tomatoes, difficulty: .easy, load: 0, progress: nil)
+        XCTAssertEqual(S.unwound(from: through, to: stance, t: 0), through)
+        XCTAssertEqual(S.unwound(from: through, to: stance, t: S.unwindSeconds), stance)
+        var last = through, t = 0.0
+        while t < S.unwindSeconds {
+            t += 1.0 / 60
+            let now = S.unwound(from: through, to: stance, t: t)
+            XCTAssertLessThan(simd_distance(now.tipPoint, last.tipPoint), 0.4 * S.tip)
+            XCTAssertLessThan(simd_distance(now.hands, last.hands), 0.15)
+            last = now
+        }
     }
 }

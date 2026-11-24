@@ -76,6 +76,7 @@ final class BaseballFieldingHelpTests: XCTestCase {
         }
         if choice.targets.isEmpty { XCTAssertNil(p.recommendedThrow, "no star when a throw gets nobody") }
         let base = (1...4).first { !choice.targets.contains($0) } ?? 2
+        // A tap on the pad throws there at once (no timing check, Nov 24).
         let action = try XCTUnwrap(p.pressThrowPad(base, at: at))
         while B.phaseElapsed(sim.state) < at { try sim.tick(B.dt) }
         try sim.send(action, as: me)

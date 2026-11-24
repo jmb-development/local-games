@@ -234,7 +234,7 @@ private struct JoiningView: View {
                       tint: isOnSharePlay ? AppTheme.Accent.sage : AppTheme.Accent.terracotta)
             VStack(spacing: AppTheme.Spacing.xs) {
                 if isOnSharePlay {
-                    Text("On your FaceTime call").textRole(.eyebrow)
+                    Text("On your call").textRole(.eyebrow)
                 }
                 Text(title)
                     .textRole(.display)
@@ -398,7 +398,7 @@ struct SessionEnding: Equatable {
         case .lostConnection:
             self.init(title: "Lost connection to \(host)", symbol: "wifi.exclamationmark",
                       subtitle: isOnSharePlay
-                        ? "Make sure you both stay on the FaceTime call, then join again."
+                        ? "Make sure you both stay on the call, then join again."
                         : "Make sure you're both nearby with Wi-Fi or Bluetooth on, then join again.")
         case .versionMismatch:
             self.init(title: "Update needed", symbol: "arrow.down.app",

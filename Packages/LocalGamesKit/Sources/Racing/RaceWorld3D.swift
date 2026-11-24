@@ -23,8 +23,11 @@ struct RaceWorld3DView: View {
 
     var body: some View {
         let scene = self.scene, client = self.client, clock = self.clock, me = self.me
+        let players = self.players
         RealityView { [scene] content in
             content.camera = .virtual
+            // Every driver built ahead (meshes off the main thread), so seating them only clones.
+            await ToyFigureLook.prewarm(KartDriver.requests(players))
             scene.setUp()
             // Build the circuit straight away when this phone already knows it, so the first frame drawn shows
             // the track (not an empty kitchen while the first snapshot is on its way).
@@ -127,6 +130,8 @@ final class Race3DScene {
     private var badgesAllowed = false
     /// The sky dome of the circuit on show (rebuilt with the circuit).
     private var sky: Entity?
+    /// The kitchen lighting rig, relit for each circuit's mood (the Midnight Snack Cup's scenes are lit for night).
+    private var lightRig: KitchenLighting.Rig?
     private var isSetUp = false
     private var trackEntity: Entity?
     /// `RaceCircuit.key` of the circuit built (a different layout of the same track id is rebuilt too).
@@ -191,6 +196,9 @@ final class Race3DScene {
         /// A wet droplet flattens into a splat where it lands; a dry bit just settles.
         var wet = false
         var size: Float = 1
+        /// A puff of flour: it billows (drifts back, swells and fades in the air) instead of falling.
+        var puff = false
+        var start: Float = 1
     }
 
     /// What a kart's name sign shows; it is redrawn only when this changes.
@@ -231,6 +239,8 @@ final class Race3DScene {
         /// before its driver's colour arrived, is remade).
         let build: KartBuild
         let colorIndex: Int?
+        /// The player's character at the wheel.
+        let driver: KartDriver
         /// The avatar-and-name sign above another player's kart (always facing the camera).
         var badge: ModelEntity?
         var badgeLook: BadgeLook?
@@ -294,7 +304,8 @@ final class Race3DScene {
         root.addChild(camera)
 
         // Warm window key (the only shadow caster), cool fill and the generated image-based light.
-        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: Self.shadowSpan, cameraYaw: Self.lightYaw)
+        lightRig = KitchenLighting.install(on: root, unit: 1, focus: .zero, span: Self.shadowSpan,
+                                           cameraYaw: Self.lightYaw)
 
         let marbleProto = Self.makeMarble()
         let corkProto = Self.makeCork()
@@ -411,14 +422,18 @@ final class Race3DScene {
         var seen = Set<PlayerID>()
         for car in view.cars {
             seen.insert(car.id)
-            let colorIndex = players.first(where: { $0.id == car.id })?.colorIndex
-            // Repaint only when a colour is actually known: a driver who left mid-race keeps their kart's paint.
+            let player = players.first(where: { $0.id == car.id })
+            let colorIndex = player?.colorIndex
+            // Repaint only when a colour is actually known: a driver who left mid-race keeps their kart's paint
+            // and their character.
             if let old = cars[car.id],
-               old.build != car.kartBuild || (colorIndex != nil && old.colorIndex != colorIndex) {
+               old.build != car.kartBuild || (colorIndex != nil && old.colorIndex != colorIndex)
+                || (player != nil && old.driver.look != player?.displayLook) {
                 old.root.removeFromParent()
                 cars[car.id] = nil
             }
-            let rig = cars[car.id] ?? makeCar(for: car.id, build: car.kartBuild, colorIndex: colorIndex)
+            let rig = cars[car.id] ?? makeCar(for: car.id, build: car.kartBuild, colorIndex: colorIndex,
+                                              look: player?.displayLook ?? AvatarLook.seeded(car.id.rawValue))
             var m = motions[car.id] ?? CarMotion()
             // On the deck, a kerb lip or the cloth; up a hill or a spoon ramp, or flying off one.
             let under = ground(for: car, motion: &m, course: course)
@@ -462,6 +477,8 @@ final class Race3DScene {
             m.wobble = kart.wobble
             Self.dress(rig, car: car, time: time)
             Self.animate(rig, motion: m.motion, car: car, dt: dt)
+            // My driver looks back at the camera on the grid; everyone looks into the bends.
+            rig.driver.steer(Float(m.motion.steer), glanceBack: countingDown && car.id == me, dt: dt)
             effects(rig, &m, car: car, under: under, dt: dt, course: course, events: frame.events,
                     theme: frame.circuit.theme)
             motions[car.id] = m
@@ -654,6 +671,8 @@ final class Race3DScene {
         sceneWorld = course.scene.map {
             RaceSceneWorld3D(course: course, scene: $0, theme: circuit.theme, frame: frame, parent: entity)
         }
+        // The kitchen at night for the Midnight Snack Cup, the warm kitchen everywhere else.
+        lightRig?.apply(course.scene?.scene.cup == .midnight ? .night : .day)
         Self.makeTrack(circuit, course: course, frame: frame, into: entity, scene: sceneWorld != nil)
         let gantry = RaceTrackPieces.gantry(track: track, course: course, theme: circuit.theme)
         entity.addChild(gantry.entity)
@@ -815,12 +834,13 @@ final class Race3DScene {
 
     // MARK: Cars
 
-    private func makeCar(for id: PlayerID, build: KartBuild, colorIndex: Int?) -> CarRig {
+    private func makeCar(for id: PlayerID, build: KartBuild, colorIndex: Int?, look: AvatarLook) -> CarRig {
         let car = Entity()
         let chassis = Entity()
         car.addChild(chassis)
         // The model's forward is +x, like a 2D car at heading 0: the driver's kitchen kart in their colour.
         let kart = KartModel.make(build: build, colorIndex: colorIndex ?? 0)
+        let driver = KartDriver(in: kart, look: look, colorIndex: colorIndex ?? 0)
         chassis.addChild(kart.model)
         // Everything on the chassis (the kart, its flames, sparks and syrup) is built at full size and drawn small.
         let size = KartModel.displayScale
@@ -895,7 +915,7 @@ final class Race3DScene {
         root.addChild(car)
         let rig = CarRig(root: car, chassis: chassis, kart: kart, flames: flames, rocketFlames: rocketFlames,
                          sparks: sparks, shield: shield, syrup: syrup, contact: contact, contactHolder: contactHolder,
-                         build: build, colorIndex: colorIndex)
+                         build: build, colorIndex: colorIndex, driver: driver)
         cars[id] = rig
         updateBadge(for: id)
         return cars[id] ?? rig
@@ -910,7 +930,7 @@ final class Race3DScene {
 
     // MARK: Name signs
 
-    /// How high over a kart's middle its name sign's foot hangs (clear of the tallest kart's helmet, about 19 up).
+    /// How high over a kart's middle its name sign's foot hangs (clear of the tallest driver's head, about 20 up on the toaster).
     private static let badgeLift: Float = 23
     /// Sign height in world units at full size (a kart draws about 22 long; the sign is three times as wide).
     private static let badgeSize: Float = 12
@@ -944,41 +964,68 @@ final class Race3DScene {
         cars[id] = rig
     }
 
-    /// Shrinks the signs of karts near the camera (and lowers them to stay just over the kart), touching a sign
-    /// only when its size changes by more than 2%, and shows a sign only where it is clear of the HUD row, the
-    /// controls and my kart (`RaceFraming.nameCardFits`), never on a see-through kart and never during the
-    /// countdown.
+    /// Shrinks the signs of karts near the camera (and lowers them to stay just over the kart), never letting one
+    /// draw taller than a phone's (`RaceFraming.nameCardScale`), touching a sign only when its size changes by more
+    /// than 2%, and shows a sign only where it is wholly on screen, clear of the HUD row, the controls and my kart
+    /// (`RaceFraming.nameCardFits`) and clear of nearer karts' signs (`RaceFraming.visibleNameCards`), never on a
+    /// see-through kart and never during the countdown.
     private func sizeBadges() {
         let to = lookTarget
         let screen = viewport
         let k = RaceFraming.pointsPerUnit(fov: Double(fov), width: screen.width)
+        // First each sign's size and spot on screen, and whether it fits by itself; then the overlaps.
+        var ids: [PlayerID] = []
+        var scales: [Float] = []
+        var rects: [RaceFraming.NameCardRect] = []
+        var fits: [Bool] = []
         for (id, rig) in cars {
-            guard let badge = rig.badge else { continue }
-            var updated = rig
+            guard rig.badge != nil else { continue }
             let distance = simd_distance(rig.root.position, eye)
-            let s = min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
+            var s = min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
+            var fit = badgesAllowed && rig.fade > 0.9
+            var rect = RaceFraming.NameCardRect(x: 0, y: 0, halfWidth: 0, halfHeight: 0, depth: Double(distance))
+            let c = rig.root.position + [0, Self.badgeLift + Self.badgeSize * s / 2, 0]
+            if let p = RaceFraming.project((Double(c.x), Double(c.y), Double(c.z)),
+                                           eye: (Double(eye.x), Double(eye.y), Double(eye.z)),
+                                           target: (Double(to.x), Double(to.y), Double(to.z)),
+                                           fov: Double(fov), width: screen.width, height: screen.height) {
+                s = Float(RaceFraming.nameCardScale(distanceScale: Double(s), worldHeight: Double(Self.badgeSize),
+                                                    depth: p.depth, pointsPerUnit: k))
+                // The centre after the cap's shrink (the sign's foot stays put, so its middle drops a little).
+                let drop = Double(Self.badgeSize) * Double(min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
+                                                           - s) / 2 * k / p.depth
+                let half = Double(Self.badgeSize * s) / 2 * k / p.depth
+                rect = RaceFraming.NameCardRect(x: p.x, y: p.y + drop, halfWidth: half * 3, halfHeight: half,
+                                                depth: p.depth)
+                if fit {
+                    fit = RaceFraming.nameCardFits(x: rect.x, y: rect.y, halfWidth: rect.halfWidth,
+                                                   halfHeight: rect.halfHeight, in: screen, shown: rig.badgeShown)
+                }
+            } else {
+                fit = false
+            }
+            ids.append(id)
+            scales.append(s)
+            rects.append(rect)
+            fits.append(fit)
+        }
+        let fitting = fits.indices.filter { fits[$0] }
+        let clear = RaceFraming.visibleNameCards(fitting.map { rects[$0] })
+        var shows = Array(repeating: false, count: ids.count)
+        for (n, i) in fitting.enumerated() { shows[i] = clear[n] }
+
+        for (i, id) in ids.enumerated() {
+            guard let rig = cars[id], let badge = rig.badge else { continue }
+            var updated = rig
+            let s = scales[i]
             if abs(s - rig.badgeScale) > 0.02 {
                 badge.scale = [s, s, s]
                 // The sign's bottom edge stays at `badgeLift`, just over the tallest kart's helmet.
                 badge.position = [0, Self.badgeLift + Self.badgeSize * s / 2, 0]
                 updated.badgeScale = s
             }
-            var show = badgesAllowed && rig.fade > 0.9
-            if show {
-                let c = rig.root.position + [0, Self.badgeLift + Self.badgeSize * updated.badgeScale / 2, 0]
-                if let p = RaceFraming.project((Double(c.x), Double(c.y), Double(c.z)),
-                                               eye: (Double(eye.x), Double(eye.y), Double(eye.z)),
-                                               target: (Double(to.x), Double(to.y), Double(to.z)),
-                                               fov: Double(fov), width: screen.width, height: screen.height) {
-                    let half = Double(Self.badgeSize * updated.badgeScale) / 2 * k / p.depth
-                    show = RaceFraming.nameCardFits(x: p.x, y: p.y, halfWidth: half * 3, halfHeight: half, in: screen,
-                                                    shown: rig.badgeShown)
-                } else {
-                    show = false
-                }
-            }
-            Self.setEnabled(badge, show)
-            updated.badgeShown = show
+            Self.setEnabled(badge, shows[i])
+            updated.badgeShown = shows[i]
             if updated.badgeScale != rig.badgeScale || updated.badgeShown != rig.badgeShown { cars[id] = updated }
         }
     }
@@ -1098,17 +1145,22 @@ final class Race3DScene {
         if let scene = course.scene, onDeck, !splashEntities.isEmpty,
            let splash = RaceSpill.splash(for: scene.surface(atDistance: under.distance, events: events), theme: theme) {
             m.splashClock += Double(dt) * 34 * min(1, Double(abs(car.speed)) / 220)
+            // Flour leaves a trail of soft puffs behind the wheels (`RaceSpill.puffs`).
+            let puff = RaceSpill.puffs(scene.surface(atDistance: under.distance, events: events))
             while m.splashClock >= 1 {
                 m.splashClock -= 1
                 let wheel = wheels[Int(random() * 2) % 2]
-                let local = SIMD3<Float>(-25 - random() * 45, 30 + random() * 45, (random() - 0.5) * 70)
+                let local = puff ? SIMD3<Float>(-30 - random() * 30, 10 + random() * 16, (random() - 0.5) * 50)
+                    : SIMD3<Float>(-25 - random() * 45, 30 + random() * 45, (random() - 0.5) * 70)
                 var drop = Crumb()
                 drop.position = wheel + [0, 1, 0]
                 drop.velocity = turn.act(local)
                 drop.floor = wheel.y + 0.4
-                drop.life = 0.45 + random() * 0.3
+                drop.life = puff ? 0.8 + random() * 0.4 : 0.45 + random() * 0.3
                 drop.wet = splash.wet
-                drop.size = 0.6 + random() * 0.7
+                drop.size = puff ? 2.2 + random() * 1.4 : 0.6 + random() * 0.7
+                drop.puff = puff
+                drop.start = drop.life
                 let entity = splashEntities[nextSplash]
                 if splashTone[nextSplash] != splash.colour.rgb {
                     let material = splashMaterials[splash.colour.rgb] ?? (splash.wet
@@ -1156,6 +1208,14 @@ final class Race3DScene {
             let entity = splashEntities[i]
             if c.life <= 0 {
                 Self.setEnabled(entity, false)
+            } else if c.puff {
+                // Billows: slows in the air, rises a touch, swells, then thins away.
+                c.velocity *= max(0, 1 - 3 * dt)
+                c.velocity.y += 10 * dt
+                c.position += c.velocity * dt
+                entity.position = c.position
+                let s = c.size * (1 + 1.6 * (1 - c.life / max(c.start, 0.01))) * min(1, c.life / 0.25)
+                entity.scale = [s, s * 0.8, s]
             } else {
                 var landed = false
                 c.velocity.y -= 420 * dt

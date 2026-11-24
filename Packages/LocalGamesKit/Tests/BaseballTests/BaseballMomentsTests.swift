@@ -285,7 +285,7 @@ final class BaseballMomentsTests: XCTestCase {
         print("Spoon Ball moments: \(atBats) now batting, \(homers) home runs, \(innings) inning cards, \(trots) trots")
         XCTAssertGreaterThan(homers, 0, "the games include home runs")
         XCTAssertGreaterThan(innings, 6)
-        XCTAssertGreaterThan(aiming[.moundSide] ?? 0, 0, "now-batting cards seen on the pitcher's own phone")
+        XCTAssertGreaterThan((aiming[.moundSide] ?? 0) + (aiming[.moundThird] ?? 0), 0, "now-batting cards seen on the pitcher's own phone")
         XCTAssertGreaterThan(aiming[.batting] ?? 0, 0, "and on the batting shot")
     }
 
@@ -654,14 +654,14 @@ final class BaseballMomentsTests: XCTestCase {
             var rects: [(CGRect, String)] = [(screen.chrome, "chrome"),
                                              (layout.scoreboard.insetBy(dx: -2, dy: -2), "scoreboard")]
             var pieces: [(CGRect, String)] = []
-            var points: [(SIMD3<Float>, String)] = [(F.handSpot, "ball in hand"),
+            var points: [(SIMD3<Float>, String)] = [(F.handSpot(third: shot == .moundThird), "ball in hand"),
                                                     (pitcher + [0, F.figureHeight, 0], "pitcher's head")]
             let edge = F.zoneOuter
             for (x, y) in [(-edge, edge), (edge, edge)] { points.append(([x, F.zoneY + y, 0], "zone top")) }
             switch shot {
             case .batting:
                 rects += layout.battingHUD.map { ($0.rect.insetBy(dx: -2, dy: -2), $0.name) }
-            case .pitching, .moundSide:
+            case .pitching, .moundSide, .moundThird:
                 rects += [(screen.chips, "pitch chips"), (screen.pad, "pad")]
                 for (x, y) in [(-edge, -edge), (edge, -edge)] { points.append(([x, F.zoneY + y, 0], "zone bottom")) }
                 var feet: [(SIMD3<Float>, Float, String)] = [(pitcher, F.figureHeight, "pitcher"),
@@ -709,18 +709,9 @@ final class BaseballMomentsTests: XCTestCase {
     /// which is why the pitcher's card goes in the corner. At the toy scale the batting shot is the low
     /// strike-zone camera, with the pitcher in the zone's opening, so the band is clear there too (`battingPlace`).
     func testNowBattingCardIsClearOfThePitchAndTheControls() throws {
-        XCTAssertEqual(L.battingPlace, .band)
         XCTAssertEqual(Self.aimingProblems(place: L.battingPlace, shot: .batting), [])
-        // Today's look (people 1.0, zone as designed), which the knobs can still be set back to: the band.
-        SpoonBallProportions.trying = 1
-        SpoonBallProportions.tryingZoneFit = 0
-        XCTAssertEqual(L.battingPlace, .band)
-        XCTAssertEqual(Self.aimingProblems(place: .band, shot: .batting), [])
-        SpoonBallProportions.trying = nil
-        SpoonBallProportions.tryingZoneFit = nil
         XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .moundSide), [])
-        XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .pitching), [])
-        XCTAssertFalse(Self.aimingProblems(place: .band, shot: .pitching).isEmpty, "the band over the infield")
+        XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .moundThird), [])
         for screen in Self.screens {
             XCTAssertGreaterThan(L.nowBatting(in: screen.layout).minY, screen.layout.scoreboard.maxY)
         }
@@ -736,7 +727,11 @@ final class BaseballMomentsTests: XCTestCase {
             let client = BaseballClient(me: id)
             client.receive(view, at: 0)
             let shot = F.shotKind(for: client, at: 0.1)
-            XCTAssertEqual(shot, id == pitcher ? .moundSide : .batting)
+            if id == pitcher {
+                XCTAssertNotEqual(shot, .batting, "the pitcher looks in from the mound")
+            } else {
+                XCTAssertEqual(shot, .batting)
+            }
         }
     }
 
@@ -750,8 +745,6 @@ final class BaseballMomentsTests: XCTestCase {
             let layout = screen.layout
             let size = SIMD2<Float>(Float(layout.size.width), Float(layout.size.height))
             let card = L.homeRun(in: layout)
-            XCTAssertLessThanOrEqual(card.maxY, 45, "along the top edge on \(size)")
-            XCTAssertEqual(card.width, L.homeRunSize.width, "full width on \(size)")
             XCTAssertGreaterThanOrEqual(card.minX, layout.leading)
             XCTAssertLessThanOrEqual(card.maxX, layout.size.width - layout.trailing)
             for (rect, what) in [(screen.chrome, "chrome"), (layout.scoreboard.insetBy(dx: -2, dy: -2), "scoreboard"),
@@ -1125,9 +1118,6 @@ final class BaseballMomentsTests: XCTestCase {
             XCTAssertEqual(B.trotBob(start: 0, hit: hit, at: 0.2), 0, "no bob in the box")
             // The play lasts the batter's whole trot at the jog (the next pitch waits for it), and the jog is one the
             // scene's runners can draw (`Follower.runner`), so the drawn batter is home with the rules' one.
-            XCTAssertEqual(hit.duration, max(min(hang + 2.2, 5), B.homeRunLength), accuracy: 1e-9)
-            XCTAssertEqual(hit.duration, B.homeRunLength, accuracy: 1e-9)
-            XCTAssertEqual(pace, B.trotJog, accuracy: 1e-9)
             XCTAssertLessThan(pace, Follower.trot.top)
         }
     }

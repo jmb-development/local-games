@@ -76,7 +76,7 @@ public final class BaseballClient {
     /// for it" for a moment.
     public internal(set) var earlyTapAt: Double?
     /// My pick on the current throw choice (one per play).
-    public private(set) var myThrow: Baseball.ThrowAttempt?
+    public internal(set) var myThrow: Baseball.ThrowAttempt?
     /// My throw down on a steal (`throwOnSteal`): the pitch it was on, and when I tapped (pitch clock).
     public internal(set) var myStealThrow: (pitch: Int, at: Double)?
     /// When the current play's throw choice first reached this phone (the throw pad came up), if it has.
@@ -142,12 +142,12 @@ public final class BaseballClient {
             myContact = nil
             myGuess = nil
         }
-        // Squared round to bunt lasts one pitch: each pitch (and a new batter) starts with the spoon held normally,
-        // so nobody is left squared without knowing it.
+        // Toggle bunt stays on for the at-bat (the swing buttons greyed say so on every pitch); a new at-bat (a
+        // fresh count, or someone else batting) starts with it off, so nobody begins one squared without knowing.
         if view.batter != me || view.finished {
             squared = false
             pressedSwing = nil
-        } else if view.phase == .aim, squareResetFor != view.pitchNumber {
+        } else if view.phase == .aim, view.balls == 0, view.strikes == 0, squareResetFor != view.pitchNumber {
             squareResetFor = view.pitchNumber
             squared = false
         }
@@ -159,6 +159,12 @@ public final class BaseballClient {
         }
         if view.batter == me, !view.finished, view.phase == .aim, pitchesFaced == 0, !ghostDone, ghostStart == nil {
             ghostStart = now
+        }
+        // A live play's missed ball while it is loose: the view of its pick-up no longer carries it, and the camera
+        // goes on framing the pick-up as it framed the loose ball (`SpoonBallFraming.Play.missed`).
+        if view.phase == .play, view.run != nil, view.chance == nil, let hit = view.hit, hit.chance != nil,
+           hit.fielded == false, hit.throwTo == nil {
+            looseMiss = (view.pitchNumber, hit)
         }
         if view.phase == .play {
             // A foul pop-up nobody caught (`PublicView.foul`) is still the play its chance opened, though the call
@@ -199,10 +205,15 @@ public final class BaseballClient {
                 playOpenedWithChance = view.chance != nil
                 chanceCallAt = nil
                 settleDelay = 0
-            } else if playOpenedWithChance, let anchor = Self.settleAnchor(view) {
+            } else if playOpenedWithChance, let anchor = Self.settleAnchor(view),
+                      view.hit?.throwAt != nil || throwChoiceAt == nil {
                 // The settled play for the chance this phone has been showing: the ball has been held at the glove
                 // since the moment (or in the hand since the throw was picked), so what happens next (the toss, the
                 // drop, the roll, the throw, a foul pop-up dropping on past the glove) starts from here.
+                // (A throw pick this phone showed that ended with the ball still in the hand, nobody to throw at,
+                // has nothing to carry on: the ball was in the glove all along, so the drawn play goes on at the
+                // play clock. It used to go back to the glove, and replay the second and more since, as the
+                // settled play arrived.)
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
             } else if view.chance != nil, view.hit == nil, view.run.map({ $0.done == nil }) == true {
@@ -273,7 +284,7 @@ public final class BaseballClient {
     /// before the host moves on to the next pitch, and a ball off a glove never shoots away.
     public func motionTime(at now: Double) -> Double {
         let t = playTime(at: now)
-        guard settleDelay > 0, let view, let anchor = Self.settleAnchor(view), t > anchor else { return t }
+        guard settleDelay > 0, let anchor = settledAnchor, t > anchor else { return t }
         let since = t - anchor - settleDelay
         guard since > 0 else { return anchor }
         let span = catchUpSeconds
@@ -287,7 +298,7 @@ public final class BaseballClient {
     /// doesn't fall behind where the rules have them; but done a beat before the play ends.
     public var catchUpSeconds: Double {
         let needed = 1.5 * settleDelay / (Self.catchUpRate - 1)
-        guard needed > Self.settleCatchUp, let view, let hit = view.hit, let anchor = Self.settleAnchor(view) else {
+        guard needed > Self.settleCatchUp, let hit = view?.hit ?? missedBeforePickup, let anchor = settledAnchor else {
             return Self.settleCatchUp
         }
         let room = hit.duration - anchor - settleDelay - Baseball.trotSettle
@@ -301,6 +312,13 @@ public final class BaseballClient {
     public static func settleAnchor(_ hit: Baseball.HitRecord) -> Double? {
         guard let chance = hit.chance else { return nil }
         return hit.throwAt ?? chance.time
+    }
+    /// The moment the drawn play carries on from (`settleAnchor`): the view's, or once a live play's missed ball
+    /// has been picked up (a view that no longer carries the miss, `missedBeforePickup`) the miss's, so the drawn
+    /// clock goes on catching up rather than leaping to the play clock as the pick-up arrives.
+    var settledAnchor: Double? {
+        guard let view else { return nil }
+        return Self.settleAnchor(view) ?? missedBeforePickup.flatMap { Self.settleAnchor($0) }
     }
     /// The moment the play in `view` carries on from (`settleAnchor` of its settled play; for a foul pop-up nobody
     /// caught, the ball reaching the glove spot), nil when it is not a settled chance.
@@ -347,13 +365,13 @@ public final class BaseballClient {
     /// Where my spoon ring is on the zone (zone units, +y up; the middle by default), moved by the left thumb. It
     /// stays where I left it from pitch to pitch.
     public var batAim: Vec2 = .zero
-    /// Squared round to bunt (`toggleBunt`): the spoon held level in the zone, bunting by itself as the ball
-    /// arrives (`takeIfPassed`). For this pitch only.
+    /// Toggle bunt is on (`toggleBunt`): the spoon held level in the zone, bunting by itself as the ball arrives
+    /// (`takeIfPassed`), and the two swings greyed out. For the rest of the at-bat, or until toggled off.
     public private(set) var squared = false
     /// A swing disc a thumb is holding down that has not swung (before the pitch is on its way): the spoon on the
     /// zone shows its shape meanwhile (`shownSwing`). Nil when no thumb is on one.
     public private(set) var pressedSwing: Baseball.SwingKind?
-    /// The aim phase (by pitch number) the bunt was last let go of for.
+    /// The aim phase (by pitch number, at an at-bat's first pitch) the bunt was last turned off for.
     @ObservationIgnored private var squareResetFor: Int?
     /// The aim phase (by pitch number) the spoon was last put back in the middle for.
     @ObservationIgnored private var aimResetFor: Int?
@@ -500,9 +518,9 @@ public final class BaseballClient {
         return view.phase == .aim || canSwing
     }
 
-    /// A tap on Bunt: squares round (the spoon on the zone turns to the bunt's wide, level spoon at once, and it
-    /// bunts by itself as the ball arrives if the ball's middle is on it); a tap while squared pulls the spoon
-    /// back (a take, unless I then swing).
+    /// A tap on Toggle bunt: on squares round (the spoon on the zone turns to the bunt's wide, level spoon at once,
+    /// it bunts by itself as the ball arrives if the ball's middle is on it, and Swing and Power grey out); off
+    /// pulls the spoon back and the swings are live again. It stays as it is from pitch to pitch in the at-bat.
     public func toggleBunt() {
         guard canChooseSwing else { return }
         squared.toggle()
@@ -531,15 +549,21 @@ public final class BaseballClient {
     /// Whether I am squared round to bunt (the pitch still to come or on its way, not yet bunted).
     public var isSquared: Bool { squared && canChooseSwing && mySwing == nil }
 
+    /// Toggle bunt is on for my at-bat (drawn on the toggle, between pitches too).
+    public var buntOn: Bool { squared && isBatting }
+
+    /// Whether Swing and Power take a tap now: a pitch to swing at, and Toggle bunt off.
+    public var swingsLive: Bool { canSwing && !squared }
+
     /// A tap on the Swing disc: a normal swing now (one tap, timed by the moment the thumb went down). Returns
     /// the action to send (once per pitch), or nil when there is nothing to swing at.
     public func swing(at now: Double) -> Baseball.Action? {
         swing(kind: .swing, at: now)
     }
 
-    /// Swings now with `kind`: the Swing disc (`.swing`) or the Power disc (`.power`), each timed by its own tap,
-    /// even while squared to bunt (the disc pressed is the swing). A bunt is not swung (`toggleBunt`): `.bunt`
-    /// squares round instead and returns nil. Returns the action to send (once per pitch).
+    /// Swings now with `kind`: the Swing disc (`.swing`) or the Power disc (`.power`), each timed by its own tap.
+    /// Not while Toggle bunt is on (both are greyed out then: the bunt goes by itself). A bunt is not swung
+    /// (`toggleBunt`): `.bunt` squares round instead and returns nil. Returns the action to send (once per pitch).
     /// `lead`: pitch-clock seconds added to the tap's moment before it is judged and sent (`Baseball.swingLead` for
     /// a person's touch; 0 in the tests that time a swing exactly). The swing carries the judged time, so the host
     /// judges it the same.
@@ -548,10 +572,9 @@ public final class BaseballClient {
             square(true)
             return nil
         }
-        guard canSwing, let pitch = view?.pitch else { return nil }
-        squared = false
+        guard canSwing, !squared, let pitch = view?.pitch else { return nil }
         return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now) + lead, height: batAim.y,
-                                     x: batAim.x, kind: kind), at: now)
+                                     x: batAim.x, kind: kind, left: batsLeft), at: now)
     }
 
     /// Swings now as a phone from before the swing buttons did, by `power` alone (no kind): the sweeps that walk
@@ -559,8 +582,12 @@ public final class BaseballClient {
     public func swing(power: Double, at now: Double) -> Baseball.Action? {
         guard canSwing, let pitch = view?.pitch else { return nil }
         return commit(Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y,
-                                     power: min(max(power, 0), 1), x: batAim.x), at: now)
+                                     power: min(max(power, 0), 1), x: batAim.x, left: batsLeft), at: now)
     }
+
+    /// Whether the batter at the plate bats left-handed (`PublicView.batsLeft`, the host's say): my swing carries
+    /// it, so this phone judges it as the host will.
+    var batsLeft: Bool { view?.batsLeft == true }
 
     /// Judges `swing` here (made at `now` on this phone), keeps it as mine and returns it to send.
     private func commit(_ swing: Baseball.Swing, at now: Double) -> Baseball.Action? {
@@ -632,7 +659,7 @@ public final class BaseballClient {
         let t = pitchTime(at: now)
         if squared, t >= pitch.plateTime {
             let bunt = Baseball.Swing(pitch: pitch.number, time: pitch.plateTime, height: batAim.y, x: batAim.x,
-                                      kind: .bunt)
+                                      kind: .bunt, left: batsLeft)
             if Baseball.contact(pitch: pitch, swing: bunt, difficulty: level) != nil {
                 // The ball left the spoon at the plate, a moment before this check.
                 return commit(bunt, at: now - max(0, t - pitch.plateTime))
@@ -664,6 +691,8 @@ public final class BaseballClient {
     /// ever steer, and whose try in the last moment before the window waits for it (`tryOrWait`).
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
+        // A routine ball is caught by itself (`Baseball.catchesItself`): a tap could only spend the try early.
+        if Baseball.catchesItself(chance, route: drawnRoute) { return nil }
         if Baseball.isTooEarlyToField(playTime(at: now), chance: chance) {
             if chaseIsMine { return nil }
             if earlyTapAt == nil {
@@ -725,15 +754,18 @@ public final class BaseballClient {
     /// until the host's view carries it.
     @ObservationIgnored private var myLayout: (pitch: Int, time: Double, toward: Vec2?)?
 
-    /// `chance` as this phone draws it: with my own lay-out filled in before the host's view shows it.
+    /// `chance` as this phone draws it: with my own lay-out filled in before the host's view shows it, and a
+    /// grounder being cut off ending where the drawn run scoops it or lets it through (`Baseball.cutSettle`), so the
+    /// ball stops in the glove the moment it is reached, before the host's word arrives.
     public func drawnChance(_ chance: Baseball.FieldChance?) -> Baseball.FieldChance? {
-        guard var chance, chance.layout == nil, let mine = myLayout, mine.pitch == view?.pitchNumber else {
-            return chance
-        }
-        chance.layout = mine.time
-        chance.layoutX = mine.toward?.x
-        chance.layoutY = mine.toward?.y
-        return chance
+        guard let chance else { return nil }
+        if chance.cutUntil != nil { return Baseball.cutSettle(chance, route: drawnRoute) }
+        guard chance.layout == nil, let mine = myLayout, mine.pitch == view?.pitchNumber else { return chance }
+        var laid = chance
+        laid.layout = mine.time
+        laid.layoutX = mine.toward?.x
+        laid.layoutY = mine.toward?.y
+        return laid
     }
 
     /// "Dive!" shows instead of "Let go!" (or the tap's prompt): the window is open and my fielder is just out of
@@ -778,6 +810,14 @@ public final class BaseballClient {
     @ObservationIgnored var queuedMark: (target: Vec2?, stick: Vec2?, time: Double)?
     /// Whether my last try had the fielder at the ball (nil before a try).
     public private(set) var myCatchReached: Bool?
+    /// The live play's missed ball this phone last saw loose, once the view is its pick-up (the view's chance a
+    /// pick-up by the fielder who ran it down, the ball still in their hand); nil otherwise.
+    public var missedBeforePickup: Baseball.HitRecord? {
+        guard let view, view.hit == nil, let pickup = view.chance, pickup.isPickup, let miss = looseMiss,
+              miss.pitch == view.pitchNumber, miss.hit.fielder == pickup.fielder else { return nil }
+        return miss.hit
+    }
+
     /// The stick under my left thumb (`SpoonBallStick.vector`: x right, y up, at most 1 long; nil: no thumb on it).
     @ObservationIgnored public internal(set) var stickScreen: Vec2?
     /// The last stick sent to the host this play (field directions; nil: never pushed, the fielder runs by itself).
@@ -950,7 +990,8 @@ public final class BaseballClient {
         let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
         let up = simd_cross(right, forward)
         // Widened on an iPad's squarer screen like the drawn camera (`SpoonBallNarrowScreen`): the spot under the thumb.
-        let t = tan(shot.fieldOfView / 2 * .pi / 180) * SpoonBallNarrowScreen.tangentScale(width: size.x, height: size.y)
+        let t = tan(shot.fieldOfView / 2 * .pi / 180) * SpoonBallNarrowScreen.tangentScale(width: size.x, height: size.y,
+                                                                                          widening: shot.widening)
         let u = point.x / size.x * 2 - 1
         let v = 1 - point.y / size.y * 2
         let ray = forward + right * (u * t * size.x / size.y) + up * (v * t)
@@ -1057,6 +1098,10 @@ public final class BaseballClient {
         let chance = drawnChance(chance)
         // A live play's bases are covered from contact (`Baseball.LiveCovers`), the same on every phone.
         let covers = view?.phase == .play ? view?.run?.covers : nil
+        // Caught in a rundown: the two fielders on it close in from the play's own numbers (`Baseball.Rundown`).
+        if covers != nil, let spot = Baseball.rundownFielderSpot(index, run: view?.run, at: playTime(at: now)) {
+            return spot
+        }
         if let raw = looseMissSpot(index, hit: hit, chance: chance, covers: covers, at: time) { return raw }
         let raw = Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: route,
                                            covers: covers, at: time)
@@ -1196,6 +1241,10 @@ public final class BaseballClient {
     /// wind up or be thrown until the next aim, so a thumb still down after a boil-over can't send a second one.
     /// A pause clears it (`releaseHeldInputs`), since the host may never have had that pitch.
     public private(set) var pitchSent = false
+    /// Whether the next pitch is on offer: false while the ball is on its way back to the pitcher and he gets set on
+    /// the rubber after a play (`SpoonBallReturn`, which the scene steps), so the pitching controls come up, and a
+    /// pitch can go, only once he holds the ball there. True when nothing draws a return (no scene).
+    public var pitchOffered = true
     /// Counts the pauses that let go of what thumbs held (`releaseHeldInputs`), so a view can drop what only it
     /// holds (a stroke being drawn) when one comes.
     public private(set) var heldInputsReleased = 0
@@ -1278,7 +1327,7 @@ public final class BaseballClient {
     /// pitcher's camera is behind the mound (`SpoonBallFraming.isMirrored`).
     public func throwDrawn(_ stroke: [SpoonBallDrawPitch.Sample], mirrored: Bool,
                            at now: Double) -> (action: Baseball.Action, score: SpoonBallDrawPitch.Score)? {
-        guard isPitching, let view, view.phase == .aim, windStart == nil, !pitchSent,
+        guard isPitching, let view, view.phase == .aim, pitchOffered, windStart == nil, !pitchSent,
               let score = SpoonBallDrawPitch.score(stroke, kind: pitchKind, level: view.level,
                                                    clockRate: Baseball.clockRate(view)) else { return nil }
         let aim = SpoonBallDrawPitch.aim(kind: pitchKind, target: aimTarget ?? .zero, score: score, mirrored: mirrored)
@@ -1291,7 +1340,7 @@ public final class BaseballClient {
     /// VoiceOver's Throw: a Good release (between the gold and the blue's edge) at the target, or down the
     /// middle; nil when it isn't my pitch or one already went out.
     public func accessiblePitch() -> Baseball.Action? {
-        guard isPitching, view?.phase == .aim, !pitchSent else { return nil }
+        guard isPitching, view?.phase == .aim, pitchOffered, !pitchSent else { return nil }
         let kind = pitchKind
         windStart = nil
         pitchStick = nil
@@ -1309,7 +1358,7 @@ public final class BaseballClient {
 
     /// The pitcher pressed the wind-up (only once a target is placed, and not once this aim's pitch went out).
     public func beginWindUp(at now: Double) {
-        guard isPitching, view?.phase == .aim, aimTarget != nil, windStart == nil, !pitchSent else { return }
+        guard isPitching, view?.phase == .aim, pitchOffered, aimTarget != nil, windStart == nil, !pitchSent else { return }
         windStart = now
     }
 
@@ -1439,7 +1488,7 @@ extension BaseballClient {
         // A stick being pushed is let go as of the pause (sent once play resumes).
         if stickScreen != nil {
             stickScreen = nil
-            if steersChance, let chance = view?.chance, playTime(at: now) < chance.time,
+            if steersChance, let chance = view?.chance, playTime(at: now) < Baseball.steerUntil(chance),
                let last = queuedMark?.stick ?? lastSentStick, last.length > 0 {
                 queuedMark = (target: nil, stick: .zero, time: playTime(at: now))
                 refreshDrawnRoute()

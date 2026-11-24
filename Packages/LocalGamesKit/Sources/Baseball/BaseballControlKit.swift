@@ -1792,4 +1792,109 @@ extension SpoonBallKit {
         }
     }
 }
+
+// MARK: - 8. Toggle pill
+
+extension SpoonBallKit {
+    /// An on/off control on a capsule, for a choice that stays made ("Toggle bunt"): a small switch drawn on its
+    /// leading end and the words beside it. Off: the frosted plate, an oat track, the knob on the left. On: painted
+    /// in `tint`, the knob on the right with a check, so the state never rests on colour alone. Disabled: off is the
+    /// oat paint and quiet ink; on stays painted, a little faded, so the state still reads. A tap on the lift (a thumb sliding off does
+    /// nothing); VoiceOver hears a toggle with its value.
+    struct TogglePill: View {
+        let title: String
+        let isOn: Bool
+        let tint: Color
+        var hint: String? = nil
+        let action: () -> Void
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        init(title: String, isOn: Bool, tint: Color, hint: String? = nil,
+             action: @escaping () -> Void) {
+            self.title = title
+            self.isOn = isOn
+            self.tint = tint
+            self.hint = hint
+            self.action = action
+        }
+
+        var body: some View {
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    knobTrack
+                    Text(title)
+                        .font(.subheadline.weight(.heavy))
+                        .fontDesign(.rounded)
+                        .foregroundStyle(labelInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { plate }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressSink(reduceMotion: reduceMotion))
+            .animation(SpoonBallKit.spring(reduceMotion: reduceMotion), value: isOn)
+            .animation(AppTheme.Motion.state, value: isEnabled)
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(Text(isOn ? "On" : "Off"))
+            .accessibilityHint(hint.map { Text($0) } ?? Text(""))
+            .accessibilityAddTraits(.isToggle)
+        }
+
+        private var labelInk: AnyShapeStyle {
+            isOn ? AnyShapeStyle(ReadableLabel(on: tint))
+                : !isEnabled ? AnyShapeStyle(SpoonBallKit.Palette.quietInk) : AnyShapeStyle(SpoonBallKit.Palette.ink)
+        }
+
+        /// The little switch: a 36 x 22 track, a 16 pt knob at the end the state is.
+        private var knobTrack: some View {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(isOn ? SpoonBallKit.Palette.chalk.opacity(0.35) : SpoonBallKit.Palette.track)
+                    .overlay(Capsule().strokeBorder(SpoonBallKit.Palette.ink.opacity(0.35), lineWidth: 1))
+                Circle()
+                    .fill(SpoonBallKit.Palette.chalk)
+                    .overlay(Circle().strokeBorder(SpoonBallKit.Palette.ink.opacity(0.45), lineWidth: 1))
+                    .overlay {
+                        if isOn {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .black))
+                                .foregroundStyle(tint)
+                        }
+                    }
+                    .frame(width: 16, height: 16)
+                    .padding(3)
+            }
+            .frame(width: 36, height: 22)
+            .accessibilityHidden(true)
+        }
+
+        @ViewBuilder
+        private var plate: some View {
+            if isOn {
+                // On stays painted while it can't be changed (after the bunt is down), so the state still reads.
+                Capsule().fill(.clear).spoonBallPaint(in: Capsule(), tint: tint).opacity(isEnabled ? 1 : 0.7)
+            } else if !isEnabled {
+                Capsule().fill(.clear).spoonBallPaint(in: Capsule(), tint: SpoonBallKit.Palette.track)
+            } else {
+                Capsule().fill(.clear).spoonBallPlate(in: Capsule())
+            }
+        }
+
+        /// Pressed: sinks a little and darkens, as the kit's round buttons do.
+        private struct PressSink: ButtonStyle {
+            let reduceMotion: Bool
+            func makeBody(configuration: Configuration) -> some View {
+                configuration.label
+                    .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+                    .brightness(configuration.isPressed ? -0.07 : 0)
+                    .animation(SpoonBallKit.spring(reduceMotion: reduceMotion), value: configuration.isPressed)
+            }
+        }
+    }
+}
 #endif

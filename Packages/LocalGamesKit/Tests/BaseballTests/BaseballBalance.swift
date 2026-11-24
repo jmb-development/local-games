@@ -27,6 +27,15 @@ struct BalanceStats: CustomStringConvertible {
     /// missed, as a foul.
     var foulChances = 0
     var foulCatches = 0
+    /// Ground-ball chances (on the ground, fair) and how many were fielded cleanly.
+    var groundChances = 0
+    var groundFielded = 0
+    /// Of those, the ones an outfielder had (ground balls through for a hit, cut off by a person, `groundHitChance`).
+    var outfieldChances = 0
+    var outfieldFielded = 0
+    /// Balls in play that stayed on the ground (no hang), and the hits among them.
+    var groundBalls = 0
+    var groundHits = 0
     var kinds: [Baseball.HitKind: Int] = [:]
     /// Double-play chances: a ground ball an infielder (or the pitcher or catcher) fields cleanly with a runner on
     /// first and fewer than two outs, and what came of them: turned two, the batter out at first with the runner
@@ -63,30 +72,38 @@ struct BalanceStats: CustomStringConvertible {
             + "= \(f(catchRate)), foul pop-ups caught \(foulCatches)/\(foulChances), double-play chances "
             + "\(doublePlayChances): DP \(doublePlays) = \(f(doublePlayRate)), ground out advancing "
             + "\(groundOutsAdvancing), force out \(forceOuts), fielder's choice \(fieldersChoices), infield single "
-            + "\(infieldSingles)"
+            + "\(infieldSingles), grounders fielded \(groundFielded)/\(groundChances) (outfield \(outfieldFielded)/\(outfieldChances)), ground-ball hits \(groundHits)/\(groundBalls)"
     }
 }
 
 enum BalanceRun {
     /// `games` two-player games with both seats computers of `skill`, real flight on or off (`flight`).
-    static func measure(skill: Double, flight: Bool, games: Int, firstSeed: UInt64 = 1) throws -> BalanceStats {
+    /// `person`: the first seat is played as a person (not a computer: the host gives it a person's fielding and
+    /// throws), still by the bot (`BaseballBot` plays a person's controls the way a child would), at
+    /// `personSkill` (default `skill`). `fielding`: tally only the plays where that team fields (0 the first seat's,
+    /// 1 the second's); the runs are then the other team's.
+    static func measure(skill: Double, flight: Bool, games: Int, firstSeed: UInt64 = 1, person: Bool = false,
+                        personSkill: Double? = nil, fielding: Int? = nil, difficulty: SpoonBallDifficulty = .easy,
+                        personIdle: Bool = false) throws -> BalanceStats {
         var stats = BalanceStats()
         for g in 0..<games {
             let seed = firstSeed &+ UInt64(g)
             var players = [PlayerInfo].sample(2)
-            for i in players.indices { players[i].isBot = true }
+            for i in players.indices { players[i].isBot = !(person && i == 0) }
             var state = Baseball.initialState(players: players, seed: seed &* 7 &+ 1, chase: Baseball.chaseFielding,
                                               flight: flight)
+            state.difficulty = difficulty
             var bots = players.enumerated().map {
-                BaseballBot(me: $0.element.id, skill: BotSkill(level: skill), seed: seed &* 13 &+ UInt64($0.offset))
+                BaseballBot(me: $0.element.id, skill: BotSkill(level: $0.offset == 0 && person ? personSkill ?? skill : skill),
+                            seed: seed &* 13 &+ UInt64($0.offset))
             }
             var now = 0.0
             var lastCall = -1, lastChance = -1, lastHit = -1, lastFoulMiss = -1
             while !state.finished, now < 3600 {
                 now += Baseball.dt
                 _ = try Baseball.reduce(&state, .tick(elapsed: Baseball.dt))
-                tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit,
-                      lastFoulMiss: &lastFoulMiss)
+                if fielding.map({ 1 - state.half == $0 }) ?? true { tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit,
+                      lastFoulMiss: &lastFoulMiss) }
                 let view = Baseball.publicView(state)
                 for i in bots.indices {
                     let ctx = BotContext<Baseball>(me: bots[i].me, players: players, publicView: view,
@@ -94,15 +111,20 @@ enum BalanceRun {
                                                    localState: Baseball.makeLocalState(me: bots[i].me, players: players),
                                                    skill: bots[i].skill, now: now)
                     for action in bots[i].act(ctx).actions {
+                        // A person who never touches the stick: the phone's opening let-go goes, no push does (the
+                        // fielders' automatic first move alone).
+                        if personIdle, i == 0, case .chase(let mark) = action,
+                           mark.stick.map({ $0.length > 1e-9 }) ?? true { continue }
                         _ = try Baseball.reduce(&state, .action(action, from: bots[i].me))
+                        guard fielding.map({ 1 - state.half == $0 }) ?? true else { continue }
                         tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit,
-                      lastFoulMiss: &lastFoulMiss)
+                              lastFoulMiss: &lastFoulMiss)
                     }
                 }
             }
             guard state.finished else { throw BalanceError.stalled(seed) }
             stats.games += 1
-            stats.runs += state.runs.reduce(0, +)
+            stats.runs += fielding.map { state.runs[1 - $0] } ?? state.runs.reduce(0, +)
             stats.pitches += state.pitchNumber
         }
         return stats
@@ -141,6 +163,10 @@ enum BalanceRun {
             lastChance = n
             stats.chances += 1
             if chance.foul == true { stats.foulChances += 1 }
+            if chance.hang <= 0, chance.foul != true {
+                stats.groundChances += 1
+                if chance.fielder > 5 { stats.outfieldChances += 1 }
+            }
         }
         if state.foulMiss != nil, lastFoulMiss != n {
             lastFoulMiss = n
@@ -149,6 +175,10 @@ enum BalanceRun {
         if let hit = state.hit, lastHit != n, settled {
             lastHit = n
             if hit.fielded == true { stats.fielded += 1 }
+            if hit.fielded == true, let c = hit.chance, c.hang <= 0, c.foul != true {
+                stats.groundFielded += 1
+                if c.fielder > 5 { stats.outfieldFielded += 1 }
+            }
             if hit.chance?.foul == true {
                 stats.inPlay += 1
                 if hit.fielded == true { stats.foulCatches += 1 }
@@ -173,6 +203,10 @@ enum BalanceRun {
                     stats.infieldSingles += 1
                 default: break
                 }
+            }
+            if hit.hang <= 0, hit.chance?.foul != true {
+                stats.groundBalls += 1
+                if [.single, .double, .triple].contains(hit.kind) { stats.groundHits += 1 }
             }
             switch hit.kind {
             case .single: stats.singles += 1; stats.hits += 1

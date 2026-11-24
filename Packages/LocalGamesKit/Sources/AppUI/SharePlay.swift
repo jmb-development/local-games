@@ -152,7 +152,7 @@ struct SharePlayCard: View {
                     .fill(AppTheme.Accent.sage)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
-                Text("On a FaceTime call").textRole(.eyebrow)
+                Text("On a call").textRole(.eyebrow)
                 Spacer(minLength: 0)
             }
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
@@ -163,7 +163,7 @@ struct SharePlayCard: View {
                         .foregroundStyle(AppTheme.Ink.primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    Text("They tap Join at the top of FaceTime and land in your lobby, wherever they are.")
+                    Text("They tap Join at the top of the call and land in your lobby, wherever they are.")
                         .textRole(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -172,7 +172,7 @@ struct SharePlayCard: View {
             Button {
                 Task { await controller.startOnCall() }
             } label: {
-                Label(controller.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
+                Label(controller.isStarting ? "Starting\u{2026}" : "Play on the call", systemImage: "shareplay")
                     .contentTransition(.opacity)
                     .frame(minHeight: 36)
             }
@@ -254,13 +254,13 @@ struct SharePlayCard: View {
 /// "On FaceTime" capsule shown in a lobby played over SharePlay: a solid sage capsule.
 struct SharePlayBadge: View {
     var body: some View {
-        Label("On FaceTime", systemImage: "shareplay")
+        Label("On the call", systemImage: "shareplay")
             .textRole(.chip)
             .foregroundStyle(AppTheme.Label.onSage)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.vertical, 6)
             .background(AppTheme.Accent.sage, in: .capsule)
-            .accessibilityLabel(Text("Playing over FaceTime with SharePlay"))
+            .accessibilityLabel(Text("Playing over the call with SharePlay"))
     }
 }
 #endif

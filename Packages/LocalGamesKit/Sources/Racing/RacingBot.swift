@@ -326,6 +326,11 @@ public struct RacingBot: GameBot {
         var corner = min(1, cornerFraction * band) * car.kartBuild.gripFactor
         if case .lateBrake = mistake { corner *= 1.3 }
         let anticipate = s + forwardSpeed * dt * 3
+        // A scene's slippery or skiddy road ahead (icing, flour, melting ice cream): a careful driver carries less
+        // speed into the bend, as a person would.
+        if let scene = course?.scene {
+            corner *= Self.cornerShare(on: scene.surface(atDistance: anticipate + 40, events: sceneEvents))
+        }
         // A boost raises the top speed for a moment: the same throttle share then means more speed, so aim at the
         // boosted top on straights and scale the pedal to it (corners still cap the speed).
         let topNow = RaceKart.params(for: car.kart).maxSpeed
@@ -524,8 +529,10 @@ public struct RacingBot: GameBot {
         // Open edges from here to a little past the aim point.
         for d in stride(from: s, through: ahead + 60, by: 30) {
             guard let section = scene.stretch(atDistance: d)?.section else { continue }
-            if section.left == .open { low = max(low, -(half - Self.openEdgeMargin)) }
-            if section.right == .open { high = min(high, half - Self.openEdgeMargin) }
+            // A kart that skids needs more room from a drop.
+            let margin = Self.openEdgeMargin + 40 * section.surface.slide
+            if section.left == .open { low = max(low, -(half - margin)) }
+            if section.right == .open { high = min(high, half - margin) }
         }
         var aim = min(max(lateral, low), high)
         // A gap with platforms: the next platform along that hasn't been driven past yet.
@@ -547,6 +554,15 @@ public struct RacingBot: GameBot {
 
     /// How far inside an open edge a bot keeps its kart's middle.
     static let openEdgeMargin: Double = 40
+
+    /// The share of its usual corner speed a bot takes onto `surface`: all of it on ordinary road, less where the
+    /// steering bites less or the kart skids (a slower corner keeps a sliding kart on the road).
+    /// (Only skiddy road counts, so the bots on the circuits that came before drive exactly as they did.)
+    static func cornerShare(on surface: RaceScene.Surface) -> Double {
+        guard surface.slide > 0 else { return 1 }
+        let grip = min(1, surface.grip)
+        return min(1, max(0.55, grip.squareRoot() * (1 - 0.35 * surface.slide)))
+    }
 
     /// Speed multiplier that keeps a race with people close: below 1 when far ahead of the best human still
     /// racing, above 1 when far behind, exactly 1 with no human in the race.

@@ -10,10 +10,6 @@ import RealtimeKit
 final class BaseballThrowMeterTests: XCTestCase {
     typealias B = Baseball
 
-    func testTheMeterIsOffForNow() {
-        XCTAssertFalse(B.throwMeter, "the owner turns it on after a playtest")
-    }
-
     // MARK: The needle and the verdict
 
     func testTheNeedleRunsUpAndBack() {
@@ -187,7 +183,6 @@ final class BaseballThrowMeterTests: XCTestCase {
     /// carries one (a phone built with the meter on, say), even one that makes no sense, or marked late, is exactly
     /// the throw without it, with no roll. With the meter on a release that makes no sense is turned away.
     func testWithTheMeterOffAReleaseChangesNothing() throws {
-        XCTAssertFalse(B.throwMeter)
         for chase in [true, false] {
             let t = try spoonBallThrowing(chase: chase)
             let at = t.live + 0.4

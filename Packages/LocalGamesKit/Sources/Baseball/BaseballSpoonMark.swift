@@ -49,7 +49,8 @@ public enum SpoonBallSpoonMark {
         public var isHit: Bool { [.sweetSpot, .bowl, .tip, .handle].contains(self) }
         /// The ball's middle went through the bowl (a hit, or a miss on the timing alone).
         public var inBowl: Bool { isHit || self == .early || self == .late }
-        /// The bowl's end that lights up: -1 the handle's (left on screen), +1 the tip's, 0 none.
+        /// The bowl's end that lights up: -1 the handle's (left on screen, for a right-handed batter; the mark is
+        /// drawn turned round for a left-handed one), +1 the tip's, 0 none.
         public var end: Int { self == .handle ? -1 : self == .tip ? 1 : 0 }
     }
 
@@ -62,8 +63,9 @@ public enum SpoonBallSpoonMark {
     public static func result(pitch: Baseball.PitchRecord, swing: Baseball.Swing,
                               difficulty: SpoonBallDifficulty) -> Result {
         let (under, side, spot) = Baseball.spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
-        // + : the spoon's middle right of the ball, so the ball was toward the handle (the batter is on the left).
-        let across = side / Baseball.reachRadii(swing.shape, difficulty: difficulty).x
+        // + : the ball was toward the handle: the spoon's middle right of the ball for a right-handed batter (on the
+        // left, the handle on the bowl's left), left of it for a left-handed one (the mark drawn mirrored).
+        let across = (swing.isLeft ? -side : side) / Baseball.reachRadii(swing.shape, difficulty: difficulty).x
         if Baseball.contact(pitch: pitch, swing: swing, difficulty: difficulty) != nil {
             if spot <= difficulty.tuning.perfectSpot { return .sweetSpot }
             if spot > endShare, abs(across) > abs(under) { return across > 0 ? .handle : .tip }

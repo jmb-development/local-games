@@ -6,8 +6,8 @@ import RealtimeKit
 
 /// Why a phone on the fielding side has no thumb controls on a ball in play, in one short line for the play line
 /// up top (`SpoonBallPlayLine`), so a child never looks at an empty screen wondering what to press. Whenever there
-/// is something to do, the controls for it are up instead (`SpoonBallControlSet`): the stick with Catch (or Dive)
-/// while the chance is mine, the throw pad while the ball is in my fielder's hand and someone is on the bases.
+/// is something to do, the controls for it are up instead (`SpoonBallControlSet`): the stick (and Dive, for a ball
+/// just out of reach) while the chance is mine, the throw pad while the ball is in my fielder's hand and someone is on the bases.
 ///
 /// When live base running opens a throw (`Baseball.openLiveThrow`): at the catch, at a loose ball's pick-up, and
 /// never after the throw (the one throw on from the base is the host's). So on a ball in play, my side's phone is in
@@ -15,7 +15,7 @@ import RealtimeKit
 ///
 /// | The ball | My controls | The line |
 /// |---|---|---|
-/// | coming to my fielder (`chance.by` me, or nobody) | stick + Catch / Dive, or tap anywhere | what to do |
+/// | coming to my fielder (`chance.by` me, or nobody) | stick (+ Dive when only a dive gets it) | what it is doing |
 /// | coming to a teammate's fielder | none | "Sam's ball" |
 /// | loose (missed, through, or nobody could reach it), not yet picked up | none | "Getting the ball" |
 /// | in my fielder's hand, someone on the bases | the throw pad | "Throw! Tap a base" |
@@ -104,9 +104,17 @@ extension BaseballClient {
     /// press, and no separate Dive button to find.
     public func diveIsTheTry(at now: Double) -> Bool { showsDive(at: now) }
 
-    /// The right thumb went down on the stick layer: the dive when the button says Dive, otherwise the catch.
+    /// The right thumb went down on the stick layer: the dive when the button says Dive, otherwise nothing (a
+    /// routine ball is caught by itself, `Baseball.catchesItself`; a press there could only spend the try early).
     public func rightThumbPress(at now: Double) -> [Baseball.Action] {
         diveIsTheTry(at: now) ? divePress(at: now) : catchPress(at: now)
+    }
+
+    /// The ball coming to my fielder is caught by itself as it gets there (`Baseball.catchesItself`): the play
+    /// line says so, and a press does nothing.
+    public func ballCatchesItself(at now: Double) -> Bool {
+        guard let chance = view?.chance, view?.throwChoice == nil else { return false }
+        return Baseball.catchesItself(chance, route: drawnRoute)
     }
 }
 

@@ -14,23 +14,28 @@ enum RaceSetupLayout {
     /// The garage panel's narrowest and widest.
     static let minGarageWidth: Double = 290
     static let maxGarageWidth: Double = 340
+    /// The garage's widest on a big screen (an iPad), where its part chips wrap onto rows instead of scrolling
+    /// sideways: three or four chips a row, so every part shows at once.
+    static let maxBigGarageWidth: Double = 480
     /// The widest the vote column (and the stacked layout) gets.
     static let maxVoteWidth: Double = ScreenLayout.readableWidth
 
-    /// The garage column's width beside the vote column, from the width inside the side margins.
-    static func garageWidth(inside width: Double) -> Double {
-        min(maxGarageWidth, max(minGarageWidth, (width - columnGap) * 0.47))
+    /// The garage column's width beside the vote column, from the width inside the side margins. `big` (an iPad)
+    /// allows a wider garage; a phone is never big, so phones keep 290 to 340.
+    static func garageWidth(inside width: Double, big: Bool = false) -> Double {
+        if big { return min(maxBigGarageWidth, max(minGarageWidth, (width - columnGap) * 0.42)) }
+        return min(maxGarageWidth, max(minGarageWidth, (width - columnGap) * 0.47))
     }
 
     /// The vote column's width beside the garage, from the width inside the side margins.
-    static func voteWidth(inside width: Double) -> Double {
-        max(0, min(maxVoteWidth, width - columnGap - garageWidth(inside: width)))
+    static func voteWidth(inside width: Double, big: Bool = false) -> Double {
+        max(0, min(maxVoteWidth, width - columnGap - garageWidth(inside: width, big: big)))
     }
 
     /// How far the side-by-side pair (vote column, gap, garage) sits in from each edge of the width inside the side
     /// margins once it is centred: 0 whenever the vote column is not capped (every phone).
-    static func sideBySideOffset(inside width: Double) -> Double {
-        let used = voteWidth(inside: width) + columnGap + garageWidth(inside: width)
+    static func sideBySideOffset(inside width: Double, big: Bool = false) -> Double {
+        let used = voteWidth(inside: width, big: big) + columnGap + garageWidth(inside: width, big: big)
         return max(0, (width - used) / 2)
     }
 

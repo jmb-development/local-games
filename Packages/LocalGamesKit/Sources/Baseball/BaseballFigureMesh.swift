@@ -28,8 +28,16 @@ public enum SpoonBallOutfit {
     /// `team`'s palette: the Tomatoes' or the Basils' bright and deep (`TeamColor.spoonBall`), the rest the kit's.
     public static func palette(team: Int) -> ToyFigurePalette {
         let t = min(max(team, 0), 1)
-        return ToyFigurePalette(key: "spoonball-figure-" + String(t), team: TeamColor.spoonBall[t])
+        var palette = ToyFigurePalette(key: "spoonball-figure-" + String(t), team: TeamColor.spoonBall[t])
+        // The fielder's mitt: a muted, warm quilted cream (not a stark linen slab) on a cuff in the team's deep, so
+        // it reads as part of the kit (the owner: "the oven mitt gloves look clunky").
+        palette.linen = mittCream
+        palette.cuff = TeamColor.spoonBall[t].deep
+        return palette
     }
+
+    /// The fielder's mitt's cream: the kitchen's linen warmed and dulled a little toward raw wood.
+    public static let mittCream = KitchenPalette.linen.mixed(with: KitchenPalette.woodRaw, amount: 0.22)
 }
 
 extension SpoonBallPieces {

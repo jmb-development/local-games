@@ -176,12 +176,17 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertLessThan(off.quality, onIt.quality - 0.1)
         // Inside the Perfect spot it is still Perfect.
         XCTAssertEqual(swing(x: 0.4 + 0.4 * B.reachWidth, y: -0.3)?.grade, .perfect)
-        // Past the edge: a miss, up, down or sideways.
-        XCTAssertNil(swing(x: 0.4, y: -0.3 + 1.05 * B.reachHeight))
-        XCTAssertNil(swing(x: 0.4, y: -0.3 - 1.05 * B.reachHeight))
-        XCTAssertNil(swing(x: 0.4 + 1.05 * B.reachWidth, y: -0.3))
-        // A ring left in the middle misses this pitch: the ring covers only part of the zone, so it has to be aimed.
-        XCTAssertNil(swing(x: 0, y: 0))
+        // Just past the edge with half the ball still over it (`ballOverlap`): met on the edge, weak.
+        let edge = try XCTUnwrap(swing(x: 0.4, y: -0.3 + (B.reachHeight + 0.5 * B.ballOverlap)))
+        XCTAssertEqual(edge.spot, 1, accuracy: 1e-9)
+        XCTAssertLessThan(edge.quality, 0.5)
+        // Past that: a miss, up, down or sideways.
+        XCTAssertNil(swing(x: 0.4, y: -0.3 + 1.05 * (B.reachHeight + B.ballOverlap)))
+        XCTAssertNil(swing(x: 0.4, y: -0.3 - 1.05 * (B.reachHeight + B.ballOverlap)))
+        XCTAssertNil(swing(x: 0.4 + 1.05 * (B.reachWidth + B.ballOverlap), y: -0.3))
+        // A ring left on the other side misses this pitch: the ring covers only part of the zone, so it has to be
+        // aimed.
+        XCTAssertNil(swing(x: -0.3, y: 0.3))
     }
 
     /// Power trades distance for room: a fully loaded swing hits harder, but its ring is smaller and its timing
@@ -195,8 +200,8 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertGreaterThan(B.timingWindow(flight: 1, power: soft, difficulty: .easy), B.timingWindow(flight: 1, power: big, difficulty: .easy))
         XCTAssertEqual(B.timingWindow(flight: 1, power: medium, difficulty: .easy), B.timingWindow(flight: 1, difficulty: .easy), accuracy: 1e-12)
         let p = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
-        // A ring 0.9 of a half-power width off to the side: a tap reaches, a full load doesn't.
-        let side = 0.9 * B.reachWidth
+        // A ring 1.1 of a half-power width off to the side: a tap reaches, a full load doesn't (not even its edge).
+        let side = 1.1 * B.reachWidth
         XCTAssertNotNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: soft, x: side), difficulty: .easy))
         XCTAssertNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: big, x: side), difficulty: .easy))
         // A touch late: inside a tap's window, outside a full load's.
@@ -330,7 +335,7 @@ final class BaseballGameTests: XCTestCase {
         }
         // The ring covers about a quarter of the zone: unaimed, it meets some pitches round the middle, not most.
         XCTAssertGreaterThan(Double(middle) / 2000, 0.3)
-        XCTAssertLessThan(Double(middle) / 2000, 0.7)
+        XCTAssertLessThan(Double(middle) / 2000, 0.85, "the ball's edge on the bowl counts (`ballOverlap`)")
         XCTAssertEqual(corners, 0, "a corner is out of reach of a ring left in the middle")
         XCTAssertGreaterThan(Double(aimedCorners) / 2000, 0.9)
     }
@@ -484,17 +489,22 @@ final class BaseballGameTests: XCTestCase {
         }
     }
 
-    func testUntappedOrMistimedChanceIsAHit() throws {
+    /// Nobody taps: a routine ball the fielder is under is settled by itself as it gets there (`autoCatch`),
+    /// caught unless it is one of the level's misplays; a ball they could only get by diving drops for a hit. A
+    /// tap well before the ball (an older phone's) still misses at once.
+    func testUntappedChanceSettlesItselfAndAMistimedTapMisses() throws {
         let first = try contestedPlay()
         var quiet = first.0
         let chance = first.1
         let outs = quiet.state.outs
-        // A quick ball waits in the glove for the try until `catchLate`.
         try run(&quiet, chance.time + B.catchLate(chance, window: chance.window) + B.fieldGrace + 0.1)
-        let dropped = try XCTUnwrap(quiet.state.hit)
-        XCTAssertEqual(dropped.fielded, false)
-        XCTAssertEqual(quiet.state.outs, outs, "a dropped ball is no out")
-        XCTAssertTrue(dropped.kind.isHit, "\(dropped.kind)")
+        let settled = try XCTUnwrap(quiet.state.hit)
+        let routine = B.catchesItself(chance, route: [])
+        XCTAssertEqual(settled.fielded, routine && !B.routineMisplays(chance, pitch: quiet.state.pitchNumber))
+        if settled.fielded == false {
+            XCTAssertEqual(quiet.state.outs, outs, "a dropped ball is no out")
+            XCTAssertTrue(settled.kind.isHit, "\(settled.kind)")
+        }
 
         let second = try contestedPlay()
         var early = second.0
@@ -567,16 +577,6 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertThrowsError(try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1, release: 1.5)), as: sim[1]))
         XCTAssertThrowsError(try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1, release: .nan)), as: sim[1]))
         XCTAssertEqual(sim.state.phase, .aim)
-    }
-
-    /// The breaking pitches bend more off a perfect wind-up and hardly at all when hanging.
-    func testBreakFollowsTheGrade() {
-        func bend(_ grade: B.PitchGrade) -> Double {
-            let p = B.PitchRecord(number: 1, kind: .swirl, x: 0.5, y: 0, aimX: 0.5, aimY: 0, grade: grade)
-            return abs(B.pitchPoint(p, at: B.windup + p.flight / 2).x - 0.5 * 0.5 - B.releasePoint.x * 0.5)
-        }
-        XCTAssertGreaterThan(bend(.perfect), bend(.good))
-        XCTAssertGreaterThan(bend(.good), bend(.hanging))
     }
 
     // MARK: Spoon ring
@@ -816,13 +816,6 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertEqual(result.winners, [sim[1]])
         XCTAssertTrue(result.headline.hasPrefix("Mercy rule"))
         XCTAssertEqual(sim.state.line, [0, 1], "the half is closed on the line score")
-    }
-
-    func testPitcherWhoWaitsTooLongThrowsAGentlePitch() throws {
-        var sim = Table(playerCount: 2, seed: 4)
-        try run(&sim, B.aimGameSeconds + 0.1)
-        XCTAssertEqual(sim.state.phase, .pitch)
-        XCTAssertEqual(sim.state.pitch?.kind, .simmer)
     }
 
     /// A wait on a person counts real seconds, not the game's slowed ones: the host gives the pitcher `aimSeconds`

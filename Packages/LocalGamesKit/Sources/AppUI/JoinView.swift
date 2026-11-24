@@ -218,7 +218,7 @@ private struct JoinBrowserContent: View {
             .padding(AppTheme.Spacing.m)
             .cardSurface()
             if !isInCall {
-                Label("Far apart? Start a FaceTime call. The host can then play over the call instead.",
+                Label("Far apart? Start a phone or FaceTime call. The host can then play over the call instead.",
                       systemImage: "video.fill")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.Ink.secondary)
@@ -232,8 +232,8 @@ private struct JoinBrowserContent: View {
 
     /// On a FaceTime call, joining happens from the call itself, not from this screen.
     private var faceTimeCard: some View {
-        InfoCard(systemImage: "shareplay", tint: AppTheme.Accent.sage, title: "On a FaceTime call?",
-                 message: "You don't need this screen. Ask the host to tap Play on FaceTime, then tap Join at the top of your call.")
+        InfoCard(systemImage: "shareplay", tint: AppTheme.Accent.sage, title: "On a call?",
+                 message: "You don't need this screen. Ask the host to tap Play on the call, then tap Join at the top of your call.")
             .transition(.opacity.combined(with: .offset(y: -8)))
     }
 

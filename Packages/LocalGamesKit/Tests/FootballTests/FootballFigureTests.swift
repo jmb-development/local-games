@@ -22,10 +22,10 @@ final class FootballFigureTests: XCTestCase {
             ("kneeLeft", board(p.shinLeft.position, s)), ("kneeRight", board(p.shinRight.position, s)),
             ("handLeft", board(p.handLeft, s)), ("handRight", board(p.handRight, s)),
         ]
-        for (name, shin) in [("Left", p.shinLeft), ("Right", p.shinRight)] {
+        for (name, foot) in [("Left", p.footLeft), ("Right", p.footRight)] {
             for x: Float in [-0.5, 0.5] {
                 for y: Float in [-0.18, 0.18] {
-                    let corner = shin.point([ToyFigure.shoeAhead + x * ToyFigure.shoe.x, -ToyFigure.shin - 0.12 + y, 0])
+                    let corner = foot.point([ToyFigure.shoeAhead + x * ToyFigure.shoe.x, -ToyFigure.shoeDrop + y, 0])
                     points.append(("shoe\(name)", board(corner, s)))
                 }
             }

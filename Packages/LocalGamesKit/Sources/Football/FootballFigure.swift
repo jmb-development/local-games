@@ -281,18 +281,18 @@ public enum KickaboutFigure {
         func y(_ local: SIMD3<Float>) -> Float { turn.act(local).y + s.lift }
         let p = s.pose
         // Unrolled (no arrays): this runs for every figure every frame.
-        let sole = -ToyFigure.shin - 0.12 - ToyFigure.shoe.y / 2
+        let sole = -ToyFigure.shoeDrop - ToyFigure.shoe.y / 2
         let w = ToyFigure.shoe.z / 2
         let heel = ToyFigure.shoeAhead - ToyFigure.shoe.x / 2, toe = ToyFigure.shoeAhead + ToyFigure.shoe.x / 2
-        func shoe(_ shin: ToyFigure.Joint) -> Float {
+        func shoe(_ shin: ToyFigure.Joint, _ foot: ToyFigure.Joint) -> Float {
             min(y(shin.position) - ToyFigure.legRadius,
-                y(shin.point([heel, sole, -w])), y(shin.point([heel, sole, w])),
-                y(shin.point([toe, sole, -w])), y(shin.point([toe, sole, w])))
+                y(foot.point([heel, sole, -w])), y(foot.point([heel, sole, w])),
+                y(foot.point([toe, sole, -w])), y(foot.point([toe, sole, w])))
         }
         let d = ToyFigure.torsoDepth / 2, half = ToyFigure.torsoWidth / 2, b = ToyFigure.torsoBottom
         let torso = min(y(p.chest.point([-d, b, -half])), y(p.chest.point([-d, b, half])),
                         y(p.chest.point([d, b, -half])), y(p.chest.point([d, b, half])))
-        return min(shoe(p.shinLeft), shoe(p.shinRight), torso, y(p.headCentre) - ToyFigure.headRadius)
+        return min(shoe(p.shinLeft, p.footLeft), shoe(p.shinRight, p.footRight), torso, y(p.headCentre) - ToyFigure.headRadius)
     }
 
     /// How much of the kick shows at `u` (0...1): straight in, held through the swing and follow-through, then
@@ -322,12 +322,16 @@ public enum KickaboutFigure {
                                              bend: bend)
         let thigh = ToyFigure.Joint(hip, ToyFigure.frame(down: knee - hip, forward: [1, 0, 0]))
         let shin = ToyFigure.Joint(knee, ToyFigure.frame(down: reached - knee, forward: [1, 0, 0]))
+        // The foot turns at the ankle only to keep the shoe out of the board (`footOnTable`).
+        let foot = ToyFigure.footOnTable(shin: shin)
         if side == .left {
             pose.thighLeft = thigh
             pose.shinLeft = shin
+            pose.footLeft = foot
         } else {
             pose.thighRight = thigh
             pose.shinRight = shin
+            pose.footRight = foot
         }
     }
 

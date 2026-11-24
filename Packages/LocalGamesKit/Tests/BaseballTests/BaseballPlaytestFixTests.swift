@@ -62,13 +62,13 @@ final class BaseballPlaytestFixTests: XCTestCase {
         XCTAssertEqual(B.relayPickBase(view), 2, "the view says where the ball is, for the camera and the pad")
         XCTAssertNil(view.throwChoice, "not the first throw's pick: the camera frames this only if it means to")
         XCTAssertEqual(B.openPick(view), relay)
-        XCTAssertTrue(relay.targets.contains(1), "first is starred: the batter is still on the way")
-        XCTAssertEqual(relay.auto, 1)
+        XCTAssertTrue(relay.targets.contains(1), "first is lit: the batter is still on the way")
+        XCTAssertTrue(relay.targets.contains(relay.auto), "the star is a throw that gets someone")
         let phone = BaseballClient(me: me)
         phone.receive(view, at: 0)
         XCTAssertTrue(phone.showsThrowPad)
         XCTAssertEqual(phone.throwPadLook(2, at: 10), .idle, "not to the bag the ball is on")
-        XCTAssertEqual(phone.recommendedThrow, 1)
+        XCTAssertEqual(phone.recommendedThrow, relay.auto)
         // A tap on first at once.
         _ = try B.reduce(&state, .action(.throwTo(B.ThrowAttempt(pitch: state.pitchNumber, base: 1,
                                                                  time: B.phaseElapsed(state))), from: me))
@@ -268,12 +268,14 @@ final class BaseballPlaytestFixTests: XCTestCase {
 
     // MARK: Defending a steal
 
-    /// The tap's release: best on the catch, slower off it, never worse than `stealTapWorst`.
-    func testTheThrowDownIsTimedOnTheCatch() {
-        XCTAssertEqual(B.stealTapRelease(off: 0), B.stealTapBest)
-        XCTAssertLessThan(B.stealTapBest, B.stealThrowRelease, "a good tap beats the computer's average")
-        XCTAssertGreaterThan(B.stealTapRelease(off: 0.3), B.stealTapRelease(off: 0.1))
-        XCTAssertEqual(B.stealTapRelease(off: 5), B.stealTapWorst)
+    /// The throw down leaves on the tap: a tap as the catcher gets the ball is the quickest throw there is (and
+    /// beats the computer's average), and a later tap's throw leaves just that much later (no timing window to hit).
+    func testTheThrowDownLeavesOnTheTap() {
+        XCTAssertEqual(B.stealTapRelease(after: 0), B.stealTapBest)
+        XCTAssertLessThan(B.stealTapBest, B.stealThrowRelease, "a quick tap beats the computer's average")
+        for after in [0.05, 0.2, 0.4] {
+            XCTAssertEqual(B.stealTapRelease(after: after) - B.stealTapRelease(after: 0), after, accuracy: 1e-9)
+        }
     }
 
     /// A person fielding against a steal: the steal names them, one tap on Throw! sets the release, and the race is
@@ -300,8 +302,10 @@ final class BaseballPlaytestFixTests: XCTestCase {
         XCTAssertTrue(phone.stealThrowIsMine)
         XCTAssertTrue(phone.stealIsOn)
         XCTAssertNil(phone.throwOnSteal(at: 0.2), "not yet: the ball is still on its way")
-        try tick(&state) { B.phaseElapsed($0) >= pitch.plateTime + B.stealTapIdeal }
-        let tap = pitch.plateTime + B.stealTapIdeal
+        XCTAssertFalse(phone.stealThrowLive(at: pitch.plateTime - 0.05), "lit only once the catcher has it")
+        try tick(&state) { B.phaseElapsed($0) >= pitch.plateTime }
+        let tap = pitch.plateTime
+        XCTAssertTrue(phone.stealThrowLive(at: tap))
         let action = try XCTUnwrap(phone.throwOnSteal(at: tap))
         XCTAssertFalse(phone.stealThrowIsMine, "one tap")
         _ = try B.reduce(&state, .action(action, from: me))

@@ -65,6 +65,13 @@ public struct BaseballBot: GameBot {
     private var nextChaseAt: TimeInterval = 0
     private var chaseError = Vec2.zero
     private var chaseSeq = 0
+    /// Cutting off a grounder on the stick (a person's seat it plays, `Baseball.cutRun`): when its thumb goes to the
+    /// stick (play clock), how far along and across the ball's path it misjudges where it will meet it (field
+    /// units), the last stick it sent, and when it sent it.
+    private var cutStart: TimeInterval = 0
+    private var cutError = Vec2.zero
+    private var cutLast: Vec2?
+    private var cutSentAt: TimeInterval = -1
 
     /// The throw choice being played: when to pick and the base (nil: let the window run out).
     private var throwFor: Int?
@@ -97,8 +104,22 @@ public struct BaseballBot: GameBot {
     // MARK: Skill knobs
 
     /// Spread (seconds) of the bot's swing timing at a 1 second pitch (faster pitches tighten the window, so
-    /// the same spread misses more).
-    var timingSpread: Double { skill.scaled(weakest: 0.14, strongest: 0.04) }
+    /// the same spread misses more): never wider than `widestTiming`, so even the youngest level's computers
+    /// time the ball about as well as a person does (see `widestTiming`).
+    var timingSpread: Double {
+        let widest = Self.widestTiming - Self.youngestTighter * max(1 - skill.level / 0.5, 0)
+        return min(skill.scaled(weakest: 0.14, strongest: 0.04), widest)
+    }
+    /// The widest a computer batter's timing spreads (seconds at a 1 second pitch). The Nov 23 foul rules turn a
+    /// swing more than about 0.62 of the timing window off into a foul (`Baseball.timingSpray`), which a person
+    /// at the plate meets about three times in ten (the owner: it "feels decent"); the weakest computers spread
+    /// 0.14, a whole window, and fouled off 42 % of what they met, struck out 491 times in 60 games and scored 3.0
+    /// runs a game. Held to this, the youngest level fouls about 30 % (a person's share) and puts the ball in
+    /// play; the levels that already timed it this well are unchanged.
+    static let widestTiming = 0.09
+    /// How much tighter still at the youngest level (eased off by the middle one), so the youngest level's
+    /// computers put the ball in play rather than fouling it off.
+    static let youngestTighter = 0.015
     /// Spread (zone units) of where it puts its spoon ring against the ball, up and down and side to side.
     var heightSpread: Double { skill.scaled(weakest: 0.26, strongest: 0.077) }
     var sideSpread: Double { skill.scaled(weakest: 0.25, strongest: 0.075) }
@@ -123,16 +144,23 @@ public struct BaseballBot: GameBot {
     /// and the chance it doesn't steer at all.
     var chaseReaction: Double { skill.scaled(weakest: 0.6, strongest: 0.15) }
     var chaseAimError: Double { skill.scaled(weakest: 4, strongest: 0.5) }
-    var chaseSkip: Double { skill.scaled(weakest: 0.3, strongest: 0) }
-    /// The chance it runs a dive down itself (which earns a fly ball's window, `Baseball.hustledDive`): never for
-    /// the weakest, so a weak computer fielder catches no more than it did before steering, and only some of the
-    /// time for the strongest, so the runs a game stay near what they were.
-    var chaseDive: Double { skill.scaled(weakest: 0, strongest: 0.5) }
+    var chaseSkip: Double { skill.scaled(weakest: 0.15, strongest: 0) }
+    /// The chance it runs a dive down itself (which earns a fly ball's window, `Baseball.hustledDive`): most of the
+    /// time at every level. (It was never for the weakest and half the time for the strongest, to keep the runs a
+    /// game where they were: the weakest then left a catchable fly to a dive they mostly missed, a third of all
+    /// their fly balls dropped, John, Nov 24. Their mistakes are now the misplays and throws their level rolls,
+    /// `Baseball.computerLevel`.)
+    var chaseDive: Double { skill.scaled(weakest: 0.65, strongest: 0.95) }
     /// The chance it lays out when its steered fielder ends up just out of reach (`Baseball.laysOut`); otherwise
     /// it lets the ball drop in. Weak computers rarely do.
     var layoutWill: Double { skill.scaled(weakest: 0.1, strongest: 0.8) }
     /// Marks a second while it steers.
     static let botChaseRate = 4.0
+    /// Cutting off a grounder (a person's seat): seconds from the crack to its thumb pushing the stick (a child
+    /// watches the ball come off the spoon first), and how far (field units) its read of where it meets the ball's
+    /// path is off, along the path and across it.
+    var cutReaction: Double { skill.scaled(weakest: 0.5, strongest: 0.22) }
+    var cutAimError: Double { skill.scaled(weakest: 2.4, strongest: 0.6) }
     /// Stealing: seconds into the pitch before it means to send its runners; how slow off the mark it can be after
     /// that (seconds, without allowing for it: the weakest often go after the pitcher has let go, a late jump that
     /// is mostly thrown out); how far off (seconds) its read of the race with the catcher's throw is; the margin it
@@ -185,7 +213,7 @@ public struct BaseballBot: GameBot {
                 guard t >= pitch.plateTime else { return .wait }
                 done = true
                 let bunt = Baseball.Swing(pitch: pitch.number, time: pitch.plateTime, height: swingAim.y,
-                                          x: swingAim.x, kind: .bunt)
+                                          x: swingAim.x, kind: .bunt, left: view.batsLeft == true)
                 guard Baseball.contact(pitch: pitch, swing: bunt, difficulty: view.level) != nil else {
                     return .play(.take(pitch.number))
                 }
@@ -195,7 +223,7 @@ public struct BaseballBot: GameBot {
                 guard t >= at else { return .wait }
                 done = true
                 return .play(.swing(Baseball.Swing(pitch: pitch.number, time: t, height: swingAim.y, x: swingAim.x,
-                                                   kind: swingKind)))
+                                                   kind: swingKind, left: view.batsLeft == true)))
             }
             guard t >= pitch.plateTime + 0.25 else { return .wait }
             done = true
@@ -240,6 +268,11 @@ public struct BaseballBot: GameBot {
                 catchAt = min(max(0.05, chance.time + gaussian() * spread),
                               chance.time + chance.window + Baseball.fieldGrace - 0.1)
                 if chance.by == me { planChase(chance) }
+                if chance.by == me, chance.cutUntil != nil { planCut() }
+            }
+            // A grounder on a person's seat: cut it off on the stick (`Baseball.cutRun`), nothing else to press.
+            if chance.by == me, chance.cutUntil != nil {
+                return cutMark(view, chance: chance, now: ctx.now).map { .play(.chase($0)) } ?? .wait
             }
             if chance.by == me, let mark = chaseMark(view, chance: chance, now: ctx.now) {
                 return .play(.chase(mark))
@@ -253,6 +286,9 @@ public struct BaseballBot: GameBot {
                     caught = true
                 }
             }
+            // A routine ball is caught by the host as it gets there, for a computer as for a person
+            // (`Baseball.autoCatch`): the computer only ever tries for a dive.
+            if Baseball.catchesItself(chance, route: view.route ?? []) { return .wait }
             guard !caught, ctx.now - chanceArrived >= catchAt else { return .wait }
             // A computer reacts at once: its timing is spread round the ball's arrival, as it always was. A quick
             // ball waits in the glove for a person's try (`Baseball.catchLate`); a computer that would have been
@@ -303,6 +339,45 @@ public struct BaseballBot: GameBot {
         return Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: t, target: target)
     }
 
+    /// Cutting off a grounder: its reaction and its misjudgement for this ball.
+    private mutating func planCut() {
+        cutStart = max(0.1, cutReaction + Double.random(in: -0.08...0.08, using: &rng))
+        cutError = Vec2(gaussian() * cutAimError, gaussian() * cutAimError * 0.5)
+        cutLast = nil
+        cutSentAt = -1
+    }
+
+    /// The next stick mark while it cuts off a grounder, as a child with a phone would push it: let go at first
+    /// (the phone opens the run so; the fielder's automatic first move goes on, `Baseball.cutAutoPace`), then,
+    /// after its reaction, pushed full toward where it reckons it meets the
+    /// ball's path (the first point on it it can get to before the ball, off by its misjudgement), easing off as it
+    /// gets there and let go on the spot. Sent at most `chaseSendRate` a second, only for a real change.
+    private mutating func cutMark(_ view: Baseball.PublicView, chance: Baseball.FieldChance,
+                                  now: TimeInterval) -> Baseball.ChaseMark? {
+        let t = now - chanceArrived
+        let route = view.route ?? []
+        guard t < Baseball.steerUntil(chance) - 0.02, Baseball.cutScoop(route: route, chance: chance).map({ $0.time > t })
+                ?? true else { return nil }
+        guard t - cutSentAt >= 1 / Baseball.chaseSendRate - 1e-9 else { return nil }
+        var sent = Vec2.zero
+        if t >= cutStart {
+            let at = Baseball.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: t)
+            if let meet = Baseball.cutMeeting(chance, from: at, at: t) {
+                let goal = meet.point + meet.along * cutError.x + Vec2(meet.along.y, -meet.along.x) * cutError.y
+                sent = Baseball.stickToward(goal, from: at)
+            }
+        }
+        if let last = cutLast {
+            let still = sent.length < 1e-9, wasStill = last.length < 1e-9
+            if still && wasStill { return nil }
+            if still == wasStill, (sent - last).length < Baseball.stickSendChange { return nil }
+        }
+        cutLast = sent
+        cutSentAt = t
+        chaseSeq += 1
+        return Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: t, stick: sent)
+    }
+
     /// Running the runners (base running, the live play): after a reaction delay it looks at them every `runLook`
     /// seconds, lead runner first. A runner it could send on goes when the race there looks safe by `runDaring` (by
     /// its own reckoning, off by up to `runJudgement`) against where the ball is and when it can be thrown
@@ -314,6 +389,13 @@ public struct BaseballBot: GameBot {
         let t = now - playArrived
         if nextRunLook < 0 { nextRunLook = runReaction + Double.random(in: 0...0.2, using: &runRng) }
         // (A tolerance: the look lands on a host step, and the clock's rounding at another pace mustn't move it.)
+        // Caught in a rundown: it jukes, away from the ball and back once it is in the glove ahead (every step:
+        // a turn too late is a tag; `Baseball.rundownSteer`, the same as auto running's).
+        if run.done == nil, let want = Baseball.rundownSteer(run, at: t), let rd = run.liveRundown {
+            runSeq += 1
+            return Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq, runner: rd.start, go: want == rd.high,
+                                    time: t, to: want)
+        }
         guard t >= nextRunLook - 1e-6 else { return nil }
         nextRunLook = t + Self.runLook
         guard run.done == nil, (run.calls ?? 0) < Baseball.runCallCap - 1,
@@ -348,7 +430,9 @@ public struct BaseballBot: GameBot {
     /// spare it wants before it sends a runner.
     var runReaction: Double { skill.scaled(weakest: 0.8, strongest: 0.3) }
     var runJudgement: Double { skill.scaled(weakest: 0.35, strongest: 0.1) }
-    var runDaring: Double { skill.scaled(weakest: 0.35, strongest: 0.2) }
+    /// (It was 0.35 down to 0.2: only sure things, so plays at the bag were seldom close, `BaseballPlaysBotTests`.
+    /// Bolder still, 0.2 down to 0.05, put the youngest's double plays outside `BaseballFlightBalanceTests`' band.)
+    var runDaring: Double { skill.scaled(weakest: 0.28, strongest: 0.12) }
     /// How often it looks at its runners.
     static let runLook = 0.3
 
@@ -386,8 +470,12 @@ public struct BaseballBot: GameBot {
             // keeps it, and throws once a runner breaks and a throw would get them.
             guard let guess = pickBase, t >= chance.time, t <= choice.lastPick, let run = view.run, run.anyoneToGet,
                   Baseball.throwInUseful(from: chance.point)
-                    || Baseball.bestLiveThrow(run, from: chance.point, leaves: max(t, Baseball.liveRelease(chance)),
-                                              fielder: chance.fielder) != nil else {
+                    || Baseball.bestLiveThrow(Baseball.fielderView(run, at: t), from: chance.point,
+                                              leaves: max(t, Baseball.liveRelease(chance)),
+                                              fielder: chance.fielder) != nil
+                    || Baseball.contestedThrow(Baseball.fielderView(run, at: t), from: chance.point,
+                                               leaves: max(t, Baseball.liveRelease(chance)),
+                                               fielder: chance.fielder) != nil else {
                 return .wait
             }
             let base = !pickSensible && choice.targets.contains(guess) ? guess : choice.auto
@@ -478,7 +566,10 @@ public struct BaseballBot: GameBot {
         // Weaker bots tend to let go a touch early (hanging it) rather than boil over.
         let lean = skill.scaled(weakest: -0.04, strongest: 0)
         let release = min(max(kind.sweetSpot + lean + gaussian() * releaseSpread, 0), 1)
-        return BaseballClient.aim(kind: kind, target: Vec2(x, y), release: release)
+        var aim = BaseballClient.aim(kind: kind, target: Vec2(x, y), release: release)
+        // Its level goes with the pitch: how steady its fielders are is the host's to roll (`computerLevel`).
+        aim.level = Baseball.round(skill.level, 3)
+        return aim
     }
 
     private mutating func planSwing(_ pitch: Baseball.PitchRecord, view: Baseball.PublicView) {

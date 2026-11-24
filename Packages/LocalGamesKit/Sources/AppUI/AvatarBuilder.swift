@@ -32,6 +32,11 @@ struct AvatarBuilder: View {
                 swatches(.skin, colors: AvatarPalettes.skins, label: "Skin tone")
             case .hair:
                 options(.hair, names: AvatarLook.hairNames)
+                let cuts = AvatarLook.cutNames(hair: look.hair)
+                if cuts.count > 1 {
+                    Text("Cut").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+                    options(.cut, names: cuts, selectedValue: look.cutIndex)
+                }
                 swatches(.hairColor, colors: AvatarPalettes.hairColors, label: "Hair color")
             case .eyes:
                 options(.eyes, names: AvatarLook.eyesNames)
@@ -45,18 +50,27 @@ struct AvatarBuilder: View {
                 options(.extra, names: AvatarLook.extraNames)
             case .body:
                 chips(.build, names: AvatarLook.buildNames, label: "Build")
+                chips(.shape, names: AvatarLook.shapeNames, label: "Shape")
                 chips(.height, names: AvatarLook.heightNames, label: "Height")
                 swatches(.shirt, colors: AvatarPalettes.shirts, label: "Shirt color", big: true)
+                chips(.undershirt, names: AvatarLook.undershirtNames, label: "Undershirt sleeves", columns: 3)
+                chips(.socks, names: AvatarLook.socksNames, label: "Socks", columns: 3)
+                chips(.shoes, names: AvatarLook.shoesNames, label: "Shoes", columns: 3)
+                // How the player bats and throws (Spoon Ball stands them in that batter's box and puts the glove
+                // on the other hand).
+                chips(.bats, names: AvatarLook.handNames, label: "Bats")
+                chips(.throwing, names: AvatarLook.handNames, label: "Throws")
             }
         }
         .animation(AppTheme.Motion.state, value: tab)
     }
 
-    /// A grid of thumbnails: my character with each option of `part`.
-    private func options(_ part: AvatarLook.Part, names: [String]) -> some View {
+    /// A grid of thumbnails: my character with each option of `part` (the first `names.count` of them; the
+    /// selected one is `selectedValue` when the part's value wraps, as a cut does).
+    private func options(_ part: AvatarLook.Part, names: [String], selectedValue: Int? = nil) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
-            ForEach(0..<part.count, id: \.self) { value in
-                let selected = look[part] == value
+            ForEach(0..<min(part.count, names.count), id: \.self) { value in
+                let selected = (selectedValue ?? look[part]) == value
                 Button {
                     look[part] = value
                     onPick()
@@ -84,12 +98,13 @@ struct AvatarBuilder: View {
         }
     }
 
-    /// A row of word chips for a body part the portrait doesn't show (build, height): the 3D figure above shows
-    /// it.
-    private func chips(_ part: AvatarLook.Part, names: [String], label: String) -> some View {
+    /// Word chips for a part the portrait doesn't show (build, shape, height, the kit): the 3D figure above shows
+    /// it. One row, or a grid of `columns` for a longer list.
+    private func chips(_ part: AvatarLook.Part, names: [String], label: String, columns: Int? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
-            HStack(spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns ?? names.count),
+                      spacing: 8) {
                 ForEach(0..<part.count, id: \.self) { value in
                     let selected = look[part] == value
                     Button {

@@ -21,7 +21,9 @@ import RealtimeKit
 public struct RaceScene: Sendable {
     /// Which cup the scene belongs to.
     public enum Cup: Int, Sendable, CaseIterable {
-        case dinner, cookout
+        case dinner, cookout, midnight
+        /// The Bake Sale Cup (`BakeSaleCup`): four slots of its own, after the twelve classics.
+        case bakeSale
     }
 
     // MARK: Road surfaces
@@ -58,6 +60,24 @@ public struct RaceScene: Sendable {
             case foil
             /// Picnic plastic (a cooler lid, a tray).
             case plastic
+            /// Flour heaped in soft dunes: dusty, and it skids (a puff trail behind every kart).
+            case flour
+            /// Rolled-out dough: soft and sticky, with stretchy edges.
+            case dough
+            /// Poured icing: slick and glossy.
+            case icing
+            /// A field of sprinkles: bumpy, the kart shimmies over them.
+            case sprinkles
+            /// A cooling rack: wire bars with the worktop showing through the gaps; it rattles.
+            case rack
+            /// A frosted fridge shelf: frost crystals on cold white plastic, icy and slick.
+            case frost
+            /// Packed snow in a freezer drawer: crunchy, soft going.
+            case snow
+            /// A pool of spilled milk: glossy, slippery, rippling.
+            case milk
+            /// Spilled cereal: a crunchy, bumpy field of flakes and rings.
+            case cereal
         }
 
         public var look: Look
@@ -68,12 +88,23 @@ public struct RaceScene: Sendable {
         /// Grip lost per completed lap of the kart driving it (ice cream melting): the grip is
         /// `grip - gripPerLap * lap`, never below `minGrip`.
         public var gripPerLap: Double
+        /// How much of a turn's sideways momentum carries on as a skid (0 = none, as on the classic deck): on flour
+        /// or icing the tail steps out and the kart slides wide of where it is pointed (`RacePhysics.kartStep`).
+        public var slide: Double
+        /// How far the nose shimmies either way over bumps at full speed, in radians (0 = smooth road).
+        public var shimmy: Double
+        /// The distance from one bump to the next (sprinkles, the bars of a rack).
+        public var bumpSpacing: Double
 
-        public init(_ look: Look, grip: Double = 1, speed: Double = 1, gripPerLap: Double = 0) {
+        public init(_ look: Look, grip: Double = 1, speed: Double = 1, gripPerLap: Double = 0, slide: Double = 0,
+                    shimmy: Double = 0, bumpSpacing: Double = 30) {
             self.look = look
             self.grip = grip
             self.speed = speed
             self.gripPerLap = gripPerLap
+            self.slide = slide
+            self.shimmy = shimmy
+            self.bumpSpacing = max(4, bumpSpacing)
         }
 
         /// The least grip any surface ever has.
@@ -102,6 +133,24 @@ public struct RaceScene: Sendable {
         public static let grass = Surface(.grass, speed: 0.9)
         /// Ice cream: slippery, and slipperier every lap as it melts.
         public static let iceCream = Surface(.iceCream, grip: 0.8, gripPerLap: 0.12)
+        /// Flour dunes: soft going that skids; the tail steps out in a bend and the kart drifts wide.
+        public static let flour = Surface(.flour, grip: 0.9, speed: 0.9, slide: 0.5)
+        /// Rolled dough: sticky and slow, but it holds you in a bend.
+        public static let dough = Surface(.dough, grip: 1.1, speed: 0.7)
+        /// Poured icing: fast and slick, the steering barely bites and the kart slides a little.
+        public static let icing = Surface(.icing, grip: 0.6, slide: 0.2)
+        /// Sprinkles: bumpy, the nose shimmies, a touch slower.
+        public static let sprinkles = Surface(.sprinkles, speed: 0.93, shimmy: 0.075, bumpSpacing: 38)
+        /// A cooling rack: the wires rattle under the wheels.
+        public static let rack = Surface(.rack, grip: 0.92, shimmy: 0.03, bumpSpacing: 14)
+        /// A frosted fridge shelf: the steering bites less and the kart slides wide in a bend.
+        public static let frost = Surface(.frost, grip: 0.72, slide: 0.32)
+        /// Packed freezer snow: soft and draggy, a little skiddy, a gentle crunch under the wheels.
+        public static let snow = Surface(.snow, grip: 0.86, speed: 0.86, slide: 0.15, shimmy: 0.025, bumpSpacing: 26)
+        /// Spilled milk: very slippery, the kart skates wide of where it points.
+        public static let milk = Surface(.milk, grip: 0.6, slide: 0.62)
+        /// Spilled cereal: crunchy and bumpy, the nose shimmies over the flakes and it holds you up a little.
+        public static let cereal = Surface(.cereal, speed: 0.88, shimmy: 0.085, bumpSpacing: 34)
     }
 
     /// What is beside the road on one side of a stretch.

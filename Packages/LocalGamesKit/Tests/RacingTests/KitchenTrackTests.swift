@@ -330,7 +330,10 @@ final class KitchenTrackTests: XCTestCase {
     }
 
     func testHillsRaiseTheRoadSmoothly() throws {
-        let circuit = try XCTUnwrap((0..<RaceTracks.count).map { RaceCircuit.local(.classic($0)) }
+        // (Every classic slot is a scene now, and the scenes have no bread loaf hills: the generated circuits do.)
+        let ids = (0..<RaceTracks.count).map { RaceTrackID.classic($0) }
+            + (1...40).map { RaceTrackID.generated(seed: UInt32($0) &* 2_654_435_761) }
+        let circuit = try XCTUnwrap(ids.lazy.map { RaceCircuit.local($0) }
             .first { $0.features.contains { $0.kind == .hill } })
         let course = RaceCourse.course(for: circuit)
         let hill = try XCTUnwrap(course.hills.first)

@@ -610,6 +610,23 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             if hit.carried == true { line.add("carried", true) }
             lines.append(line)
         }
+        // Each throw after the throw on (`HitRecord.onward`), as it is made: from the bag the one before went to.
+        if let hit = a.hit, let more = hit.onward, more.count > (b.hit?.onward?.count ?? 0),
+           let plan = Baseball.throwTimeline(hit) {
+            let legs = plan.legs
+            for k in (b.hit?.onward?.count ?? 0)..<more.count {
+                let leg = legs[legs.count - more.count + k]
+                var line = Line("throw")
+                line.add("from", leg.fromBase.map(Self.baseName) ?? "")
+                line.add("to", Self.baseName(leg.base))
+                line.add("leg", legs.count - more.count + k + 1)
+                line.add("release", leg.start)
+                line.add("arrive", leg.arrive)
+                if leg.metOnTheWay { line.add("onBag", leg.caught) }
+                if more[k].wide == true { line.add("wide", true) }
+                lines.append(line)
+            }
+        }
 
         // The running play.
         lines += runningChanges(b, a)
@@ -736,8 +753,8 @@ public final class SpoonBallRecorder: @unchecked Sendable {
                 }
                 if let hit = a.hit, let plan = Baseball.throwTimeline(hit) {
                     // When the ball is on the bag in the cover's glove (the call's moment).
-                    let arrive = plan.relayStart != nil && plan.relayBase == e.base ? (plan.relayCaught ?? plan.relayArrive)
-                        : plan.base == e.base ? plan.caught : nil
+                    // (The latest throw to that bag made by the call: the first, the throw on, or one after.)
+                    let arrive = plan.legs.last { $0.base == e.base && $0.start <= e.at + 1e-6 }?.caught
                     line.add("ballAt", arrive)
                 }
                 if let onBag = run.covers?.onBag(e.base) { line.add("coverOn", onBag) }

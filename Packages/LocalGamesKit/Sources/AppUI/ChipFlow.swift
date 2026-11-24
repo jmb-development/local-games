@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Rows of chips, left to right, starting a new row when the next chip would not fit. The arithmetic behind
 /// `ChipFlow`, kept apart from SwiftUI so it can be tested anywhere.

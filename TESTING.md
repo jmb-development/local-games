@@ -40,14 +40,56 @@ and stay in the PR tier whatever they are called.
 its simulations too (Spoon Ball's flight-balance and follow-camera sweeps take minutes each). For Spoon Ball use the
 focused modes instead; both run in parallel:
 
-- `scripts/test.sh spoonball`: Spoon Ball's quick tier plus `WireShapeTests`, about half a minute. Run this
-  while you work.
+- `scripts/test.sh spoonball`: Spoon Ball's quick tier plus `WireShapeTests`, about two minutes on a MacBook Air
+  (debug builds pose the figures slowly, so keep its sweeps small). Run this while you work.
 - `scripts/test.sh spoonball-slow`: Spoon Ball's simulations and sweeps (`…BotTests`, `…SoakTests`,
-  `…CompetitiveTests`, the flight, flight-balance, follow-camera, foul-pop and chase sweeps), about five minutes.
+  `…CompetitiveTests`, the flight, flight-balance, follow-camera, foul-pop and chase sweeps), about nine minutes, most of it the
+  follow-camera sweep.
   Run it once before you report, not on every change.
 
 For one class or test, `--filter` is still right (`scripts/test.sh --filter BaseballTests.BaseballThrowTests`); add
 `--parallel` when the filter covers more than a few classes.
+
+## What a good Spoon Ball test checks
+
+Spoon Ball changes every day: tuning, poses, the camera, the computers. A test should fail only when something a
+player or the rules would notice is broken, not when a number was deliberately changed. Before you add or fix a
+test, ask "what would a player, or the other phone, see go wrong if this failed?" If the answer is "nothing, a
+constant moved", it is the wrong test.
+
+Check:
+
+- **The rules.** Counts, outs, force and tag plays, runs, innings, who bats and who fields.
+- **Sync and the wire.** The host and every phone agree; an old view still decodes; nothing new is sent while a
+  feature's gate is off.
+- **Determinism.** The same seed and inputs give the same game.
+- **What the player must see.** The ball, the fielder going for it, the bases at a throw: on screen and clear of
+  the thumbs and the HUD.
+- **No clipping and no jumps.** Nothing goes into the table or the wall, arms stay out of the body, the ball is
+  in the glove at a catch, and nothing moves further in a frame than it can.
+- **Balance as a band.** A foul rate between a quarter and a third, drops by level, steals by skill: a range the
+  design wants, over enough games or seeds that one change of luck can't flip it.
+- **Relations, not values.** "Pro's window is tighter than Easy's", "the pad's guard is shorter than the gap
+  between taps", "the far ball is boosted, up to a cap", rather than the numbers themselves.
+
+Don't:
+
+- **Pin a tuning constant** (`XCTAssertEqual(B.diveWindow, 0.26)`), a pixel rectangle, a camera position, or a
+  formula copied out of the code. If a constant matters, assert what it is for.
+- **Pin what one seed does.** Search seeds for the situation you need ("the first grounder with a runner on
+  first"), or assert a rate over many seeds. Never keep a hand-made list of seeds that happen to work, and never a
+  recorded golden file of per-seed outcomes.
+- **Test a look or setting that doesn't ship.** Test the sizes and builds players get (`SpoonBallProportions` as
+  it stands, flight on and off while that gate exists), not the knobs' other positions.
+- **Copy another test's check** at another scale or through another helper. One strict check beats two.
+- **Sweep more than needed in the quick tier.** Poses are smooth: a 5 by 5 grid of aims and a dozen moments of a
+  swing find what 121 aims and 29 moments do. A sweep over hundreds of plays or whole bot games belongs in a
+  class the slow tier picks up (`…SoakTests`, `…BotTests` or a listed sweep).
+- **Spam failures.** A sweep should stop after a few failing cases and say which invariant broke, with the seeds
+  (`BaseballFollowCameraTests.everyWatch` does this).
+
+When a deliberate change breaks a test, look at what the test protects. If the invariant still holds and only the
+number moved, rewrite the test to check the invariant. Don't re-record the number.
 
 ## How agents work with CI
 
@@ -76,7 +118,8 @@ they arrive, the actions it sends and its own marks. Code: `Sources/Baseball/Bas
 **Marking a moment.** When something feels weird, mark it right then: tap twice with two fingers anywhere on the
 screen (the top half is best: a finger on the bottom half also swings or catches), or open the "..." menu and pick
 **Felt weird** (the first item). The phone taps and says "Marked". Swing timings in a recording include the batter's
-40 ms lead (`Baseball.swingLead`): a swing logged at -25 ms was tapped 65 ms before the ball crossed. The summary shows what happened in the 5 seconds either side.
+lead (`Baseball.swingLead`, 0 since 3c74557; it was 40 ms for one build, when a swing logged at -25 ms was tapped
+65 ms before the ball crossed). The summary shows what happened in the 5 seconds either side.
 
 **Practice.** In a match against the computer, open "..." and pick **Practice**: choose what you play (Bat and run,
 or Field), the ball (a live pitch, or a scripted ball: grounders to each infielder, a comebacker, liners to each

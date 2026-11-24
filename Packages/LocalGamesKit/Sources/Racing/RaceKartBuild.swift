@@ -91,7 +91,7 @@ public enum KartParts {
         KartPart(slot: .wheels, index: 2, name: "Meatballs", blurb: "Extra grip, a little slower",
                  symbol: "circle.fill", stats: KartStats(speed: -1, grip: 1)),
         KartPart(slot: .wheels, index: 3, name: "Donuts", blurb: "Roll fast once they get going",
-                 symbol: "life.preserver.fill", stats: KartStats(speed: 1, accel: -1)),
+                 symbol: "lifepreserver.fill", stats: KartStats(speed: 1, accel: -1)),
     ]
 
     public static let toppings: [KartPart] = [

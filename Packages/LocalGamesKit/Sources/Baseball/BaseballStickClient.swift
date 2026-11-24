@@ -13,8 +13,7 @@ extension BaseballClient {
     public var usesStick: Bool { steeringEnabled }
 
     /// The stick layer came up for a chance that is mine to run: the run is the stick's from here, opened with a
-    /// let-go mark (on Easy the fielder jogs toward the ball at half speed until the stick is pushed, on Pro they
-    /// stand). Sent once, as the play's first mark; nil once the run has a mark, or with nothing to run. VoiceOver
+    /// let-go mark (until the stick is pushed the fielder runs under the ball by themselves, as a computer's does). Sent once, as the play's first mark; nil once the run has a mark, or with nothing to run. VoiceOver
     /// doesn't open it: its plain Catch (`field`) keeps the fielder running to the ball by themselves.
     ///
     /// A layer that comes up while the match is `paused` (the host takes no input) opens the run as of the pause
@@ -25,7 +24,7 @@ extension BaseballClient {
         guard usesStick, steersChance, let chance = view?.chance, sentRoute.isEmpty, queuedMark == nil,
               lastSentStick == nil else { return nil }
         let time = playTime(at: now)
-        guard time < chance.time else { return nil }
+        guard time < Baseball.steerUntil(chance) else { return nil }
         guard !paused else {
             queuedMark = (target: nil, stick: .zero, time: time)
             refreshDrawnRoute()
@@ -43,7 +42,7 @@ extension BaseballClient {
         return sendStick(now: now, force: false)
     }
 
-    /// The left thumb came off the stick: let go (on Easy the fielder jogs on to the ball, on Pro they pull up).
+    /// The left thumb came off the stick: let go (the fielder runs on under the ball by themselves).
     public func stickReleased(now: Double) -> Baseball.Action? {
         guard stickScreen != nil else { return nil }
         stickScreen = nil
@@ -61,7 +60,7 @@ extension BaseballClient {
     func sendStick(now: Double, force: Bool) -> Baseball.Action? {
         guard let view, let chance = view.chance, steersChance else { return nil }
         let time = playTime(at: now)
-        guard time < chance.time else { return nil }
+        guard time < Baseball.steerUntil(chance) else { return nil }
         let field = stickScreen.map { stickField($0) } ?? .zero
         let last = queuedMark?.stick ?? lastSentStick
         if last == nil, field.length < 1e-9 { return nil }
@@ -86,7 +85,9 @@ extension BaseballClient {
     /// (`flushingStick`). Not running the chance: the old tap (`field`).
     public func catchPress(at now: Double) -> [Baseball.Action] {
         guard usesStick, steersChance, let chance = view?.chance else { return field(at: now).map { [$0] } ?? [] }
-        guard waitingTry == nil else { return [] }
+        guard waitingTry == nil, !Baseball.isCut(chance, route: drawnRoute) else { return [] }
+        // A routine ball is caught by itself as it gets there (`Baseball.catchesItself`): nothing to press.
+        if Baseball.catchesItself(chance, route: drawnRoute) { return [] }
         let time = playTime(at: now)
         if time < Baseball.chaseBandOpens(chance) {
             if earlyTapAt == nil {
@@ -145,13 +146,14 @@ extension BaseballClient {
     /// reach as the ball arrives, within a dive of it.
     func stickShowsDive(at now: Double) -> Bool {
         guard steersChance, chaseBandIsOpen(at: now), let chance = view?.chance else { return false }
-        let gap = Baseball.chaseGap(route: drawnRoute, chance: chance)
-        return gap > Baseball.fielderReach + 1e-6 && gap <= Baseball.fielderReach + Baseball.diveRange
+        return Baseball.diveIsTheTry(chance, route: drawnRoute)
     }
 
-    /// A quick ball is in the glove and waits for my try (`Baseball.catchLate`): the hint says "Catch it now!".
+    /// A quick ball the fielder dives for is still in time for my Dive (`Baseball.catchLate`). A routine ball
+    /// never waits: it is caught by itself (`Baseball.catchesItself`).
     public func ballWaitsForMe(at now: Double) -> Bool {
-        guard canField, myCatch == nil, let chance = view?.chance, chance.by == nil || chance.by == me else {
+        guard canField, myCatch == nil, let chance = view?.chance, chance.by == nil || chance.by == me,
+              Baseball.diveIsTheTry(chance, route: drawnRoute) else {
             return false
         }
         let time = playTime(at: now)

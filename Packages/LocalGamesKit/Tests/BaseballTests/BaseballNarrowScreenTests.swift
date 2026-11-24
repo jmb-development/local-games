@@ -18,9 +18,11 @@ final class BaseballNarrowScreenTests: XCTestCase {
 
     func testPhonesAreUnchanged() {
         for size in phones {
-            XCTAssertEqual(N.tangentScale(width: size.x, height: size.y), 1, "\(size)")
-            for fov: Float in [37, 38, 40, 41, 42] {
-                XCTAssertEqual(N.fieldOfView(fov, width: size.x, height: size.y), fov, "\(size)")
+            for widening: Float in [0, 0.5, 1] {
+                XCTAssertEqual(N.tangentScale(width: size.x, height: size.y, widening: widening), 1, "\(size)")
+                for fov: Float in [4, 37, 38, 40, 41, 42] {
+                    XCTAssertEqual(N.fieldOfView(fov, width: size.x, height: size.y, widening: widening), fov, "\(size)")
+                }
             }
         }
         // Not laid out yet: unchanged.
@@ -38,6 +40,34 @@ final class BaseballNarrowScreenTests: XCTestCase {
             let phone = tan(F.field.fieldOfView / 2 * .pi / 180) * N.phoneAspect
             XCTAssertEqual(across, phone, accuracy: 1e-4, "\(size)")
         }
+    }
+
+    /// The shots of the field take the whole widening on an iPad; the shots along the pitch none (they keep the
+    /// phone's vertical framing: `BaseballPadFramingTests`), and the camera eases between the two as it moves.
+    func testOnlyTheFieldShotsWiden() {
+        for kind: F.ShotKind in [.field, .infield, .chase(x: 10, y: 60)] {
+            XCTAssertEqual(kind.shot.widening, 1, "\(kind)")
+        }
+        for kind: F.ShotKind in [.batting, .plateSide, .moundSide, .moundThird] {
+            XCTAssertEqual(kind.shot.widening, N.alongThePitch, "\(kind)")
+        }
+        for size in pads {
+            XCTAssertEqual(N.tangentScale(width: size.x, height: size.y, widening: N.alongThePitch), 1, "\(size)")
+            let half = N.tangentScale(width: size.x, height: size.y, widening: 0.5)
+            XCTAssertGreaterThan(half, 1)
+            XCTAssertLessThan(half, N.tangentScale(width: size.x, height: size.y), "\(size)")
+        }
+        var camera = SpoonBallCamera(.batting)
+        XCTAssertEqual(camera.shot.widening, N.alongThePitch)
+        var last = camera.widening
+        for _ in 0..<120 {
+            camera.follow(.field, dt: 1.0 / 60)
+            XCTAssertGreaterThanOrEqual(camera.widening, last - 1e-6, "only ever widens on the way out")
+            XCTAssertLessThan(camera.widening - last, 0.2, "eased, no jump")
+            last = camera.widening
+        }
+        XCTAssertEqual(camera.widening, 1, accuracy: 0.01, "settled on the field shot")
+        XCTAssertEqual(camera.shot.widening, camera.widening)
     }
 
     /// The field shot's edges: a point at the left and right edge of the SE's picture stays on a 4:3 screen.

@@ -47,6 +47,30 @@ public enum KitchenLighting {
     public static let rimElevation: Float = 28
     public static let rimOffset: Float = 30
 
+    /// The light a scene is lit by. `day` is the warm kitchen of every scene (the default). `night` is the kitchen at
+    /// night, lit by the open fridge, the moon through the window and the warm lights under the cabinets: a cool
+    /// blue-white key from the same direction (the same shadows), a warm amber fill from the other side so the
+    /// shaded sides of things glow warm against the cool lit ones, a cold rim, and a night environment for glaze
+    /// and steel to reflect. It is a mood, never darkness: the key stays nearly as strong and the fill is stronger,
+    /// so a night scene reads as brightly as a day one (3D scenes never go dark).
+    public enum Mood: Sendable, Equatable {
+        case day, night
+    }
+
+    /// Night key (moonlight and the fridge's glow), fill (the under-cabinet lights) and rim colours and strengths.
+    public static let nightKey = HexColor(0xD2DEF5)
+    public static let nightKeyIntensity: Float = 3000
+    public static let nightFill = HexColor(0xFFC88E)
+    public static let nightFillIntensity: Float = 1000
+    public static let nightFillIntensityNoIBL: Float = 1500
+    public static let nightRim = HexColor(0xBFE3FF)
+    public static let nightRimIntensity: Float = 800
+    /// The night environment's colours: a deep blue overhead, a pale cool window, the warm counter below.
+    public static let nightSky = HexColor(0x5A6C96)
+    public static let nightZenith = HexColor(0x34406A)
+    public static let nightWindow = HexColor(0xE4EEFF)
+    public static let nightBounce = HexColor(0x9C7550)
+
     /// Set false to skip the generated image-based light (key + fill only, fill raised to 1300, ceramic roughness
     /// 0.45). The IBL initialisers are new; verify on device before relying on them.
     public static var usesImageBasedLight = true
@@ -66,6 +90,10 @@ public enum KitchenLighting {
         public var focus: SIMD3<Float>
         /// Scene size used for shadow range and light placement.
         public let span: Float
+        /// The mood it is lit for (`apply`).
+        public private(set) var mood: Mood = .day
+        /// The camera yaw it was last aimed for (the environment is drawn for it).
+        private var cameraYaw: Float = 0
 
         init(key: DirectionalLight, fill: DirectionalLight, rim: DirectionalLight? = nil, environment: Entity?,
              focus: SIMD3<Float>, span: Float) {
@@ -79,6 +107,7 @@ public enum KitchenLighting {
 
         /// Re-aims key and fill for a camera at `cameraYaw` (radians, see `KitchenLighting`).
         public func aim(cameraYaw: Float) {
+            self.cameraYaw = cameraYaw
             KitchenLighting.place(key, yaw: cameraYaw - KitchenLighting.radians(KitchenLighting.keyAzimuth),
                                   elevation: KitchenLighting.keyElevation, focus: focus, distance: span)
             KitchenLighting.place(fill, yaw: cameraYaw - KitchenLighting.radians(KitchenLighting.keyAzimuth) + .pi,
@@ -86,6 +115,28 @@ public enum KitchenLighting {
             if let rim {
                 KitchenLighting.place(rim, yaw: cameraYaw + .pi + KitchenLighting.radians(KitchenLighting.rimOffset),
                                       elevation: KitchenLighting.rimElevation, focus: focus, distance: span)
+            }
+        }
+
+        /// Relights the scene for `mood`: the key, fill and rim colours and strengths, and the environment glaze and
+        /// steel reflect. Cheap; call it when a scene of a different mood is built (a no-op if it already is).
+        public func apply(_ mood: Mood) {
+            guard mood != self.mood else { return }
+            self.mood = mood
+            let night = mood == .night
+            key.light.color = (night ? KitchenLighting.nightKey : KitchenPalette.keyLight).uiColor
+            key.light.intensity = night ? KitchenLighting.nightKeyIntensity : KitchenLighting.keyIntensity
+            fill.light.color = (night ? KitchenLighting.nightFill : KitchenPalette.fillLight).uiColor
+            if environment == nil {
+                fill.light.intensity = night ? KitchenLighting.nightFillIntensityNoIBL : KitchenLighting.fillIntensityNoIBL
+            } else {
+                fill.light.intensity = night ? KitchenLighting.nightFillIntensity : KitchenLighting.fillIntensity
+            }
+            rim?.light.color = (night ? KitchenLighting.nightRim : KitchenPalette.window).uiColor
+            rim?.light.intensity = night ? KitchenLighting.nightRimIntensity : KitchenLighting.rimIntensity
+            if let environment, let resource = KitchenLighting.environmentResource(cameraYaw: cameraYaw, mood: mood) {
+                environment.components.set(ImageBasedLightComponent(source: .single(resource),
+                                                                    intensityExponent: KitchenLighting.iblExponent))
             }
         }
 
@@ -156,37 +207,45 @@ public enum KitchenLighting {
     // MARK: Environment
 
     private static var environmentCache: [Int: EnvironmentResource] = [:]
+    private static var nightEnvironmentCache: [Int: EnvironmentResource] = [:]
 
     /// The generated environment: a 128 x 64 equirectangular image with the `wall` colours overhead, a bright
     /// `window` patch at the key light's direction and the warm `tableBounce` below the horizon. Cached per 15
     /// degrees of camera yaw. Nil if creation fails.
-    public static func environmentResource(cameraYaw: Float) -> EnvironmentResource? {
+    public static func environmentResource(cameraYaw: Float, mood: Mood = .day) -> EnvironmentResource? {
         let bucket = Int((radiansToDegrees(cameraYaw) / 15).rounded())
-        if let hit = environmentCache[bucket] { return hit }
-        guard let image = environmentImage(keyYaw: Float(bucket) * radians(15) - radians(keyAzimuth)),
-              let resource = try? EnvironmentResource(equirectangular: image, withName: "KitchenEnvironment\(bucket)")
+        let night = mood == .night
+        if let hit = night ? nightEnvironmentCache[bucket] : environmentCache[bucket] { return hit }
+        guard let image = environmentImage(keyYaw: Float(bucket) * radians(15) - radians(keyAzimuth), mood: mood),
+              let resource = try? EnvironmentResource(equirectangular: image,
+                                                      withName: "KitchenEnvironment\(night ? "Night" : "")\(bucket)")
         else { return nil }
-        environmentCache[bucket] = resource
+        if night { nightEnvironmentCache[bucket] = resource } else { environmentCache[bucket] = resource }
         return resource
     }
 
-    /// The environment image (exposed for previews and tests on device).
-    public static func environmentImage(keyYaw: Float) -> CGImage? {
+    /// The environment image (exposed for previews and tests on device). At `night` the sky is a deep blue, the
+    /// window patch a pale cool moonlight and the counter below the warm amber of the under-cabinet lights.
+    public static func environmentImage(keyYaw: Float, mood: Mood = .day) -> CGImage? {
+        let night = mood == .night
+        let wall = night ? nightSky : KitchenPalette.wall, zenith = night ? nightZenith : KitchenPalette.wallZenith
+        let bounce = night ? nightBounce : KitchenPalette.tableBounce
+        let windowLight = night ? nightWindow : KitchenPalette.window
         let w = 128, h = 64
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let W = CGFloat(w), H = CGFloat(h)
         // CoreGraphics origin is bottom-left: y = H is the zenith row, y = 0 the nadir.
-        let sky = [KitchenPalette.wall.uiColor.cgColor, KitchenPalette.wallZenith.uiColor.cgColor] as CFArray
+        let sky = [wall.uiColor.cgColor, zenith.uiColor.cgColor] as CFArray
         if let g = CGGradient(colorsSpace: nil, colors: sky, locations: [0, 1]) {
             ctx.saveGState()
             ctx.clip(to: CGRect(x: 0, y: H / 2, width: W, height: H / 2))
             ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: H / 2), end: CGPoint(x: 0, y: H), options: [])
             ctx.restoreGState()
         }
-        let ground = [KitchenPalette.tableBounce.uiColor.cgColor,
-                      KitchenPalette.tableBounce.mixed(with: KitchenPalette.chocolate, amount: 0.4).uiColor.cgColor] as CFArray
+        let ground = [bounce.uiColor.cgColor,
+                      bounce.mixed(with: KitchenPalette.chocolate, amount: 0.4).uiColor.cgColor] as CFArray
         if let g = CGGradient(colorsSpace: nil, colors: ground, locations: [0, 1]) {
             ctx.saveGState()
             ctx.clip(to: CGRect(x: 0, y: 0, width: W, height: H / 2))
@@ -198,7 +257,7 @@ public enum KitchenLighting {
         var u = 0.5 + CGFloat(keyYaw) / (2 * .pi)
         u -= floor(u)
         let centre = CGPoint(x: u * W, y: H * 0.75)
-        let window = [KitchenPalette.window.uiColor(alpha: 1).cgColor, KitchenPalette.window.uiColor(alpha: 0).cgColor] as CFArray
+        let window = [windowLight.uiColor(alpha: 1).cgColor, windowLight.uiColor(alpha: 0).cgColor] as CFArray
         if let g = CGGradient(colorsSpace: nil, colors: window, locations: [0, 1]) {
             for dx in [-W, 0, W] {   // wrap around the seam
                 let c = CGPoint(x: centre.x + dx, y: centre.y)

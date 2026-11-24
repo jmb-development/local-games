@@ -105,13 +105,20 @@ public enum BoardLayout3D {
     public static let matTop: Double = 0.6
     /// The placemat's half size (x, z) in cm, a little larger than the board box.
     public static let matHalf: (x: Double, z: Double) = (scale * 0.5 + 3, scale * Board.aspect * 0.5 + 3)
-    /// Figurine scale (1 cm of the kit's 4.3 cm figure = this many cm): about 6.9 cm tall, 4.5 cm across the base
-    /// (as big as six can be while a crowd of six still stands round its own tile).
+    /// The stand's scale (the old peg figurine's: 1 of its units = this many cm): its base is 4.5 cm across (as
+    /// big as six can be while a crowd of six still stands round its own tile).
     public static let figureUnit: Double = 1.6
-    /// Radius of a figurine's base disc (the kit's base is 1.4 x its body).
+    /// Radius of a piece's stand (the peg's base, 1.4 x its body).
     public static var figureBaseRadius: Double { 1.4 * figureUnit }
-    /// A figurine's height (the kit's figure is about 4.3 cm at unit 1).
-    public static var figureHeight: Double { 4.3 * figureUnit }
+    /// The stand's height (the peg's base, 0.4 of its unit).
+    public static var standHeight: Double { 0.4 * figureUnit }
+    /// The person on the stand: the kitchen games' toy figure (`ToyFigure`, 5.9 units to the top of a plain bare
+    /// head, 6.25 for the tallest look) drawn this many cm per unit, so its reach round its feet (1.7 units, 2.0 cm)
+    /// stays inside the stand.
+    public static let personScale: Double = 1.15
+    /// A piece's height, stand to the top of the head: room for the tallest look (0.64 + 6.25 x 1.15 = 7.8 cm) and
+    /// a little hair. What the camera keeps on screen and the die floats over.
+    public static var figureHeight: Double { standHeight + 6.4 * personScale }
 
     /// Where a board point (x 0...1, y 0...aspect) lies on the table, at height `y`.
     public static func world(boardX x: Double, boardY y: Double, height: Double = 0) -> SIMD3<Double> {
@@ -167,15 +174,15 @@ public enum BoardLayout3D {
     }
 
     /// The row: across between neighbours, front to back between the two halves, and how far the mover stands
-    /// forward of the front half (cm). Neighbours stand 4 cm apart across the screen: more than a body's width
-    /// (3.2 cm, the head is narrower), so no body or head overlaps another on screen; front to back 2.4 cm, so
+    /// forward of the front half (cm). Neighbours stand 4 cm apart across the screen: more than a figure's width
+    /// (2.8 cm across the arms, the head 2.2 to 2.4), so no body or head overlaps another on screen; front to back 2.4 cm, so
     /// their bases (4.5 cm across) clear each other on the table (sqrt(4^2 + 2.4^2) = 4.66 cm apart). Four
     /// pieces span 12 cm across, 8.4 cm from the middle with the bases: the row runs across the screen, and the
     /// camera turns the road up the screen, so it stands beside the road, not on the next space.
     public static let crowdPitch: Double = 4.0
     public static let crowdDepth: Double = 2.4
     public static let crowdLead: Double = 0.6
-    /// A figurine's body radius (the kit's body is 1 unit across its middle; the head is narrower).
+    /// A piece's body radius, generous: the person's shoulders and arms reach 1.4 cm out, the head 1.1 to 1.2.
     public static var figureBodyRadius: Double { figureUnit }
 
     /// Radius of the ring five or six pieces stand on (chords between neighbours at least a base and a bit).
@@ -292,8 +299,8 @@ public enum BoardLayout3D {
 //                              bottom 118 at the roll (Roll bar, home indicator, 8 air): free area 393 x 530 pt.
 //   375 x 667 (iPhone SE):     top 165, bottom 84: free area 375 x 418 pt.
 //
-// Vertical field of view 40 degrees: at camera distance d the screen is 0.73 d cm tall at the subject. A figurine
-// is 6.9 cm tall and spaces are about 10 cm apart, so six spaces of path are about 60 cm.
+// Vertical field of view 40 degrees: at camera distance d the screen is 0.73 d cm tall at the subject. A piece
+// is 8 cm tall and spaces are about 10 cm apart, so six spaces of path are about 60 cm.
 //
 // 1. The mover is the subject. Every composed shot (the roll, a fork, each space of a move, the landing) stands
 //    the mover's feet at one spot of the free area, `BoardCamera.moverAnchor`: the middle across, two thirds of
@@ -670,7 +677,7 @@ public enum BoardCamera {
 
     /// Where the composed shots stand the mover's feet: across the free area (0 leading edge ... 1 trailing) and
     /// down it (0 top ... 1 bottom). The middle across, two thirds of the way down: the road ahead has the upper
-    /// two thirds of the free area to run up into, and the figure (about 7 cm tall, with the die over it) stands
+    /// two thirds of the free area to run up into, and the figure (about 8 cm tall, with the die over it) stands
     /// in the lower middle.
     public static let moverAnchor = SIMD2<Double>(0.5, 0.66)
     /// The other spots a shot may use when the default would draw the mover clearly smaller (all inside

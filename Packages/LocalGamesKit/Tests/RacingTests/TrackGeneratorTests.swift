@@ -145,9 +145,9 @@ final class TrackGeneratorTests: XCTestCase {
         }
         XCTAssertEqual(RaceTrackID.classic(1).wireValue, 1)
         XCTAssertEqual(RaceTrackID.generated(seed: 0).wireValue, -1)
-        XCTAssertEqual(RaceTrackID.classic(13).wireValue, 1, "out-of-range classics wrap")
+        XCTAssertEqual(RaceTrackID.classic(RaceTracks.count + 1).wireValue, 1, "out-of-range classics wrap")
         XCTAssertEqual(RaceTrackID(wireValue: Int.min), .generated(seed: .max), "any integer decodes")
-        XCTAssertEqual(RaceTracks.info(RaceTrackID.classic(14)).id, 2)
+        XCTAssertEqual(RaceTracks.info(RaceTrackID.classic(RaceTracks.count + 2)).id, 2)
     }
 
     func testStateAndViewRoundTripWithAGeneratedTrack() throws {

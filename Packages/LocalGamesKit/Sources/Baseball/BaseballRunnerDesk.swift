@@ -616,6 +616,14 @@ extension BaseballClient {
         if let last = run.events?.last, t - last.at < Self.runCallShows, t >= last.at, last.out || !gliding {
             return "\(last.out ? "Out" : "Safe") at \(Baseball.runBaseName(last.base))!"
         }
+        // A close play being staged: the slide and the tag are in, the call is a beat away (`RunPlay.calling`).
+        if let close = run.calling?.first(where: { t >= $0.met - 0.2 }) {
+            return "Close play at \(Baseball.runBaseName(close.base))"
+        }
+        // Caught between bases: Run and Back still steer them (`Baseball.Rundown`).
+        if let rd = run.liveRundown {
+            return "Rundown! Run or Back to get to \(Baseball.runBaseName(rd.low)) or \(Baseball.runBaseName(rd.high))"
+        }
         let holding = spots.filter(\.holding)
         if run.flyUp, !holding.isEmpty {
             if holding.count == 1, let base = holding.first?.start, (1...3).contains(base) {
@@ -794,7 +802,9 @@ extension BaseballClient {
             let t = pitchTime(at: now)
             return (1...3).filter { view.hasRunner(on: $0) }.compactMap { base -> RunnerDot? in
                 guard let steal = view.steal, steal.has(base) else {
-                    return RunnerDot(start: base, s: Double(base) + Baseball.leadOff(base: base), heading: 0,
+                    return RunnerDot(start: base, s: Double(base) + Baseball.pitchLead(base: base, pitchTime: t,
+                                                                                         plateTime: view.pitch?.plateTime),
+                                     heading: 0,
                                      picked: target == base, target: base, standing: true)
                 }
                 let spot = Baseball.stealSpot(steal, base: base, at: t)
@@ -860,6 +870,9 @@ public struct DrawnRunner: Sendable, Hashable {
     public var fade = 1.0
     /// Put out on this play: standing still as he fades is the out, not a runner stuck between bases.
     public var out = false
+    /// Which way they are running along the base path (bases a second, from the follower: negative going back to a
+    /// bag). The figure faces the way it runs (`Baseball.runnerFacing`), never backpedalling.
+    public var pace = 0.0
 
     public init(start: Int, s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0,
                 lean: Double = 0, holding: Bool = false, lit: Int? = nil) {
@@ -877,6 +890,35 @@ public struct DrawnRunner: Sendable, Hashable {
 }
 
 extension Baseball {
+    /// Which way a runner at `s` (bases along the path) faces, running at `pace` (bases a second, negative going
+    /// back): the way they run, turned round to go back to a bag (in a rundown too), rather than backpedalling (John,
+    /// Nov 23); along the path toward the next base when standing or barely moving (a lead, a lean, a slide).
+    /// Running through a bag (rounding it, or turned round going back past it) the facing swings from one leg's
+    /// line to the next's across the bag (`runnerRoundWindow` either side), in step with the feet, rather than all at
+    /// once on the bag.
+    public static func runnerFacing(s: Double, pace: Double) -> Vec2 {
+        let ahead = basePath(min(s + 0.05, 4)) - basePath(s)
+        var along = ahead.length > 1e-9 ? ahead.normalized
+            : (basePath(s) - basePath(max(s - 0.05, 0))).normalized
+        let bag = s.rounded()
+        if abs(pace) > runnerTurnPace, bag >= 1, bag <= 3, abs(s - bag) < runnerRoundWindow {
+            let into = (basePath(bag) - basePath(bag - 0.05)).normalized
+            let outOf = (basePath(bag + 0.05) - basePath(bag)).normalized
+            let u = (s - bag + runnerRoundWindow) / (2 * runnerRoundWindow)
+            let w = u * u * (3 - 2 * u)
+            along = (into * (1 - w) + outOf * w).normalized
+        }
+        return pace < -runnerTurnPace ? along * -1 : along
+    }
+
+    /// How far either side of a bag (bases) a runner going through it turns from one line to the next: about a
+    /// figure's height.
+    public static let runnerRoundWindow = 0.06
+
+    /// Going back slower than this (bases a second) a runner still faces ahead: a shuffle back onto the bag from a
+    /// lead, or the follower settling.
+    public static let runnerTurnPace = 0.12
+
     /// A put-out runner stays drawn in full this long (play seconds), slowing to a stop, then fades over
     /// `outFadeSeconds`; the same on every phone (the host's out time, `RunnerSpot.outFor`).
     public static let outFadeHold = 0.2
@@ -912,8 +954,10 @@ extension BaseballClient {
                 // A tag-up on: the base ahead glows the moment the fly is caught, where to go.
                 if lit == nil, let run, run.done == nil, tagUpOpen(spot, run: run) { lit = spot.start + 1 }
                 let fade = Baseball.outFade(spot.outFor)
+                // Into a bag with a throw coming (and on every close play): feet first (`Baseball.liveSlide`).
+                let slide = Baseball.liveSlide(start: spot.start, run: run, hit: hit, at: self.playTime(at: now))
                 var runner = DrawnRunner(start: spot.start, s: spot.s, visible: fade > 0 && (spot.start != 0 || batterOff),
-                                         holding: spot.holding && !spot.out, lit: lit)
+                                         slide: slide, holding: spot.holding && !spot.out, lit: lit)
                 runner.fade = fade
                 runner.out = spot.out
                 drawn.append(runner)
@@ -955,14 +999,143 @@ extension BaseballClient {
                 if steal.ends == nil { stealers |= 1 << (base - 1) }
             }
             for base in 1...3 where view.hasRunner(on: base) && stealers & (1 << (base - 1)) == 0 {
-                drawn.append(DrawnRunner(start: base, s: Double(base) + Baseball.leadOff(base: base), visible: true))
+                drawn.append(DrawnRunner(start: base, s: Double(base) + Baseball.pitchLead(
+                    base: base, pitchTime: pitchTime, plateTime: view.pitch?.plateTime), visible: true))
             }
         } else if view.phase != .switchSides && view.phase != .over {
+            // A couple of steps off the bag (`standingLead`), shuffling out with the pitch (`pitchLead`).
+            let during = view.phase == .pitch ? pitchTime : nil
             for base in 1...3 where view.hasRunner(on: base) {
-                // Off the bag toward the next one, beside (not in front of) the fielder there.
-                drawn.append(DrawnRunner(start: base, s: Double(base) + Baseball.leadOff(base: base), visible: true))
+                drawn.append(DrawnRunner(start: base, s: Double(base) + Baseball.pitchLead(
+                    base: base, pitchTime: during, plateTime: view.pitch?.plateTime), visible: true))
             }
         }
         return drawn
+    }
+}
+
+// MARK: - One runner button (Nov 23 evening: one runner at a time, no timer)
+
+/// What the one runner button does now: the call it sends (`go`, to `to`) for runner `runner` (by where they
+/// started the play).
+public struct RunnerToggle: Sendable, Hashable {
+    public var button: RunnerButton
+    public var runner: Int
+    public var go: Bool
+    public var to: Int?
+}
+
+extension BaseballClient {
+    /// The one runner button on a live play (John, Nov 23 evening: the picker and the Run and Back pair were two
+    /// demands at once; a timed "Go for 3rd?" prompt is too quick or too slow and can't be taken back). It is for the
+    /// focus runner alone (`focusRunner`: the lead runner with a live decision; everyone behind runs on auto,
+    /// forced runners going, nobody passing or crowding the runner ahead) and always says what a tap does now:
+    ///
+    /// - "Go to 3rd" while they stand on a bag, head back, or run the first leg the play gave them (the batter to
+    ///   first, a forced runner to the next bag: a tap sends them on past it); "Back to 2nd" once they are going on
+    ///   past that (sent by me or by auto running). Each tap flips it. Auto running sets the
+    ///   starting direction, so not touching it is always sensible.
+    /// - In a rundown it flips the runner between its two bags ("Back to 2nd", "Go to 3rd").
+    /// - Running to the next base with a throw sure to beat them there, it offers the way back instead.
+    /// - The tag-up: "Go!" (butter, pulsing) once the fly is caught; while it is up, quiet ("Wait for the catch").
+    ///
+    /// No countdown: it stays as long as the choice matters, then moves to the next runner with a decision, or goes.
+    /// Nil: nothing to decide now.
+    public func runToggle(at now: Double) -> RunnerToggle? {
+        guard runCallsOpen(at: now), let view, view.phase == .play, let run = view.run else { return nil }
+        // One runner at a time, chosen by the game: no hand pick on a live play.
+        runDesk.selection = nil
+        runDesk.allPicked = false
+        pruneRunCalls(at: now)
+        guard (run.calls ?? 0) + runDesk.pending.count < Baseball.runCallCap,
+              let runner = runTarget(at: now),
+              let spot = controlRunners(at: now).first(where: { $0.start == runner }) else { return nil }
+        let t = playTime(at: now)
+        let after = Baseball.predicted(run, extra: runDesk.pending)
+        func can(go: Bool, to: Int?) -> Bool {
+            !Baseball.liveChoices(run, extra: runDesk.pending, runners: 1 << runner, go: go, to: to,
+                                  pitch: view.pitchNumber, at: t).isEmpty
+        }
+        let name = Baseball.runBaseName
+        let forward = spot.moving && Double(spot.target) > spot.s + 1e-6
+        func goTo(_ base: Int, urgent: Bool = false, waiting: Bool = false) -> RunnerToggle {
+            var word = urgent ? "Go!" : "Go to " + name(base)
+            if waiting { word = "Wait for the catch" }
+            let warning = urgent ? nil : runWarning(after, start: runner, to: base, at: t)
+            let title = (warning.map { $0 + " " } ?? "") + Baseball.runnerName(runner) + ": go to " + name(base)
+            return RunnerToggle(button: RunnerButton(enabled: true, title: title, urgent: urgent, word: word,
+                                                     waiting: waiting, warning: warning),
+                                runner: runner, go: true, to: base)
+        }
+        func backTo(_ base: Int) -> RunnerToggle {
+            RunnerToggle(button: RunnerButton(enabled: true, title: Baseball.runnerName(runner) + ": back to " + name(base),
+                                              urgent: false, word: "Back to " + name(base)),
+                         runner: runner, go: false, to: base)
+        }
+        // Caught between two bags: the button flips them between the two.
+        if let rd = run.liveRundown, rd.start == runner {
+            if forward, spot.target == rd.high, can(go: false, to: rd.low) { return backTo(rd.low) }
+            if can(go: true, to: rd.high) { return goTo(rd.high) }
+            return can(go: false, to: rd.low) ? backTo(rd.low) : nil
+        }
+        // A fly up: waiting on the bag for the catch (quiet); caught, the tag-up's "Go!".
+        if spot.holding, run.flyUp, spot.start + 1 <= 4 { return goTo(spot.start + 1, waiting: true) }
+        if run.caught, !spot.moving, spot.touched == spot.start, tagUpOpen(spot, run: run), can(go: true, to: spot.start + 1) {
+            return goTo(spot.start + 1, urgent: true)
+        }
+        if forward {
+            // Going on past the bag the play itself sends them to (sent on by me or by auto running): the way back
+            // is to stop at the bag before. On the way to that bag (the batter to first, a forced runner to the
+            // next): on past it, or back if a throw is sure to beat them there.
+            let forced = runner == 0 || (1..<runner).allSatisfy { run.bases & (1 << ($0 - 1)) != 0 }
+            let chosen = spot.target > runner + (forced ? 1 : 0)
+            if chosen {
+                let bag = spot.target - 1
+                if bag >= 1, can(go: false, to: bag) || can(go: true, to: bag) { return backTo(bag) }
+            } else {
+                if runWarning(after, start: runner, to: spot.target, at: t) != nil,
+                   let hold = holdChoice(runner, at: now), hold.live, let bag = hold.to, bag < spot.target {
+                    return backTo(bag)
+                }
+                if spot.target < 4, can(go: true, to: spot.target + 1) { return goTo(spot.target + 1) }
+            }
+            return nil
+        }
+        // Standing on a bag, or heading back to one: on to the next.
+        let next = Int(floor(spot.s + 1e-6)) + 1
+        guard next <= 4, can(go: true, to: next) else { return nil }
+        return goTo(next)
+    }
+
+    /// A tap on the one runner button (`runToggle`): its call, drawn here at once and sent now or with the next free
+    /// slot. Nil when it does nothing now.
+    public func sendRunToggle(at now: Double) -> Baseball.Action? {
+        guard let toggle = runToggle(at: now), let view, let run = view.run else { return nil }
+        pruneRunCalls(at: now)
+        let t = playTime(at: now)
+        let last = runDesk.pending.last?.time ?? 0
+        let mask = 1 << toggle.runner
+        guard !Baseball.liveChoices(run, extra: runDesk.pending, runners: mask, go: toggle.go, to: toggle.to,
+                                    pitch: view.pitchNumber, at: max(t, last)).isEmpty else { return nil }
+        let tooSoon = runDesk.lastSentAt.map { now - $0 < 1 / Baseball.runSendRate - 1e-9 } ?? false
+        runDesk.seq += 1
+        let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runDesk.seq, runners: mask, go: toggle.go,
+                                    time: max(t, last), to: toggle.to)
+        runDesk.pending.append(call)
+        runDesk.focus = toggle.runner
+        if tooSoon {
+            if runDesk.queued == nil { runDesk.queued = call }
+            return nil
+        }
+        runDesk.lastSentAt = now
+        return .run(call)
+    }
+
+    /// I run my side's bases while someone else bats (`PublicView.runner`): "You run the bases" is my job's label,
+    /// as "You pitch" and "You catch" are on defense.
+    public var runsBasesForBatter: Bool {
+        guard let view, !view.finished, view.runner == me, view.batter != me,
+              let mine = view.team(of: me), mine == view.battingTeam else { return false }
+        return true
     }
 }

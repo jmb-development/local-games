@@ -24,25 +24,6 @@ final class BaseballMoundAndPreviewTests: XCTestCase {
 
     // MARK: The mound
 
-    /// Today the mound is exactly the kitchen kit's cookie at unit 1.2 (`KitchenProps.cookie`: 3.5 x 0.9 cm,
-    /// chips 0.7 x 0.35 x 0.6 at the kit's spots), so nothing changes at today's size.
-    func testTodaysMoundIsTheKitsCookie() {
-        SpoonBallToday.setUp()
-        XCTAssertEqual(SpoonBallMound.radius, 3.5 * 1.2, accuracy: 1e-6)
-        XCTAssertEqual(SpoonBallMound.thickness, 0.9 * 1.2, accuracy: 1e-6)
-        XCTAssertEqual(F.moundTop, F.boardTop + 1.08, accuracy: 1e-6)
-        let chips = SpoonBallMound.chips
-        XCTAssertEqual(chips.count, 6)
-        let kit: [SIMD2<Float>] = [[1.4, 0.6], [-1.2, 1.5], [-0.4, -1.8], [1.8, -1.4], [-2.2, -0.4], [0.3, 0.2]]
-        for (chip, spot) in zip(chips, kit) {
-            XCTAssertLessThan(simd_distance(chip.spot, spot * 1.2), 1e-6)
-            XCTAssertLessThan(simd_distance(chip.size, SIMD3<Float>(0.7, 0.35, 0.6) * 1.2), 1e-6)
-            // The kit sets a chip's middle 0.95 cm up on its 0.9 cm cookie.
-            XCTAssertEqual(SpoonBallMound.chipCentre(chip), 0.95 * 1.2, accuracy: 1e-5)
-            XCTAssertEqual(SpoonBallMound.chipCorner * chip.size.y, 0.15 * 1.2, accuracy: 0.005)
-        }
-    }
-
     /// At the toy scale the cookie is smaller and flatter (the playtest found it oversized, twice), with small
     /// chips spread over its top: between one and a half and two people across, under a sixth of a person thick,
     /// chips under a shoe across, every chip wholly on the cookie and standing proud of it, and the pitcher's
@@ -84,12 +65,10 @@ final class BaseballMoundAndPreviewTests: XCTestCase {
         SpoonBallToday.setUp()
         let written: SIMD3<Float> = [3.9, 5.2, -19]
         XCTAssertEqual(F.onMound(written), written)
-        let releaseToday = B.releaseWorld
-        XCTAssertEqual(releaseToday, SIMD3<Double>(3.3, 6.2, Double(-17 as Float)))
+        let todayTop = F.moundTop
         SpoonBallToyScale.setUp()
         let k = SpoonBallProportions.figure
         let carried = F.onMound(written)
-        let todayTop: Float = F.boardTop + 1.08
         XCTAssertEqual(carried.y - F.moundTop, (written.y - todayTop) * k, accuracy: 1e-5,
                        "the same height over the feet, in the pitcher's size")
         XCTAssertEqual(carried.x - F.moundCentre.x, (written.x - F.moundCentre.x) * k, accuracy: 1e-5)
@@ -127,12 +106,10 @@ final class BaseballMoundAndPreviewTests: XCTestCase {
     /// The spoon ring is drawn exactly as built today (`aimMarkDrawn`) at every distance; at the toy scale it is
     /// sized to the fitted zone, and never too small to see from the pitcher's long lens.
     func testTheSpoonRingsDrawnSize() {
-        SpoonBallToday.setUp()
-        for distance: Float in [5, 20, 60] {
-            XCTAssertEqual(F.aimMarkRadius(distance: distance, fieldOfView: 42), F.aimMarkDrawn)
-        }
         SpoonBallToyScale.setUp()
-        XCTAssertEqual(F.aimMarkRadius(distance: 3.6, fieldOfView: 42), 0.55 * F.zoneScale, accuracy: 1e-6)
+        let near = F.aimMarkRadius(distance: 3.6, fieldOfView: 42)
+        XCTAssertLessThan(near, F.zoneScale, "inside the zone")
+        XCTAssertGreaterThan(near, F.ballRadius, "bigger than the ball")
         let view = 2 * tan(2 * Float.pi / 180)   // the screen's height per unit of distance through a 4 degree lens
         let far = F.aimMarkRadius(distance: 400, fieldOfView: 4)
         XCTAssertEqual(far / (view * 400), F.aimMarkMinimumScreen, accuracy: 1e-5, "a fixed share of the screen from far off")
@@ -221,7 +198,7 @@ final class BaseballMoundAndPreviewTests: XCTestCase {
         let batter = try XCTUnwrap(view.batter)
         let target = Vec2(0.5, -0.4)
         XCTAssertEqual(P.shown(view: view, me: pitcher, kind: .swirl, target: target),
-                       P.points(kind: .swirl, aim: target))
+                       P.points(kind: .swirl, aim: target, third: view.pitcherThird == true))
         XCTAssertEqual(P.shown(view: view, me: batter, kind: .swirl, target: target), [], "never the batter's")
         XCTAssertEqual(P.shown(view: view, me: pitcher, kind: .swirl, target: nil), [], "no target yet")
         try sim.send(.pitch(B.Aim(kind: .swirl, x: target.x, y: target.y, accuracy: 1)), as: pitcher)

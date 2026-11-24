@@ -119,7 +119,7 @@ public enum RaceTracks {
     public static let all: [RaceTrackInfo] = classics.map { info in
         guard case let .classic(slot) = info.id, let scene = RaceScenes.scene(slot: slot) else { return info }
         return RaceScenes.info(scene)
-    }
+    } + RaceScenes.all.filter { $0.slot >= classics.count }.sorted { $0.slot < $1.slot }.map(RaceScenes.info)
 
     /// The twelve hand-made classic circuits, by id (before any scene takes a slot).
     static let classics: [RaceTrackInfo] = [

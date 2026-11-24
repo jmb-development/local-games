@@ -18,6 +18,8 @@ import RealtimeKit
 enum RaceSpill {
     enum Kind {
         case gravy, sauce, mud, iceCream, lemonade, water, chocolate, butter
+        /// Spilled milk (the Midnight Snack Cup): creamy white, glossy, with ripple rings on it.
+        case milk
     }
 
     /// The tones of a spill: its rim (thick, darker), body and middle (thin, lighter).
@@ -57,6 +59,10 @@ enum RaceSpill {
             let c = colour ?? KitchenPalette.butter
             return Tones(rim: c.mixed(with: KitchenPalette.crust, amount: 0.3), body: c,
                          middle: c.mixed(with: KitchenPalette.chalk, amount: 0.45))
+        case .milk:
+            let c = colour ?? RaceSurfacePatterns.base(.milk)
+            return Tones(rim: c.mixed(with: HexColor(0xD9CDB4), amount: 0.35), body: c,
+                         middle: c.mixed(with: KitchenPalette.chalk, amount: 0.6))
         case .water:
             let c = colour ?? KitchenPalette.windowSky.mixed(with: KitchenPalette.ginghamBlue, amount: 0.18)
             return Tones(rim: c.mixed(with: KitchenPalette.ginghamBlue, amount: 0.2), body: c,
@@ -71,6 +77,7 @@ enum RaceSpill {
         case .iceCream: return 1.9
         case .mud: return 1.3
         case .lemonade, .water: return 0.8
+        case .milk: return 1.0
         case .butter: return 1.1
         }
     }
@@ -364,6 +371,31 @@ enum RaceSpill {
             }
         case .butter:
             break
+        case .milk:
+            // Ripples: thin rings lying on it, each a bright crest, where drips landed; a few drops round it.
+            let crest = KitchenMaterial.glazedFood(KitchenPalette.chalk)
+            for k in 0..<max(2, count / 5) {
+                let (p, _) = spot(rng.unit(), rng.double(-0.5...0.5))
+                let rings = 2 + k % 2
+                for r in 0..<rings {
+                    let radius = Float(4 + Double(r) * rng.double(4.5...6.5))
+                    batch.add("crest", crest) { g in
+                        g.torus(major: radius, minor: 0.35, segments: 24, sides: 4,
+                                place: RaceGeometry.Place(at: p + [0, 0.15, 0],
+                                                          turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]),
+                                                          scale: [1, 1, 0.5]))
+                    }
+                }
+            }
+            let drop = KitchenMaterial.glazedFood(t.body)
+            for _ in 0..<count {
+                let (p, _) = spot(rng.unit(), rng.unit() < 0.5 ? -1.3 : 1.3)
+                let s = Float(rng.double(1.2...2.8))
+                batch.add("drop", drop) { g in
+                    g.sphere(radius: 1, segments: 8, rings: 4,
+                             place: RaceGeometry.Place(at: p + [0, -0.2, 0], scale: [s, s * 0.5, s]))
+                }
+            }
         case .water:
             // Beads of water round the patch.
             let bead = KitchenMaterial.glazedFood(t.middle)
@@ -387,6 +419,17 @@ enum RaceSpill {
         case .gravy: return (surface.grip < 1 ? tones(.mud).body : tones(.gravy).body, true)
         case .suds: return (KitchenPalette.chalk, true)
         case .iceCream: return (tones(.iceCream).middle, true)
+        case .milk: return (RaceSurfacePatterns.base(.milk), true)
+        // Snow and frost throw up a dry white puff; cereal kicks up crumbs.
+        case .snow, .frost: return (KitchenPalette.chalk, false)
+        case .cereal: return (RaceSurfacePatterns.base(.cereal), false)
+        // Flour kicks up a dry puff (`puff(for:)` makes it a trail of soft clouds); dough pulls up sticky strands;
+        // sprinkles scatter; icing flicks up glossy drops; a rack's wires throw up nothing.
+        case .flour: return (KitchenPalette.chalk, false)
+        case .dough: return (BakeSaleSurfaces.base(.dough), true)
+        case .sprinkles: return (BakeSaleSurfaces.sprinkleColours[1], false)
+        case .icing: return (BakeSaleSurfaces.base(.icing).mixed(with: KitchenPalette.chalk, amount: 0.3), true)
+        case .rack: return nil
         case .grass: return (KitchenPalette.leaf.mixed(with: KitchenPalette.felt, amount: 0.3), false)
         case .steel where surface.grip < 1: return (tones(.water).middle, true)
         case .cloth where surface.speed < 1: return (tones(.lemonade).body, true)

@@ -25,8 +25,8 @@ import SwiftUI
 /// sits on the right above the Swing disc.
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
 /// zone. My controls: the aim stick under my left thumb moves the spoon ring (it rests bottom-left, and floats to
-/// wherever the thumb lands on the left half), and a tap on the Swing disc bottom-right swings (Power and Bunt
-/// beside it pick the swing), when I bat; when I pitch, the same floating stick moves the
+/// wherever the thumb lands on the left half), and a tap on Swing bottom-right swings (Power, as big, beside it;
+/// Toggle bunt above them squares round and greys both out), when I bat; when I pitch, the same floating stick moves the
 /// target, with the pitch chips beside it, and the right thumb holds the Throw disc or draws the pitch, as this
 /// phone's pitching mode says (`PitchingControls`, `SpoonBallPitchMode`); tap
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
@@ -150,7 +150,8 @@ struct SpoonBallView: View {
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: { tapSwing($0) },
-                              throwPitch: accessibleThrow, field: field, throwBall: { throwBall($0) })
+                              throwPitch: accessibleThrow, field: field, throwBall: { throwBall($0) },
+                              send: { context.send($0) })
                 }
                 #endif
                 // A pitch gone by, or a squared bunt meeting the ball (with its contact haptic).
@@ -220,7 +221,7 @@ struct SpoonBallView: View {
             // The chance is mine to run (`Baseball.chaseFielding`): the stick under the left thumb, Catch and Dive
             // under the right.
             StickFieldingControls(client: client, clock: clock, tint: tint,
-                                  showsDragWords: stickCue.showsWords(view.pitchNumber), onAction: sendChase,
+                                  showsDragWords: false, onAction: sendChase,
                                   onAccessibleCatch: field)
                 .onAppear { stickCue.note(view.pitchNumber) }
                 .transition(.opacity)
@@ -233,7 +234,7 @@ struct SpoonBallView: View {
     }
 
     /// A thumb went down on a swing disc at `touched` (the touch's own time; nil: now): Swing or Power swings,
-    /// timed by that moment plus the batter's lead (`SpoonBallSwingTiming`), Bunt squares round or pulls back.
+    /// timed by that moment plus the batter's lead (`SpoonBallSwingTiming`); `.bunt` (Toggle bunt) turns the bunt on or off.
     private func tapSwing(_ kind: Baseball.SwingKind, touched: Date?) {
         guard !clock.isPaused else { return }
         client.cancelGhost()
@@ -369,7 +370,7 @@ final class SpoonBallDemoDriver {
     private var thrownFor: String?
 
     func step(client: BaseballClient, view: Baseball.PublicView, now: Double, release: (Baseball.SwingKind) -> Void,
-              throwPitch: () -> Void, field: () -> Void, throwBall: (Int) -> Void) {
+              throwPitch: () -> Void, field: () -> Void, throwBall: (Int) -> Void, send: (Baseball.Action) -> Void) {
         guard !view.finished else { return }
         if client.isBatting, view.phase == .aim || view.phase == .pitch {
             let key = "\(view.phase.rawValue)-\(client.pitchesFaced)"
@@ -408,14 +409,28 @@ final class SpoonBallDemoDriver {
             }
         } else {
             if client.aimTouching { client.aimTouching = false }
-            if client.isPitching, view.phase == .aim, client.phaseTime(at: now) >= 1.2 {
+            // Once the ball is back in the pitcher's hand (`BaseballClient.pitchOffered`); not while a debug practice
+            // repeats its play (`SpoonBallPractice.debugLaunch`), which sets the play up again itself.
+            if client.isPitching, view.phase == .aim, client.pitchOffered, client.phaseTime(at: now) >= 1.2,
+               SpoonBallPractice.debugLaunch == nil {
                 let key = "\(view.pitchNumber)-\(view.inning)-\(view.half)-\(view.outs)-\(view.balls)-\(view.strikes)"
                 if thrownFor != key {
                     thrownFor = key
                     throwPitch()
                 }
             }
-            if client.canField, let chance = view.chance, client.playTime(at: now) >= chance.time { field() }
+            // A grounder of mine: steer to where the fielder meets its path, as a person would (`Baseball.cutMeeting`).
+            if let chance = view.chance, chance.cutUntil != nil, chance.by == client.me, view.throwChoice == nil {
+                let t = client.playTime(at: now)
+                if let opened = client.stickOpened(now: now) { send(opened) }
+                let at = Baseball.steeredPosition(route: client.drawnRoute, fielder: chance.fielder, chance: chance, at: t)
+                let goal = t >= 0.3 ? Baseball.cutMeeting(chance, from: at, at: t)?.point : nil
+                let field = goal.map { Baseball.stickToward($0, from: at) } ?? .zero
+                let stick = Baseball.fieldToStick(field, shot: client.cameraShot)
+                if let action = stick.length > 1e-6 ? client.stickMoved(stick, now: now) : client.stickReleased(now: now) {
+                    send(action)
+                }
+            } else if client.canField, let chance = view.chance, client.playTime(at: now) >= chance.time { field() }
             if client.canThrow(at: now), let choice = Baseball.openPick(view), client.playTime(at: now) >= choice.opens + 0.8 {
                 throwBall(choice.auto)
             }
@@ -1155,9 +1170,7 @@ private struct CallSlot: View {
                 return Item(title: title, symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
             }
             if client.missedTheSpot {
-                let fly = (view.chance ?? view.hit?.chance ?? view.foul).map { $0.hang > 0 } ?? true
-                return Item(title: fly ? "Run to the shadow!" : "Run to the glove!", symbol: "figure.run", fill: nil,
-                            isCall: false, big: true)
+                return Item(title: "Couldn't reach it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
             }
             return Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
         }
@@ -1169,39 +1182,24 @@ private struct CallSlot: View {
         if view.phase == .play, let chance = view.chance, view.throwChoice == nil, view.isFielding(me) {
             // A teammate runs this one: my phone has nothing to press, and says whose ball it is.
             if let wait = fieldingWaitItem { return wait }
-            // Mine to run: the stick, then Catch (or Dive) as the ball arrives.
-            if client.steersChance {
-                let now = clock.now()
-                // Coming up just short of the ball: dive for it.
-                if client.showsDive(at: now) {
-                    return Item(title: "Dive!", symbol: "figure.fall", fill: DesignTokens.Accent.butter.light,
-                                isCall: false, big: true)
-                }
-                if client.showsLetGo(at: now) {
-                    return Item(title: "Let go!", symbol: "hand.raised.fill", fill: DesignTokens.Accent.butter.light,
-                                isCall: false, big: true)
-                }
-                if !client.chaseBandIsOpen(at: now) {
-                    return Item(title: chance.hang > 0 ? "Run to the shadow" : "Run to the glove",
-                                symbol: "figure.run", fill: nil, isCall: false, big: false)
-                }
-                if !client.chaseWindowIsOpen(at: now) {
-                    // The beat before the window: a lift or a touch now waits for it.
-                    return Item(title: "Get ready", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
-                                isCall: false, big: true)
-                }
-            }
-            // A quick ball sits in the glove until a try is made (`Baseball.catchLate`): say what to do, big.
-            if client.ballWaitsForMe(at: clock.now()) {
-                return Item(title: "Catch it now!", symbol: "hand.raised.fill", fill: DesignTokens.Accent.butter.light,
+            // Mine to run: the fielder runs under it by themselves (the stick steers if I want), and a routine
+            // ball is caught as it gets there (`Baseball.catchesItself`). The one press is Dive, for a ball just out
+            // of reach (the Nov 23 playtest: "just run underneath it").
+            let now = clock.now()
+            // A grounder of mine to cut off: the one thing to do is get to its path (`Baseball.cutRun`).
+            if chance.cutUntil != nil, chance.by == me {
+                return Item(title: "Cut it off", symbol: "figure.run", fill: DesignTokens.Accent.butter.light,
                             isCall: false, big: true)
             }
-            if client.showsWaitForIt(at: clock.now()) {
-                return Item(title: "Wait for it", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
+            if client.steersChance || client.canField, client.showsDive(at: now) || client.ballWaitsForMe(at: now) {
+                return Item(title: "Dive!", symbol: "figure.fall", fill: DesignTokens.Accent.butter.light,
                             isCall: false, big: true)
             }
-            return Item(title: "Catch! Tap when the rings meet", symbol: "hand.raised.fill", fill: nil, isCall: false,
-                        big: false)
+            if client.ballCatchesItself(at: now) {
+                return Item(title: chance.hang > 0 ? "Getting under it" : "Fielding it", symbol: "figure.run",
+                            fill: nil, isCall: false, big: false)
+            }
+            return Item(title: "Going for it", symbol: "figure.run", fill: nil, isCall: false, big: false)
         }
         // My side fields and there is nothing for me to press: say why.
         if let wait = fieldingWaitItem { return wait }
@@ -1209,6 +1207,11 @@ private struct CallSlot: View {
         // pitcher's phone has the pitching controls to say theirs (a label here would come and go every pitch).
         if view.phase == .aim || view.phase == .pitch, let role = view.defenseRole(of: me), role == .field {
             return Item(title: role.label, symbol: role.symbol, fill: nil, isCall: false, big: false)
+        }
+        // My side bats and someone else is at the plate: my job is the bases (`PublicView.runner`), the Steal button
+        // and the runner button mine alone.
+        if view.phase == .aim || view.phase == .pitch, client.runsBasesForBatter {
+            return Item(title: "You run the bases", symbol: "figure.run", fill: nil, isCall: false, big: false)
         }
         return nil
     }
@@ -1350,7 +1353,7 @@ private struct CallSlot: View {
         // After a swing the call keeps its timing beside the count ("A bit early · 1 and 1"), so the readout
         // isn't lost when the call takes the slot.
         case .whiff: return item("Swing and a miss", swingCount(count), pitching)
-        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.terracotta.light)
+        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.terracotta.light, big: true)
         case .walk: return item("Walk", "Take your base", batting, big: true)
         case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:
@@ -1361,7 +1364,9 @@ private struct CallSlot: View {
                 // the play goes on the board. "Run!" is the batting side's word; a fielder gets the bare call.
                 let made = client.throwCall(for: hit, run: run)
                 if let made, made.out, let words = Baseball.throwCallText(made) { return item(words, nil, pitching) }
-                let call = Baseball.throwCallText(made) ?? (Baseball.bobble(hit) != nil ? "Bobbled!" : nil)
+                // The throw's own word (`ThrowGrade`: "Great throw", "Wild throw!") until a call is made.
+                let call = Baseball.throwCallText(made) ?? hit.throwGrade?.words
+                    ?? (Baseball.bobble(hit) != nil ? "Bobbled!" : nil)
                 return item("In play", call ?? (view.isFielding(me) ? nil : "Run!"), batting)
             }
             var title = hit.kind.title

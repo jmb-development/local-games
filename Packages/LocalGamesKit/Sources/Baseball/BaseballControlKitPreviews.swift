@@ -412,19 +412,19 @@ private struct KitScreen<Content: View>: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 18) {
                 SpoonBallKit.HintPill(text: "Strike 1", systemImage: "circle.fill")
-                // As `BattingControls` draws it: Power over Bunt just left of the Swing disc (108 pt); Power
-                // picked (painted), so the disc says Power. No power meter: one tap swings.
-                HStack(alignment: .bottom, spacing: SpoonBallLayout.typePocketGap) {
-                    VStack(spacing: SpoonBallLayout.typeGap) {
+                // As `BattingControls` draws it: Toggle bunt up over the two swings, Power and Swing the same size
+                // side by side. No power meter: one tap swings.
+                VStack(alignment: .trailing, spacing: SpoonBallLayout.buntGap) {
+                    SpoonBallKit.TogglePill(title: "Toggle bunt", isOn: false, tint: KitTint.tomatoes, action: {})
+                        .frame(width: SpoonBallLayout.buntToggleSize.width,
+                               height: SpoonBallLayout.buntToggleSize.height)
+                    HStack(spacing: SpoonBallLayout.swingGap) {
                         SpoonBallKit.ActionButton("Power", systemImage: Baseball.SwingKind.power.symbol,
-                                                  tint: KitTint.tomatoes, size: SpoonBallLayout.typeSide, action: {})
-                        SpoonBallKit.ActionButton("Bunt", systemImage: Baseball.SwingKind.bunt.symbol,
                                                   emphasis: .secondary, tint: KitTint.tomatoes,
-                                                  size: SpoonBallLayout.typeSide, action: {})
+                                                  size: SpoonBallLayout.discSize, action: {})
+                        SpoonBallKit.ActionButton("Swing", systemImage: Baseball.SwingKind.swing.symbol,
+                                                  tint: KitTint.tomatoes, size: SpoonBallLayout.discSize, action: {})
                     }
-                    .frame(width: SpoonBallLayout.typePocket)
-                    SpoonBallKit.ActionButton("Power", systemImage: Baseball.SwingKind.power.symbol,
-                                              tint: KitTint.tomatoes, size: SpoonBallLayout.discSize, action: {})
                 }
             }
         }

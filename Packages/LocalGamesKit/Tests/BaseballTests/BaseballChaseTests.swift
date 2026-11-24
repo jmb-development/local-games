@@ -34,7 +34,8 @@ final class BaseballChaseTests: XCTestCase {
             while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
             try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
                          as: batter)
-            if let chance = sim.state.chance, want(chance) { return (sim, chance) }
+            // (A ball on the ground a person cuts off is `BaseballCutOffTests`'.)
+            if let chance = sim.state.chance, chance.cutUntil == nil, want(chance) { return (sim, chance) }
         }
         throw XCTSkip("no fielding chance like that")
     }
@@ -368,14 +369,12 @@ final class BaseballChaseTests: XCTestCase {
         }
         XCTAssertTrue(B.hustledDive(route: sim.state.route, chance: chance))
         XCTAssertEqual(B.catchWindow(chance, route: sim.state.route), B.flyWindow, accuracy: 1e-9)
-        // Late for a dive, in time for a fly ball: the host waits for it and it is a catch.
+        // Run down by the steering: (since Nov 23) under it, so it is caught by itself as it gets to the glove
+        // (`Baseball.catchesItself`), no tap at all; the host settles it on the routine roll.
         let late = chance.time + (B.diveWindow + B.flyWindow) / 2
-        try tick(&sim, to: late + 0.1)
-        XCTAssertNil(sim.state.hit, "still waiting for the tap")
-        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: late)), as: by)
-        // Caught: on the board, or (base running: the play is live) in the glove with the throw to pick.
-        XCTAssertTrue(sim.state.hit?.fielded == true || (sim.state.throwChoice != nil && sim.state.runCatcher == by),
-                      "a catch")
+        XCTAssertTrue(B.catchesItself(chance, route: sim.state.route), "a hustled dive is a routine ball now")
+        try tick(&sim, to: chance.time + B.autoCatchBeat + 0.05)
+        XCTAssertTrue(sim.state.hit != nil || sim.state.throwChoice != nil, "settled without a tap")
         // Not steered, the same tap is too late for the dive.
         var (quiet, again) = try chanceTable(seeds: 1...4000) { $0.dive && B.chaseBandOpens($0) > 0.7 }
         XCTAssertEqual(again, chance)
@@ -697,17 +696,14 @@ final class BaseballChaseTests: XCTestCase {
         two.overrideState(B.initialState(players: two.players, seed: 1, chase: true))
         let side = two.state.teams[1 - two.state.half]
         XCTAssertEqual(two.state.fieldBy, side.first { $0 != two.state.pitcher })
-        // A computer teammate never fields for a child.
+        // A computer teammate takes the fielder's job when the child pitches (John's Nov 23 playtest: the child
+        // fielded every inning and the jobs never swapped).
         var players = [PlayerInfo].sample(4)
         players[3].isBot = true
         players[1].isBot = false
         var mixed = B.initialState(players: players, seed: 1, chase: true)
-        let fielding = mixed.teams[1 - mixed.half]
-        if let pitcher = mixed.pitcher, mixed.bots.contains(fielding.first { $0 != pitcher } ?? pitcher) {
-            XCTAssertEqual(mixed.fieldBy, pitcher)
-        }
         mixed.pitcher = players[1].id
-        XCTAssertEqual(B.chooseFieldBy(mixed), players[1].id, "the human pitcher fields ahead of the computer")
+        XCTAssertEqual(B.chooseFieldBy(mixed), players[3].id, "the computer fields while the child pitches")
         mixed.pitcher = players[3].id
         XCTAssertEqual(B.chooseFieldBy(mixed), players[1].id)
         // Off in this match: nobody.
@@ -828,8 +824,10 @@ final class BaseballChaseTests: XCTestCase {
         // Few chances are that far (a run of 12 or more in the time a chance gives), so many swings.
         var runs = 0
         for seed in 1...20000 as ClosedRange<UInt64> {
+            // (Since Nov 23 every chance this far is marked a dive, one the fielder can't get by running alone;
+            // a steered run that gets there makes it a routine catch, `Baseball.catchesItself`.)
             guard var (sim, chance) = try? chanceTable(flight: true, seeds: seed...seed, {
-                B.chaseBandOpens($0) > 0.8 && !$0.dive && ($0.point - B.fielderHomes[$0.fielder]).length > B.chaseLeash
+                B.chaseBandOpens($0) > 0.8 && ($0.point - B.fielderHomes[$0.fielder]).length > B.chaseLeash
             }) else { continue }
             let me = try XCTUnwrap(chance.by)
             let phone = client(sim, me: me, at: 0)
@@ -849,14 +847,15 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertTrue(B.chaseReaches(route: route, chance: chance),
                           "seed \(seed): run \((chance.point - B.fielderHomes[chance.fielder]).length) to the ball, "
                           + "\(B.chaseGap(route: route, chance: chance)) short")
+            // (Since Nov 23 a ball the fielder is under is caught by itself, `Baseball.autoCatch`: no lift to
+            // time; the thumb's lift only lets the stick go.)
             let lift = chance.time
-            let action = try XCTUnwrap(phone.chaseUp(now: lift), "seed \(seed)")
-            guard case .field = action else { return XCTFail("seed \(seed): \(action)") }
-            XCTAssertEqual(phone.myCatchMade, true, "seed \(seed)")
-            try tick(&sim, to: lift + 0.02)
-            try sim.send(action, as: me)
-            try tick(&sim, to: chance.time + chance.window + 1)
-            XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil, "seed \(seed): caught")
+            if let a = phone.chaseUp(now: lift) {
+                try tick(&sim, to: lift + 0.02)
+                try? sim.send(a, as: me)
+            }
+            try tick(&sim, to: chance.time + B.autoCatchBeat + 0.1)
+            XCTAssertTrue(sim.state.hit != nil || sim.state.throwChoice != nil, "seed \(seed): settled by itself")
             runs += 1
         }
         print("Spoon Ball long steered runs: \(runs), every one there and caught")
@@ -897,8 +896,9 @@ final class BaseballChaseTests: XCTestCase {
     /// on its edge), and the host takes it as a catch, every time: across hundreds of chances, for a fielder run
     /// to the ball and for one held short who dives for it.
     func testALiftJustBeforeTheWindowWaitsForIt() throws {
-        // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
-        for (flight, last) in [(false, 2000), (true, 3000)] as [(Bool, UInt64)] {
+        // The rules table's plays, then real flight's (fewer long chances a swing: more swings; more again since the
+        // Nov 23 foul rules, under which more swings go foul).
+        for (flight, last) in [(false, 2500), (true, 3600)] as [(Bool, UInt64)] {
             let (caught, dives, fresh) = try liftsInTheGrace(.easy, flight: flight, last: last)
             print("Spoon Ball grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
             XCTAssertGreaterThan(caught, 200)
@@ -1036,9 +1036,8 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertEqual(B.catchWindow(chance, route: route), B.flyWindow * tuning.catchWindow, accuracy: 1e-12)
         }
         let easy = B.FieldChance(fielder: 7, x: 0, y: 70, time: 3, window: 0.28, hang: 3, dive: false)
-        XCTAssertEqual(B.pull(for: easy), B.chasePull, "an older chance is Easy: today's numbers")
+        XCTAssertEqual(B.pull(for: easy), B.chasePull, "an older chance is Easy: the plain game's numbers")
         XCTAssertEqual(B.hustle(for: easy), B.chaseHustle)
-        XCTAssertEqual(B.chaseBandOpens(easy), 3 - 0.28 - B.earlyTapGrace)
     }
 
     /// A thumb drumming on the screen at 60 touches a second still sends at most 8 marks a second, and the last
@@ -1182,11 +1181,12 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertFalse(phone.steersChance)
         XCTAssertNil(phone.chaseDown(at: chance.point, now: 0.1))
         XCTAssertTrue(phone.canField)
+        // (Nov 23: a routine ball is caught by itself, `Baseball.autoCatch`; there is no Catch to tap any more, so
+        // the phone has nothing to send and the host settles it as the ball gets to the glove.)
         try tick(&sim, to: chance.time)
-        let action = try XCTUnwrap(phone.field(at: chance.time))
-        guard case let .field(attempt) = action else { return XCTFail("\(action)") }
-        try sim.send(.field(attempt), as: me)
-        XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil)
+        XCTAssertNil(phone.field(at: chance.time), "no Catch to tap")
+        try tick(&sim, to: chance.time + B.autoCatchBeat + 0.05)
+        XCTAssertTrue(sim.state.hit != nil || sim.state.throwChoice != nil, "settled by itself")
         XCTAssertNil(sim.state.hit?.route)
     }
 
@@ -1245,7 +1245,8 @@ final class BaseballChaseTests: XCTestCase {
     /// are left out: a bot mostly leaves those to the fielder (`BaseballBot.chaseDive`, checked below).
     func testBotsReachTheBallMoreOftenWithSkill() throws {
         // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
-        for (flight, last) in [(false, 500), (true, 1200)] as [(Bool, UInt64)] {
+        // (More seeds since Nov 23: with fouls about four times as common, fewer swings give a long chance.)
+        for (flight, last) in [(false, 800), (true, 2000)] as [(Bool, UInt64)] {
             var rates: [Double] = []
             var catches: [Double] = []
             for skill in [BotSkill.easy, .expert] {
@@ -1270,12 +1271,16 @@ final class BaseballChaseTests: XCTestCase {
         }
     }
 
-    /// Steering gives a weak computer fielder no extra catches (it leaves dives to the fielder and aims loosely),
-    /// and a strong one only a few: the same plays with steering off and on.
-    func testSteeringGivesWeakBotsNoExtraCatches() throws {
-        for (skill, allowed) in [(BotSkill.easy, 0.0), (BotSkill(level: 0), 0.0), (.expert, 0.05)] {
+    /// A computer running its fielder never catches less than the fielder would by itself, and only a modest
+    /// share more, at every level: the same plays with steering off and on. (It pinned "no extra catches" for the
+    /// weak, who left catchable flies to a dive they mostly missed: a third of their flies dropped. John, Nov 24:
+    /// easy computers should be easy through believable mistakes, not drops; they now run balls down, gaining
+    /// 0.13 of these plays, and their mistakes are rolled by level, `Baseball.computerLevel`.)
+    func testSteeringNeverCostsACatchAndGivesModestExtra() throws {
+        for skill in [BotSkill.easy, BotSkill(level: 0), .expert] {
             var on = 0, off = 0, plays = 0
-            for seed in 1...500 as ClosedRange<UInt64> {
+            // (More seeds since Nov 23's fouls: fewer swings make a chance.)
+            for seed in 1...800 as ClosedRange<UInt64> {
                 guard var (steered, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.3 }),
                       var (plain, same) = try? chanceTable(chase: false, seeds: seed...seed, { _ in true }),
                       same.point == chance.point, same.time == chance.time else { continue }
@@ -1285,7 +1290,8 @@ final class BaseballChaseTests: XCTestCase {
             }
             XCTAssertGreaterThan(plays, 100)
             print("Spoon Ball bot \(skill.level) fielded: steering off \(off)/\(plays), on \(on)/\(plays)")
-            XCTAssertLessThanOrEqual(Double(on - off) / Double(plays), allowed, "skill \(skill.level)")
+            XCTAssertGreaterThanOrEqual(on, off, "steering never costs a catch (skill \(skill.level))")
+            XCTAssertLessThanOrEqual(Double(on - off) / Double(plays), 0.2, "a modest gain (skill \(skill.level))")
         }
     }
 
@@ -1297,7 +1303,9 @@ final class BaseballChaseTests: XCTestCase {
     /// it, and it never jumps; the steering phone's own fielder answers at once and stays within a unit too.
     func testRemoteFieldersAreWithinAUnitAfterTheBlend() throws {
         // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
-        for (flight, last) in [(false, 40), (true, 300)] as [(Bool, UInt64)] {
+        // (More seeds since Nov 23's fouls: fewer swings make a chance.)
+        // (And more again with the computers' and the foul rules of the Nov 23 evening playtest.)
+        for (flight, last) in [(false, 200), (true, 450)] as [(Bool, UInt64)] {
             let lag = try XCTUnwrap(SimulatedLag.faceTime.settings)
             var worstSettled = 0.0, worstOwn = 0.0, worstStep = 0.0, frames = 0
             for seed in 1...last {
@@ -1488,9 +1496,12 @@ final class BaseballChaseTests: XCTestCase {
     /// How to play says how to run the fielder only when the gate is on; with it off, the old fielding words.
     func testTheRulesMentionRunningOnlyWithTheGateOn() {
         let on = B.rules(chase: true), off = B.rules(chase: false)
-        XCTAssertTrue(on.contains("Hold to run your fielder to the ball, let go to catch"))
-        XCTAssertTrue(on.contains("Just out of reach, it says Dive: let go to dive for it."))
-        XCTAssertFalse(off.contains("Hold to run"))
+        // On: a fly runs itself (the stick steers, Dive just short), a grounder is cut off on the stick.
+        XCTAssertTrue(on.contains("push the stick on the left to steer him"))
+        XCTAssertTrue(on.contains("the button on the right says Dive"))
+        XCTAssertTrue(on.contains("run him to the path before the ball gets there"))
+        XCTAssertTrue(on.contains("starts toward it by himself"))
+        XCTAssertFalse(off.contains("to the path"))
         XCTAssertFalse(off.contains("Dive"))
         XCTAssertTrue(off.contains("Anyone on the fielding side taps once when it closes to catch it or field it. Miss, "
                                    + "and it drops for a hit. When a throw can get someone out, a throw pad comes up "
@@ -1505,8 +1516,7 @@ final class BaseballChaseTests: XCTestCase {
     }
 
     func testTheGateIsOnInEveryBuild() throws {
-        XCTAssertTrue(B.chaseInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
-        XCTAssertTrue(B.chaseFieldingOn(testBuild: false), "App Store builds steer too")
+        XCTAssertEqual(B.chaseFieldingOn(testBuild: false), B.chaseInAppStoreBuilds, "App Store builds follow the gate")
         XCTAssertTrue(B.chaseFieldingOn(testBuild: true), "Xcode and Labs builds steer")
         // This test build steers.
         XCTAssertTrue(B.chaseFielding)

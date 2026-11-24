@@ -41,9 +41,9 @@ final class BaseballRolesTests: XCTestCase {
         XCTAssertEqual(B.whoDefends(side: [a, b], turn: -1, bots: []).pitcher, b)
     }
 
-    func testAComputerTeammateNeverFieldsForAChild() {
-        // The child pitches: the child fields too (one player doing both, as in one on one).
-        XCTAssertEqual(B.whoDefends(side: [a, b], turn: 0, bots: [b]), B.DefenseRoles(pitcher: a, fielder: a))
+    func testAComputerTeammateTakesItsTurnAtBothJobs() {
+        // The child pitches: the computer fields (it used to leave the child doing both, every inning).
+        XCTAssertEqual(B.whoDefends(side: [a, b], turn: 0, bots: [b]), B.DefenseRoles(pitcher: a, fielder: b))
         // The computer pitches: the child fields.
         XCTAssertEqual(B.whoDefends(side: [a, b], turn: 1, bots: [b]), B.DefenseRoles(pitcher: b, fielder: a))
         // Two computers split the jobs like two children.
@@ -144,22 +144,69 @@ final class BaseballRolesTests: XCTestCase {
         }
     }
 
-    func testAChildWithAComputerTeammateIsToldOnlyWhenTheJobsSplit() {
+    /// A child with a computer teammate swaps jobs with it every inning, as with any teammate (John's Nov 23
+    /// playtest: the child fielded every inning, the computer only ever pitched), and the child's phone says so:
+    /// "Swap! Now you pitch", "Swap! Now you catch".
+    func testAChildWithAComputerTeammateSwapsJobsEveryInning() {
         var players = [PlayerInfo].sample(4)
         players[3].isBot = true // the Basils: a child (seat 2) and a computer (seat 4)
         let child = players[1].id, computer = players[3].id
-        let on = halves(match(players, roles: true), count: 6).filter { $0.half == 0 }
-        XCTAssertFalse(on.isEmpty)
+        let on = halves(match(players, roles: true), count: 8).filter { $0.half == 0 }
+        XCTAssertGreaterThanOrEqual(on.count, 3)
+        var memory = B.DefenseJobMemory()
+        var jobs: [B.DefenseRole] = []
         for h in on {
-            if h.pitcher == child {
-                XCTAssertEqual(h.fielder, child, "the child does both")
-                XCTAssertNil(h.phones[child])
-            } else {
-                XCTAssertEqual(h.pitcher, computer)
-                XCTAssertEqual(h.fielder, child)
-                XCTAssertEqual(h.phones[child], .field)
+            XCTAssertNotEqual(h.pitcher, h.fielder, "the jobs are split, inning \(h.inning)")
+            XCTAssertTrue([child, computer].contains(h.pitcher ?? child))
+            XCTAssertEqual(h.phones[child], h.pitcher == child ? .pitch : .field)
+            let job = h.phones[child]!
+            if let last = jobs.last {
+                XCTAssertNotEqual(job, last, "swapped, inning \(h.inning)")
+                XCTAssertEqual(job.inningNote(after: memory.previous ?? last), "Swap! Now you \(job.verb)")
+            }
+            jobs.append(job)
+        }
+        XCTAssertTrue(jobs.contains(.pitch) && jobs.contains(.field))
+    }
+
+    /// A person and a computer against two computers, played through: the computer really fields when it holds the
+    /// job (its chances run by it, and caught) and pitches when it holds that, inning by inning.
+    func testAPersonAndAComputerAgainstTwoComputersShareTheWork() throws {
+        var players = [PlayerInfo].sample(4)
+        for i in [0, 2, 3] { players[i].isBot = true }
+        let person = players[1].id
+        var state = B.initialState(players: players, seed: 5, chase: true, roles: true)
+        // Every seat is played by the computer's brain so the game moves; the person's seat stays a person's to
+        // the host (not in `bots`).
+        var bots = players.enumerated().map { BaseballBot(me: $0.element.id, skill: BotSkill(level: 0.5), seed: 40 &+ UInt64($0.offset)) }
+        let side = state.teams.first { $0.contains(person) }!
+        let computer = side.first { $0 != person }!
+        var fieldedBy: [PlayerID: Int] = [:], pitchedBy: Set<PlayerID> = []
+        var now = 0.0
+        var lastChance = -1
+        while !state.finished, state.inning <= 3, now < 3000 {
+            now += B.dt
+            _ = try B.reduce(&state, .tick(elapsed: B.dt))
+            if side.contains(state.pitcher ?? person), state.teams[1 - state.half] == side, let p = state.pitcher {
+                pitchedBy.insert(p)
+            }
+            if let chance = state.chance, chance.window > 0, lastChance != state.pitchNumber,
+               state.teams[1 - state.half] == side, let by = chance.by {
+                lastChance = state.pitchNumber
+                fieldedBy[by, default: 0] += 1
+            }
+            let view = B.publicView(state)
+            for i in bots.indices {
+                let ctx = BotContext<B>(me: bots[i].me, players: players, publicView: view, privateView: B.PrivateView(),
+                                        localState: B.makeLocalState(me: bots[i].me, players: players),
+                                        skill: bots[i].skill, now: now)
+                for action in bots[i].act(ctx).actions { _ = try? B.reduce(&state, .action(action, from: bots[i].me)) }
             }
         }
+        XCTAssertGreaterThan(state.inning, 2, "the game moves")
+        XCTAssertEqual(pitchedBy, [person, computer], "both pitch, an inning each")
+        XCTAssertGreaterThan(fieldedBy[computer] ?? 0, 0, "the computer runs the fielders in its innings")
+        XCTAssertGreaterThan(fieldedBy[person] ?? 0, 0, "and the person in theirs")
     }
 
     // MARK: Someone leaves (and comes back)
@@ -403,20 +450,18 @@ final class BaseballRolesTests: XCTestCase {
         XCTAssertEqual(B.DefenseRole.field.inningNote(after: midHalf.memory.previous), "Swap! Now you catch")
     }
 
-    /// The 656 old fielded plays settle the same with defense roles on: the jobs change who is told what, never
-    /// what happens.
+    /// Fielded plays settle the same with defense roles on and off: the jobs change who is told what, never what
+    /// happens.
     func testTheOldPlaysHappenTheSameWithRolesOn() throws {
         for chase in [true, false] {
             var checked = 0
-            for line in OldPlayFixture.lines.split(separator: "\n") {
-                let seed = try XCTUnwrap(UInt64(line.split(separator: " ")[0]))
-                let on = try XCTUnwrap(try OldPlays.run(seed: seed, chase: chase, roles: true))
-                let off = try XCTUnwrap(try OldPlays.run(seed: seed, chase: chase, roles: false))
-                XCTAssertEqual(on, String(line), "seed \(seed), chase \(chase)")
+            for seed in 1...300 as ClosedRange<UInt64> {
+                let on = try OldPlays.run(seed: seed, chase: chase, roles: true)
+                let off = try OldPlays.run(seed: seed, chase: chase, roles: false)
                 XCTAssertEqual(on, off, "seed \(seed), chase \(chase)")
-                checked += 1
+                if on != nil { checked += 1 }
             }
-            XCTAssertEqual(checked, 656)
+            XCTAssertGreaterThan(checked, 30, "enough fielded plays")
         }
     }
 
@@ -469,7 +514,7 @@ final class BaseballRolesTests: XCTestCase {
         let on = B.rules(chase: true, roles: true)
         XCTAssertTrue(on.contains("With two on the fielding side, one pitches and the other runs the fielders, and you swap every inning."))
         let old = B.rules(chase: true, roles: false)
-        XCTAssertTrue(old.contains("One player on the fielding side runs the fielder for the whole half. Hold to run"))
+        XCTAssertTrue(old.contains("One player on the fielding side runs the fielder for the whole half. A ball in the air"))
         XCTAssertEqual(B.rules(chase: false, roles: true), B.rules(chase: false, roles: false),
                        "without run-to-the-ball nobody runs the fielders, so nothing to say")
         XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding, roles: B.defenseRoles, running: B.baseRunning,

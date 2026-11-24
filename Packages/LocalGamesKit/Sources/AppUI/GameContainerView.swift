@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 import GameCore
 import Networking
 
@@ -46,6 +47,11 @@ struct GameContainerView: View {
     private var isLandscape: Bool { orientation.isLandscape }
     /// iPhone only: the window has not rotated to the game's orientation yet. An iPad is never rotated for the
     /// player, so it letterboxes instead (`gameFrame`).
+    /// The keyboard, for a landscape game: none of them takes typing, so a keyboard inset left over from the
+    /// screen before (the profile's name field; the iPad's floating keyboard or shortcut bar can leave one behind)
+    /// must not lift its bottom controls. The owner's iPad shots had Racing's steering and Spoon Ball's Swing about
+    /// 300 pt up the screen. Portrait games keep avoiding the keyboard: Sketch and Who Said It type during play.
+    private var landscapeKeyboardRegions: SafeAreaRegions { isLandscape ? .keyboard : [] }
     private var orientationMismatch: Bool { device == .phone && isLandscape != isWide }
 
     var body: some View {
@@ -55,6 +61,7 @@ struct GameContainerView: View {
                 // `gameArea`), measured outside the away pill so a portrait column never changes width when
                 // someone drops or comes back.
                 GeometryReader { proxy in gameLayer(area: keyboardFreeArea(proxy.size)) }
+                    .ignoresSafeArea(landscapeKeyboardRegions)
                     .background {
                         Color.clear
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { keyboardFreeSize = $0 }
@@ -62,6 +69,7 @@ struct GameContainerView: View {
                     }
             } else {
                 gameLayer(area: nil)
+                    .ignoresSafeArea(landscapeKeyboardRegions)
             }
         }
             .onGeometryChange(for: Bool.self) { proxy in
@@ -69,6 +77,9 @@ struct GameContainerView: View {
             } action: { wide in
                 isWide = wide
             }
+            // Nothing from the screens before keeps the keyboard up into the game.
+            .onAppear { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil,
+                                                        for: nil) }
             .onChange(of: orientation, initial: true) { _, wanted in
                 OrientationLog.note("game \(game.id) wants \(wanted.rawValue)")
                 OrientationController.shared.apply(wanted)

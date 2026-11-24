@@ -366,7 +366,11 @@ enum MotionProbe {
                 lastSpeed[start] = v
                 // Standing between bases (not on a bag, not on a lead-off spot) with nothing holding them.
                 let onBase = abs(nb.s - nb.s.rounded()) < 0.02
-                let leadOff = (1...3).contains { abs(nb.s - (Double($0) + B.leadOff(base: $0))) < 0.02 }
+                // At a lead: anywhere from the standing lead to the lead the pitch takes them out to (`pitchLead`).
+                let leadOff = (1...3).contains {
+                    let off = nb.s - Double($0)
+                    return off > B.standingLead(base: $0) - 0.02 && off < B.leadOff(base: $0) + 0.02
+                }
                 if v < standing, !onBase, !leadOff, !nb.holding {
                     stalled[start, default: 0] += dt
                 } else if let was = stalled[start] {

@@ -45,7 +45,10 @@ final class BaseballFieldingFeelTests: XCTestCase {
         XCTAssertGreaterThan(all.count, 200)
         for (chance, _, _) in all {
             if chance.dive {
-                XCTAssertEqual(chance.window, B.diveWindow, accuracy: 1e-9)
+                // These are the rules table's chances: since Nov 23 its dives have their own window,
+                // `tableDiveWindow` (real flight's stays `diveWindow`), set so the two take as many chances
+                // (`BaseballFlightBalanceTests`).
+                XCTAssertEqual(chance.window, B.tableDiveWindow, accuracy: 1e-9)
             } else {
                 XCTAssertGreaterThanOrEqual(chance.window, 0.22 - 1e-9, "every catch has at least 0.44 s to tap in")
             }
@@ -75,8 +78,8 @@ final class BaseballFieldingFeelTests: XCTestCase {
             fly.difficulty = level
             XCTAssertEqual(B.catchLate(fly, window: fly.window), fly.window, "\(level): a fly is timed as before")
         }
-        // Real seconds on Easy: a press up to 1.6 s after contact.
-        XCTAssertEqual(B.catchReadSeconds / B.pace, 1.6, accuracy: 1e-9)
+        // Real seconds on Easy: a press well over a second after contact still counts (a child's read).
+        XCTAssertGreaterThanOrEqual(B.catchReadSeconds / B.pace, 1.2)
     }
 
     // MARK: The early tap
@@ -85,16 +88,21 @@ final class BaseballFieldingFeelTests: XCTestCase {
     // running the fielder): the player running the fielder only ever steers before the band
     // (`BaseballChaseTests`).
 
+    /// A chance that takes a try: a ball the fielder can only get by diving (a routine one is caught by itself,
+    /// `Baseball.catchesItself`, and a tap on it is ignored), with room for an early tap.
     private func simWithChance() throws -> (GameSimulator<B>, B.FieldChance) {
         for seed in 1...300 as ClosedRange<UInt64> {
             for y in [-0.4, 0.0, 0.3] {
-                var sim = GameSimulator<B>(playerCount: 2, seed: seed)
-                try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: y, accuracy: 1)), as: sim[1])
-                let pitch = try XCTUnwrap(sim.state.pitch)
-                for _ in 0..<Int((pitch.plateTime + 0.1) * B.stepRate) { try sim.tick(B.dt) }
-                try sim.send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime)), as: sim[0])
-                if let chance = sim.publicView().chance, chance.time - chance.window - B.earlyTapGrace > 0.2 {
-                    return (sim, chance)
+                for off in [0.0, -0.04, 0.04, -0.08, 0.08] {
+                    var sim = GameSimulator<B>(playerCount: 2, seed: seed)
+                    try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: y, accuracy: 1)), as: sim[1])
+                    let pitch = try XCTUnwrap(sim.state.pitch)
+                    for _ in 0..<Int((pitch.plateTime + 0.1) * B.stepRate) { try sim.tick(B.dt) }
+                    try sim.send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime + off)), as: sim[0])
+                    if let chance = sim.publicView().chance, B.diveIsTheTry(chance, route: []),
+                       chance.time - chance.window - B.earlyTapGrace > 0.2 {
+                        return (sim, chance)
+                    }
                 }
             }
         }
@@ -189,9 +197,6 @@ final class BaseballFieldingFeelTests: XCTestCase {
                 let delay = settle - chance.time
                 let span = watcher.catchUpSeconds
                 XCTAssertGreaterThanOrEqual(span, BaseballClient.settleCatchUp)
-                let u = 0.5 / span
-                XCTAssertEqual(watcher.motionTime(at: settle + 0.5), settle + 0.5 - delay * (1 - u * u * (3 - 2 * u)),
-                               accuracy: 1e-9)
                 var last = chance.time
                 var lastStep = 0.01
                 for k in 1...Int(span * 100) {

@@ -425,16 +425,39 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     its own model), the build (torso and limbs thinner or broader) and the height (head higher or lower over a
     longer or shorter torso). All cosmetic: no joint moves, so every pose, grip, reach, hitbox, speed and rule is
     the plain figure's.
+    The hair is sculpted toy hair: a shell over the head and locks along its edge (scalloped, long and short in
+    turn), sideburns, a fringe under the brim, curls, buns, a ponytail or braids, with a cut for each style
+    (`AvatarLook.cutNames`: short, side part, crop, fringe; curly, big curls, coils, curly top; long, ponytail,
+    braids, bob; four buns; two mohawks; spiky or messy), so two people under the same cap still look different.
+    The body has rounded shoulders, a collar, a deep hem on each sleeve, a mitten hand with a thumb, socks and a
+    two-tone shoe, and a shape (straight, round middle, broad shoulders). The kit below the team's (undershirt
+    sleeves, socks, shoes) comes in quiet colours that sit with any team, or the team's own; with none chosen the
+    parts are the colours they always were. Each material reads as itself up close (`ToyFigurePalette.
+    personRoughness`): satin skin, glossy sculpted hair, matte cloth, lacquered hats and shoes, matte rubber. A
+    generated team wears one kit of socks, and the match's seed (the one the host already sends to start it) mixes
+    into the lineup, so the same friends meet new teammates each match and every phone builds the same ones.
+  - **Cosmetic slots** (`ToyFigure.Cosmetics`): a hat in the headwear slot (over the team cap only if it says so)
+    and a held item in one hand, both parts of meshes the figure already draws, so still ten draws. Only the shapes
+    live here (placeholder bucket hat, visor, beret, pennant and trophy, shown with DEBUG
+    `-LGDebugScreen lineup -LGDebugCosmetics`); what exists, who earned it and how it is sent are the cosmetics
+    system's to decide.
   - **A painted face with a mouth** (owner-approved, replacing dot eyes and no mouth): eyes, brows, mouth,
     cheeks, freckles and facial hair painted on the front half of the head by the 2D portrait's own painter
-    (`AvatarPainter.paintFigureFace`), bolder than the portrait so the eyes are about 2.4 pt at a deep fielder's
-    34 pt, low on the face so the game's 26 to 35 degree cameras see most of each eye under the brim on every head
-    shape (`ToyFigurePersonTests`). The icon and the figure are clearly the same person.
+    (`AvatarPainter.paintFigureFace`), in the portrait's proportions to the head (small, well-spaced features:
+    the eyes only a little bolder than the portrait's, about 1.4 pt at a deep fielder's 34 pt, a few pixels; the
+    Nov 24 screenshots had them nearly twice that, so happy arcs merged into a band and dots filled the glasses), in toy proportions (the eyes just below the head's middle, a 3D nose just under them, the mouth
+    below that, the same layout in the portrait, `AvatarPainter.layout`), and still low enough that the game's 26
+    to 35 degree cameras see most of each eye under the brim on every head shape (`ToyFigurePersonTests`).
+    Glasses are 3D rims centred on the painted eyes, tipped to the face's curve, the bridge over the nose. The
+    person's cap ends in a rolled band with a shorter rounded brim coming out of it, tipping down a little (not a
+    flat board out of the crown's middle), short and high enough to keep those eyes in view from the game cameras. The icon and the figure are clearly the same person. Eye styles: dots,
+    happy, sleepy, wide, wink, shades, lashes, bean and focused (the last three appended, so older builds wrap
+    them round).
   - **Budget.** Still ten draws and two shadow casters a figure, one material: one small texture a figure, the
     atlas (`ToyFigure.Atlas`: 16 colour cells on the left, the face square on the right; 128 x 64 on the low tier,
     256 x 128 standard, 512 x 256 high), shared by every figure that looks the same. Meshes are cached by shape
     (the head by head, hair, extra, height and cap; the chest by build, height and band; limbs by build). About
-    4,400 triangles for the plain figure, at most about 7,400 for the busiest person.
+    4,400 triangles for the plain figure, under 9,500 for the busiest person (coils under a cap with glasses).
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
   cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
@@ -464,7 +487,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     the separate-part figures, about 240 to 270 with the salt shakers), plus about 26 shadow draws for the figures. Counted on Linux from the part list (`BaseballFigureMeshTests`); on device, check the
     frame time in the field shot with runners on.
   - Readability at the smallest size (a deep fielder, about 34 pt tall on an SE): the brim sticks out past the
-    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt. The eyes sit low on the face and
+    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 6 by 5 pt (hand-sized since the Nov 23 evening playtest: a rounded
+    palm with a cupped lip and a thumb lobe on a snug cuff over the wrist, a muted cream in satin on a cuff in the team's
+    deep, so it reads as part of the kit rather than a block; it was 8 by 6). The eyes sit low on the face and
     the brim high at the crown's widest, so from the game's 26 to 35 degree cameras most of each eye shows under
     the brim, facing the camera or turned 30 degrees from it (a ray-cast test, `BaseballFigureTests`).
   The spoon is rigid, one size (about 1.6 figures long), and never stretched: at contact it crosses the aim ring
@@ -472,6 +497,27 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
   Before the swing the batter waits in a ready stance, the spoon up and back over the rear shoulder, clear of the
   zone; the count-in draws it on back and the swing brings it round from there.
+  - The arms stay outside the torso (the Nov 23 screenshots had both going through the chest): the chest faces the
+    hands, with only a little of the spoon's coil, and each elbow bends the way that keeps its arm clear
+    (`SpoonBallFigure.cleared`, `clearElbows`; the shared rig's `Drive.elbows`, nil for every other game). The
+    forearms and hands never enter the torso's rounded box and the sleeves' middle lines stay outside it
+    (`BaseballBattingArmsTests`); both hands stay on the handle.
+  - Left and right hands (`AvatarLook.bats`, `.throwing`, each person's choice in the Body tab; generated teammates
+    and computers about three in ten bat left and one in four throw left). A left-handed batter stands in the left
+    batter's box (both boxes are chalked) and is drawn as the exact mirror of a right-handed one swinging at the
+    mirrored ring (`SpoonBallSwing.Pose.mirrored`, the shared rig's `Drive.mirrored`: joints only turned, never
+    flipped, so a face and a side parting stay the person's own); the batting camera is centred on the plate, so
+    it frames a lefty as the mirror. The spoon mark turns round so its neck points at a lefty's hands. A
+    right-handed pitcher holds the tomato on the third-base side of the mound and winds up as the mirror of the
+    left-hander every pitcher was drawn as (`Baseball.drawnPitcherThrowsLeft`), and their own camera is the mirror
+    too, over the glove-side shoulder (`ShotKind.moundThird`); a fielder wears the mitt on the hand they don't throw
+    with, and a right-handed catcher is drawn mirrored. Mirroring keeps the figure at ten draws. The arms clear each
+    batter's own torso, a stocky build and broad shoulders included (`ToyFigure.Person.torso`).
+  - The tomato in play is drawn at most `ballHeldMost` (2.8) times its size (2.1 at 40 units from the camera, 2.7
+    at 80): it was held to a fixed size on screen, 4.6 to 8 times its size across the outfield, bigger than a deep
+    fielder's head. Beside a 34 pt deep fielder it is about the size of the fielder's head (9 pt); further off it is
+    found by its chalk ring, which keeps more of the old size (`ballRingScale`, up to 1.6 times the tomato's), and
+    its shadow. The pitch in the batting and plate-side shots is unchanged (it never asks for more than 1.6).
   - Proportions: one knob, `SpoonBallProportions.figureScale` (0.4, with the zone fitted to the batter's knees and
     chest, `zoneFit` 1: the toy scale the camera is designed for; 1.0 and 0 give the look the game was built
     with, exactly). Everything sized to a person follows

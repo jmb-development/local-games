@@ -38,25 +38,27 @@ private struct TapAnywhere: View {
 /// the left thumb lands and moves the spoon ring on the zone in the 3D view the way it is pushed, as fast as it is
 /// pushed; let go, the ring stays where it is. At rest the kit's stick face is drawn bottom-left, where the thumb
 /// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the kit's "Aim" hint over it while I am
-/// learning. One tap per swing, and the disc pressed is the swing: bottom-right is the kit's Swing button
-/// (`SwingButton`): the thumb going down anywhere on the right half is a normal swing, there and then (timed by the
-/// touch: no hold, no power meter). Power and Bunt (`SwingKindButton`, `SpoonBallLayout.powerButton` and
-/// `.buntButton`) sit beside it and take their own touch: the thumb going down on Power is a power swing, timed
-/// the same way (held before the pitch, the spoon on the zone shows Power's bowl); a tap on Bunt squares round
-/// (the bunt goes by itself as the ball arrives) and a tap on it again pulls back. There is no swing to pick ahead
-/// any more: in John's playtest four of five picks came after the pitch was on its way. The controls stay up
-/// through a ball, strike or foul call, so nothing comes and goes between pitches. Places and sizes:
-/// `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
+/// learning. One tap per swing, and the button pressed is the swing: two buttons the same size side by side
+/// bottom-right (John: "2 decently sized buttons, one for power swing, one for normal swing, right next to each
+/// other"). Swing in the corner (`SwingButton`): the thumb going down anywhere on the right half outside Power and
+/// Toggle bunt is a normal swing, there and then (timed by the touch: no hold, no power meter). Power just left of
+/// it (`PowerButton`, `SpoonBallLayout.powerButton`) takes its own touch: the thumb going down on it is a power
+/// swing, timed the same way (held before the pitch, the spoon on the zone shows Power's bowl). Toggle bunt
+/// (`BuntToggle`, `SpoonBallLayout.buntToggle`) sits up over them by the Steal button: on, the batter squares round
+/// (the bunt goes by itself as the ball arrives) and both swings grey out and take no tap; off, they are back. It
+/// stays on through the at-bat. The controls stay up through a ball, strike or foul call, so nothing comes and
+/// goes between pitches. Places and sizes: `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
 struct BattingControls: View {
     let client: BaseballClient
     let clock: SystemClock
     let view: Baseball.PublicView
     let tint: HexColor
-    /// A thumb went down on a disc: Swing (the right half) or Power swings now, Bunt squares round or pulls back.
+    /// A thumb went down on a button: Swing (the right half) or Power swings now, Toggle bunt (`.bunt`) turns the
+    /// bunt on or off.
     /// With the touch's own time (`DragGesture.Value.time`), so the swing is timed by the thumb going down, not by
     /// when SwiftUI got round to delivering it (`SpoonBallSwingTiming`).
     let onSwing: (Baseball.SwingKind, Date) -> Void
-    /// VoiceOver: the same, without a touch (`kind`: Swing by default; the named actions Power and Bunt).
+    /// VoiceOver: the same, without a touch (`kind`: Swing by default; the named action Power, and Toggle bunt).
     let onAccessibleSwing: (Baseball.SwingKind) -> Void
     @State private var pressed = false
     @GestureState private var touching = false
@@ -90,27 +92,30 @@ struct BattingControls: View {
             // Drawn only: a thumb landing on it lands on the stick's half under it.
             .allowsHitTesting(false)
         }
+        // Power and Swing, the same size side by side (`SpoonBallLayout.powerButton`, `.swingDisc`). Swing only
+        // draws (the right half under it takes the touch); Power takes its own, so a thumb on it is never a
+        // normal swing.
         .overlay(alignment: .bottomTrailing) {
-            SwingButton(client: client, clock: clock, tint: tint, pressed: pressed)
-                .frame(width: SpoonBallLayout.discSize, height: SpoonBallLayout.discSize)
-                .padding(SpoonBallLayout.discMargin)
-                .spoonBallThumbReach(.bottomTrailing)
-                .allowsHitTesting(false)
-        }
-        // Power over Bunt, just left of the Swing disc (`SpoonBallLayout.powerButton`, `.buntButton`): their own
-        // touch, so a thumb on them is never a normal swing.
-        .overlay(alignment: .bottomTrailing) {
-            VStack(spacing: SpoonBallLayout.typeGap) {
-                typeButton(.power)
-                typeButton(.bunt)
+            HStack(spacing: SpoonBallLayout.swingGap) {
+                PowerButton(client: client, tint: tint, onDown: { onSwing(.power, $0) })
+                    .frame(width: SpoonBallLayout.discSize, height: SpoonBallLayout.discSize)
+                SwingButton(client: client, clock: clock, tint: tint, pressed: pressed)
+                    .frame(width: SpoonBallLayout.discSize, height: SpoonBallLayout.discSize)
+                    .allowsHitTesting(false)
             }
-            .padding(.trailing, SpoonBallLayout.discMargin + SpoonBallLayout.discSize + SpoonBallLayout.typePocketGap
-                     + (SpoonBallLayout.typePocket - SpoonBallLayout.typeSide) / 2)
-            .padding(.bottom, SpoonBallLayout.discMargin)
+            .padding(SpoonBallLayout.discMargin)
             .spoonBallThumbReach(.bottomTrailing)
         }
+        // Toggle bunt, up over the swings on the right edge, under the Steal button (`SpoonBallLayout.buntToggle`).
+        .overlay(alignment: .bottomTrailing) {
+            BuntToggle(client: client, tint: tint, onToggle: { onSwing(.bunt, Date()) })
+                .frame(width: SpoonBallLayout.buntToggleSize.width, height: SpoonBallLayout.buntToggleSize.height)
+                .padding(.trailing, SpoonBallLayout.sideMargin)
+                .padding(.bottom, SpoonBallLayout.discMargin + SpoonBallLayout.discSize + SpoonBallLayout.buntGap)
+                .spoonBallThumbReach(.bottomTrailing)
+        }
         .defersSystemGestures(on: .bottom)
-        .sensoryFeedback(.selection, trigger: client.isSquared)
+        .sensoryFeedback(.selection, trigger: client.buntOn)
         // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
         .onChange(of: client.aimStick == nil) { _, up in
             if up {
@@ -128,13 +133,6 @@ struct BattingControls: View {
             stickPoint = nil
             if client.aimStick != nil { client.aimStickReleased(at: clock.now()) }
         }
-    }
-
-    /// Power or Bunt: the kit's round button, acting the moment the thumb goes down on it.
-    private func typeButton(_ kind: Baseball.SwingKind) -> some View {
-        SwingKindButton(client: client, kind: kind, tint: tint, side: SpoonBallLayout.typeSide,
-                        onDown: { onSwing(kind, $0) })
-            .frame(width: SpoonBallLayout.typeSide, height: SpoonBallLayout.typeSide)
     }
 
     /// The right half: the thumb going down swings (one tap; the timing is that moment).
@@ -155,14 +153,14 @@ struct BattingControls: View {
             .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
             .accessibilityElement()
             .accessibilityLabel(Text("Swing"))
-            .accessibilityValue(Text(client.isSquared ? "Squared to bunt" : ""))
-            .accessibilityHint(Text(client.isSquared
-                ? "Squared to bunt: move the spoon onto the ball and it bunts as the ball arrives. Or double tap to swing as the ring closes on the ball."
+            .accessibilityValue(Text(client.buntOn ? "Bunt is on" : ""))
+            .accessibilityHint(Text(client.buntOn
+                ? "Bunt is on: move the spoon onto the ball and it bunts as the ball arrives. Turn bunt off to swing."
                 : "Double tap as the ring closes on the ball."))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onAccessibleSwing(.swing) }
             .accessibilityAction(named: Text("Power swing")) { onAccessibleSwing(.power) }
-            .accessibilityAction(named: Text(client.isSquared ? "Pull back the bunt" : "Bunt")) {
+            .accessibilityAction(named: Text(client.buntOn ? "Turn bunt off" : "Turn bunt on")) {
                 onAccessibleSwing(.bunt)
             }
     }
@@ -270,11 +268,11 @@ private struct RestingAimStick: View {
     }
 }
 
-/// The Swing button: the kit's primary action button in my team's colour, the whole Swing disc
-/// (`SpoonBallLayout.swingDisc`, 108 across). It is always the normal swing ("Swing", a tap): Power and Bunt are
-/// their own discs beside it. Pressed under the thumb; an oat disc when a swing can't be made. It redraws per frame
-/// only during the first-pitch ghost press (which swells it a little). Greyed until the pitch is on its way (a tap
-/// before it does nothing). Drawn only: the right half takes the touch.
+/// The Swing button: the kit's primary action button in my team's colour, in the corner (`SpoonBallLayout.swingDisc`),
+/// as big as Power beside it. It is always the normal swing ("Swing", a tap). Pressed under the thumb; an oat disc
+/// when a swing can't be made: until the pitch is on its way (a tap before it does nothing), and while Toggle bunt
+/// is on. It redraws per frame only during the first-pitch ghost press (which swells it a little). Drawn only: the
+/// right half takes the touch.
 private struct SwingButton: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -290,38 +288,43 @@ private struct SwingButton: View {
                                       size: SpoonBallLayout.discSize,
                                       showsPressed: pressed || ghostFill != nil,
                                       action: {})
-                // Quiet until the pitch is on its way: a tap before then does nothing, and looks it.
-                .disabled(!client.canSwing)
+                // Quiet until the pitch is on its way, and while bunting: a tap then does nothing, and looks it.
+                .disabled(!client.swingsLive)
                 .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
+                // Bunt on: faded as well as oat, so it reads plainly as switched off, not just waiting.
+                .opacity(client.buntOn ? SpoonBallLayout.buntOffOpacity : 1)
+                .animation(AppTheme.Motion.state, value: client.buntOn)
         }
         .accessibilityHidden(true)
     }
 }
 
-/// Power or Bunt beside the Swing disc: the kit's round button (secondary, on the plate). It acts the moment the
-/// thumb goes down (`onDown`), so a Power swing is timed by that touch as the Swing disc's is: Power swings
-/// (pressed while the thumb is on it; held before the pitch is on its way, the spoon on the zone shows Power's
-/// bowl: `BaseballClient.pressSwing`), Bunt squares round or pulls back (painted in my team's colour while squared).
-/// VoiceOver reads it as a button, with whether I am squared.
-private struct SwingKindButton: View {
+/// Power, beside the Swing button and as big: the kit's round button (secondary, on the plate, its bolt in my
+/// team's colour). It acts the moment the thumb goes down (`onDown`), so a Power swing is timed by that touch as
+/// Swing's is (pressed while the thumb is on it; held before the pitch is on its way, the spoon on the zone shows
+/// Power's bowl: `BaseballClient.pressSwing`). Greyed, and no tap, while Toggle bunt is on.
+private struct PowerButton: View {
     let client: BaseballClient
-    let kind: Baseball.SwingKind
     let tint: HexColor
-    let side: CGFloat
     /// The thumb went down, at this touch time.
     let onDown: (Date) -> Void
     @State private var down = false
     @GestureState private var touching = false
 
+    private var live: Bool { client.canChooseSwing && !client.squared }
+
     var body: some View {
-        let lit = kind == .bunt ? client.isSquared : down
+        let kind = Baseball.SwingKind.power
         Color.clear
             .contentShape(.circle)
             .overlay {
                 // Drawn only: the clear circle under it takes the touch.
-                SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, emphasis: lit ? .primary : .secondary,
-                                          tint: tint.color, size: side, showsPressed: down, action: {})
-                    .disabled(!client.canChooseSwing)
+                SpoonBallKit.ActionButton(kind.title, systemImage: kind.symbol, emphasis: .secondary,
+                                          tint: tint.color, size: SpoonBallLayout.discSize, showsPressed: down,
+                                          action: {})
+                    .disabled(!live)
+                    .opacity(client.buntOn ? SpoonBallLayout.buntOffOpacity : 1)
+                    .animation(AppTheme.Motion.state, value: client.buntOn)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -329,9 +332,9 @@ private struct SwingKindButton: View {
                 DragGesture(minimumDistance: 0)
                     .updating($touching) { _, state, _ in state = true }
                     .onChanged { drag in
-                        guard !down else { return }
+                        guard !down, live else { return }
                         down = true
-                        if kind == .power { client.pressSwing(.power) }
+                        client.pressSwing(.power)
                         onDown(drag.time)
                     }
                     .onEnded { _ in lift() }
@@ -341,12 +344,9 @@ private struct SwingKindButton: View {
                 if !on { lift() }
             }
             .accessibilityElement()
-            .accessibilityLabel(Text(kind == .power ? "Power swing" : kind.title))
-            .accessibilityValue(Text(kind == .bunt && client.isSquared ? "Squared" : ""))
-            .accessibilityHint(Text(kind == .bunt
-                ? (client.isSquared ? "Double tap to pull back."
-                    : "Double tap to square round; it bunts as the ball arrives.")
-                : "Double tap as the ring closes on the ball."))
+            .accessibilityLabel(Text("Power swing"))
+            .accessibilityHint(Text(client.squared ? "Bunt is on: turn bunt off to swing."
+                                    : "Double tap as the ring closes on the ball."))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onDown(Date()) }
     }
@@ -354,7 +354,25 @@ private struct SwingKindButton: View {
     private func lift() {
         guard down else { return }
         down = false
-        if kind == .power { client.pressSwing(nil) }
+        client.pressSwing(nil)
+    }
+}
+
+/// Toggle bunt, over the swing buttons by the Steal button (`SpoonBallLayout.buntToggle`): the kit's switch pill
+/// (`SpoonBallKit.TogglePill`), cream with the switch off, painted in my team's colour with it on. A tap turns the
+/// bunt on (squared round; Swing and Power grey out) or off. It acts on the lift, like the kit's buttons, so a
+/// thumb sliding off it does nothing. VoiceOver reads it as a toggle, on or off.
+private struct BuntToggle: View {
+    let client: BaseballClient
+    let tint: HexColor
+    let onToggle: () -> Void
+
+    var body: some View {
+        SpoonBallKit.TogglePill(title: "Toggle bunt", isOn: client.buntOn, tint: tint.color,
+                                hint: client.buntOn ? "Swing and Power are off while it is on. Double tap to swing again."
+                                    : "Double tap to square round: it bunts as the ball arrives.",
+                                action: onToggle)
+            .disabled(!client.canChooseSwing)
     }
 }
 
@@ -390,12 +408,11 @@ struct FieldingControls: View {
 
 /// Running the fielder on the stick (the chance is mine to run, `BaseballClient.steersChance`). Left half: a
 /// floating stick that appears where the thumb lands (`SpoonBallStick`), drawn as the kit's stick face; the fielder
-/// runs the way it is pushed, as seen on screen (up is away from the camera). Right half: Catch, timed as the ball
-/// arrives: the kit's Catch button with its timing ring running round to the top as the ball comes in, the catch
-/// window in gold (`SpoonBallCatchRing`), the button lit while a press is in time (`BaseballClient.catchCue`, on
-/// both levels). One button, one press: when my run is coming up just short and a dive would cover it
-/// (`BaseballClient.diveIsTheTry`), the same button turns butter and says Dive, keeping its ring, and the press is
-/// the dive (the way the stick points, or at the ball). There used to be a separate Dive button beside Catch,
+/// runs the way it is pushed, as seen on screen (up is away from the camera); left alone they run under the ball by
+/// themselves, and a routine ball is caught as it gets there with no press (the Nov 23 playtest:
+/// `Baseball.catchesItself`). Right half: one button, shown only when my fielder is coming up just short and a
+/// dive would cover it (`BaseballClient.diveIsTheTry`): butter, Dive, with its timing ring (`SpoonBallCatchRing`,
+/// `BaseballClient.catchCue`), and the press is the dive (the way the stick points, or at the ball). There used to be a separate Dive button beside Catch,
 /// lit whenever the window was near, and John couldn't tell whether a dive was Dive then Catch or Dive with Catch;
 /// it was always one press, so now there is only ever one button to press. While no thumb is on the stick, a faint
 /// stick face rests in the bottom-left corner where the batting stick rests (the HUD's column steps aside while my
@@ -431,8 +448,10 @@ struct StickFieldingControls: View {
             // takes the touch.
             TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
                 let now = clock.now()
-                let cue = client.catchCue(at: now)
+                // Only a ball just out of reach takes a press (Dive); a routine one is caught by itself, so there is
+                // no Catch button to time (the Nov 23 playtest) and no tick saying "press now".
                 let dive = client.diveIsTheTry(at: now)
+                let cue = dive ? client.catchCue(at: now) : nil
                 tryButton(cue: cue, dive: dive)
                     // A light tick as the window opens: press now. A firmer one as the button turns to Dive.
                     .sensoryFeedback(trigger: cue?.live ?? false) { _, live in
@@ -449,7 +468,7 @@ struct StickFieldingControls: View {
         .overlay { stickAtRest }
         .defersSystemGestures(on: .bottom)
         .onAppear {
-            // The run is the stick's from now (on Pro the fielder stands until it is pushed); paused, the open
+            // The run is the stick's from now (they run under the ball by themselves until it is pushed); paused, the open
             // mark waits for play to resume (`chaseTick` sends it).
             if !voiceOverEnabled { send(client.stickOpened(now: clock.now(), paused: clock.isPaused)) }
         }
@@ -502,8 +521,12 @@ struct StickFieldingControls: View {
         }
     }
 
-    /// The stick at rest (`SpoonBallActionLayout.stickRest`, `stickWords`): a faint stick face, and the words for
-    /// my first chances. Hidden while a thumb is on the stick (it is drawn under the thumb then). Drawn only.
+    /// The stick at rest (`SpoonBallActionLayout.stickRest`): plainly there from the moment the ball is coming to my
+    /// fielder, before any touch (John, Nov 23: "the joystick fielding doesn't really appear ... it isn't
+    /// automatically there"): the kit's stick face at full strength with a ring in my team's colour round it and
+    /// the knob centred, quiet (the fielder runs under the ball by themselves; the stick is an optional steer), and
+    /// no "Drag to run" pill. Under the left thumb, clear of Dive and the HUD (`hud`). Hidden while a thumb is on
+    /// the stick (it is drawn under the thumb then). Drawn only.
     private var stickAtRest: some View {
         GeometryReader { geo in
             let insets = geo.safeAreaInsets
@@ -516,7 +539,16 @@ struct StickFieldingControls: View {
             let rest = l.stickRest, words = l.stickWords
             ZStack(alignment: .topLeading) {
                 SpoonBallKit.ThumbStickFace(value: .zero, isActive: false, tint: tint.color, diameter: rest.width)
-                    .opacity(0.6)
+                    .overlay {
+                        Circle().strokeBorder(tint.color.opacity(0.85), lineWidth: 3)
+                    }
+                    .overlay {
+                        // The knob, quietly in my colour: something to put a thumb on.
+                        Circle()
+                            .strokeBorder(tint.color.opacity(0.7), lineWidth: 2.5)
+                            .frame(width: SpoonBallKit.ThumbStickFace.knobSide(rest.width),
+                                   height: SpoonBallKit.ThumbStickFace.knobSide(rest.width))
+                    }
                     .position(x: rest.midX - insets.leading, y: rest.midY - insets.top)
                 if showsDragWords {
                     SpoonBallKit.HintPill(text: "Drag to run", systemImage: "hand.draw.fill", tint: tint.color)
@@ -565,7 +597,8 @@ struct StickFieldingControls: View {
                                          tint: dive ? SpoonBallKit.Palette.best : tint.color,
                                          size: L.primarySide, progress: ring?.progress, window: ring?.window,
                                          showsPressed: catchDown, action: {})
-            .disabled(!(dive || (cue?.live ?? false)))
+            .disabled(!dive)
+            .opacity(dive ? 1 : 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .animation(AppTheme.Motion.state, value: dive)

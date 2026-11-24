@@ -30,7 +30,7 @@ final class BaseballCoverTests: XCTestCase {
             for base in 1...4 {
                 let who = try! XCTUnwrap(covers.cover(base)?.fielder)
                 let on = try! XCTUnwrap(covers.onBag(base))
-                XCTAssertLessThan(on, 3.5, "ball \(ball) base \(base): on the bag about as a batter reaches first, at the latest")
+                XCTAssertLessThanOrEqual(on, B.runnerToFirst + 0.1, "ball \(ball) base \(base): on the bag about as a batter reaches first, at the latest")
                 var last = try! XCTUnwrap(covers.position(who, at: 0))
                 XCTAssertEqual((last - B.fielderHomes[who]).length, 0, accuracy: 1e-9)
                 var lastSpeed = 0.0

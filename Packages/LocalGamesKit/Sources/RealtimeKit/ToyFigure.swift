@@ -36,12 +36,38 @@ public enum ToyFigure {
     /// A shoe: length (along +X), height and width, and how far its middle is ahead of the ankle.
     public static let shoe = SIMD3<Float>(1.0, 0.36, 0.56)
     public static let shoeAhead: Float = 0.18
+    /// The rounding of the shoe's edges, and how far its middle hangs below the ankle (the foot's joint).
+    public static let shoeCorner: Float = 0.15
+    public static let shoeDrop: Float = 0.12
     /// The torso, about the hips: from `torsoBottom` to `torsoTop` above them, `torsoDepth` front to back and
     /// `torsoWidth` across.
     public static let torsoBottom: Float = -0.25
     public static let torsoTop: Float = 1.85
     public static let torsoDepth: Float = 1.05
     public static let torsoWidth: Float = 1.55
+    /// The rounding of the torso's edges (`ToyFigureMesh`'s chest).
+    public static let torsoCorner: Float = 0.42
+    /// A torso as rounded boxes in the chest's frame: each one's middle, half-sizes and the rounding of its edges.
+    public typealias Torso = [(centre: SIMD3<Float>, half: SIMD3<Float>, corner: Float)]
+    /// The plain figure's torso (`Person.torso` for a person's).
+    public static var torso: Torso {
+        [([0, (torsoTop + torsoBottom) / 2, 0], [torsoDepth / 2, (torsoTop - torsoBottom) / 2, torsoWidth / 2],
+          torsoCorner)]
+    }
+
+    /// How far `local` (a point in the chest's frame) is outside `torso` (negative inside its nearest part).
+    public static func outside(_ local: SIMD3<Float>, torso: Torso) -> Float {
+        var nearest = Float.infinity
+        for part in torso {
+            let q = local - part.centre
+            let inner = part.half - part.corner
+            let d = SIMD3<Float>(abs(q.x), abs(q.y), abs(q.z)) - inner
+            let o = SIMD3<Float>(max(d.x, 0), max(d.y, 0), max(d.z, 0))
+            let out = (o.x * o.x + o.y * o.y + o.z * o.z).squareRoot() + min(max(d.x, max(d.y, d.z)), 0) - part.corner
+            nearest = min(nearest, out)
+        }
+        return nearest
+    }
     /// The cream band round the torso (`Outfit.band`): its middle above the hips and its height.
     public static let bandMiddle: Float = 0.95
     public static let bandHeight: Float = 0.38
@@ -77,15 +103,23 @@ public enum ToyFigure {
     public static let brimSize = SIMD3<Float>(1.2, 0.14, 1.3)
     public static let brimDip: Float = 0.08
     /// The oven mitt (`Outfit.mitt`), in its forearm's own frame (the forearm runs down its -Y from the elbow; +X is
-    /// the way the palm faces): its middle, its half-sizes (thick, long, wide), the thumb's middle and half-sizes,
-    /// and the blue cuff round the wrist.
-    public static let mittCentre = SIMD3<Float>(0.12, -1.3, 0)
-    public static let mittHalf = SIMD3<Float>(0.34, 0.74, 0.56)
-    public static let thumbCentre = SIMD3<Float>(0.1, -1.0, 0.55)
-    public static let thumbHalf = SIMD3<Float>(0.24, 0.32, 0.24)
-    public static let cuffAt: Float = -0.78
-    public static let cuffRadius: Float = 0.42
-    public static let cuffHeight: Float = 0.3
+    /// the way the palm faces): its middle, its half-sizes (thick, long, wide), the thumb lobe's middle and
+    /// half-sizes, and the cuff round the wrist. About the size of the hand it covers, a touch bigger (1.04 long and
+    /// 0.84 wide against the 0.6 hand; it was a 1.5 by 1.1 block, the owner's "clunky"), and joined on: the cuff
+    /// wraps the forearm snugly (just over its 0.3 radius) from halfway down it, and the palm starts inside the
+    /// cuff, so there is no step or gap between arm, cuff and mitt.
+    public static let mittCentre = SIMD3<Float>(0.06, -1.36, 0)
+    public static let mittHalf = SIMD3<Float>(0.28, 0.52, 0.42)
+    public static let thumbCentre = SIMD3<Float>(0.13, -1.13, 0.36)
+    public static let thumbHalf = SIMD3<Float>(0.13, 0.22, 0.13)
+    public static let cuffAt: Float = -0.74
+    public static let cuffRadius: Float = 0.34
+    public static let cuffHeight: Float = 0.56
+    /// The raised lip round the palm's face, so it reads as cupped toward the ball: its middle (just proud of the
+    /// palm's face), its radii along and across the palm, and its tube.
+    public static let mittLipCentre = SIMD3<Float>(0.26, -1.38, 0)
+    public static let mittLipHalf = SIMD2<Float>(0.38, 0.3)
+    public static let mittLipTube: Float = 0.07
 
     /// The figure's reach round its feet standing (shoes, arms at its sides, the mitt): what a game's foot radius
     /// means.
@@ -128,13 +162,28 @@ public enum ToyFigure {
         /// Both hands on one held thing (Spoon Ball's batter on the spoon): the lead (left) and rear (right) hands'
         /// targets, taking over from `glove` and `hand`.
         public var grip: (lead: SIMD3<Float>, rear: SIMD3<Float>)?
+        /// How far the legs reach through a stride (1: the run as drawn; a sprint reaches further, and lifts the
+        /// back foot higher).
+        public var strideReach: Float = 1
+        /// Where the ankles go (in the figure's frame), taking over from the run: a slide's legs out in front, a
+        /// fielder's split on the bag. Nil: the run.
+        public var ankles: (left: SIMD3<Float>, right: SIMD3<Float>)?
+        /// Which way each elbow bends (in the figure's frame; the side of the line from shoulder to hand it goes
+        /// out on), taking over from the plain bend back and out: a pose that holds the hands across the body
+        /// (Spoon Ball's batter) picks elbows that keep the arms outside the torso. Nil: back and out, as always.
+        public var elbows: (left: SIMD3<Float>, right: SIMD3<Float>)?
+        /// The whole pose seen in a mirror across the figure's middle (`Pose.mirrored`): left and right swapped, so a
+        /// pose worked out for one hand is drawn for the other (a left-handed batter). False: as worked out.
+        public var mirrored = false
 
         public init() {}
 
         public static func == (a: Drive, b: Drive) -> Bool {
             a.run == b.run && a.stride == b.stride && a.crouch == b.crouch && a.lean == b.lean && a.twist == b.twist
                 && a.look == b.look && a.gloveSide == b.gloveSide && a.glove == b.glove && a.hand == b.hand
-                && a.grip?.lead == b.grip?.lead && a.grip?.rear == b.grip?.rear
+                && a.grip?.lead == b.grip?.lead && a.grip?.rear == b.grip?.rear && a.strideReach == b.strideReach
+                && a.ankles?.left == b.ankles?.left && a.ankles?.right == b.ankles?.right
+                && a.elbows?.left == b.elbows?.left && a.elbows?.right == b.elbows?.right && a.mirrored == b.mirrored
         }
     }
 
@@ -157,6 +206,9 @@ public enum ToyFigure {
         public var head: Joint
         public var upperLeft: Joint, foreLeft: Joint, upperRight: Joint, foreRight: Joint
         public var thighLeft: Joint, shinLeft: Joint, thighRight: Joint, shinRight: Joint
+        /// The feet: at each ankle (the shin's end), the shoe hanging from it (`shoeAhead` ahead, its middle
+        /// `shoeDrop` below). Square to the shin, unless turned at the ankle to keep the shoe out of the table.
+        public var footLeft: Joint, footRight: Joint
         /// The middles of the two hands (where the limbs got to; short of the target only past the arm's reach).
         public var handLeft: SIMD3<Float>, handRight: SIMD3<Float>
         public var gloveSide: Side
@@ -175,8 +227,27 @@ public enum ToyFigure {
         }
         public var capTop: SIMD3<Float> { head.point([0, headUp + crownLift + crownHalf.y, 0]) }
         /// The lowest point of each shoe's sole.
-        public var soleLeft: SIMD3<Float> { shinLeft.point([shoeAhead, -shin - shoe.y / 2 - 0.12, 0]) }
-        public var soleRight: SIMD3<Float> { shinRight.point([shoeAhead, -shin - shoe.y / 2 - 0.12, 0]) }
+        public var soleLeft: SIMD3<Float> { footLeft.point([shoeAhead, -shoeDrop - shoe.y / 2, 0]) }
+        public var soleRight: SIMD3<Float> { footRight.point([shoeAhead, -shoeDrop - shoe.y / 2, 0]) }
+
+        /// This pose seen in a mirror across the figure's middle (the plane z = 0 of its frame): each joint of one
+        /// side put where the mirror shows the other side's, turned as the mirror shows it. Still only turns (a
+        /// mirrored turn is a turn), so the meshes are never flipped: the limbs, round about their own length, look
+        /// the same, and the head keeps its own face and hair, turned to the mirrored way.
+        public var mirrored: Pose {
+            Pose(chest: Self.mirror(chest), head: Self.mirror(head),
+                 upperLeft: Self.mirror(upperRight), foreLeft: Self.mirror(foreRight),
+                 upperRight: Self.mirror(upperLeft), foreRight: Self.mirror(foreLeft),
+                 thighLeft: Self.mirror(thighRight), shinLeft: Self.mirror(shinRight),
+                 thighRight: Self.mirror(thighLeft), shinRight: Self.mirror(shinLeft),
+                 footLeft: Self.mirror(footRight), footRight: Self.mirror(footLeft),
+                 handLeft: Self.mirror(handRight), handRight: Self.mirror(handLeft), gloveSide: gloveSide.other)
+        }
+        /// A point, and a joint, in the mirror across z = 0.
+        public static func mirror(_ p: SIMD3<Float>) -> SIMD3<Float> { SIMD3(p.x, p.y, -p.z) }
+        public static func mirror(_ j: Joint) -> Joint {
+            Joint(mirror(j.position), Quat(x: -j.rotation.x, y: -j.rotation.y, z: j.rotation.z, w: j.rotation.w))
+        }
     }
 
     /// The figure standing still, arms at its sides, looking ahead.
@@ -197,18 +268,25 @@ public enum ToyFigure {
 
         // Legs: each ankle where the stride puts it (a step ahead, lifted on the way forward), the knee bending
         // forward.
-        func leg(_ side: Side) -> (Joint, Joint) {
+        func leg(_ side: Side) -> (Joint, Joint, Joint) {
             let phase = drive.stride + (side == .left ? 0 : .pi)
             let hip = hips + SIMD3(0, 0, side.sign * hipHalf)
-            let ankle = SIMD3<Float>(run * 0.75 * sin(phase), ankleY + run * 0.42 * max(0, cos(phase)),
+            let reach = drive.strideReach
+            var ankle = SIMD3<Float>(run * 0.75 * reach * sin(phase),
+                                     ankleY + run * 0.42 * reach * max(0, cos(phase)),
                                      side.sign * (hipHalf + 0.04))
+            if let ankles = drive.ankles { ankle = side == .left ? ankles.left : ankles.right }
             let (knee, reached) = limb(from: hip, to: ankle, upper: thigh, lower: shin, bend: [1, 0, 0])
             let thighJoint = Joint(hip, frame(down: knee - hip, forward: [1, 0, 0]))
             let shinJoint = Joint(knee, frame(down: reached - knee, forward: [1, 0, 0]))
-            return (thighJoint, shinJoint)
+            // The foot turns at the ankle only as far as keeps the shoe out of the table (`footOnTable`): the run's
+            // foot behind rolls flat or onto its toe instead of digging it in. Set ankles (a slide, a squat) keep
+            // the shoe square to the shin, as they were worked out.
+            let foot = drive.ankles == nil ? footOnTable(shin: shinJoint) : footFollowing(shin: shinJoint)
+            return (thighJoint, shinJoint, foot)
         }
-        let (thighLeft, shinLeft) = leg(.left)
-        let (thighRight, shinRight) = leg(.right)
+        let (thighLeft, shinLeft, footLeft) = leg(.left)
+        let (thighRight, shinRight, footRight) = leg(.right)
 
         // Arms: to their targets, or hanging and swinging against the legs.
         let throwSide = drive.gloveSide.other
@@ -232,8 +310,9 @@ public enum ToyFigure {
             // a reach), never more than `shoulderGive`.
             let over = simd_distance(target, shoulder) - armReach
             if over > 0 { shoulder += simd_normalize(target - shoulder) * min(over, shoulderGive) }
-            // Elbows bend back and out.
-            let bend = chestTurn.act(SIMD3(-1, -0.3, side.sign * 0.7))
+            // Elbows bend back and out (or where the drive says).
+            let bend = drive.elbows.map { side == .left ? $0.left : $0.right }
+                ?? chestTurn.act(SIMD3(-1, -0.3, side.sign * 0.7))
             let (elbow, hand) = limb(from: shoulder, to: target, upper: upperArm, lower: foreArm, bend: bend)
             // The forearm's +X (the palm, and the mitt's face) looks the way the arm reaches, toward the front.
             let ahead = chestTurn.act(simd_normalize(SIMD3<Float>(1, 0.5, 0)))
@@ -242,9 +321,48 @@ public enum ToyFigure {
         }
         let (upperLeft, foreLeft, handLeft) = arm(.left)
         let (upperRight, foreRight, handRight) = arm(.right)
-        return Pose(chest: chest, head: head, upperLeft: upperLeft, foreLeft: foreLeft, upperRight: upperRight,
+        let pose = Pose(chest: chest, head: head, upperLeft: upperLeft, foreLeft: foreLeft, upperRight: upperRight,
                     foreRight: foreRight, thighLeft: thighLeft, shinLeft: shinLeft, thighRight: thighRight,
-                    shinRight: shinRight, handLeft: handLeft, handRight: handRight, gloveSide: drive.gloveSide)
+                    shinRight: shinRight, footLeft: footLeft, footRight: footRight, handLeft: handLeft,
+                    handRight: handRight, gloveSide: drive.gloveSide)
+        return drive.mirrored ? pose.mirrored : pose
+    }
+
+    /// The foot square to `shin`, at its end: the shoe as it always hung.
+    public static func footFollowing(shin: Joint) -> Joint { Joint(shin.point([0, -Self.shin, 0]), shin.rotation) }
+
+    /// The lowest point of the shoe on `foot` (figure y): the lowest corner of its box (the mesh rounds those
+    /// corners off, so the shoe itself is a little higher).
+    public static func shoeBottom(_ foot: Joint) -> Float {
+        let y = -shoeDrop - shoe.y / 2, x = shoe.x / 2
+        return min(foot.point([shoeAhead + x, y, 0]).y, foot.point([shoeAhead - x, y, 0]).y)
+    }
+
+    /// The foot at the end of `shin` turned at the ankle (about the figure's sideways axis) by the least that
+    /// keeps the shoe's toe and heel on or over the table (y = 0 in the figure's frame): with the shoe square to a
+    /// sloping shin, the run's foot behind dug its toe in (a sprint's 0.3 under) and a bent knee over a planted
+    /// foot did too. Pitched no more than the ankle's height lets each end go down; never turned the other way.
+    /// Continuous in the shin, so a foot never snaps. Not for a body tipped over its feet (the table is not y = 0
+    /// there): a dive or a slide sets its own.
+    public static func footOnTable(shin: Joint) -> Joint {
+        var foot = footFollowing(shin: shin)
+        let forward = foot.rotation.act([1, 0, 0])
+        let pitch = atan2(-forward.y, max(simd_length(SIMD2(forward.x, forward.z)), 1e-5))   // + toe down
+        // How far each end of the shoe may tip down with the ankle at its height: its bottom corner `ahead` along
+        // the shoe and `drop` below the ankle.
+        func most(ahead: Float) -> Float {
+            let drop = shoeDrop + shoe.y / 2
+            let r = (ahead * ahead + drop * drop).squareRoot(), room = foot.position.y / r
+            return room >= 1 ? .pi / 2 : asin(max(room, -1)) - atan2(drop, ahead)
+        }
+        let toe = most(ahead: shoeAhead + shoe.x / 2)
+        let heel = most(ahead: shoe.x / 2 - shoeAhead)
+        let allowed = min(max(pitch, -heel), toe)
+        guard abs(allowed - pitch) > 1e-6 else { return foot }
+        // Turned about the sideways axis through the ankle: + lifts the toe.
+        let side = simd_normalize(simd_cross(SIMD3<Float>(forward.x, 0, forward.z), [0, 1, 0]))
+        foot.rotation = Quat(angle: allowed - pitch, axis: -side) * foot.rotation
+        return foot
     }
 
     /// A two-bone limb from `root` toward `target`: the middle joint (bent toward `bend`) and the end, which is
@@ -357,6 +475,15 @@ public enum ToyFigure {
         wrapped(yaw + wrapped(target - yaw) * min(1, max(delta, 0) * turnRate))
     }
     public static let turnRate: Float = 12
+
+    /// The same turn, never faster than `most` radians a second: a big turn (a runner turning round) is a pivot
+    /// over a few frames rather than a third of the way round in the first one.
+    public static func turn(_ yaw: Float, toward target: Float, delta: Float, most: Float) -> Float {
+        let eased = turn(yaw, toward: target, delta: delta)
+        let cap = most * max(delta, 0)
+        let change = wrapped(eased - yaw)
+        return abs(change) > cap ? wrapped(yaw + (change < 0 ? -cap : cap)) : eased
+    }
 
     /// How far the head turns from the body to look at something (beyond, the body has to turn).
     public static let maxLook: Float = 1.2

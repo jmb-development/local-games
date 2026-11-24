@@ -109,7 +109,7 @@ struct ComputerSetupSheet: View {
             .animation(AppTheme.Motion.state, value: opponents)
             .animation(AppTheme.Motion.state, value: difficulty)
         }
-        .presentationDetents([.large])
+        .shellSheetSizing()
         .presentationDragIndicator(.visible)
     }
 

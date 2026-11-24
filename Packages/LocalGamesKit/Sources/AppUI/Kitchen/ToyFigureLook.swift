@@ -9,7 +9,7 @@ import simd
 /// The kitchen games' miniature toy person in RealityKit (docs/ART_DIRECTION.md section 9): the figure of
 /// `ToyFigure` (RealtimeKit), one mesh on each joint (`ToyFigure.models`), the whole figure in one material, its
 /// palette (`ToyFigurePalette`: team colour, deep, skin, rubber, cream, linen and the blue cuff, each with its own
-/// roughness and clearcoat). Ten draws a figure; the chest and the head cast shadows. Built once per palette,
+/// roughness and clearcoat). Twelve draws a figure (the feet turn at the ankle); the chest and the head cast shadows. Built once per palette,
 /// outfit and scale, then cloned: every clone shares the meshes and the material. Posed by turning its joint
 /// entities (`ToyFigureRig.apply`); nothing is created, scaled or looked up per frame.
 @MainActor
@@ -21,7 +21,7 @@ public enum ToyFigureLook {
 
     /// The joints, in the order `ToyFigureRig` finds them.
     public static let jointNames = ["chest", "head", "upperLeft", "foreLeft", "upperRight", "foreRight",
-                                    "thighLeft", "shinLeft", "thighRight", "shinRight"]
+                                    "thighLeft", "shinLeft", "thighRight", "shinRight", "footLeft", "footRight"]
 
     /// A figure in `palette` and `outfit`, standing on y = 0 and facing +X, drawn at `scale` (the game's
     /// people-to-table scale: the figure is built in its own units, 6 to the cap). The returned entity holds one
@@ -42,38 +42,51 @@ public enum ToyFigureLook {
 
     /// The figure as the person `look` (`ToyFigure.models(_:person:)`): their head, hair, extras, build and height,
     /// their skin and hair colour and their painted face, in `palette`'s paint and deep (a team's kit, or their own
-    /// shirt, `ToyFigurePalette.own`). The same entity layout as `figure(palette:outfit:scale:)`, ten draws, one
+    /// shirt, `ToyFigurePalette.own`). The same entity layout as `figure(palette:outfit:scale:)`, twelve draws, one
     /// material with one small texture (`ToyFigureFace`). Meshes are shared by every figure with the same shape:
     /// the head by head, hair, extra, height and cap; the chest by build, height and band; the limbs by build.
+    ///
+    /// `cosmetics` fills the figure's cosmetic slots (a hat in the headwear slot, a held item in a hand;
+    /// `ToyFigure.Cosmetics`), still twelve draws; none by default.
     public static func figure(palette: ToyFigurePalette, outfit: ToyFigure.Outfit = .init(), scale: Float = 1,
-                              look: AvatarLook) -> Entity {
-        prototype(palette: palette, outfit: outfit, scale: scale, look: look).clone(recursive: true)
+                              look: AvatarLook, cosmetics: ToyFigure.Cosmetics = .none) -> Entity {
+        prototype(palette: palette, outfit: outfit, scale: scale, look: look, cosmetics: cosmetics)
+            .clone(recursive: true)
     }
 
     /// The person figure's prototype (built and cached the first time), which `figure(...look:)` clones.
     private static func prototype(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float,
-                                  look: AvatarLook) -> Entity {
-        let key = personKey(palette: palette, outfit: outfit, scale: scale, look: look)
+                                  look: AvatarLook, cosmetics: ToyFigure.Cosmetics) -> Entity {
+        let key = personKey(palette: palette, outfit: outfit, scale: scale, look: look, cosmetics: cosmetics)
         if let proto = figures[key] { return proto }
         let person = ToyFigure.Person(look)
-        let root = build(Fig.models(outfit, person: person), material: ToyFigureFace.material(palette.person(look), look: look),
-                         scale: scale, atlas: true) { personMeshKey($0, person: person, outfit: outfit) }
+        let root = build(Fig.models(outfit, person: person, cosmetics: cosmetics),
+                         material: ToyFigureFace.material(palette.person(look), look: look),
+                         scale: scale, atlas: true) {
+            personMeshKey($0, person: person, outfit: outfit, cosmetics: cosmetics)
+        }
         figures[key] = root
         return root
     }
 
     private static func personKey(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float,
-                                  look: AvatarLook) -> String {
+                                  look: AvatarLook, cosmetics: ToyFigure.Cosmetics) -> String {
         "toyPerson-\(palette.person(look).key)-\(ToyFigureFace.faceKey(look))-\(ToyFigure.Person(look).key)"
-            + "-\(outfitKey(outfit))-\(scale)-\(KitchenMaterial.quality.rawValue)-\(ToyFigureFace.side)"
+            + "-\(outfitKey(outfit))-\(scale)-\(KitchenMaterial.quality.rawValue)-\(ToyFigureFace.side)\(cosmetics.key)"
     }
 
-    /// A person model's mesh in the cache: shared by every figure with the same shape (the head by head, hair,
-    /// extra, height and cap; the chest by build, height and band; the limbs by build and mitt).
-    private static func personMeshKey(_ model: ToyFigure.Model, person: ToyFigure.Person, outfit: ToyFigure.Outfit) -> String {
+    /// A person model's mesh in the cache: shared by every figure with the same shape (the head by head, hair and
+    /// cut, extra, height, cap and hat; the chest by build, height, shape and band; the forearms by build, mitt,
+    /// sleeves and held item; the other limbs by build).
+    private static func personMeshKey(_ model: ToyFigure.Model, person: ToyFigure.Person, outfit: ToyFigure.Outfit,
+                                      cosmetics: ToyFigure.Cosmetics) -> String {
         switch model.joint {
-        case "head": return "person-head-\(person.key)-cap\(outfit.cap)"
-        case "chest": return "person-chest-b\(person.build)-t\(person.height)-band\(outfit.band)"
+        case "head": return "person-head-\(person.headKey)-cap\(outfit.cap)-hat\(cosmetics.hat?.key ?? "")"
+        case "chest":
+            return "person-chest-b\(person.build)-t\(person.height)-p\(person.shape)-band\(outfit.band)"
+        case "foreLeft", "foreRight":
+            return "person-\(model.name)-b\(person.build)-u\(person.undershirt)-\(outfitKey(outfit))"
+                + "-held\(cosmetics.held?.key ?? "")"
         default: return "person-\(model.name)-b\(person.build)-\(outfitKey(outfit))"
         }
     }
@@ -84,12 +97,15 @@ public enum ToyFigureLook {
         public var outfit: ToyFigure.Outfit
         public var scale: Float
         public var look: AvatarLook
+        public var cosmetics: ToyFigure.Cosmetics
 
-        public init(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float, look: AvatarLook) {
+        public init(palette: ToyFigurePalette, outfit: ToyFigure.Outfit, scale: Float, look: AvatarLook,
+                    cosmetics: ToyFigure.Cosmetics = .none) {
             self.palette = palette
             self.outfit = outfit
             self.scale = scale
             self.look = look
+            self.cosmetics = cosmetics
         }
     }
 
@@ -99,15 +115,16 @@ public enum ToyFigureLook {
     /// frame waits on more than one. Figures already built are skipped.
     public static func prewarm(_ requests: [Request]) async {
         let todo = requests.filter {
-            figures[personKey(palette: $0.palette, outfit: $0.outfit, scale: $0.scale, look: $0.look)] == nil
+            figures[personKey(palette: $0.palette, outfit: $0.outfit, scale: $0.scale, look: $0.look,
+                              cosmetics: $0.cosmetics)] == nil
         }
         guard !todo.isEmpty else { return }
         // Every mesh not yet cached, keyed, then its triangles off the main thread.
         var models: [String: ToyFigure.Model] = [:]
         for r in todo {
             let person = ToyFigure.Person(r.look)
-            for model in Fig.models(r.outfit, person: person) {
-                let key = personMeshKey(model, person: person, outfit: r.outfit)
+            for model in Fig.models(r.outfit, person: person, cosmetics: r.cosmetics) {
+                let key = personMeshKey(model, person: person, outfit: r.outfit, cosmetics: r.cosmetics)
                 if meshes[key] == nil { models[key] = model }
             }
         }
@@ -120,7 +137,7 @@ public enum ToyFigureLook {
             await Task.yield()
         }
         for r in todo {
-            _ = prototype(palette: r.palette, outfit: r.outfit, scale: r.scale, look: r.look)
+            _ = prototype(palette: r.palette, outfit: r.outfit, scale: r.scale, look: r.look, cosmetics: r.cosmetics)
             await Task.yield()
         }
     }
@@ -194,6 +211,7 @@ public struct ToyFigureRig {
     public let chest, head: Entity
     public let upperLeft, foreLeft, upperRight, foreRight: Entity
     public let thighLeft, shinLeft, thighRight, shinRight: Entity
+    public let footLeft, footRight: Entity
     /// The mitt forearm in the oven mitt, and the same forearm bare (nil if the figure has none).
     public let mitt: Entity?
     public let bare: Entity?
@@ -210,6 +228,8 @@ public struct ToyFigureRig {
         shinLeft = find("shinLeft")
         thighRight = find("thighRight")
         shinRight = find("shinRight")
+        footLeft = find("footLeft")
+        footRight = find("footRight")
         mitt = figure.findEntity(named: "mitt")
         bare = figure.findEntity(named: "bareForearm")
     }
@@ -226,6 +246,8 @@ public struct ToyFigureRig {
         Self.set(shinLeft, pose.shinLeft)
         Self.set(thighRight, pose.thighRight)
         Self.set(shinRight, pose.shinRight)
+        Self.set(footLeft, pose.footLeft)
+        Self.set(footRight, pose.footRight)
     }
 
     /// Shows or hides the mitt: the mitt forearm's mesh in the mitt, or the bare one (no-op without a mitt).
@@ -287,10 +309,11 @@ public struct ToyFigureState {
         return (run, heading)
     }
 
-    /// Turns toward `target` (eased; at once the first time), returning the turn now.
-    public mutating func turn(toward target: Float?, delta: Float) -> Float {
+    /// Turns toward `target` (eased; at once the first time), returning the turn now, never faster than `most`
+    /// radians a second (`ToyFigure.turn(_:toward:delta:most:)`).
+    public mutating func turn(toward target: Float?, delta: Float, most: Float = .infinity) -> Float {
         var now = yaw ?? target ?? 0
-        if let target { now = Fig.turn(now, toward: target, delta: delta) }
+        if let target { now = Fig.turn(now, toward: target, delta: delta, most: most) }
         yaw = now
         return now
     }

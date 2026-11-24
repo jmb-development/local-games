@@ -229,7 +229,7 @@ extension BaseballClient {
     /// How the pad button for `base` looks now.
     public func throwPadLook(_ base: Int, at now: Double) -> SpoonBallThrowPad.Look {
         guard showsThrowPad, let choice = view.flatMap(Baseball.openPick) else { return .idle }
-        if let mine = myThrow { return mine.base == base ? .picked : .done }
+        if let mine = myThrow?.base { return mine == base ? .picked : .done }
         guard takesThrow(base, choice: choice) else { return .idle }
         guard canThrow(at: now, checkMash: false) else { return playTime(at: now) > choice.lastPick ? .done : .waiting }
         return recommendedThrow == base ? .best : .live
@@ -314,6 +314,7 @@ struct ThrowPad: View {
                 let now = clock.now()
                 ZStack(alignment: .topLeading) {
                     PadPlate(layout: layout)
+                    // No timing on the pad: a tap on a base throws there at once.
                     ForEach(SpoonBallThrowPad.bases, id: \.self) { base in
                         let c = layout.localCentre(of: base)
                         ThrowPadButton(base: base, look: client.throwPadLook(base, at: now), tint: tint,
@@ -535,7 +536,8 @@ struct ThrowMarkers: View {
                 ForEach(bases, id: \.self) { base in
                     if let p = SpoonBallFraming.throwTargetPoint(base, in: shot, width: Float(geo.size.width),
                                                                  height: Float(geo.size.height)) {
-                        ThrowMarker(base: base, tint: tint, isPicked: client.myThrow?.base == base,
+                        ThrowMarker(base: base, tint: tint,
+                                    isPicked: client.myThrow?.base == base,
                                     isBest: client.showsThrowPad && client.myThrow == nil
                                         && client.recommendedThrow == base)
                             .position(x: CGFloat(p.x), y: CGFloat(p.y))

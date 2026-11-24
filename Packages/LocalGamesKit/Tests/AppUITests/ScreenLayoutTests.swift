@@ -122,12 +122,6 @@ final class ScreenLayoutTests: XCTestCase {
         XCTAssertEqual(ThumbReach.bottomInset(width: 600, height: 600), 36)
     }
 
-    func testHomeColumns() {
-        XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: 370, accessibilityText: false), 2)
-        XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: ScreenLayout.readableWidth, accessibilityText: false), 3)
-        XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: ScreenLayout.readableWidth, accessibilityText: true), 1)
-    }
-
     func testTurnHintOnlyWhenUprightWithRoomForThePill() {
         // An upright 13-inch: a 602 pt band (1376 - 774), the iPad is upright: show it.
         XCTAssertTrue(ScreenLayout.showsTurnHint(for: .landscape, width: 1032, height: 1376, device: .pad,

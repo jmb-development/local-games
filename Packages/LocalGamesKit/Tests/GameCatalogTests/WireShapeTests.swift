@@ -98,7 +98,10 @@ final class WireShapeTests: XCTestCase {
                      "action.run._0.n:num",
                      "public.rp.h:num", "public.rp.rr[].w:num", "public.rp.rr[].s:num", "public.rp.rr[].t:num",
                      "public.rp.rr[].g:num", "public.rp.rr[].b:num", "public.rp.ca:num", "public.rp.ev[].o:num",
-                     "public.rp.sq:num", "public.rp.x:num", "public.h.rb:num"] {
+                     "public.rp.sq:num", "public.rp.x:num", "public.h.rb:num",
+                     // A rundown (`spoonBallRundown`): who is caught, between which bags, and a throw in it.
+                     "public.rp.rd.w:num", "public.rp.rd.l:num", "public.rp.rd.h:num", "public.rp.rd.th:num",
+                     "public.rp.rd.fl:num", "public.rp.rd.n:num"] {
             XCTAssertTrue(paths.contains(path), "\(path) in \(paths.sorted())")
         }
     }

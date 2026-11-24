@@ -41,8 +41,8 @@ the kit's own numbers.
 | Before | Kit piece | Where |
 |---|---|---|
 | Batting aim pad (zone square) + left-half drag + "Push to aim" | `ThumbStickFace` at rest in the aim spot (104 pt), and floating under the thumb anywhere on the left half. A position stick (`SpoonBallAimStick.spot`): the stick's middle is the zone's middle, a full push its edge and a little more (1.15 zone units), eased over 0.045 s; let go, the spoon stays; each pitch starts it in the middle; from the swing it is frozen until the next pitch. (It was a speed stick: in John's video it overshot small corrections, left the zone and started the next pitch on the plate.) + `HintPill` "Aim" for the first pitches | left thumb |
-| Swing disc (was: and its power meter) | `ActionButton` primary, drawn over the whole right half (which still takes the touch): the full 108 pt disc. One tap is a normal swing, timed by the thumb going down: no hold, no power meter (John: "the swing meter feels a bit slow ... focus on the timing"). Always "Swing" (a tap): the disc pressed is the swing, so it is a normal swing even while squared to bunt. Greyed until the pitch is on its way, so a press before it visibly does nothing | right thumb |
-| Power and Bunt | `ActionButton` x 2, 50 pt (over the 44 pt touch target), Power over Bunt just left of the disc (`SpoonBallLayout.powerButton`, `.buntButton`; SE: Power x 482 to 532, y 261 to 311; Bunt the same x, y 317 to 367, Bunt on the disc's bottom line). The one free pocket by the thumb: further left (tried at 72 and 56 pt, in an arc) they stood over the spoon's far-corner reach and the low outside pitch in the batting shot. Secondary on the plate, their own touch, and each acts the moment the thumb goes down on it: **one tap per swing**. Power is a power swing, timed by that touch exactly as the Swing disc's (pressed under the thumb; held before the pitch is on its way, the spoon on the zone shows Power's bowl and the batter cocks back, `BaseballClient.pressSwing`). Bunt squares round (painted in the team colour, the spoon on the zone the bunt's wide level one, "Bunting" in the turn strip and the top slot); it bunts by itself as the ball arrives if the ball's middle is on the spoon, otherwise pulls back for a take; a tap on it again pulls back. Squared lasts that pitch only. (They used to pick the swing for the at-bat and the big disc then swung it: in John's playtest four of his five picks were made after the pitch was released.) | right thumb |
+| Swing disc (was: and its power meter) | `ActionButton` primary, 92 pt, in the bottom-right corner (`SpoonBallLayout.swingDisc`), drawn over the right half (which still takes the touch outside Power and Toggle bunt). One tap is a normal swing, timed by the thumb going down: no hold, no power meter (John: "the swing meter feels a bit slow ... focus on the timing"). Greyed until the pitch is on its way, so a press before it visibly does nothing, and greyed (no swing) while Toggle bunt is on | right thumb |
+| Power, and Toggle bunt (Nov 24) | John: "power and normal swings the same size, and bunt to say 'Toggle bunt' and be up kind of near where Steal is (and if bunt is toggled on the normal swing buttons grey out), so it's just 2 decently sized buttons". **Power**: `ActionButton` secondary (cream plate, the bolt in the team colour), 92 pt like Swing, just left of it on the same bottom line, 8 pt apart (`SpoonBallLayout.powerButton`; SE x 467 to 559, Swing 567 to 659, both y 275 to 367). Its own touch, acting as the thumb goes down: a power swing timed exactly as Swing's (held before the pitch is on its way, the spoon on the zone shows Power's bowl, `BaseballClient.pressSwing`). 92 and not bigger: at 96 the SE's Power stood over the spoon's low-outside reach and the low outside Simmer in the plate-side shot (`BaseballFramingTests`). **Toggle bunt**: `SpoonBallKit.TogglePill` (156 x 46, a capsule with a small switch: off cream with the knob left; on painted in the team colour, knob right with a check), on the right edge 12 pt over the swings, inside the old call slot and just under Steal (`SpoonBallLayout.buntToggle`; SE x 499 to 655, y 217 to 263; Steal y 135 to 207). On: squared round (the spoon on the zone the bunt's wide level one, "Bunting" in the turn strip and the top slot), Swing and Power greyed and taking no tap (`BaseballClient.swingsLive`, `swing(kind:)` returns nil); the bunt goes by itself as the ball arrives if the ball's middle is on the spoon, otherwise the spoon pulls back for a take (unchanged, `takeIfPassed`). Off: the swings are back. It stays on from pitch to pitch for the at-bat and is off at the next at-bat (a 0-0 count, or someone else batting): a toggle that undid itself every pitch would be a button again, and the greyed swings say it is on at every pitch. Purely on the batter's phone: the bunt goes to the host as before (`k: b`), no wire change. VoiceOver: a toggle, "Toggle bunt", On or Off; the right half's actions "Power swing" and "Turn bunt on/off" | right thumb |
 | Pitch chips (Sizzler, Swirl, Simmer) | `PitchChip(compact: 52)` x 3, a column of discs beside the aim stick | left thumb |
 | Zone bread board (where to pitch) | a floating `ThumbStickFace` anywhere on the left half, pushed like the batting stick; the target and its dotted pitch preview move that way. "Aim" `HintPill` until it moves | left thumb |
 | Pitching hint row | `HintPill`: the pitch and what to do ("Hold the Swirl", "Let go on the gold!", "Swirl: draw a curl") | above the right thumb |
@@ -50,12 +50,12 @@ the kit's own numbers.
 | Bread board's press, hold, let go + heat gauge | hold mode: `ActionButton` "Throw" (its word turns "Hold", then "Now!" in the gold), the whole right half is the button; the meter is a big `MeterCard` top-right under the scoreboard, as wide as it and down to just above the hint (`SpoonBallPitchingLayout.timingMeter`, 176 x 128): the word in large title type ("Hold" / "Good" / "Now!" / "Wild!") over a `HoldMeter(.bar, zones: .pitch(kind), trackWidth: 30, pointer: true)`: a fat track with the blue, the gold (chalk-edged) and the plum, a gold arrow pointing at the gold, and a tall needle that never hides it. Up while the Throw half is held. Everything the pitcher watches is left of it (the batter's right edge x 456 on the SE, the card's left 479). It used to be an arc round the Throw disc, under the thumb, then a 96 x 60 card ("so small", John) | right thumb (meter top-right) |
 | (new) draw the pitch | draw mode: a plate showing the pitch's shape; the dashed guide is laid under the thumb where it lands, with a `GestureTrail` and target ring | right thumb |
 | Catch disc (tap anywhere, no steering) | `ActionButton` "Catch", drawn over the tap-anywhere layer, which still takes the tap | right thumb |
-| Chase Run / Catch / Dive disc | `ThumbStickFace` floating where the thumb lands (the push is `SpoonBallStick`'s maths, unchanged), and at rest a faint 104 pt face in the bottom-left corner where the batting stick rests (the column steps aside while my side fields), with a "Drag to run" `HintPill` over it for the first two chances in a game (`SpoonBallStickCue`) + one `ActionButton` (primary, drawn over the right half, with its timing ring: `SpoonBallCatchRing`, gold exactly while a press is in time, which on a quick ball runs on while it waits in the glove: "Catch it now!"). It says Catch, or Dive (butter, a falling figure, a firm tap as it turns) when the run is coming up just short and a dive would cover it (`BaseballClient.diveIsTheTry`); the press is then the dive (`rightThumbPress`). One press either way: there is no second button (the separate Dive disc is gone, see "Catch or dive" below) | left / right |
+| Chase Run / Catch / Dive disc | `ThumbStickFace` floating where the thumb lands (the push is `SpoonBallStick`'s maths, unchanged), and at rest a faint 104 pt face in the bottom-left corner where the batting stick rests (the column steps aside while my side fields), with a "Drag to run" `HintPill` over it for the first two chances in a game (`SpoonBallStickCue`) + one `ActionButton` (primary, drawn over the right half), shown only as Dive (butter, a falling figure, a firm tap as it appears, with its timing ring `SpoonBallCatchRing`) when the run is coming up just short and a dive would cover it (`BaseballClient.diveIsTheTry`, `Baseball.diveIsTheTry`); the press is the dive (`rightThumbPress`). There is no Catch to press: a routine ball is caught by itself (see "After the Nov 23 playtest" below) | left / right |
 | Throw pad (1st, 2nd, 3rd, Home) | `BaseFace` x 4 on a round plate with chalk base paths: live bases painted in the team colour with a light label and a chalk ring (`paintsLive`), the best throw `.best` (breathing halo, star), `.waiting` (cream, no ring) before the pick opens, and one short pop as it opens (`SpoonBallThrowPad.openPulse`; none under Reduce Motion). On a live play it is up whenever the ball is in my fielder's hand (the catch, or the pick-up of a loose ball) and anyone is on the bases, and every base takes the throw (`takesThrow`); the star only where a throw would get someone. The pad's own touch rules and `SpoonBallThrowPad.Layout` are unchanged | right thumb |
 | Throw meter ring | still off (`Baseball.throwMeter`, John's call); its ring is unchanged and only draws if it is turned on | right thumb |
 | Runner diamond + All | `BasePicker` with `centre: "All"`, 52 pt bases, `showsBest: false`. Each base is the button for the runner who started the play there (the batter at home, "Bat"), for the whole play: the bases never relabel, so the button under the thumb never changes who it is for (John's Nov 21 playtest: Bat turned into 1st and 2nd into 3rd mid-decision). Every runner still running the bases is one dot on the chalk base path where they really are, on a bag too, moving with them every frame (`BaseballClient.runnerDots`, the scene's own live legs on the play clock; during a steal the stealers on the pitch clock), drawn as plain views laid out each frame (the Canvas they were drawn in before stood still between the host's runner events): ink with a chalk ring, a small chalk chevron the way they run (pointing back on a Back), the runner the buttons are for painted in the team colour and a size bigger. Nothing picked by hand, Run and Back are for the **focus runner** (`BaseballClient.focusRunner`): the lead runner who still has a decision and is not committed (past halfway home on the way there), kept while they qualify. Tap a base to pick its runner by hand (a check), again to let go (back to the focus runner); All in the middle for everyone (again: back to the focus runner). A badge on a runner running (a figure) or waiting (an hourglass), the state in VoiceOver's words. On the field every runner stands in a team ring and the base they are going for glows butter; a runner of mine between bases whom the camera has left out gets a small team-colour arrow at the screen's edge pointing at them, with the base they are going for on it, gone once they are in the picture or on a base (`RunnerEdgeArrows`, `SpoonBallRunnerEdge`; kept out of the thumbs' corners, the app's circles and the scoreboard) | left thumb |
 | Run / Back | `ActionButton` Run (primary, 108, where the Swing disc sits, an arrow on) + Back (secondary, 72, an arrow back), each naming the bag for the runner they are for (`RunnerButton.word`): Run "Send to 3rd", "Send home" ("Run" for All, "Steal" during the pitch, "Go!" on a tag-up); Back the nearest safe bag (`Baseball.holdChoice`, `RunnerHold`): "Hold 2nd" for a runner on a bag (it also stops auto running sending them, so it is live only while auto has them) or just rounding it (back on it at once, `roundStep`), "Back to 2nd" short of halfway, "Stop at 3rd" past halfway when third is safe; if only one of the two bags is safe, that one; neither, the nearer ("Back" for All, the old rule: the last base touched). VoiceOver hears the whole call ("Runner on 2nd: send to 3rd"). A throw already on its way to the bag Run would send them to ("Throw coming to 3rd!"), or a bag they would be beaten to (auto running's own judgement, `liveRunMargin`: "Too far to 3rd!"), turns Run quiet with a warning sign (a tap still sends them). The runners are live (`Baseball.LiveRunner`): Run sends them one base on from where they are going, a base a tap. Both work any time the ball is live, and only then (`runCallsOpen`). Nothing chosen and no tap: auto running. Tag-ups: while a fly is up and the runners wait on their bags, Run is quiet (on the plate, an hourglass: `RunnerButton.waiting`; a tap still sends them, early); the moment the fly is caught it turns butter, says "Go!", pulses and gives a firm tap, and the base ahead glows on the field (`DrawnRunner.lit`). During a steal only Run (Back never works then) | right thumb |
-| Steal (before the pitch) | `ActionButton` secondary, 72, on the right edge just above the space over the Swing disc (`SpoonBallLayout.stealButton`; the batter and the cocked spoon fill the upper left), only for a batter who runs their own runners (one on one: `BaseballClient.armsSteal`) with someone on base, while the pitcher gets ready. "Steal", then painted "Stay" (a tap calls it off); the runners go with the wind-up. It takes its own touch on the Swing half It takes no tap for its first second (`stealArmQuietSeconds`), so a thumb still on Run or Back as the play ends doesn't call a steal. | right thumb |
+| Steal (before the pitch) | `ActionButton` secondary, 72, on the right edge just above Toggle bunt, in the space over the swing buttons (`SpoonBallLayout.stealButton`; the batter and the cocked spoon fill the upper left), only for a batter who runs their own runners (one on one: `BaseballClient.armsSteal`) with someone on base, while the pitcher gets ready. "Steal", then painted "Stay" (a tap calls it off); the runners go with the wind-up. It takes its own touch on the Swing half It takes no tap for its first second (`stealArmQuietSeconds`), so a thumb still on Run or Back as the play ends doesn't call a steal. | right thumb |
 | Runner headline ("Wait at 2nd for the catch", "Caught! Tap Go!", "Left too soon! Back to 2nd" for a runner off the bag at the catch, "Out at 2nd!" as it is made, "Throw coming to 3rd!" for the runner the buttons are for, "Running to 3rd" with one runner on, "Runner home, batter to 2nd" with more) | two-line `HintPill`: over Run and Back with the ball in play, and the same words up top in the top slot (the thumbs cover the bottom corners: the pad is a glance-down aid); over the picker during a steal, so the zone, the pitch and the call slot stay clear. An Out or a Safe shows only once the host has made it (the runner touched the bag, or the ball got there) | over the thumb, and up top |
 | Scoreboard, turn pill, call slot, pitch note, moment cards, throw markers | not controls. While my side fields a ball in play the bottom-left column (turn pill, call slot, pitch note) steps aside for the fielding stick, and the call slot's card becomes the play line in the top slot (`SpoonBallPlayLine`, below) | top / field |
 
@@ -69,12 +69,14 @@ BATTING
 |                     the pitch comes in (a ring round the ball)   |
 |              zone + the spoon: bowl ( )== neck                   |
 |                                                                  |
-| ( Aim )                                        (Pow)   .-----.   |
-|  .---.                                         (Bnt) ( SWING ) |
-| (  o  )  aim stick                                     '-----'   |
+|                                                  ( o= Toggle bunt )|
+| ( Aim )                                        .-----.  .-----.  |
+|  .---.                                        ( POWER )( SWING ) |
+| (  o  )  aim stick                             '-----'  '-----'  |
 |  '---'                                                           |
 +------------------------------------------------------------------+
-  left thumb: where the spoon is    right thumb: tap Swing or Power as the ball arrives; Bunt squares round
+  left thumb: where the spoon is    right thumb: tap Swing or Power as the ball arrives; Toggle bunt (over them)
+  squares round for the at-bat and greys both swings out
   top slot: the turn strip; for a moment after my swing the swing card (over it, a little taller), then the call
 
 PITCHING: hold and let go (Easy's default)
@@ -157,11 +159,11 @@ BATTING with my own runner on (one on one: steal before the pitch)
 | (x)(...)            [ turn strip ]                   [  score  ] |
 |                                                                  |
 |                          the zone                     ( STEAL )  |
-| ( Aim )                                              [ call    ] |
-| .----.                                                .-----.    |
-| ( () )                                               ( SWING )   |
+| ( Aim )                                        ( o= Toggle bunt )|
+| .----.                                         .-----.  .-----.  |
+| ( () )                                        ( POWER )( SWING ) |
 +------------------------------------------------------------------+
-  left thumb: aim                    right thumb: swing, or Steal / Stay
+  left thumb: aim                    right thumb: swing, or Steal / Stay, or Toggle bunt
 ```
 
 ## On screen now (where each set sits, and who decides)
@@ -200,7 +202,10 @@ Not controls, but what the controls are read against; drawn in `SpoonBallScene` 
   the swing shown and the level: Swing's bowl (0.5 x 0.45 zone units on Easy), Power's smaller one (0.8 of it),
   the bunt's wide, flat one (1.5 x 1.05 of it: the spoon held level), changing the moment a thumb is on Power or the batter squares to bunt.
   The bowl is a clean hit (the sweet spot Perfect); the neck (0.75 of the bowl's half-width long, 0.3 of its
-  half-height either way) is ticked foul, Off the handle (never a miss); past the tip is a miss. What has to be on it is the
+  half-height either way) is ticked foul, Off the handle (never a miss); past the tip is a miss. A ball whose middle
+  is just off the bowl but with half of itself still over it is met on the bowl's edge (`Baseball.ballOverlap`, 0.12
+  zone units all round, half the drawn tomato at the plate; since Nov 23): weak, and off the top or bottom edge a
+  foul. What has to be on it is the
   ball's *middle*: a thick, dark-edged chalk ring sits round the ball as this camera sees it all the way in
   (projected along the eye's line onto the zone's plane; it used to sit at the ball's zone position, well above or
   beside the ball until the last quarter-second) and closes onto the ball, its inner edge on the ball's edge as it crosses, carrying a chalk pip
@@ -240,9 +245,10 @@ Not controls, but what the controls are read against; drawn in `SpoonBallScene` 
   the bias is the batter's: the ball easing into the plate (`plateSpeedShare` 0.6) reads as arriving 29 to 44 ms
   sooner than it does to anyone timing it off its speed a quarter-second out, and taps lead a visual beat anyway.
   A tap is now timed by the touch's own time (`DragGesture.Value.time`, `SpoonBallSwingTiming`, at most 50 ms
-  back) and judged `Baseball.swingLead` (40 ms) on, on the batter's phone before it is sent, so every host
-  (older ones too) judges the same swing; computers don't get it. Not all of the bias, on purpose (one player,
-  one match). Next, if it is not right for everyone: a per-player lead from the phone's own last swings.
+  back) and judged `Baseball.swingLead` on, on the batter's phone before it is sent, so every host (older ones
+  too) judges the same swing; computers don't get it. The lead was 40 ms for one build and is 0 now (John's call,
+  3c74557: the timing is the player's; correct it for everyone only if the logs show everyone early). Next, if it
+  is not right for everyone: a per-player lead from the phone's own last swings.
 - **Pitching.** The target is a butter sight (an open ring with four ticks pointing in), and the dotted preview
   runs into its open middle, where the ball crosses the plate. The cone that hung over my own piece in my colour
   (big and blue over the pitcher in the long-lens shot) is gone: the controls and the turn strip already say whose
@@ -256,15 +262,14 @@ glove 0.40 s after contact (half of them by 0.44 s), a grounder 0.87 to 1.1 s, a
 grounder by 1.2 s, with the camera only just onto the play. Now:
 
 - **Contact.** The camera cuts onto the play (toy scale) with the glove ring already on the spot; the stick
-  layer and the Catch disc come up at once. On Easy the fielder jogs to the ball by themselves (every air ball
-  and grounder in the sweep is reached with the stick let go; about 7 in 10 dives), so the stick is for going
-  faster, and for dives.
-- **The catch.** The ring on Catch closes over 1.6 s as the ball comes; a press in the beat before the window
-  waits for it on Easy. A quick ball then waits in the glove, the ring still lit and the hint saying "Catch it
-  now!", until 1.6 s after contact on Easy (1.3 s on Pro, `Baseball.catchReadSeconds`, `catchLate`). The catch
-  counts from when the ball got there, but the throw can't go before the press, so a slow press costs throw
-  time. Too early is still too early; a fly's window is unchanged. Computers time their tries on the ball as
-  before, so their play is unchanged.
+  layer comes up at once. The fielder runs under the ball by themselves on both levels (a computer's run,
+  `autoRun`), so the stick is for steering, and for a run that comes up short.
+- **The catch** (since Nov 23). A routine ball the fielder is under is caught by the host 0.1 s after it gets to
+  the glove (`Baseball.autoCatch`, `autoCatchBeat`), for a person and a computer alike, unless it is one of the
+  level's misplays (`routineMisplayShare`: Easy 7 % on the ground, 4 % in the air; Pro 11 % and 7 %). The one
+  press left is Dive, for a ball just out of reach; it keeps the old windows (`catchWindow`, `catchLate`, the
+  wait in the glove on a quick ball). Before: a Catch press timed to a closing ring, the ball waiting in the
+  glove until 1.6 s after contact ("Catch it now!").
 - **The throw.** The pad comes up as soon as the ball is in my fielder's hand, at the catch or at a loose
   ball's pick-up, for as long as anyone is on the bases (only a fly caught with the bases empty has none); its
   bases wait (cream) until 0.33 s after the glove (`steeredThrowDelay`, for everyone) and never sooner than 0.93 s
@@ -341,10 +346,313 @@ grounder by 1.2 s, with the camera only just onto the play. Now:
     its misjudging; a Run or Back for a runner takes them off auto for the rest of the play (`RunPlay.steered`,
     `onAuto(_:)` for the HUD).
   - *Defending a steal*: a person fielding gets "Stealing!" up top and a Throw! button (`StealThrowButton`) where
-    the Steal button sits; one tap throws down, 0.45 s after the catch on a tap within 0.06 s of the best moment
-    (0.05 s after the catch), up to 0.85 s off it (`stealTapRelease`); no tap, the computer's rolled throw.
+    the Steal button sits; one tap throws down; no tap, the computer's rolled throw. (Since Nov 24 the button
+    lights at the catch and the throw leaves on the tap: "Fielding input" below.)
   - *Home runs*: the runs go on the board as the ball clears the wall (`homeRunClears`), and the trot eases onto
     the plate (it stopped dead, and the drawn batter overran it).
+
+## After the Nov 23 playtest (the ball, fielding and hitting)
+
+John and a friend played; four things, and what changed (tests: `BaseballBallInPlayTests`):
+
+- **"It might be better if we make it just run underneath it."** The fielder runs under the ball by themselves
+  (until the stick is pushed, exactly a computer's run; let go after a push, back onto it at full speed, Pro too),
+  and a routine ball they are under is caught with no press (`Baseball.catchesItself`, `autoCatch`), the same
+  rule and the same misplay roll for a person and a computer (`routineMisplays`, a hash of the chance: no RNG
+  drawn), so a computer is no better at a routine ball than a person. Computers no longer tap for routine balls;
+  they still try for dives as before. The one press is Dive. The play line says "Getting under it" / "Fielding
+  it", or "Dive!"; "Run to the glove", "Get ready", "Catch it now!", "Wait for it" and "Catch! Tap when the rings
+  meet" are gone, and so is the Catch button (only Dive shows). An older phone's Catch tap within 0.1 s of the
+  ball still counts as before.
+- **"The ball glitches into the ground."** The scene scales the tomato about its middle to keep it readable far
+  off (`ballScale`: at the toy scale up to `ballMinimumScreen`, 4.6 to 8 times its size across the outfield; at most
+  2.8 since the evening playtest), and
+  set that middle one unscaled radius (0.16) over the surface, so a grounder in the outfield sank 0.6 to 1.1 units,
+  most of the ball, into the cloth. Now it is lifted by what the scale adds (`SpoonBallFraming.drawnBallLift`,
+  `BaseballWorld3D.resting`), and its shadow's height reads the drawn radius. The flight itself never goes below
+  the field (checked on 1,500 launches and their misplays, every 0.01 s); the client draws the same flight, so
+  nothing there. **The defence taking a while**: the rules have a misplayed ball reached at once (median 0.01 s),
+  but a live play holds every loose ball until 1.9 s after the glove (`fumbleRecover`, waiting on the camera's
+  pick-up shot; `BaseballRunning`, the base-running side's). Left as it is for now; see the report.
+- **"The hit box felt weird."** The tomato at the plate is drawn 0.24 zone units round at the toy scale, half the
+  bowl's width, and a hit needed its middle in the bowl: a ball plainly overlapping the bowl's edge was a miss. Now
+  half the ball over the edge is met on the edge (`ballOverlap`), weak and often foul; contact with the middle on
+  the bowl is graded exactly as before. Perfect is 0.35 of the timing window (was 0.3: +-60 ms at Swing on a 1 s
+  pitch on Easy, was 51). The spoon is drawn level 16 ms after the tap (`SpoonBallSwing.atTap` 0.36 to
+  `contact` 0.42 of a 0.26 s swing), under a frame or two; the closing ring shuts as the ball crosses; no lead.
+- **"Fouls are too rare."** Timing used to aim the ball 50 degrees a window, so only contact past 0.9 of the window
+  crossed the line (45 degrees): 2 to 4 % of contact went foul at the spreads people swing with. Now the spray climbs
+  steeply past 0.4 of the window (`timingSpray`), so Early and Late contact is pulled or pushed foul, and a ball met
+  on the bowl's top or bottom edge (past 0.85 of its half-height, `edgeFoul`) is popped straight back into the net
+  (no fielder plays it, `foulIntoNet`) or chopped off the plate. About 28 % of contact goes foul at a timing spread
+  of 0.45 windows with the aim 0.25 zone units off (35 % at 0.6). The count rules are as ever (a foul is a strike,
+  never the third). The call is the big card ("Foul ball", with the timing and the count), and the swing card says
+  which way when it surely went foul ("Pulled foul", "Pushed foul", "Fouled straight back", "Chopped foul").
+
+- **A computer teammate takes its turn at both jobs** (`BaseballRoles.swift`, `whoDefends`, John's Nov 23 playtest:
+  playing with a computer teammate he fielded every inning). The rule "a computer never fields for a child who is
+  pitching" left the child doing both jobs in their pitching innings, so the child fielded every inning. Now the
+  side's two players split the jobs and swap every inning, computer or not, and the inning card says "Swap! Now you
+  pitch" / "Swap! Now you catch". The computer runs the fielders in its innings (steering, dives, the throw), as it
+  always did on a side of computers (`BaseballRolesTests`: a person and a computer against two computers).
+- **After the Nov 23 playtest: plays at the bag** (`BaseballPlays.swift`, `BaseballPlaysTests`, the slow
+  `BaseballPlaysBotTests`). John: "there's not really a concept of a close play, or getting caught in a rundown, or
+  the AI turning a double play... intent turns into a force out". The controls are unchanged (Run, Back, the
+  runner picker).
+  - *No reading intent* (`fielderView`): every throw the host chooses for a fielder (a computer's throw, a person's
+    fallback, the pad's lit bases and its star, the throw on from a bag) is chosen from the runners as a fielder can
+    see them. A Run or a Back counts for the fielders `fielderReaction` (0.3 s) after the runner acted on it; until
+    then that runner is read as still going where they were, from where they really are (`LiveRunner.was`,
+    `turned`). A throw already on its way to the bag a runner later commits to is fair. The out is always the real
+    race.
+  - *The race at the bag*: a force is the ball in the glove on the bag against the foot; a tag play adds the tag
+    (`tagSeconds`, 0.12 s: it was 0.45 s, which called runners safe with the ball plainly waiting in the glove at the
+    bag; now a runner the drawn ball clearly beat is out). Decided by less than `closePlay` (0.25 s), it is a **close play**: the runner slides on in,
+    the fielder sweeps the tag at `RunEvent.made`, and the call is made `closeCallBeat` (0.4 s) later. Until then it
+    waits on `RunPlay.calling`, so every phone stages it before the words ("Out at 3rd", "Safe at 3rd") show, and
+    the runner's HUD line reads "Close play at 3rd". A put-out runner on a close play keeps going until the call
+    (`LiveRunner.spot` stops at `out`), and the third out waits for its call.
+  - *Rundowns* (`Rundown`): a runner a tag throw catches more than `rundownGap` (0.3 bases) short of the bag ahead
+    is caught between the two bags instead of out on the spot, when a fielder is on the bag behind and a throw back
+    there would beat them (nearer than that, they just get back: no out). They turn back at a jog (`rundownStride`,
+    0.7 of a stride). The fielder with the ball runs at them (`rundownChase`, 0.3 bases a second) and the other
+    creeps in (`rundownCreep`, 0.15). The ball is thrown ahead to meet the runner `rundownMeet` (0.18 bases) short of
+    the fielder there, up to `rundownThrows` (4) times, then the fielder with it runs them down (`rundownCharge`,
+    0.55). Run and Back steer the runner between the two bags; a computer runner or auto running turns as the ball
+    gets to the glove ahead (`rundownSteer`; turning as it left the hand ran them back at the thrower and the throw
+    back came late). It ends in a tag (the fielder with the ball on the runner, or the fielders boxing them in within
+    `rundownBox`, 0.3), the runner getting to a bag, or a bad throw (`rundownBadThrow`: 6 in 100 on Easy, 4 on Pro since the Nov 23 evening; it was 10 and 5, and more rundowns got away than were tagged)
+    that gets away for `rundownRecover` (0.8 s). Played out with auto running: 4 throws, about 2.3 s, then the tag;
+    in computer games (40 a skill) about 2.5 s on average, 3.2 s at most, half tags and half escapes. The ball is in
+    once a rundown starts (nobody else is sent on). Everything about it is on the wire (`RunPlay.rundown`), and every
+    phone draws the two fielders, the ball and the throws from it (`rundownFielderSpot`, `rundownBall`,
+    `rundownThrowPose`).
+  - *Double plays*: the computer already turns them (throw to second, the kid's full 1.0 s pivot, `relayTurn`, on
+    to first): about half the double-play chances in computer games (0.50 for the youngest, 0.62 for the best,
+    40 games each), every routine grounder to the middle when a person bats (the relay beats the batter by about
+    0.3 s), and never once the batter is half a second quicker (`BaseballPlaysTests`). The relay is a real race, so a
+    slow roller beats it.
+  - *Bolder runners make close plays*: auto running goes for the next base with `autoDaring` 0.1 s to spare (was
+    0.25), and the computer runner with 0.28 down to 0.12 (`BaseballBot.runDaring`, was 0.35 down to 0.2). With both
+    at the bolder setting close plays went from 3 to 7 in 100 plays at a bag. The computer's own setting stops at
+    0.28 to 0.12 (4 in 100 in computer-only games) because bolder put the youngest's double plays outside
+    `BaseballFlightBalanceTests`' band; runs a game are about as before. Most calls at a bag are still the routine
+    out at first, won by about 1.6 s: the batter takes `runnerToFirst` (3.4 s), and the first baseman is on the bag
+    with the ball at about 1.7 s. A batter at 2.7 s doubled the close plays at first but put 1 to 2 more runs a game
+    on the board and nearly ended the youngest's double plays, so it is left for John to decide.
+  - *Contested throws, where close plays belong* (extra bases, the plate, tag-ups): a fielder with no sure out
+    anywhere still goes for one where the lead runner is predicted safe by under `contestMargin` (0.35 s, the tag
+    counted, `contestedThrow`), and every live throw comes in a little quicker or slower than the average a runner
+    judges by (`throwCarry`: 18 in 100 either way from the outfield, 6 from the infield, rolled by the host and sent
+    as the throw's own flight). A throw in no longer goes to a base whose runner it reaches more than `throwInLate`
+    (0.6 s) after them, but ahead of the next runner back (it used to throw home a second behind a run that had
+    scored, which counted as a "play at the plate"). In computer games at skill 1.0, 30 in 100 extra-base plays and
+    40 in 100 plays at the plate are now close (19 and 7 before; tag-ups 1 in 10, there are few). The youngest
+    computers stay lopsided at the plate: their throws home are mostly a kid guessing a base that was lit earlier.
+    The routine out at first is unchanged. Steals are not retuned: their race (`stealRace`) is its own, tuned to
+    steal rates; they slide as before.
+  - *A skill check on every throw* (gone: replaced that evening by the two-step throw, and that by a plain tap on
+    Nov 24, "Fielding input" below) (John: the steal throw "felt like a pretty solid skill check"; one simple timed
+    check at a time). A person's throw is one press on the pad's base at the moment: the steal throw's ring
+    (`SpoonBallKit.TimingRing`, round the pad's plate, `BaseballClient.throwRing`) runs for `throwRingSeconds` (1.0 s)
+    from the pick opening, gold round the best moment (`throwTapIdeal`, 0.2 s after it opens). The host judges the
+    press from its own moment (`ThrowAttempt.time`, no new message; `gradeTap`): in the gold a **great** throw (a
+    flat one, `greatThrowCarry` 0.88 of the flight), near it a **good** one (as throws were), well off it a **poor**
+    one (`poorThrowLate`, 0.3 s later) or, the further off the likelier, a **wild** one: past the bag, nobody out
+    there, the ball loose for `wideRecover` (1.5 s, was 1.0) and the runners going on. Easy: gold ±0.14 s, good
+    ±0.3 s, wild at most 15 in 100 on a full miss (under 5 in 100 of presses anywhere in the ring); Pro: ±0.08 and
+    ±0.18 s, wild up to 35 in 100. A press in the good band is never wild on either. A computer's throw rolls the
+    same grades by difficulty (`computerThrowGrade`): Easy 5 wild, 17 poor, 25 great in 100; Pro 1.5, 8, 40. The
+    grade is on the hit (`HitRecord.throwGrade`), and the play line says it until a call is made ("Great throw",
+    "Slow throw", "Wild throw!"). A throw the host makes for a person who didn't press is an ordinary good one.
+  - *Loose balls* (John: "the defence takes a while to get loose balls"): a side a person fields picks a bobble up
+    0.75 s after the glove (`fumbleRecover`, was 1.9 s, which waited on the camera); the throw pick on it opens no
+    sooner than `loosePickFloor` (1.55 s) after the miss, when the speed-limited follow camera has the bases on
+    screen (it was 2.15 s), and the camera's pull-out after a miss is timed to end then (`SpoonBallFraming.missPull`). A computer side
+    kept its 1.9 s scramble then (`computerFumbleRecover`); it is 0.75 s since the evening (below).
+  - *Drawn*: runners and fielders sprint (`SpoonBallFigure.sprinting`: a longer stride, `sprintReach`, matched to
+    the speed, `sprintAdvance`, the arms pumping bent at the elbow, `pump`, leaning in). They no longer glide: on the
+    shared run the feet covered about a third of the ground the figure did. A runner going into a bag past first
+    with a throw coming there, and on every close play, slides feet first (`Baseball.liveSlide`,
+    `SpoonBallFigure.sliding`: lying back, the lead leg along the table, the other tucked, arms up), stays down a
+    beat (`slideHold`) and gets up. Steals use the same slide. The fielder on the bag stretches for a throw coming in
+    (`Baseball.bagWork`, `SpoonBallFigure.stretching`: a lunge toward it, the mitt out) and sweeps the tag down on the
+    runner (`tagging`). The shared figure's `Drive` takes a stride reach and ankle targets for these (both default to
+    the old run).
+
+## After the Nov 23 evening playtest (the batting side) (`BaseballHandednessTests`, `BaseballBattingArmsTests`)
+
+- **Left and right hands.** Each person picks Bats (Right, Left) and Throws (Right, Left) in the profile's Body tab
+  (`AvatarLook.bats`, `.throwing`, the last two parts; 0, right, is every older look). Computer players' seeded
+  looks and generated teammates bat left about three in ten and throw left about one in four (teammates dealt from
+  decks on their own seeded stream, so every phone agrees and nobody's look changed). The host reads the hands at
+  the start (`State.leftBatters`, `leftArms`) and says them as data: `PublicView.batsLeft` ("bl"),
+  `pitcherThird` ("p3"), `Swing.left` ("l", which the host sets from the batter whatever a phone sent) and
+  `PitchRecord.third` ("tb"); each is left out when it is the old way, so a right-hander's wire is unchanged. No
+  version bump.
+- **A computer bats for its side's lineup (Nov 24).** A match against one computer showed no lefty all game: each
+  side is one player, so the computer's one seeded hand (seven in ten right) was every at-bat's. Now a computer's
+  turns go round nine people (`Baseball.batterBatsLeft`, `State.lineupLefties`: its own character, then generated
+  teammates whose hands are dealt three in ten left), and every phone draws a teammate who bats from that side
+  (`batterPerson`). A person always bats as they chose.
+- **A computer pitches for its side's staff (Nov 24).** The pitcher had the same cause: a side's one pitcher threw
+  with its one hand all game. Now each half-inning a computer takes the mound goes to the next arm of a staff
+  (`Baseball.pitcherThrowsLeft`, `State.staffLefties`, dealt like every lineup's throwers, one in four left, so about
+  three matches in four against a computer see a lefty on its mound). The host says the hand in the existing
+  `pitcherThird`; every phone draws the computer's own character when the hand matches, otherwise a generated
+  teammate who throws with that hand (`fieldingPeople`). A person always pitches with their own hand.
+- **Between pitches the ball goes back to the pitcher (Nov 24).** The ball used to wait at the mound by itself
+  while the pitcher, who had covered a base, slid back in the set stance and took it, and the pitch was offered at
+  once. Now (`SpoonBallReturn`, drawn on each phone from what it drew; no rule or wire change) the ball is tossed
+  from where it was last drawn (the fielder who ended the play, or the catcher after a take, a foul or a home run)
+  into the pitcher's mitt, carried there while he runs back to the rubber, and taken into his hand once he is set.
+  Only then do the pitching controls come up (`BaseballClient.pitchOffered`; a failsafe offers it after 2.6 s). A
+  pitch that comes before the ball is back (a quick pitcher on another phone, a late phone) finishes the return
+  through the first 0.32 s of the wind-up, bringing the pitcher onto the rubber.
+- **The swing flows (Nov 24).** The tap goes from the load to contact in one frame, so the count-in now brings on
+  most of the crouch the ring will take (`Pose.crouch`, `presetShare`; the hands stay up by the shoulder, the spoon
+  cocked over it) and a little of the lean (`presetLeanShare`); leaning back from a close ring the body tilts under
+  half of the lean the hands are carried by (`bodyLeanShare`: the arms and the waist reach the rest); the figure's
+  searches settle on their edges (`reachingFrom`, `clearedEdge`); the scene eases the body under the hands
+  (`SpoonBallFigure.eased`, catching up as fast as the grip needs) and unwinds the batter into the stance after a
+  swing (`SpoonBallSwing.unwound`). `BaseballSwingFlowTests`.
+- **The batter's boxes** sit wholly in foul ground, moved back and out from the feet as far as it takes
+  (`SpoonBallFraming.batterBox`); a box centred on the feet put its front corner across the foul line.
+- **Batting left.** In the left batter's box, the stance, the load, the swing and the spoon mirrored. The rules
+  judge a lefty as the mirror of a righty (`Baseball.contact`): the spoon's neck is on the bowl's right, toward
+  their hands, and the ball's spray is mirrored (`ballPreview`), so early pulls it to right field and a pulled
+  foul goes down the right-field line. Timing, height, the windows and the words for where the spoon was (the
+  screen's left and right) are the same. The bowl on the zone turns round so its neck points right.
+- **Pitching.** A right-handed pitcher holds the tomato on the third-base side, winds up mirrored and lets go from
+  the mirrored hand (`Baseball.releaseWorld(third:)`, `SpoonBallFraming.handSpot(third:)`,
+  `SpoonBallPitchPath.cock(third:)`); every pitcher used to be drawn left-handed. The flight is solved back from
+  the zone crossing as before, so where and when it crosses and how it breaks are unchanged; only the start moves.
+  The pitcher's preview arc starts from that hand. One switch (`Baseball.drawnPitcherThrowsLeft`) says which hand
+  the old drawing was.
+- **Fielders** wear the mitt on the hand they don't throw with (the pitcher's from the view, the others' from
+  their looks). A right-handed catcher is drawn as the mirror of the left-handed one the catch was worked out for,
+  the big mitt resting on the third-base side (hidden from the toy batting shot either way).
+- **The pitcher's own camera** follows the hand: a right-hander's view (`ShotKind.moundThird`) is the mirror of a
+  left-hander's (`moundSide`), so it is always out over the glove-side shoulder and the throwing arm never comes
+  between it and the plate; both meet every pitcher-view requirement (`testThePitchersViewKeepsItsRequirements`).
+- **Computer batters** time the ball about as a person does: their timing spread is held to 0.09 s at a 1 s pitch
+  (0.075 at the youngest level, easing back by the middle one; it was 0.14 at the youngest). Over 100 games the
+  youngest level fouls 27.5 % of contact (42 % before), strikes out far less and scores 4.9 runs a game (3.0), with
+  home runs a ball in play no higher (0.066 against 0.070). The foul rules a person meets are unchanged.
+- **Bodies of every shape**: the arms clear the batter's own torso (`ToyFigure.Person.torso`: build, a round middle,
+  broad shoulders), leaning in a little where that lets straight arms bend round a wide one.
+- **The arms no longer go through the chest** (the screenshots): see `SpoonBallFigure.cleared`. The chest now
+  faces the hands with only a little of the spoon's coil (0.95 toward the hands and 0.12 of the spoon's turn, from
+  0.75 and 0.3).
+- **The tomato in play is never giant**: at most 2.8 times its size (`SpoonBallFraming.ballHeld`; it was 4.6 to
+  8), still lifted by what the size adds so it never sinks into the cloth, its chalk ring keeping more of the old
+  size.
+- **Home runs.** The foul rules above move mistimed balls out of play, so a third of balls met go foul (a sixth
+  before). Home runs a ball met did not change (2,047 and 2,052 of 18,408 for the modelled average swing); a ball
+  in play is now a home run 0.165 of the time for that swing (0.13 before), only because the weak ones are fouls.
+  `testAHomeRunNeedsAGoodSwing` now counts a ball met, with the old limits carried over exactly.
+
+## After the Nov 23 evening playtest (the fielding side) (`BaseballDefenseTests`)
+
+John played the day's build on his phone; seven things about the fielding side, and what changed.
+
+- **Throws go to the fielder, not the base.** A live throw's arc ends in the glove of the fielder covering the bag,
+  reached out toward the throw (`Baseball.catchSpot`, `gloveReach` 0.8 field units from where they stand on the bag,
+  `coverSpot`), at glove height; a cover still on the way is led (the arc ends where their glove will be,
+  `catchGlove`). The scene then pulls the drawn ball onto that figure's real mitt over the last 35 % of the flight
+  (`Baseball.throwGlove`, `gloveIn`; `BaseballWorld3D.pulledIntoGlove`, from the mitt as last drawn), keeps it there
+  through the stretch and the tag, and lets it go over the first 0.15 s of the next throw (`gloveOut`); a rundown's
+  throws the same (`rundownGlove`). The sim's glove height (1.2, drawn 0.9) sat lower than the figure's mitt, so the
+  ball read as landing on the base marker. On a tag play the cover catches it and the sweep lands `tagReach`
+  (0.2 s) after the ball is in the glove on the bag, never before (`bagWork`); a close play still sweeps as ball and
+  runner meet.
+- **The throw's check, one thing at a time** (Nov 23, gone Nov 24). The base was chosen on the pad, then a timing
+  meter came up high in the middle and a press in its gold made a great throw; the steal throw used the same meter.
+  John, Nov 24: "the more I play it the more the skill check just feels weird, I always forget to do it, it's not
+  super intuitive". Now a tap on a base throws at once, with no check (see "Fielding input" below).
+- **The computer collects the ball briskly.** A computer side's scramble after a miss is 0.75 s, as a person's
+  (`computerFumbleRecover`, was 1.9 s): from the miss to an infielder's throw about 1.65 s, was 2.8 s. (The grip,
+  `regrip`, stays 0.6 s: at 0.35 the bases lit before the follow camera had pulled out from under the throw pad.) The runs the slow scramble kept for the youngest computers' games
+  are won back on Easy by the computer's throws (`computerThrowGrade`: 10 wild and 28 slow in 100, was 5 and 17),
+  which a child's side also gets its extra bases from: at skill 0 (100 games, seeds from 1000) 3.29 runs a game,
+  against 3.55 with the old 1.9 s scramble (2.88 before the throws were retuned). Both are under
+  `testTheYoungestStillGetHitsAndHomeRuns`' 4: the drop is the day's batting changes (fouls a contact 0.42, was
+  0.05 at HEAD; strikeouts 819 to 544), not the fielding (HEAD: 4.46). Making a person's fielding worse to get the
+  rest back was left alone. With routine balls catching themselves, the rules table took fewer chances than real
+  flight at skill 0 (0.76 against 0.82): its routine balls are caught alike (94 and 93 in 100), but a third of its
+  chances are dives against under a quarter with real flight, and the youngest computer lands fewer of them. The
+  rules table's dive window is 0.26 s (`tableDiveWindow`; real flight's `diveWindow` stays 0.18), and all four
+  `BaseballFlightBalanceTests` pass over 300 games, the youngest's runs included (with the batting side's foul fix).
+- **Plays go on** (`HitRecord.onward`, `ThrowTimeline.legs`, `liveThrows` 6, was 2). After the first throw and the
+  throw on, the fielder with the ball keeps throwing at anyone a throw gets, or makes a close play of
+  (`contestedThrow`): a runner rounding too far, one going for an extra base, one caught going back. Each throw after
+  the throw on is rolled like a computer's first (`computerThrowGrade`: on Easy now and then slow or wild and loose),
+  and a wild one lets runners go on. Two throws no longer put the ball in, so computer runners and auto running keep
+  reading the ball (`liveBall` from the last throw's bag) and take an extra base on a wild or slow throw or one that
+  goes elsewhere.
+- **Trapped between bags.** A runner caught going *back* to a bag the throw beats them to (more than `rundownGap`
+  short) is now caught in a rundown between it and the bag ahead, just as a runner caught going on was
+  (`startRundown(ball:other:)`): the fielder with the ball runs at them and the throws go back and forth. Nearer the
+  bag ahead than a throw there, they just go on to it.
+- **Runners turn round.** A runner going back faces the bag they run to (`Baseball.runnerFacing`, from the drawn
+  runner's own pace, `DrawnRunner.pace`), in rundowns too, turning at the figure's usual rate (about a quarter of a
+  second, and never faster than `runnerTurnMost`, 10 radians a second, so turning round is a pivot of about a third
+  of a second); a shuffle back onto a bag (under `runnerTurnPace`, 0.12 bases a second) still faces ahead.
+- **Runners at the bags (drawing only, Nov 24).** Running through a bag the facing swings from one line to the next
+  across `runnerRoundWindow` either side of it, in step with the feet. A runner keeps `runnerClear` (1.4 field
+  units) from every fielder drawn: he steps aside round one in his way, starting two clears out and easing in
+  (`Baseball.runnerSidestep`), and stands beside the cover on a bag (still on the plate), never through him. The
+  batter-runner sets off from where the batter stood in the box and bends onto the line by `boxLeave` (0.3 of a
+  base, `boxOffset`), never jumping onto the plate. None of this moves the rules' runner.
+- **Leads.** Before the pitch a runner stands `standingLead` off the bag: a couple of steps, 0.09 of a base at first
+  and second (2.4 field units; it was 6.75 at first), 0.16 at third (4.3, the shortest that keeps that runner in
+  the pitcher's shot and above its pad). With a runner on first and second open, the first baseman holds him on: he
+  stands on the bag's home and foul corner facing the pitcher (`holdSpot`, `fielderBeforePlay`) and steps off to
+  his spot as the pitch comes (there by the time it reaches the plate). With the pitch the runners shuffle out to
+  `leadOff` (0.2 at first and third, 0.1 at second; was 0.25 and 0.12) by the time it reaches the plate
+  (`pitchLead`), and a stealer leans out to `stealLead` (0.2, was 0.25) with a getaway 0.105 s quicker, so every
+  steal race comes out as before. In the pitcher's shot on the SE the runner on first now stands 31 pt over the left
+  edge (he used to be cut by the bottom edge instead).
+- **The fielding stick is there before you touch it** (John: "the joystick fielding doesn't really appear ... it
+  isn't automatically there"). While a ball comes to my fielder, the stick's face sits at rest under the left thumb
+  (`stickRest`) at full strength, ringed in my team's colour with the knob outlined, quiet (the fielder runs under
+  the ball by themselves; the stick is an optional steer). No "Drag to run" pill any more. It hides under a thumb
+  that is on it (the live stick is drawn there).
+- **Who runs the bases** (`chooseRunBy`, `PublicView.runner`). On a side of two the person not batting runs the
+  bases: the runner button, and Steal during the pitch (`stealBy`, never the batter); the batter only bats. They
+  swap as the batting order turns. With a computer teammate: when it bats I run; when I bat I bat, and my runners
+  are mine once the ball is in play (Steal before the pitch, `stealArmBy`, as before). The runner's phone says
+  "You run the bases" while the pitcher gets ready and pitches, as the defence's says "You catch".
+- **One runner button** (`BaseballClient.runToggle`, `sendRunToggle`, `RunnerPad`). The base picker and the Run and
+  Back pair were two demands at once; a timed "Go for 3rd?" prompt is too quick or too slow, can't be taken back,
+  and doesn't cover rundowns. Now a live play has one big button where Run sat, for one runner, the focus runner
+  (`focusRunner`: the lead runner with a live decision, kept while they have one). It always says what a tap does
+  now, and each tap flips it; there is no timer:
+  - "Go to 3rd" while they stand on a bag, head back, or run the first leg the play gave them (the batter to first,
+    a forced runner to the next bag);
+  - "Back to 2nd" once they are going on past that (sent by me, or by auto running: auto running sets the starting
+    direction, so leaving it alone is always sensible); running their first leg into a throw sure to beat them,
+    the way back;
+  - in a rundown it flips them between its two bags ("Back to 2nd", "Go to 3rd");
+  - a tag-up: quiet "Wait for the catch" while the fly is up, then "Go!" (butter, pulsing, a firm tap).
+  When the focus runner's choice stops mattering the button moves to the next runner with one, or goes. Its words
+  are up top only (the runner line); the hint pill that sat over Run in the thumb's corner hid runners the camera
+  framed there, so a live play has none. Everyone
+  else runs on auto: forced runners go, nobody passes or crowds the runner ahead (`steered`), and they come back
+  when a throw is sure to beat them. The picker and its Steal stay for the steal during the pitch; the dots on the
+  field and the edge arrows stay. Tapping a runner to make them the focus was left out (clutter).
+
+  ```
+  live play, my side running (852 x 393)
+  +--------------------------------------------------------------+
+  | (x)(...)  [ runner line: "Running to 2nd" ]          [score] |
+  |                                                              |
+  |                     field: runners, the focus runner's       |
+  |                     bag glowing                              |
+  |                                                              |
+  |                                                  ( Go to 3rd )|
+  +--------------------------------------------------------------+
+  ```
 
 ## What my thumbs have, every moment of a ball in play (`SpoonBallFieldingWait`, `BaseballFieldingHelp.swift`)
 
@@ -357,7 +665,8 @@ teammate's ball showed a dead Catch disc; after the throw nothing. Now, for my s
 
 | The ball | My controls | The play line |
 |---|---|---|
-| coming to my fielder (mine to run, or nobody's) | the stick, Catch (or Dive), or tap anywhere | "Run to the glove", "Get ready", "Catch it now!", "Dive!" |
+| in the air, coming to my fielder (mine to run, or nobody's) | the stick, and Dive when a dive is the only way to it | "Getting under it", "Going for it" (a ball only a dive gets), "Dive!" |
+| on the ground, coming to my fielder, infield or outfield (mine to cut off, Nov 24) | the stick, nothing else (he makes the first move by himself) | "Cut it off" |
 | coming to a teammate's fielder | none | "Sam's ball" |
 | loose, not yet picked up | none (the fielder runs it down) | "Getting the ball" (after "Missed it" for a beat) |
 | in my fielder's hand, anyone on the bases | the throw pad | "Throw! Tap a base" (from the moment the pad is up, never with the pad down) |
@@ -382,12 +691,11 @@ first. It is above everything the follow camera keeps in its box (the box's top 
 at 46). The batting side's phones keep the column (a runner's phone has the runner picker there, as before).
 
 **Catch or dive** (John: "is that Dive + Catch, or do you have to dive and then time the catch?"). It was always
-one press: Dive sent the try as a dive. But two buttons read as two steps, and Dive was lit whenever the window
-was near, needed or not. Now there is one button and one press. It says Catch; when the run is coming up just short
-and a dive would cover the ball (the catch band open, the gap past the glove's reach and within a dive,
-`stickShowsDive`) it turns butter, says Dive with a falling figure and a firm tap, keeps the timing ring, and the
-press dives (the way the stick points, or at the ball). On Easy a Catch just out of reach still dives by itself
-as before.
+one press: Dive sent the try as a dive. Since Nov 23 there is no Catch at all (a routine ball is caught by itself):
+the one button shows only when the run is coming up just short and a dive would cover the ball, or on a ball only a
+dive gets (`Baseball.diveIsTheTry`: the catch band open, the gap past the glove's reach and within a dive): butter,
+Dive, a falling figure and a firm tap, the timing ring, and the press dives (the way the stick points, or at the
+ball).
 
 **Tag-ups** (John: "hard to gauge when the timing is right"). While a fly is up and my runners wait on their bags,
 Run is quiet (on the plate, an hourglass) and the hint says "Wait at 2nd for the catch". The moment the catch is
@@ -414,6 +722,109 @@ column.
 **The scoreboard's bases** were 5 pt squares edged in a hairline, unreadable. Now 10 pt diamonds (14 pt corner
 to corner) set out as on the field in a 38 x 25 frame under the inning: a runner's base filled butter with an
 ink edge, an empty one hollow with a quieter ink edge.
+
+## Fielding input (Nov 24): steer grounders, tap to throw (`BaseballCutOffTests`, `BaseballGrounderBotTests`)
+
+John: "If it's not in the air you don't have to go get the ball, which is silly, so it's just getting the ball and
+then throwing. The throw only seems to do a skill check on the first throw, but the more I play it the more the
+skill check just feels weird, I always forget to do it, it's not super intuitive." Two changes, each one simple
+thing for one thumb:
+
+- **Grounders: steer to cut it off** (`BaseballCutOff.swift`). A fair ground ball the game sends a person's fielder
+  for (the fielder it always sent: the first who can field it in time for an out) is marked by the host
+  (`FieldChance.cutUntil`, "cu", an optional key: no version bump) and is that person's to cut off. Only the stick
+  moves the fielder: he stands still until it is pushed (since the follow-up below he makes the first move by
+  himself), runs the way it points (`cutSpeed`: 1.6 times a fielder's
+  run on Easy, 1.4 on Pro, one pace all play) and stops when it is let go. The first moment the ball (on its own
+  flight, low enough to field) is within `scoopReach` of him he scoops it up: no tap, no timing, no misplay roll
+  (the skill is getting there). Reach: 1.8 times the ordinary reach on Easy (4.5 field units), 1.3 on Pro. The path
+  stays open `cutLate` (0.45 s) past the spot the game made the chance for, so a fielder who comes across late can
+  still get it behind that spot; past then it rolls through on its own flight for a hit, picked up by whoever gets
+  to it first (`cutRolledThrough`). After the scoop he steps to the ball (`scoopStep`, drawn only) and the throw pad
+  comes up as for any catch. Fly balls are unchanged (he runs under them by himself, Dive if just short). Computers,
+  and a computer teammate, field grounders as before with their level's misplays; a run with no marks at all
+  (VoiceOver's Catch) is the old run.
+  - *Both phones agree.* The run is a fixed-step walk of the route's stick marks along the ball's flight
+    (`cutRun`), reading only the marks, the flight, `cutUntil` and the level, never the chance's glove spot, so the
+    host settles the chance onto the scoop (`cutSettle`: its spot and moment become the scoop's, and the throw is
+    made from there) without the drawn fielder moving. Every phone draws its own prediction of the same scoop
+    (`BaseballClient.drawnChance`), so the ball stops in the glove when he reaches it, before the host's word.
+    Scoops are looked for on whole steps only, so a phone mid-step finds the host's scoop.
+  - *The cue* (`BaseballWorld3D`, `cutDots`, `reachRing`): the ball's path is drawn on the table from the ball to
+    where it ends (the predicted scoop, or the path's close), fourteen chalk dots on a dark edge, and a thin chalk
+    ring at the fielder's feet as wide as his reach: where the ring meets the dots, the ball is his. Built in code
+    with the kit's chalk and rubber; on the field, which the follow camera keeps clear of the thumbs' corners. The
+    glove ring is not drawn on a cut-off (the scoop can be anywhere on the path). The play line says "Cut it off".
+  - *Balance* (`BaseballGrounderBotTests`; a bot plays the person's seat with a child's late first push and a
+    misjudged meeting point, `BaseballBot.cutMark`), 120 games, the person's side fielding:
+
+    | computer, child | grounders fielded before -> now | hits a ball in play before -> now | the computer's side |
+    |---|---|---|---|
+    | 0.15, 0.3 | 0.93 -> 0.93 | 0.345 -> 0.358 | 0.372 |
+    | 0.45, 0.6 | 0.94 -> 0.97 | 0.323 -> 0.360 | 0.374 |
+
+    Before, a person's grounder was fielded for them (7 in 100 a rolled bobble, mostly still an out); a miss now
+    rolls through for a single. With the first tuning (reach 1.6 and 1.5 times the run on Easy) the younger child
+    fielded 0.87 and gave up 0.379.
+- **Throwing: tap the base.** No meter, no second press, no grade for people: a tap on a base throws there at once
+  (it leaves `tapRelease` after the tap, after the glove to hand), on every throw, the throw on from a bag included.
+  A person's throw is always a good one (never slow or wild); deciding quickly is the skill. Computers keep their
+  level's grades (`computerThrowGrade`). The two-step throw is gone (`twoStepThrow`, `SpoonBallThrowTiming`,
+  `ThrowTimingMeter`, `throwTimingLeadIn`, `gradeTap`, `ThrowChoice.picked`/`pickedAt`, `ThrowAttempt.pick`): an
+  older phone's base choice ("pk") is now read as the throw itself.
+  - *The steal throw-down* used the same meter. It is the only thing the fielding side does against a steal, so
+    taking its timing away entirely would leave nothing to do; it is now the same as the pad: Throw! lights the moment
+    the catcher has the ball (`BaseballClient.stealThrowLive`; quiet before), and the throw leaves on the tap
+    (`stealTapRelease(after:)`: `stealTapBest`, 0.45 s, for a tap as he catches it, that much later for a later tap).
+    Reacting quickly is the skill, as on the pad; with no tap before the computer's own rolled release, the throw
+    goes by itself.
+
+## Cut-off follow-up (Nov 24, evening): the outfield, and the first move (`BaseballCutOffTests`, `BaseballGrounderBotTests`)
+
+John: "Definitely much better. Outfield still has this 'getting the ball' thing ... But infield had the cut it
+off. The ball comes out of hits pretty fast so reaction time can be kind of difficult."
+
+- **The outfield.** Only a ball with a play on it (a catch, a dive, a throw to first) was ever a fielding chance.
+  A ball nobody could catch or throw the batter out on (a grounder through the hole, an infield single, a liner or
+  bloop that drops in, a ball in the gap) had no chance at all: the game ran the fielder to it and the play line
+  said "Getting the ball", on the person's own side as on a computer's. Now, on a side a person fields, every such
+  ball is a cut-off like a grounder (`Baseball.groundHitChance`): the chance is the game's own pick-up (who, where,
+  when), the fielded ending a hit (the live play decides how far the runners get, so a quick scoop holds the batter
+  to a single), and a ball let by rolls on (`cutRolledThrough`, extra bases). A ball hit in the air is never scooped
+  before it first comes down (`cutFrom`), and its path is drawn from where it lands; catches and dives are as ever.
+  An outfielder's stick burst is small (`cutSpeed`: 1.2 times the run on Easy, 1.1 on Pro; at the infield's 1.6 a
+  steering child cut off nearly every gap ball and doubles all but went). Still the game's: a ball that rolls past
+  an infielder who missed his cut-off (the outfielder picking it up would be a second chance on one pitch), and every
+  computer side's.
+- **The first move is automatic.** Once the run is open on the stick (every phone opens it with a let-go as the
+  stick comes up), the fielder heads by himself, from `cutAutoStart` (0.12 s), for the point where he can meet the
+  ball's path (`cutAutoGoal`, `cutMeeting` from his place) at `cutAutoPace` of his run (infield 0.3 on Easy, 0.25 on
+  Pro; an outfielder at his ordinary run, as the game ran him before). The first push takes over from the run he
+  already has (rate-limited as ever, no jerk); a let-go before it is no push. Derived only from the flight, the path's
+  end and the level, so every phone and the host walk the same run. A route with no marks at all (VoiceOver) is
+  still fielded for the player. The path cue shows as soon as the run is open, so it is up before the first push.
+- **Numbers**, a person's infield grounder (6,000 random grounders a level, the cut-off walked directly), fielded:
+
+  | | doing nothing, before -> now | steering well (0.3 s) | steering late (0.75 s), before -> now |
+  |---|---|---|---|
+  | Easy, ball at him | 1.00 -> 1.00 | 1.00 | 1.00 -> 1.00 |
+  | Easy, a step aside (within reach + 2) | 0.01 -> 0.93 | 1.00 | 0.62 -> 0.94 |
+  | Easy, to the side | 0.00 -> 0.31 | 1.00 | 0.79 -> 0.84 |
+  | Pro, ball at him | 1.00 -> 1.00 | 1.00 | 1.00 -> 1.00 |
+  | Pro, a step aside | 0.01 -> 0.65 | 0.97 | 0.52 -> 0.79 |
+  | Pro, to the side | 0.00 -> 0.10 | 0.92 | 0.61 -> 0.66 |
+
+  Bot games (60 a row, the person's side fielding; ground balls now include the outfield's), grounders fielded and
+  hits a ball in play:
+
+  | level, computer/child | doing nothing, before -> now | steering, before -> now | outfield fielded, nothing / steering |
+  |---|---|---|---|
+  | Easy, 0.15/0.3 | 0.58 -> 0.86, hits 0.550 -> 0.408 | 0.94 -> 0.98, hits 0.384 -> 0.347 | 0.89 / 0.98 |
+  | Easy, 0.45/0.6 | 0.58 -> 0.88, hits 0.482 -> 0.381 | 0.97 -> 0.99, hits 0.351 -> 0.333 | 0.91 / 0.98 |
+  | Pro, 0.15/0.3 | 0.56 -> 0.75, hits 0.526 -> 0.480 | 0.82 -> 0.91, hits 0.401 -> 0.349 | 0.92 / 0.95 |
+  | Pro, 0.45/0.6 | 0.55 -> 0.77, hits 0.513 -> 0.479 | 0.89 -> 0.95, hits 0.378 -> 0.348 | 0.95 / 1.00 |
+
+  ("Doing nothing" before was standing still: the phone's let-go mark stopped the fielder where he stood.)
 
 ## The camera at a decision (the thumbs' corners)
 
@@ -492,7 +903,7 @@ host as every swing is. On the wire inside the swing (`k`: `s`, `p`, `b`), with 
 | Power | 0.8 | 0.72 | 1.25 times as hard (the old full load was 1.2), only as far as the contact is squared up (`powerTransfer`), and 7 degrees more lift: a good one carries, a mistimed one pops up |
 | Bunt | 1.5 wide x 1.05 tall | none to speak of (sent at the plate) | 19 to 26 field units a second (about 27 to 36 mph), on the ground in front of the plate, steered toward a line by where it met the spoon; popped up if the spoon was well under it; foul at the bowl's very edge |
 
-A squared bunt goes by itself the moment the ball reaches the spoon if the ball's middle is on it; off it, the spoon
+Bunt is a toggle (Toggle bunt, on for the at-bat; Swing and Power greyed while it is on). A squared bunt goes by itself the moment the ball reaches the spoon if the ball's middle is on it; off it, the spoon
 comes back and it is a take (`BaseballClient.takeIfPassed`). Computer batters pick too (`BaseballBot`): Power when
 ahead in the count (never with two strikes) and now and then on a whim, a sacrifice bunt now and then with a runner
 on first or second and fewer than two outs.
@@ -505,10 +916,11 @@ on first or second and fewer than two outs.
 - Fielding joystick (built): `ThumbStickFace` at the touch-down point for a floating stick, its value the
   knob's offset over the stick's reach. Use `ThumbStick` for a fixed one. Value is in the unit disc, y down.
 - Batting (built): the aim stick is a floating `ThumbStickFace` like the fielding one, a position stick
-  (`SpoonBallAimStick.spot`). Swing is `ActionButton(kind.title, ..., size: 108)` drawn over the right half (the
-  half takes the touch and swings as the thumb goes down), with Power and Bunt (`SwingKindButton`, 50) in
-  `SpoonBallLayout.powerButton` and `.buntButton`, both in `battingHUD`, so the batting shot's framing tests keep
-  the field, the runners and the cards clear of them.
+  (`SpoonBallAimStick.spot`). Swing is `ActionButton(kind.title, ..., size: 92)` drawn over the right half (the
+  half takes the touch and swings as the thumb goes down), with Power (`PowerButton`, 92, its own touch) beside it
+  and Toggle bunt (`BuntToggle`, the kit's `TogglePill`) over them, in `SpoonBallLayout.powerButton` and
+  `.buntToggle`, all in `battingHUD`, so the batting shot's framing tests keep the field, the runners and the
+  cards clear of them (`BaseballControlLayoutTests.testTheTwoSwingsSitSideBySideAndToggleBuntBySteal`).
 - Pitching (`PitchingControls`, built): two modes, picked per phone in the lobby under "How I pitch · on this
   phone" (`SpoonBallPitchMode`, a GameCore `PhoneSetting`; stored per level, so Easy defaults to hold and Pro to
   draw until the player picks; it can also be switched mid-match from the "..." game options menu). Both throw

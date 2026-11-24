@@ -123,7 +123,12 @@ final class RaceSceneWorld3D {
                                   segments: { looks[$0] == look && gaps[$0] }, uvScale: 1 / RaceSceneSurfaces.roughTile),
                 rough)
         }
-        for look in Set(looks) where look != .grass {
+        // A cooling rack is wires over the drop, not a solid road: the wires are drawn as wires
+        // (`RaceSceneDressing.rackWires`), with the worktop showing through between them.
+        if looks.contains(.rack) {
+            root.addChild(RaceSceneDressing.rackWires(f, keep: { looks[$0] == .rack && !gaps[$0] }))
+        }
+        for look in Set(looks) where look != .grass && look != .rack {
             let material = RaceSceneKit.material(look, theme: theme, cup: cup)
             let uv = RaceSceneKit.uvScale(look)
             // The road itself.
@@ -353,6 +358,8 @@ final class RaceSceneKit {
         case .suds: return HexColor(0xE6F1F8)
         case .gravy: return HexColor(0x7A4A26)
         case .iceCream: return HexColor(0xF6C9D6)
+        case .frost, .snow, .milk, .cereal: return RaceSurfacePatterns.base(look)
+        case .flour, .dough, .icing, .sprinkles, .rack: return BakeSaleSurfaces.base(look)
         case .grass: return HexColor(0x6FA84A)
         case .paper: return HexColor(0xC9A57A)
         case .plastic: return HexColor(0x4F9AD6)
@@ -574,7 +581,10 @@ class RaceSceneArt {
 
     /// The art for scene `key` (plain art when no cup lists it).
     static func make(_ key: String) -> RaceSceneArt {
-        let type = DinnerCupArt.arts[key] ?? CookoutCupArt.arts[key] ?? RaceSceneArt.self
+        let type = DinnerCupArt.arts[key] ?? CookoutCupArt.arts[key]
+            ?? MidnightSnackCupArt.arts[key]
+            ?? BakeSaleCupArt.arts[key]
+            ?? RaceSceneArt.self
         return type.init()
     }
 }

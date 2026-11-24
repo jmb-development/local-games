@@ -74,9 +74,13 @@ final class BaseballFlightBalanceTests: XCTestCase {
     /// The youngest players (computers at the bottom of the range) still get plenty of hits and home runs.
     func testTheYoungestStillGetHitsAndHomeRuns() throws {
         let kids = try BalanceRun.measure(skill: 0, flight: true, games: games, firstSeed: 1000)
+        print("Spoon Ball youngest: \(kids)")
         XCTAssertGreaterThan(kids.hitShare, 0.35)
         XCTAssertGreaterThan(kids.homeRunsPerGame, 0.5)
-        XCTAssertGreaterThan(kids.runsPerGame, 4)
+        // 3.5, deliberately: it was 4 until tag plays were called as drawn (`tagSeconds` 0.45 -> 0.12, Nov 24). The
+        // old tag gave every runner going for an extra base about 0.33 s free; honest calls took the youngest
+        // games from about 4.4 to 3.8 runs (fewer doubles and triples, the same share of hits).
+        XCTAssertGreaterThan(kids.runsPerGame, 3.5)
         // Not every grounder with a runner on first is two for the youngest: a ground out with the runner moving
         // up, and the lead runner forced, both happen.
         XCTAssertGreaterThan(kids.groundOutsAdvancing, games / 30)
@@ -100,13 +104,14 @@ final class BaseballFlightBalanceTests: XCTestCase {
         static let perfect = Batter(timingSD: 0.1, aimSD: 0.1, under: -0.4, power: 0.95...1)
     }
 
-    /// Home runs a ball in play for `batter` on random pitches across the zone, with real flight.
-    static func homeRunShare(_ batter: Batter, swings: Int = 20000) -> Double {
+    /// Home runs a ball in play for `batter` on random pitches across the zone, with real flight; or, `perContact`,
+    /// home runs a ball met (fair or foul).
+    static func homeRunShare(_ batter: Batter, swings: Int = 20000, perContact: Bool = false) -> Double {
         var rng = GameRNG(seed: 7)
         func gaussian() -> Double {
             (0..<4).map { _ in Double.random(in: -1...1, using: &rng) }.reduce(0, +) * 0.866
         }
-        var inPlay = 0, homeRuns = 0
+        var inPlay = 0, homeRuns = 0, met = 0
         for i in 0..<swings {
             let kind = Baseball.PitchKind.allCases[i % 3]
             let y = Double.random(in: -0.8...0.8, using: &rng), x = Double.random(in: -0.8...0.8, using: &rng)
@@ -119,27 +124,36 @@ final class BaseballFlightBalanceTests: XCTestCase {
             let side = x + gaussian() * batter.aimSD * Baseball.reachWidth * scale
             let swing = Baseball.Swing(pitch: 1, time: time, height: height, power: power, x: side)
             guard let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            met += 1
             let ball = Baseball.flightBattedBall(c, pitch: pitch, difficulty: .easy, rng: &rng)
             guard !ball.isFoul else { continue }
             inPlay += 1
             let launch = Baseball.BallLaunch(speed: ball.speed, launch: ball.launch, spray: ball.spray)
             if Baseball.BallFlight(launch).homeRun { homeRuns += 1 }
         }
-        return Double(homeRuns) / Double(max(inPlay, 1))
+        return Double(homeRuns) / Double(max(perContact ? met : inPlay, 1))
     }
 
     /// Home runs were too easy for a person: before a big swing's power had to be earned (`Baseball.exitSpeed`),
     /// an ordinary swing that got under the ball went out about one ball in play in four (0.266 for
     /// `Batter.average`, 0.451 always fully loaded, 0.858 for a really good swing). Now an ordinary swing is a home
     /// run well under half as often, and a really good one still nearly always is.
+    ///
+    /// Counted a ball met (fair or foul), not a ball in play, since the Nov 23 foul rules (`Baseball.pullFrom`):
+    /// they turn a mistimed ball into a foul from about 0.62 of the window, so a third of the balls met go foul
+    /// (a sixth before) and those weak balls left the balls in play. Home runs a ball met did not change (2,047 and
+    /// 2,052 of the average swing's 18,408), only the count under them did: 0.13 to 0.165 a ball in play. The
+    /// limits are the old ones on the old count of balls in play (0.14 x 15,780 / 18,408 is 0.12; 0.22 x 15,780 /
+    /// 18,560 is 0.19), so the swing is held to exactly what it was.
     func testAHomeRunNeedsAGoodSwing() {
-        let average = Self.homeRunShare(.average), loaded = Self.homeRunShare(.loaded)
-        let perfect = Self.homeRunShare(.perfect)
-        print("Spoon Ball home runs a ball in play, a person's swing: average \(average), loaded \(loaded), "
+        let average = Self.homeRunShare(.average, perContact: true)
+        let loaded = Self.homeRunShare(.loaded, perContact: true)
+        let perfect = Self.homeRunShare(.perfect, perContact: true)
+        print("Spoon Ball home runs a ball met, a person's swing: average \(average), loaded \(loaded), "
               + "perfect \(perfect)")
-        XCTAssertLessThan(average, 0.14, "an ordinary swing")
+        XCTAssertLessThan(average, 0.12, "an ordinary swing")
         XCTAssertGreaterThan(average, 0.05, "but it still happens")
-        XCTAssertLessThan(loaded, 0.22, "loading up isn't enough")
+        XCTAssertLessThan(loaded, 0.19, "loading up isn't enough")
         XCTAssertGreaterThan(perfect, 0.7, "a really good swing is rewarded")
     }
 

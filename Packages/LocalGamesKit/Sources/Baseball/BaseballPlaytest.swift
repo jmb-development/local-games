@@ -70,6 +70,9 @@ struct SpoonBallPlaytestLayer: ViewModifier {
                 .onChange(of: context.updateCount) { _, _ in
                     let view = context.publicView
                     SpoonBallRecorder.active?.viewReceived(view, previous: model.lastView, clock: clock.now())
+                    #if DEBUG
+                    debugRepeat(view, previous: model.lastView)
+                    #endif
                     model.lastView = view
                 }
         } else {
@@ -130,7 +133,29 @@ struct SpoonBallPlaytestLayer: ViewModifier {
         .animation(.smooth(duration: 0.2), value: model.practising)
     }
 
+    #if DEBUG
+    /// `-LGDebugSpoonBallPractice`: once a play is over, the practice is set up again `debugRepeatAfter` seconds
+    /// into the aim that follows (time for the ball to go back to the pitcher and the next pitch to be offered).
+    private func debugRepeat(_ view: Baseball.PublicView, previous: Baseball.PublicView?) {
+        guard SpoonBallPractice.debugLaunch != nil, view.phase == .aim, previous?.phase == .play,
+              let practising = model.practising else { return }
+        let pitch = view.pitchNumber
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(SpoonBallPractice.debugRepeatAfter))
+            if context.publicView.phase == .aim, context.publicView.pitchNumber == pitch { start(practising) }
+        }
+    }
+    #endif
+
     private func appeared() {
+        #if DEBUG
+        if let practice = SpoonBallPractice.debugLaunch, canPractise {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                start(practice)
+            }
+        }
+        #endif
         SpoonBallRecorder.startIfAvailable()
         SpoonBallRecorder.active?.viewAppeared(players: context.players, me: context.me, isHost: context.isHost)
         model.lastView = context.publicView
@@ -391,3 +416,23 @@ public struct SpoonBallTwoFingerTaps: Sendable {
         most = 0
     }
 }
+
+#if DEBUG && os(iOS)
+extension SpoonBallPractice {
+    /// DEBUG only, for checking a situation frame by frame: the launch argument
+    /// `-LGDebugSpoonBallPractice <role>:<ball>[:<runners>]` (e.g. `field:grounderFirst:1`, the runners as the
+    /// practice sheet's bits) starts that practice when the match opens and sets it up again
+    /// `debugRepeatAfter` seconds into each aim after a play, so the play and the ball's way back to the pitcher
+    /// repeat unattended. With `-LGDebugSpoonBallDemo` the demo pitches and swings as usual.
+    static let debugLaunch: SpoonBallPractice? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-LGDebugSpoonBallPractice"), i + 1 < args.count else { return nil }
+        let parts = args[i + 1].split(separator: ":").map(String.init)
+        guard parts.count >= 2, let role = Role(rawValue: parts[0]), let ball = Ball(rawValue: parts[1]) else {
+            return nil
+        }
+        return SpoonBallPractice(role: role, ball: ball, runners: parts.count > 2 ? Int(parts[2]) ?? 0 : 0)
+    }()
+    static let debugRepeatAfter = 4.0
+}
+#endif

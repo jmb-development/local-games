@@ -145,6 +145,10 @@ public enum SpoonBallSwing {
         public var yaw: Float
         public var tilt: Float
         public var roll: Float
+        /// The least the figure's hips sink (figure units, `SpoonBallFigure.batting`): waiting, the crouch the ring
+        /// will take comes on with the load, so the swing from the tap (a single frame to contact) does not drop the
+        /// whole body at once. 0: just what the hands' height asks.
+        public var crouch: Float = 0
 
         /// The rotation the scene gives the spoon (yaw, then tilt, then roll), as three columns. A pure rotation:
         /// the only transform the spoon gets besides moving to the hands.
@@ -172,6 +176,20 @@ public enum SpoonBallSwing {
         public var bowl: SIMD3<Float> { point(along: SpoonBallSwing.bowlCentre) }
         public var tipPoint: SIMD3<Float> { point(along: SpoonBallSwing.tip) }
         public var buttPoint: SIMD3<Float> { point(along: SpoonBallSwing.butt - SpoonBallSwing.knobRadius) }
+
+        /// The same moment for a left-handed batter: this pose (worked out for a right-handed batter, on the
+        /// third-base side, for the ring at the mirrored aim) seen in a mirror across the plate's middle (x to -x).
+        /// The spoon is only turned and moved, never flipped: its line is mirrored (yaw to pi - yaw, the tilt the
+        /// same) and it is rolled round so the bowl's face still faces the batting camera (roll to pi - roll; a scoop
+        /// stays flat). The body's lean is the same lean, about the mirrored axis (`SpoonBallFigure.leanAxis(left:)`).
+        public var mirrored: Pose {
+            var p = self
+            p.feet.x = -feet.x
+            p.hands.x = -hands.x
+            p.yaw = .pi - yaw
+            p.roll = .pi - roll
+            return p
+        }
 
         /// The bowl's half-height in the world (the oval turned by the tilt and roll).
         public var bowlHalfHeight: Float {
@@ -303,10 +321,11 @@ public enum SpoonBallSwing {
         var yaw = cockedYaw * cock
         var follow: Float = 0
         var settle: Float = 0
-        var swing: Float = -0.16 * eased
+        var swing: Float = -coilLean * eased
         // Ready, the hands are up by the shoulder; the swing takes them to the ring's height.
         var up = line.up
         var upright = line.upright
+        var crouch: Float = 0
         if let progress {
             let p = Float(min(max(progress, 0), 1))
             cock = max(0, 1 - p / contact)
@@ -315,7 +334,14 @@ public enum SpoonBallSwing {
             settle = min(max((p - contact) / 0.2, 0), 1)
             swing = swingLean(p)
         } else {
-            up = min(max(line.up, readyHandsUp), handsHigh - line.feet.y)
+            // As the count-in loads the swing the body comes part of the way to how it meets the ring: the swing
+            // from the tap to contact is a single frame, so whatever is left of the move then is a snap (the Nov 23
+            // playtest: upright and loaded, then crouched over a low ring the next frame).
+            let ready = min(max(line.up, readyHandsUp), handsHigh - line.feet.y)
+            up = ready
+            // The hips come down toward the crouch the ring will take (`presetShare` of it), the hands staying up
+            // by the shoulder with the spoon cocked over it.
+            crouch = SpoonBallFigure.battingCrouch(handsUp: line.up / SpoonBallProportions.figure) * presetShare * l
             // Fitted, the hands wait back by the rear shoulder and come forward to the swing's depth as the spoon
             // loads, so by the time the ball arrives (the count-in fully loaded) the swing starts from where they
             // are, with no jump in depth at the tap.
@@ -336,10 +362,41 @@ public enum SpoonBallSwing {
         // The hands go with the piece as it leans: around its feet, straight toward the plate.
         // Drawing back, the piece straightens up out of its lean (in for a far ring, back from a near one), and
         // leans into it again as the spoon comes round to the ring.
-        let lean = line.leanOut * (1 - cock) + swing
+        // Waiting, the lean comes on with the load (part of the way, as the hands do), so the swing starts from it.
+        let into = progress == nil ? presetLeanShare * eased : 1 - cock
+        let lean = line.leanOut * into + swing
         let hands = upright + leaned(up, lean)
-        return Pose(feet: line.feet, lean: lean, hands: hands, yaw: yaw, tilt: tilt, roll: line.roll * (1 - cock))
+        // The hands go where the whole lean puts them, but the body is drawn tilted only `bodyLeanShare` of it:
+        // the arms and the bend at the waist (`SpoonBallFigure.batting`) reach the rest, so a far or a close ring
+        // is a reach, not the whole piece rocking in or back on its feet.
+        return Pose(feet: line.feet, lean: lean * (lean > 0 ? bodyLeanInShare : bodyLeanShare), hands: hands, yaw: yaw, tilt: tilt,
+                    roll: line.roll * (1 - cock), crouch: crouch)
     }
+
+    /// `pose(aim:...)` for a batter on either side: a left-handed batter (`left`) stands in the left batter's box,
+    /// on the first-base side, as the mirror of a right-handed one swinging at the mirrored ring (`Pose.mirrored`),
+    /// so the spoon's line still passes through the ring at `aim` at contact.
+    public static func pose(aim: Vec2, kind: SpoonBallPieces.Kind, difficulty: SpoonBallDifficulty, load: Float,
+                            progress: Double?, left: Bool) -> Pose {
+        guard left else { return pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: progress) }
+        return pose(aim: Vec2(-aim.x, aim.y), kind: kind, difficulty: difficulty, load: load, progress: progress).mirrored
+    }
+
+    /// How much of the crouch a low ring takes comes on with the full load.
+    public static let presetShare: Float = 0.85
+    /// How much of the contact's lean the full load brings: less than the hands' height, as leaning in early
+    /// carries the cocked spoon out over the zone's face for a far ring (the body's tilt is eased in the scene,
+    /// `easedBodyLean`, so what is left comes on smoothly).
+    public static let presetLeanShare: Float = 0.3
+    /// How far the body itself tilts of the lean the hands are carried by (`Pose.lean`); the figure reaches the rest:
+    /// back from a close ring, under half (the arms bend in and the body stays over its feet); in toward a far one,
+    /// all of it (the arms are at full stretch there; the scene eases the tilt, `easedBodyLean`, so it comes on
+    /// smoothly).
+    public static let bodyLeanShare: Float = 0.45
+    public static let bodyLeanInShare: Float = 1
+    /// The small lean back away from the plate as the swing loads (radians): a coil, not a fall back (it was 0.16,
+    /// and leaning in for the ring from there made the body rock a quarter-radian at the tap).
+    static let coilLean: Float = 0.06
 
     /// How far back the spoon is cocked in the ready stance, before any load (0 lying along the contact line, 1
     /// fully cocked over the shoulder): most of the way, past pointing straight back at the catcher, so it stands
@@ -380,4 +437,40 @@ public enum SpoonBallSwing {
     }
     /// Fitted, the least time a whole load takes to come on or ease off.
     public static let loadEaseSeconds: Float = 0.3
+
+    // MARK: Easing between poses
+
+    /// After the swing, the spoon and the batter come back to the stance over `unwindSeconds` from where the
+    /// follow-through left them (`from`), instead of jumping there the frame the next wait begins: `t` seconds into
+    /// the unwind, the pose between the two (the spoon turned the short way round, the body and the feet moved
+    /// straight). At `t >= unwindSeconds` exactly `to`.
+    public static func unwound(from: Pose, to: Pose, t: Double) -> Pose {
+        let u = Float(min(max(t / unwindSeconds, 0), 1))
+        guard u < 1 else { return to }
+        let s = u * u * (3 - 2 * u)
+        func angle(_ a: Float, _ b: Float) -> Float {
+            var d = b - a
+            while d > .pi { d -= 2 * .pi }
+            while d < -.pi { d += 2 * .pi }
+            return a + d * s
+        }
+        return Pose(feet: from.feet + (to.feet - from.feet) * s, lean: from.lean + (to.lean - from.lean) * s,
+                    hands: from.hands + (to.hands - from.hands) * s, yaw: angle(from.yaw, to.yaw),
+                    tilt: angle(from.tilt, to.tilt), roll: angle(from.roll, to.roll),
+                    crouch: from.crouch + (to.crouch - from.crouch) * s)
+    }
+    /// How long the batter takes to come back to the stance after a swing.
+    public static let unwindSeconds = 0.35
+
+    /// The body's tilt (`Pose.lean`) followed toward `target` over `delta` seconds (`bodyEaseSeconds`): the spoon
+    /// and the hands are exactly where the pose has them every frame, but the body under them never jumps (the tap
+    /// is a single frame from the load to contact).
+    public static func easedBodyLean(_ previous: Float?, toward target: Float, delta: Double) -> Float {
+        guard let previous else { return target }
+        return previous + (target - previous) * bodyFollow(delta)
+    }
+    /// How far the body comes toward where the pose has it in `delta` seconds: most of the way in about a tenth of
+    /// a second, so it moves with the swing yet never jumps.
+    public static func bodyFollow(_ delta: Double) -> Float { Float(1 - exp(-max(delta, 0) / bodyEaseSeconds)) }
+    public static let bodyEaseSeconds = 0.045
 }

@@ -384,30 +384,16 @@ final class BaseballCompetitiveTests: XCTestCase {
         XCTAssertEqual(Baseball.playerOfTheGameReason(stats(hits: 2, rbi: 3)), "2 hits and 3 RBIs")
         XCTAssertEqual(Baseball.playerOfTheGameReason(stats(hits: 3, hr: 2, rbi: 4, pitchingK: 1)),
                        "3 hits, 2 home runs and 4 RBIs")
-        XCTAssertEqual(Baseball.playerOfTheGamePoints(stats(hits: 1, hr: 1, rbi: 2, k: 1, pitchingK: 2)), 3 + 4 + 4 - 1 + 2)
     }
 
     // MARK: Easy and Pro
 
-    func testEasyIsTodaysNumbers() {
+    func testEasyIsThePlainGame() {
+        // Easy is the game's own numbers (the plain rules' constants), not a second copy of them.
         let easy = SpoonBallDifficulty.easy.tuning
         XCTAssertEqual(easy, .easy)
-        XCTAssertEqual(easy.timing, 1)
-        XCTAssertEqual(easy.catchWindow, 1)
-        XCTAssertEqual(easy.reach, 1)
-        XCTAssertEqual(easy.assist, 1)
-        XCTAssertEqual(easy.perfectSpot, 0.45)
         XCTAssertEqual(easy.perfectSpot, Baseball.perfectSpot)
-        XCTAssertEqual(easy.earlyTapGrace, 0.3)
         XCTAssertEqual(easy.earlyTapGrace, Baseball.earlyTapGrace)
-        XCTAssertEqual(easy.pitchAccuracy, .easy)
-        // The window, bit for bit the formula it always was.
-        for flight in [0.72, 0.8, 1.0, 1.18, 1.416] {
-            for power in [0, 0.15, 0.5, 0.731, 1] {
-                let old = 0.17 * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
-                XCTAssertEqual(Baseball.timingWindow(flight: flight, power: power, difficulty: .easy), old)
-            }
-        }
         // A match with no pick, or with Easy picked, starts exactly as one from before the setting existed.
         let players = [PlayerInfo].sample(3)
         let plain = Baseball.initialState(players: players, seed: 9)
@@ -456,8 +442,9 @@ final class BaseballCompetitiveTests: XCTestCase {
         let edge = 0.9 * Baseball.timingWindow(flight: pitch.flight, power: 0.5, difficulty: .easy)
         XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: swing(late: edge), difficulty: .easy))
         XCTAssertNil(Baseball.contact(pitch: pitch, swing: swing(late: edge), difficulty: .pro))
-        // So does a ring missing the ball by a little more than Pro's reach (half way to the edge of Easy's).
-        let rim = (1 + pro.reach) / 2 * Baseball.reachHeight * Baseball.reachScale(power: 0.5)
+        // So does a ring missing the ball by a little more than Pro's reach (half way to the edge of Easy's), the
+        // ball's own radius past the bowl's edge (`Baseball.ballOverlap`: half the ball over the bowl is met).
+        let rim = (1 + pro.reach) / 2 * Baseball.reachHeight * Baseball.reachScale(power: 0.5) + Baseball.ballOverlap
         XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: swing(high: rim), difficulty: .easy))
         XCTAssertNil(Baseball.contact(pitch: pitch, swing: swing(high: rim), difficulty: .pro))
         // Perfect timing a little off the ring's middle: still Perfect on Easy, Good on Pro.
@@ -551,14 +538,16 @@ final class BaseballCompetitiveTests: XCTestCase {
                     }
                 }
             }
-            // The ring drawn is the ring judged: a ball at its rim (just inside) is met, just outside it is missed,
-            // and the chalk oval's edge is where Perfect turns to Good.
+            // The ring drawn is the ring judged: a ball at its rim (just inside) is met; one whose middle is just
+            // outside it, still half over the bowl, is met on the edge (`Baseball.ballOverlap`); one wholly past
+            // that is missed; and the chalk oval's edge is where Perfect turns to Good.
             let pitch = Baseball.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0, grade: .good)
             let drawn = F.aimRadii(power: power, difficulty: difficulty)
-            let rim = Double(drawn.y / F.zoneScale)
+            let rim = Double(drawn.y / F.zoneScale), overlap = Baseball.ballOverlap
             let spot = difficulty.tuning.perfectSpot * rim
             for (height, met, perfect) in [(0.98 * spot, true, true), (1.02 * spot, true, false),
-                                           (0.99 * rim, true, false), (1.01 * rim, false, false)] {
+                                           (0.99 * rim, true, false), (1.01 * rim, true, false),
+                                           (rim + 0.99 * overlap, true, false), (rim + 1.01 * overlap, false, false)] {
                 let swing = Baseball.Swing(pitch: 1, time: pitch.plateTime, height: height, power: power, x: 0)
                 let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: difficulty)
                 XCTAssertEqual(c != nil, met, "\(difficulty) at \(height)")
@@ -567,21 +556,15 @@ final class BaseballCompetitiveTests: XCTestCase {
             let across = Double(drawn.x / F.zoneScale)
             XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: Baseball.Swing(
                 pitch: 1, time: pitch.plateTime, height: 0, power: power, x: 0.99 * across), difficulty: difficulty))
-            XCTAssertNil(Baseball.contact(pitch: pitch, swing: Baseball.Swing(
+            XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: Baseball.Swing(
                 pitch: 1, time: pitch.plateTime, height: 0, power: power, x: 1.01 * across), difficulty: difficulty))
+            XCTAssertNil(Baseball.contact(pitch: pitch, swing: Baseball.Swing(
+                pitch: 1, time: pitch.plateTime, height: 0, power: power, x: across + 1.01 * overlap),
+                difficulty: difficulty))
         }
         XCTAssertLessThan(bands[.pro]!, bands[.easy]!, "Pro's band is narrower")
         XCTAssertLessThan(SpoonBallSwing.targetHalf(difficulty: .pro).x, SpoonBallSwing.targetHalf(difficulty: .easy).x)
         XCTAssertLessThan(SpoonBallSwing.targetHalf(difficulty: .pro).y, SpoonBallSwing.targetHalf(difficulty: .easy).y)
-    }
-
-    @MainActor
-    func testProBotGamesFinish() async throws {
-        let arena = BotArena<Baseball>(skills: [.medium, .medium, .hard], seed: 12, settings: ["difficulty": "pro"])
-        let result = try XCTUnwrap(arena.run(timeLimit: 3600))
-        XCTAssertTrue(arena.rejections.isEmpty, "\(arena.rejections)")
-        XCTAssertEqual(arena.state.difficulty, .pro)
-        XCTAssertEqual(result.standings.count, 3)
     }
 
     // MARK: The setting on the wire

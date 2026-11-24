@@ -34,7 +34,17 @@ struct HomeView: View {
     /// Extra side margin added to every gutter on Home, so the header, cards and grid sit in a readable centred column
     /// on an iPad while the hero wash and the sideways rows (Featured, chips) still reach the window's edges. Zero on
     /// a phone, which is narrower than the column.
-    private var sideInset: CGFloat { CGFloat(ScreenLayout.columnInset(width: Double(screenWidth))) }
+    private var sideInset: CGFloat {
+        CGFloat(ScreenLayout.columnInset(width: Double(screenWidth), maxWidth: ScreenLayout.homeWidth))
+    }
+
+    /// Home's column width (the whole width on a phone, at most `ScreenLayout.homeWidth`).
+    private var columnWidth: Double {
+        ScreenLayout.columnWidth(width: Double(screenWidth), maxWidth: ScreenLayout.homeWidth)
+    }
+
+    /// A big screen (an iPad): Featured is a grid in the column and the Players filter sits beside the chips.
+    private var isWide: Bool { ScreenLayout.homeIsWide(width: Double(screenWidth)) }
 
     var body: some View {
         ScrollView {
@@ -83,10 +93,19 @@ struct HomeView: View {
                 }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                        Text("All games")
-                            .textRole(.eyebrow)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.horizontal, AppTheme.Spacing.l + sideInset)
+                        HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
+                            Text("All games")
+                                .textRole(.eyebrow)
+                                .accessibilityAddTraits(.isHeader)
+                            if isWide {
+                                // On an iPad the filter sits with the chips it works with, in the column, rather
+                                // than alone in the far corner of a wide toolbar.
+                                Spacer(minLength: 0)
+                                playersMenu(inColumn: true)
+                            }
+                        }
+                        .padding(.leading, AppTheme.Spacing.l + sideInset)
+                        .padding(.trailing, (isWide ? AppTheme.Spacing.gutter : AppTheme.Spacing.l) + sideInset)
                         CategoryChips(categories: model.categories, showsComputerChip: !model.botGames.isEmpty,
                                       filter: $model.filter, sideInset: sideInset)
                     }
@@ -213,9 +232,8 @@ struct HomeView: View {
         action?()
     }
 
-    /// Two cards side by side on a phone, three in an iPad's wider column, one at accessibility text sizes.
+    /// Two cards side by side on a phone, three or four in an iPad's column, one at accessibility text sizes.
     private var columns: [GridItem] {
-        let columnWidth = ScreenLayout.columnWidth(width: Double(screenWidth))
         let count = ScreenLayout.homeColumns(contentWidth: columnWidth,
                                              accessibilityText: dynamicTypeSize.isAccessibilitySize)
         return Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.s), count: count)
@@ -261,9 +279,29 @@ struct HomeView: View {
                    value: model.showsExperimentalGames)
     }
 
-    /// The front door: big cards in a paged row, peeking the next one so it reads as scrollable. On an iPad the row
-    /// still scrolls across the whole window, but starts and ends at the readable column's edges.
+    /// The front door: big cards in a paged row on a phone, peeking the next one so it reads as scrollable. On an
+    /// iPad, a grid that fills the column edge to edge (three across, two rows), lined up with the grid below.
+    @ViewBuilder
     private func featuredRow(_ games: [AnyGame]) -> some View {
+        let count = ScreenLayout.featuredColumns(contentWidth: columnWidth,
+                                                 accessibilityText: dynamicTypeSize.isAccessibilitySize)
+        if count > 0 {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.s, alignment: .top),
+                                     count: count),
+                      spacing: AppTheme.Spacing.s) {
+                ForEach(Array(games.enumerated()), id: \.element.id) { index, game in
+                    card(for: game, featured: true)
+                        .setDownEntrance(index: index, delay: 0.05)
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
+        } else {
+            featuredScrollRow(games)
+        }
+    }
+
+    /// The phone's Featured row: sideways, paged by card.
+    private func featuredScrollRow(_ games: [AnyGame]) -> some View {
         ScrollView(.horizontal) {
             // A plain HStack (six cards): a lazy stack could rebuild a card scrolled far away and replay its entrance.
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
@@ -323,37 +361,47 @@ struct HomeView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Picker("Players", selection: $model.filter.playerCount) {
-                    Text("Any number").tag(Int?.none)
-                    ForEach(1...8, id: \.self) { n in
-                        Text(Self.playersText(n)).tag(Int?.some(n))
-                    }
-                }
-            } label: {
-                // Icon and words: a bare people icon didn't say what it filtered.
-                HStack(spacing: 6) {
-                    Image(systemName: model.filter.playerCount == nil ? "line.3.horizontal.decrease.circle"
-                                                                      : "line.3.horizontal.decrease.circle.fill")
-                        .contentTransition(.symbolEffect(.replace.downUp))
-                    Text(model.filter.playerCount.map(Self.playersText) ?? "Players")
-                        .lineLimit(1)
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.Ink.primary)
-                .fixedSize()
-                .padding(.horizontal, 4)
-            }
-            .accessibilityLabel(Text("How many players"))
-            .accessibilityValue(Text(model.filter.playerCount.map(Self.playersText) ?? "Any number"))
+        // On an iPad the Players filter sits beside the chips instead (`isWide`).
+        if !isWide {
+            ToolbarItem(placement: .topBarTrailing) { playersMenu() }
         }
+    }
+
+    /// The player-count filter: a menu of "Any number", "Just me" and 2 to 8 players.
+    /// `inColumn` (iPad): an oat capsule with a 44 pt target beside the chips; otherwise the bare toolbar label.
+    private func playersMenu(inColumn: Bool = false) -> some View {
+        Menu {
+            Picker("Players", selection: $model.filter.playerCount) {
+                Text("Any number").tag(Int?.none)
+                ForEach(1...8, id: \.self) { n in
+                    Text(Self.playersText(n)).tag(Int?.some(n))
+                }
+            }
+        } label: {
+            // Icon and words: a bare people icon didn't say what it filtered.
+            HStack(spacing: 6) {
+                Image(systemName: model.filter.playerCount == nil ? "line.3.horizontal.decrease.circle"
+                                                                  : "line.3.horizontal.decrease.circle.fill")
+                    .contentTransition(.symbolEffect(.replace.downUp))
+                Text(model.filter.playerCount.map(Self.playersText) ?? "Players")
+                    .lineLimit(1)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(AppTheme.Ink.primary)
+            .fixedSize()
+            .padding(.horizontal, inColumn ? AppTheme.Spacing.s : 4)
+            .frame(minHeight: inColumn ? 44 : nil)
+            .background(inColumn ? AppTheme.Surface.oat : .clear, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .accessibilityLabel(Text("How many players"))
+        .accessibilityValue(Text(model.filter.playerCount.map(Self.playersText) ?? "Any number"))
     }
 
     private static func playersText(_ n: Int) -> String { n == 1 ? "Just me" : "\(n) players" }
 
-    /// Host (the one tinted action) and Join, on glass, floating over the games. On an iPad the buttons stay in the
-    /// readable column, lined up with the grid, rather than stretching edge to edge.
+    /// Host (the one tinted action) and Join, on glass, floating over the games. On an iPad the pair is centred and
+    /// at most `homeBarWidth` wide, rather than two very long buttons across the column.
     private var actionBar: some View {
         GlassEffectContainer(spacing: AppTheme.Spacing.s) {
             ViewThatFits(in: .horizontal) {
@@ -361,8 +409,9 @@ struct HomeView: View {
                 VStack(spacing: AppTheme.Spacing.xs) { actionButtons }
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
+        .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.xs)
+        .readableColumn(maxWidth: ScreenLayout.homeBarWidth)
     }
 
     @ViewBuilder
@@ -495,7 +544,7 @@ private struct HomeHeader: View {
                 .foregroundStyle(AppTheme.Ink.primary)
                 .accessibilityAddTraits(.isHeader)
             Text(isInCall ? "You're on a call. Start a game and everyone on it can join."
-                          : "With anyone on a FaceTime call, or in the same room.")
+                          : "With anyone on a phone or FaceTime call, or in the same room.")
                 .font(.body)
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -593,7 +642,7 @@ private struct TogetherIntroCard: View {
     @ViewBuilder
     private var ways: some View {
         WayTile(systemImage: "video.fill", tint: AppTheme.Accent.sage, title: "Far apart",
-                text: "Start a FaceTime call and open KTG. Everyone on the call joins with one tap.")
+                text: "Start a phone or FaceTime call and open KTG. Everyone on the call joins with one tap.")
         WayTile(systemImage: "person.2.fill", tint: AppTheme.Accent.terracotta, title: "Same room",
                 text: "One person taps Host. Everyone else taps Join.")
     }

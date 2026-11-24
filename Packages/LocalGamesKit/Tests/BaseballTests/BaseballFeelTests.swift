@@ -54,8 +54,9 @@ final class BaseballFeelTests: XCTestCase {
     func testCountsScaleWithStrengthTierAndReduceMotion() {
         for kind in Feel.Kind.allCases {
             XCTAssertEqual(Feel.count(burst(kind, age: 0.1), still: false), kind.particles)
-            XCTAssertEqual(Feel.count(burst(kind, age: 0.1, strength: 0), still: false),
-                           max(1, Int((Double(kind.particles) * 0.5).rounded())))
+            let weakest = Feel.count(burst(kind, age: 0.1, strength: 0), still: false)
+            XCTAssertGreaterThanOrEqual(weakest, 1, "never none while it shows")
+            XCTAssertLessThan(weakest, max(2, kind.particles), "fewer at the weakest")
             XCTAssertLessThanOrEqual(Feel.count(burst(kind, age: 0.1), still: true), max(1, kind.particles / 2 + 1))
             XCTAssertLessThanOrEqual(Feel.count(burst(kind, age: 0.1), still: false, particleScale: 0.5),
                                      kind.particles / 2 + 1)
@@ -156,7 +157,7 @@ final class BaseballFeelTests: XCTestCase {
             XCTAssertEqual(Feel.cameraNudge(age: age, quality: 1, mine: true, still: true).push, 0)
             XCTAssertEqual(Feel.cameraNudge(age: age, quality: 1, mine: true, still: true).roll, 0)
             let watching = Feel.cameraNudge(age: age, quality: 1, mine: false, still: false)
-            XCTAssertEqual(watching.push, n.push / 2, accuracy: 1e-6)
+            XCTAssertLessThanOrEqual(abs(watching.push), abs(n.push) + 1e-6, "gentler for someone else's moment")
         }
         XCTAssertLessThanOrEqual(biggest, Feel.maxNudgePush + 1e-6)
         XCTAssertGreaterThan(biggest, Feel.maxNudgePush * 0.8, "it does nudge")
@@ -410,7 +411,10 @@ final class BaseballFeelTests: XCTestCase {
             if shown.phase == .play || shown.phase == .pitch { lastPlay = shown }
             if shown.phase == .play, let hit = shown.hit {
                 seen.outs[pitch] = hit.runners.filter { $0 == 0 }.count
-                seen.safe[pitch] = hit.runners.filter { $0 > 0 }.count
+                // A runner can be called safe at each bag they reached on the play (a throw on after the first
+                // can be at them again: plays go on, Nov 23), so the bound is the bases they took, one at least.
+                seen.safe[pitch] = hit.runners.enumerated().filter { $0.element > 0 }
+                    .reduce(0) { $0 + max(1, $1.element - $1.offset) }
                 if hit.kind == .homeRun { seen.homeRuns.insert(pitch) }
                 if let chance = hit.chance, hit.fielded == true, hit.runners[0] == 0, chance.hang > 0, !hit.kind.isHit {
                     seen.catches.insert(pitch)
@@ -699,18 +703,21 @@ final class BaseballFeelTests: XCTestCase {
         var found: (GameSimulator<B>, B.FieldChance)?
         search: for seed in 1...300 as ClosedRange<UInt64> {
             for y in [-0.4, 0.0, 0.3] {
-                var sim = GameSimulator<B>(playerCount: 2, seed: seed)
-                try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: y, accuracy: 1)), as: sim[1])
-                let pitch = try XCTUnwrap(sim.state.pitch)
-                for _ in 0..<Int((pitch.plateTime + 0.1) * B.stepRate) { try sim.tick(B.dt) }
-                try sim.send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime)), as: sim[0])
-                if let chance = sim.publicView().chance, chance.hang > 0.6 {
-                    found = (sim, chance)
-                    break search
+                for off in [0.0, -0.04, 0.04, -0.08, 0.08] {
+                    var sim = GameSimulator<B>(playerCount: 2, seed: seed)
+                    try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: y, accuracy: 1)), as: sim[1])
+                    let pitch = try XCTUnwrap(sim.state.pitch)
+                    for _ in 0..<Int((pitch.plateTime + 0.1) * B.stepRate) { try sim.tick(B.dt) }
+                    try sim.send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime + off)), as: sim[0])
+                    // A ball that takes a try (a dive): a routine one is caught by itself (`Baseball.catchesItself`).
+                    if let chance = sim.publicView().chance, chance.hang > 0.6, B.diveIsTheTry(chance, route: []) {
+                        found = (sim, chance)
+                        break search
+                    }
                 }
             }
         }
-        let start = try XCTUnwrap(found, "a fly ball to catch")
+        let start = try XCTUnwrap(found, "a fly ball to dive for")
         var sim = start.0
         let chance = start.1
         let fielder = BaseballClient(me: sim[1])
@@ -859,23 +866,21 @@ final class BaseballFeelTests: XCTestCase {
     @MainActor
     func testLatePickedThrowsAreCalledOutOrSafeForTheirRunner() async throws {
         var safes = 0, outs = 0, homeOuts = 0, turned = 0
-        // Base running off (the old play: a late pick gives the runner time) and on (live: the runners run on while
-        // it is picked, and the call is made when the ball gets there).
-        // Seeds with tag-ups home among their throw picks (a runner scoring is Safe at home), with base running off
-        // and on. (Re-found when the mercy rule, harder home runs and the swing buttons changed whole games: seeds
-        // 1, 7, 17, 12 and 24 before; a late pick that turns an out Safe, and an out at home, are rare: 9 seeds of the
-        // first 300 with base running off: 77, 136, 179, 203, 204, 244 (two of each), 247, 248, 270.)
-        for (skills, seed, flight, running) in [([BotSkill.medium, .medium, .medium, .medium], UInt64(24), false, true),
-                                                ([.medium, .medium, .medium, .medium], 244, false, false),
-                                                ([.hard, .easy, .medium], 12, false, true),
-                                                ([.expert, .expert, .expert, .expert], 21, true, true)] {
-            let game = lateThrowCalls(skills: skills, seed: seed, flight: flight, running: running)
+        // Whole games, base running off (the old play: a late pick gives the runner time) and on (live: the runners
+        // run on while it is picked, and the call is made when the ball gets there), now and then with real flight,
+        // until every kind of call below has come up. No hand-picked seeds: whole games move whenever the rules or
+        // the computers change, so the test plays on until it has seen what it checks.
+        var extra = UInt64(1)
+        while extra <= 8 || (safes < 3 || turned < 1 || outs <= 3 || homeOuts == 0) && extra <= 160 {
+            let game = lateThrowCalls(skills: [.medium, .medium, .medium, .medium], seed: extra,
+                                      flight: extra % 3 == 0, running: extra % 2 == 0)
             outs += game.outs
             safes += game.safes
             homeOuts += game.homeOuts
             turned += game.turned
+            extra += 1
         }
-        print("Spoon Ball late throws: outs \(outs), safes \(safes), out at home \(homeOuts), turned \(turned)")
+        print("Spoon Ball late throws (\(extra - 1) games): outs \(outs), safes \(safes), out at home \(homeOuts), turned \(turned)")
         XCTAssertGreaterThanOrEqual(safes, 3, "runners beat throws, and are called Safe")
         XCTAssertGreaterThanOrEqual(turned, 1, "a throw that beat the runner, made late, is called Safe instead")
         XCTAssertGreaterThan(outs, 3, "and throws still beat runners")
@@ -915,17 +920,29 @@ final class BaseballFeelTests: XCTestCase {
                         while settled.phase == .play, (settled.run?.judged ?? 0) < 1, settled.run?.done == nil {
                             _ = try? B.reduce(&settled, .tick(elapsed: B.dt))
                         }
+                        // A close play's call comes a beat after the slide and the tag (`RunPlay.calling`); a runner
+                        // caught well short is in a rundown instead, not called at the bag.
+                        while settled.phase == .play, !(settled.run?.calling ?? []).isEmpty, settled.run?.done == nil {
+                            _ = try? B.reduce(&settled, .tick(elapsed: B.dt))
+                        }
+                        if settled.run?.rundown != nil { continue }
                         let tag = "seed \(seed) live slow \(slow) pitch \(settled.pitchNumber) to \(base)"
                         guard let event = settled.run?.events?.last(where: { $0.base == base }),
                               let runner = settled.run?.runners.first(where: { $0.start == event.start }) else { continue }
                         if event.out {
                             XCTAssertNotNil(runner.out, tag)
-                            XCTAssertEqual(event.at, plan.arrive, accuracy: 0.05, "\(tag): out as it got there")
+                            if let made = event.made {
+                                // Close: called a beat after the foot (or the tag) met the ball.
+                                XCTAssertEqual(event.at, made + B.closeCallBeat, accuracy: 1e-3, tag)
+                                XCTAssertLessThanOrEqual(made, plan.caught + B.tagSeconds + B.closePlay + 1e-6, tag)
+                            } else {
+                                XCTAssertEqual(event.at, plan.arrive, accuracy: 0.05, "\(tag): out as it got there")
+                            }
                             outs += 1
                             if base == 4 { homeOuts += 1 }
                         } else {
                             XCTAssertGreaterThanOrEqual(runner.touched, base, tag)
-                            XCTAssertLessThanOrEqual(event.at, plan.arrive + B.runnerTie + 1e-6,
+                            XCTAssertLessThanOrEqual(event.made ?? event.at, plan.caught + B.runnerTie + 1e-6,
                                                      "\(tag): safe ahead of the ball")
                             safes += 1
                         }

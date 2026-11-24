@@ -232,7 +232,7 @@ struct RulesSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .shellSheetSizing([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 }
@@ -297,7 +297,7 @@ struct GameDetailSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
+        .shellSheetSizing()
         .presentationDragIndicator(.visible)
     }
 
@@ -306,7 +306,7 @@ struct GameDetailSheet: View {
         Label {
             Text(isInCall
                  ? "Everyone on your call gets a prompt to join. Each person needs KTG."
-                 : "Friends nearby open KTG and tap Join. On a FaceTime call, everyone can join from the call.")
+                 : "Friends nearby open KTG and tap Join. On a phone or FaceTime call, everyone can join from the call.")
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: isInCall ? "shareplay" : "person.2.fill")
@@ -369,7 +369,7 @@ struct GameDetailSheet: View {
                 dismiss()
                 Task { await sharePlay?.startOnCall(gameID: game.id) }
             } label: {
-                Label("Play on FaceTime", systemImage: "shareplay")
+                Label("Play on the call", systemImage: "shareplay")
             }
             .buttonStyle(.bigPrimary(tint: AppTheme.Accent.sage))
             .disabled(sharePlay?.isStarting == true)

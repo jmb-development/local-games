@@ -5,51 +5,133 @@ import RealtimeKit
 import GameCore
 
 /// The player's character as the 3D toy person the games put on the field (`ToyFigureLook.figure(look:)`), in
-/// their own shirt, standing on a plate and slowly turning, so making a character feels like making the one that
-/// goes out and plays. Rebuilt as the look changes; after a change to the face or the hair it turns to face the
-/// camera and holds there a moment, so the change is seen, then turns on. Under Reduce Motion it holds still,
-/// turned a little toward the left so the face and one side both show. The 2D portrait stays for the small icons.
+/// their own shirt, standing on a plate facing the player, so making a character feels like making the one that
+/// goes out and plays. It holds still: a horizontal drag turns it round (with a little carry when let go), and a
+/// small round button in the top corner, shown only while it is turned away, eases it back to face the front
+/// (snaps under Reduce Motion, which also drops the carry). Rebuilt as the look changes, keeping the turn the
+/// player left it at. The 2D portrait stays for the small icons.
 struct AvatarFigurePreview: View {
     let look: AvatarLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stage = AvatarFigureStage()
+    /// The turn when the current drag began, and whether the drag is a sideways one (a mostly vertical drag is
+    /// left to the sheet's scrolling).
+    @State private var dragStart: Float?
+    @State private var sideways: Bool?
+
+    /// How far a drag turns the figure: about a half turn across a 260 pt wide card.
+    private static let radiansPerPoint: Float = .pi / 260
 
     var body: some View {
+        ZStack(alignment: .topTrailing) {
+            figureView
+            if stage.turnedAway { faceFrontButton }
+        }
+        .animation(reduceMotion ? nil : AppTheme.Motion.hop, value: stage.turnedAway)
+    }
+
+    private var figureView: some View {
         let stage = self.stage, look = self.look, still = reduceMotion
-        RealityView { content in
+        return RealityView { content in
             content.camera = .virtual
             stage.setUp()
             content.add(stage.root)
-            stage.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak stage] event in
+            stage.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak turntable = stage] event in
                 let delta = event.deltaTime
-                MainActor.assumeIsolated { stage?.spin(delta) }
+                MainActor.assumeIsolated { turntable?.step(delta) }
             }
         } update: { _ in
             stage.still = still
             stage.show(look)
         }
+        .contentShape(.rect)
+        .simultaneousGesture(turnGesture)
         .accessibilityElement()
         .accessibilityLabel(Text("Your character in 3D"))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: stage.turn(by: .pi / 4)
+            case .decrement: stage.turn(by: -.pi / 4)
+            @unknown default: break
+            }
+        }
+    }
+
+    /// Eases the figure back to facing front; shown only while it is turned away.
+    private var faceFrontButton: some View {
+        Button {
+            stage.faceFront(snap: reduceMotion)
+        } label: {
+            Image(systemName: "arrow.counterclockwise")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(AppTheme.Ink.primary)
+                .frame(width: 34, height: 34)
+                .background(AppTheme.Surface.card, in: .circle)
+                .glazeFinish(Circle())
+                .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+                .elevation(.contact)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.pressable)
+        .padding(AppTheme.Spacing.xs)
+        .accessibilityLabel(Text("Face front"))
+        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+    }
+
+    /// A sideways drag turns the figure about its upright axis; let go, it carries on a little and slows.
+    private var turnGesture: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                let t = value.translation
+                if sideways == nil { sideways = abs(t.width) > abs(t.height) }
+                guard sideways == true else { return }
+                if dragStart == nil { dragStart = stage.beginDrag() }
+                // Measured from where this sideways drag was decided, so it starts without a jump.
+                stage.drag(to: (dragStart ?? 0) + Float(t.width) * Self.radiansPerPoint)
+            }
+            .onEnded { value in
+                if sideways == true {
+                    let carry = Float(value.predictedEndTranslation.width - value.translation.width)
+                    stage.endDrag(spin: reduceMotion ? 0 : carry * Self.radiansPerPoint * 2.5)
+                }
+                dragStart = nil
+                sideways = nil
+            }
     }
 }
 
 /// The preview's little scene: a plate on a turntable, the figure on it, the kitchen's lights and a camera in
-/// front, a touch above the figure's middle.
+/// front, a touch above the figure's middle. The turntable is turned by the player (`drag`), carries a fling on
+/// a little (`endDrag`), and eases back to the front on request (`faceFront`).
 @MainActor
+@Observable
 final class AvatarFigureStage {
-    let root = Entity()
-    var subscription: EventSubscription?
-    var still = false
-    private let turntable = Entity()
-    private var figure: Entity?
-    private var shown: AvatarLook?
-    private var angle: Float = 0.5
-    private var isSetUp = false
-    /// Seconds left facing the camera after a change (`show`), and the turn it faces then.
-    private var facing: Double = 0
-    private var facingAngle: Float = 0
-    /// How long a change holds the figure facing the camera.
-    static let faceHold: Double = 2.5
+    /// Whether the figure is turned far enough from the front that the face-front button shows. Changes only when
+    /// it crosses the line, so the view is not redrawn every frame.
+    private(set) var turnedAway = false
+
+    @ObservationIgnored let root = Entity()
+    @ObservationIgnored var subscription: EventSubscription?
+    @ObservationIgnored var still = false
+    @ObservationIgnored private let turntable = Entity()
+    @ObservationIgnored private var figure: Entity?
+    @ObservationIgnored private var shown: AvatarLook?
+    /// The turn about the upright axis (0 faces the camera; positive turns the figure's front to the screen's right).
+    @ObservationIgnored private var angle: Float = 0
+    /// The carry after a fling (radians a second), and the turn being eased to (nil when none).
+    @ObservationIgnored private var spin: Float = 0
+    @ObservationIgnored private var target: Float?
+    @ObservationIgnored private var dragging = false
+    @ObservationIgnored private var isSetUp = false
+
+    /// How far from the front counts as turned away (about 10 degrees), how fast a fling's carry dies away (per
+    /// second) and how fast the face-front ease closes the gap.
+    static let awayAngle: Float = 0.18
+    static let spinDecay: Float = 4
+    static let easeRate: Float = 7
+    /// The fastest a fling carries on (radians a second): a quick flick turns it about a turn, no more.
+    static let maxSpin: Float = 9
 
     /// The plate's kit unit (its flat middle about 2.3 figure units across, room for the shoes) and how high its
     /// floor is.
@@ -75,14 +157,6 @@ final class AvatarFigureStage {
     /// Puts `look` on the turntable (only when it changed): the person in their own shirt, no team cap.
     func show(_ look: AvatarLook) {
         guard look != shown else { return }
-        if let shown {
-            // The face and the hair face the camera straight on; a body change (build, height, shirt) shows best
-            // a little turned.
-            let body: [AvatarLook.Part] = [.build, .height, .shirt]
-            let changed = AvatarLook.Part.allCases.filter { shown[$0] != look[$0] }
-            facingAngle = changed.allSatisfy { body.contains($0) } ? 0.5 : 0
-            facing = Self.faceHold
-        }
         shown = look
         figure?.removeFromParent()
         let fresh = ToyFigureLook.figure(palette: .own(look), outfit: ToyFigure.Outfit(cap: false), scale: 1, look: look)
@@ -92,24 +166,81 @@ final class AvatarFigureStage {
         figure = fresh
     }
 
-    /// Turns slowly (a full turn about every 16 seconds), easing round to face the camera for a moment after a
-    /// change (the short way round); under Reduce Motion it eases to a still three-quarter view.
-    func spin(_ delta: Double) {
-        func ease(to target: Float, rate: Float) {
-            var gap = (target - angle).truncatingRemainder(dividingBy: 2 * .pi)
-            if gap > .pi { gap -= 2 * .pi } else if gap < -.pi { gap += 2 * .pi }
-            angle += gap * min(1, Float(delta) * rate)
-        }
+    /// A drag begins: any carry or ease stops, and the turn it starts from.
+    func beginDrag() -> Float {
+        dragging = true
+        spin = 0
+        target = nil
+        return angle
+    }
+
+    func drag(to turn: Float) {
+        angle = turn
+        apply()
+    }
+
+    /// The drag ends, carrying on at `spin` radians a second.
+    func endDrag(spin: Float) {
+        dragging = false
+        self.spin = min(max(spin, -Self.maxSpin), Self.maxSpin)
+    }
+
+    /// Turns by `delta` (VoiceOver's adjust): eased, or at once under Reduce Motion.
+    func turn(by delta: Float) {
+        spin = 0
         if still {
-            ease(to: facing > 0 ? facingAngle : 0.5, rate: 6)
-            facing = max(0, facing - delta)
-        } else if facing > 0 {
-            ease(to: facingAngle, rate: 5)
-            facing = max(0, facing - delta)
+            angle += delta
+            apply()
         } else {
-            angle = (angle + Float(delta) * 0.4).truncatingRemainder(dividingBy: 2 * .pi)
+            target = (target ?? angle) + delta
         }
+    }
+
+    /// Back to facing the camera the short way round: eased, or at once (`snap`, under Reduce Motion).
+    func faceFront(snap: Bool) {
+        spin = 0
+        angle = Self.wrapped(angle)
+        if snap {
+            target = nil
+            angle = 0
+            apply()
+        } else {
+            target = 0
+        }
+    }
+
+    /// One frame: a fling's carry slowing to a stop, or an ease closing on its target.
+    func step(_ delta: Double) {
+        guard !dragging else { return }
+        let dt = Float(min(delta, 0.1))
+        if let goal = target {
+            let gap = goal - angle
+            if abs(gap) < 0.002 {
+                angle = goal
+                target = nil
+            } else {
+                angle += gap * min(1, dt * Self.easeRate)
+            }
+            apply()
+        } else if spin != 0 {
+            angle += spin * dt
+            spin *= exp(-Self.spinDecay * dt)
+            if abs(spin) < 0.05 { spin = 0 }
+            apply()
+        }
+    }
+
+    private func apply() {
         turntable.orientation = simd_quatf(angle: angle, axis: [0, 1, 0])
+        let away = abs(Self.wrapped(angle)) > Self.awayAngle
+        if away != turnedAway { turnedAway = away }
+    }
+
+    /// `a` wrapped into -pi...pi.
+    static func wrapped(_ a: Float) -> Float {
+        var w = a.truncatingRemainder(dividingBy: 2 * .pi)
+        if w > .pi { w -= 2 * .pi } else if w < -.pi { w += 2 * .pi }
+        return w
     }
 }
 #endif

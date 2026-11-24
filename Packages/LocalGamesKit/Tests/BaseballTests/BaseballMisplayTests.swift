@@ -237,14 +237,15 @@ final class BaseballMisplayTests: XCTestCase {
             try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
                          as: batter)
             guard let chance = sim.state.chance, let by = chance.by, chance.flight != nil, chance.foul != true,
-                  !chance.dive, B.chaseBandOpens(chance) > 1 else { continue }
-            // The fielder's phone: Catch a beat before the window (on Pro taken as it comes: a bobble).
+                  chance.dive, B.chaseBandOpens(chance) > 1 else { continue }
+            // The fielder's phone: Dive a beat before the window (on Pro taken as it comes: a bobble). A routine
+            // ball takes no press (`Baseball.catchesItself`); a dive is the one try left.
             let phone = BaseballClient(me: by)
             phone.steeringEnabled = true
             phone.receive(sim.publicView(), at: 0)
             let press = chance.time - chance.window - 0.05
             while B.phaseElapsed(sim.state) < press + 0.02 { try sim.tick(B.dt) }
-            guard case let .field(attempt)? = phone.catchPress(at: press).last, let mine = phone.myMisplay else {
+            guard case let .field(attempt)? = phone.divePress(at: press).last, let mine = phone.myMisplay else {
                 continue
             }
             try sim.send(.field(attempt), as: by)

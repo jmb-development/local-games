@@ -16,11 +16,12 @@ import RealtimeKit
 /// through `stickRun`, a fixed-step, RNG-free run, so they agree on where the fielder was. A phone draws its own
 /// marks at once (a mark waiting for its send slot too) and blends any correction out (`ChaseBlend`).
 ///
-/// Easy helps: the run bends a little toward the ball (`stickLean`), a stick let go (or not yet touched) jogs on
-/// to the ball by itself at half speed (`stickIdleJog`, so pushing the stick clearly gets there sooner), the
-/// fielder near the ball as it comes down is drawn onto it (`chasePull`), a Catch a beat early waits for the
-/// window, a Catch just out of reach becomes a dive at the ball, and the window is wider. On both levels a quick
-/// ball waits in the glove for the try (`catchLate`). Pro is the stick and the timing alone: a fielder whose stick isn't pushed stands. The stick layer opens the run with a let-go mark
+/// Since the Nov 23 playtest ("just run underneath it"): until the stick is first pushed the fielder runs under
+/// the ball by themselves, exactly as a computer's does (`autoRun`), on both levels, and a stick let go after a
+/// push runs them back onto it at full speed (drawn onto it near the end, `chasePull`). A routine ball is caught
+/// as it gets there with no press (`catchesItself`, `autoCatch`); the one press left is Dive, for a run that
+/// comes up just short (`diveIsTheTry`). Easy still bends a pushed run a little toward the ball (`stickLean`)
+/// and turns a Catch just out of reach into a dive. The stick layer opens the run with a let-go mark
 /// (`BaseballClient.stickOpened`), so the stick has the fielder from the first moment; a play with no marks at all
 /// (VoiceOver's plain Catch, a computer fielder) still runs by itself exactly as before, and so does a fielder
 /// whose player left mid-run (`dropChaser` adds a mark with no stick: from there they run on by themselves).
@@ -33,11 +34,9 @@ extension Baseball {
     public static let stickStop = 0.15
     /// Easy: the share of full speed the run bends toward the ball while the stick is pushed.
     public static let stickLean = 0.3
-    /// Easy: with the stick let go the fielder jogs to the ball at up to this much speed per unit still to go (so
+    /// With the stick let go the fielder runs on to the ball at up to this much speed per unit still to go (so
     /// they ease in rather than stop dead).
     public static let stickHomeIn = 3.0
-    /// Easy: the share of full speed of that jog (the stick let go, or never touched).
-    public static let stickIdleJog = 0.5
     /// The longest a stick mark may be (it is sent on 2 places, so a full stick can come out a hair over 1).
     public static let stickLimit = 1.01
     /// A held stick is sent again only once it has changed this much (field directions, stick lengths).
@@ -77,6 +76,12 @@ extension Baseball {
         return stickRounded(right * stick.x + forward * stick.y)
     }
 
+    /// The stick (screen: x right, y up) that `stickToField` turns into the field direction `field` through `shot`.
+    public static func fieldToStick(_ field: Vec2, shot: SpoonBallFraming.Shot?) -> Vec2 {
+        let right = stickToField(Vec2(1, 0), shot: shot), forward = stickToField(Vec2(0, 1), shot: shot)
+        return Vec2(field.dot(right), field.dot(forward))
+    }
+
     // MARK: The run
 
     /// The stick run at a moment: where the fielder is, how fast they are going (field units a second) and whether
@@ -94,11 +99,10 @@ extension Baseball {
     }
 
     /// Walks a stick `route` (sorted by time, as the host keeps it) in fixed `chaseStep` steps up to `time` (never
-    /// past the ball reaching the glove; the fielder stands there after). The stick has the fielder from the start
-    /// (let go until the first mark): it sets the run they want, its way at its length times `chaseSpeed` (on Easy
-    /// bent toward the ball by `stickLean`; let go, on Easy a half-speed jog on to the ball, `stickIdleJog`, on Pro
-    /// standing). A mark with no stick (the player left, `dropChaser`) sends them on to the ball by themselves at
-    /// full speed. They get there smoothly: up to full speed over `stickRamp`, down from it over `stickStop`, never
+    /// past the ball reaching the glove; the fielder stands there after). Until the stick is first pushed the run is
+    /// the fielder's own (`autoRun`, a computer's run). Pushed, it sets the run they want, its way at its length
+    /// times `chaseSpeed` (on Easy bent toward the ball by `stickLean`); let go after that, or with a mark with no
+    /// stick (the player left, `dropChaser`), they run on to the ball by themselves at full speed. They get there smoothly: up to full speed over `stickRamp`, down from it over `stickStop`, never
     /// faster than `chaseSpeed`, always inside the outfield wall (sliding along it). On Easy (and running by
     /// themselves, at the level's `pull`), within reach of the pull once the catch band is open, they are drawn
     /// onto the ball by the time it arrives.
@@ -115,25 +119,38 @@ extension Baseball {
         // nil: running on by themselves (the player left).
         var stick: Vec2? = .zero
         var pulled = false
+        // Until the stick is first pushed the run is the fielder's own, exactly as a computer's fielder runs it
+        // (`autoRun`): under the ball as it gets there.
+        var pushed = false
         var t = 0.0
         var next = 0
         var step = 0
         while t < end - 1e-9 {
             while next < route.count, route[next].time <= t + 1e-9 {
                 stick = route[next].stick
+                if let s = stick, s.length > 1e-6 { pushed = true }
                 next += 1
             }
             let after = min(Double(step + 1) * chaseStep, end)
             let h = after - t
             let from = pos
-            let pullDistance = stick == nil ? pull(for: chance) : help ? chasePull : 0
+            if !pushed {
+                pos = autoRun(fielder: fielder, chance: chance, at: after)
+                if h > 1e-6 { velocity = (pos - from) * (1 / h) }
+                t = after
+                step += 1
+                continue
+            }
+            // Let go (or the player left): on to the ball by themselves at full speed, drawn onto it, both levels.
+            let letGo = stick.map { $0.length <= 1e-6 } ?? true
+            let pullDistance = letGo ? chasePull : help ? chasePull : 0
             if !pulled, pullDistance > 0, t >= band - 1e-9, (spot - pos).length <= pullDistance { pulled = true }
             if pulled {
                 let left = chance.time - t
                 pos = left <= h + 1e-9 ? spot : pos + (spot - pos) * (h / left)
             } else {
-                let want = stick.map { stickWant($0, at: pos, spot: spot, speed: speed, help: help) }
-                    ?? homeIn(at: pos, spot: spot, speed: speed)
+                let want = letGo ? homeIn(at: pos, spot: spot, speed: speed)
+                    : stickWant(stick ?? .zero, at: pos, spot: spot, speed: speed, help: help)
                 let change = want - velocity
                 let limit = (want.length >= velocity.length ? speedUp : slowDown) * h
                 velocity = velocity + (change.length > limit ? change * (limit / change.length) : change)
@@ -154,16 +171,13 @@ extension Baseball {
     }
 
     /// The run the stick asks for (field units a second): its way at its length times `speed`. On Easy bent toward
-    /// `spot` by `stickLean` of full speed (less close in), and let go, a half-speed jog to `spot` (`stickIdleJog`)
-    /// easing in (`stickHomeIn`). Let go on Pro: standing.
+    /// `spot` by `stickLean` of full speed (less close in), and let go, a full-speed run on to `spot`
+    /// easing in (`stickHomeIn`), on both levels.
     static func stickWant(_ stick: Vec2, at pos: Vec2, spot: Vec2, speed: Double, help: Bool) -> Vec2 {
         let push = min(stick.length, 1)
         let toSpot = spot - pos
         let gap = toSpot.length
-        guard push > 1e-6 else {
-            guard help else { return .zero }
-            return homeIn(at: pos, spot: spot, speed: speed * stickIdleJog)
-        }
+        guard push > 1e-6 else { return homeIn(at: pos, spot: spot, speed: speed) }
         var want = stick * (speed / max(1, stick.length))
         if help, gap > 1e-6 { want = want + toSpot * (speed * stickLean * push * min(1, gap / 2) / gap) }
         let most = speed * push

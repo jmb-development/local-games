@@ -4,7 +4,7 @@ import RealtimeKit
 
 /// A cup: four circuits raced back to back, points for every finish, a podium at the end.
 public struct RaceCup: Sendable, Hashable, Identifiable {
-    /// Index into `RaceCups.all` (sent on the wire).
+    /// The cup's id (sent on the wire; `RaceCups.cup(_:)` finds it).
     public let id: Int
     public let name: String
     /// SF Symbol for the cup's card.
@@ -31,14 +31,33 @@ public enum RaceCups {
     /// Fixed generator seeds for the Mystery Pantry Cup (always the same four circuits, so it can be learned).
     public static let pantrySeeds: [UInt32] = [2_024, 77_777, 31_415, 9_001]
 
-    /// Every cup, easiest first. Each classic circuit is in exactly one cup; the last cup is four generated ones.
-    public static let all: [RaceCup] = classicCups.map { cup in
+    /// The Bake Sale Cup's id: a cup of its own (no classic cup gave up its slots).
+    public static let bakeSaleCupID = 4
+
+    /// The Mystery Pantry Cup's id (four generated circuits). It is no longer offered (1.0 has exactly the four
+    /// scene cups), but it still resolves (`cup(_:)`), so a host on an older build that picks it races it as
+    /// before, and its circuits can still be raced (`-LGDebugRaceTrack gen:<seed>`, or a random race).
+    public static let pantryCupID = 3
+
+    /// The cups offered, in the order the setup screen lists them, easiest first: Dinner, Cookout, Midnight Snack,
+    /// Bake Sale. A cup's place here is not always its id: look one up with `cup(_:)`. Every classic circuit is in
+    /// exactly one of them.
+    public static let all: [RaceCup] = everyCup.filter { $0.id != pantryCupID }
+
+    /// Every cup there is, offered or not, in listing order (`all`, then the hidden Mystery Pantry).
+    static let everyCup: [RaceCup] = classicCups.map { cup in
         guard let scenes = RaceScene.Cup.allCases.first(where: { RaceScenes.cupIndex(for: $0) == cup.id }),
               RaceScenes.hasScenes(scenes) else { return cup }
         // A scene cup: its slots in story order, under its own name once its first scene is in.
         let look = RaceScenes.cupLook(scenes)
         return RaceCup(id: cup.id, name: look.name, symbol: look.symbol, blurb: look.blurb,
                        tracks: RaceScenes.slots(for: scenes).map { .classic($0) })
+    }.sorted { listOrder($0.id) < listOrder($1.id) }
+
+    /// Where cup `id` is listed: the Bake Sale Cup goes in after the Midnight Snack Cup, the hidden Mystery Pantry
+    /// last.
+    private static func listOrder(_ id: Int) -> Double {
+        id == bakeSaleCupID ? 2.5 : (id == pantryCupID ? 9 : Double(id))
     }
 
     /// The cups before any scene cup takes one over.
@@ -55,19 +74,24 @@ public enum RaceCups {
         RaceCup(id: 3, name: "Mystery Pantry Cup", symbol: "sparkles",
                 blurb: "Four surprise circuits from the back of the cupboard",
                 tracks: pantrySeeds.map { .generated(seed: $0) }),
+        // New in 1.0: four circuits in slots of their own (`RaceScenes.slots(for: .bakeSale)`).
+        RaceCup(id: bakeSaleCupID, name: "Bake Sale Cup", symbol: "birthday.cake.fill",
+                blurb: "Flour, dough, icing and the sale table",
+                tracks: [.classic(12), .classic(13), .classic(14), .classic(15)]),
     ]
 
-    /// The cup for `id`, or nil when it is out of range.
+    /// The cup for `id` (the hidden Mystery Pantry included), or nil when there is none.
     public static func cup(_ id: Int) -> RaceCup? {
-        all.indices.contains(id) ? all[id] : nil
+        everyCup.first { $0.id == id }
     }
 
-    /// Every circuit that can be picked for a single race (each cup's circuits, in cup order).
+    /// Every circuit offered for a single race (each offered cup's circuits, in cup order).
     public static var pickableTracks: [RaceTrackID] { all.flatMap(\.tracks) }
 
-    /// True when `id` can be picked for a single race.
+    /// True when `id` can be picked for a single race: any cup's circuit, the hidden Mystery Pantry's too, so a
+    /// vote from a phone on an older build that still lists them is honoured.
     public static func isPickable(_ id: RaceTrackID) -> Bool {
-        all.contains { $0.tracks.contains(id) }
+        everyCup.contains { $0.tracks.contains(id) }
     }
 
     // MARK: Previews

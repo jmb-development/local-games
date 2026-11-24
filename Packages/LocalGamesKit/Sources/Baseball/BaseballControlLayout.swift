@@ -256,7 +256,8 @@ public struct SpoonBallStickCue: Sendable, Equatable {
 public enum SpoonBallControlSet: Sendable, Hashable {
     /// I bat: the aim stick and Swing (up through the call too, so nothing comes and goes between pitches).
     case batting
-    /// I pitch: the aim stick, the pitch chips, and Throw (hold) or the drawing plate (draw).
+    /// I pitch: the aim stick, the pitch chips, and Throw (hold) or the drawing plate (draw); once the ball is back
+    /// in the pitcher's hand (until then, idle).
     case pitching
     /// A throw is being picked: the bases are marked on the field for everyone; `pad`: the pick is mine (I made
     /// the catch), so the throw pad is up under my right thumb.
@@ -271,7 +272,8 @@ public enum SpoonBallControlSet: Sendable, Hashable {
     /// The set for `client` (whose view is `view`), as `SpoonBallView.controls` lays it out.
     public static func current(_ client: BaseballClient, view: Baseball.PublicView) -> SpoonBallControlSet {
         if client.isBatting && SpoonBallFraming.showsBattingHUD(view, me: client.me) { return .batting }
-        if client.isPitching && view.phase == .aim { return .pitching }
+        // Once the ball is back in the pitcher's hand on the rubber (`BaseballClient.pitchOffered`).
+        if client.isPitching && view.phase == .aim { return client.pitchOffered ? .pitching : .idle }
         if view.phase == .play, Baseball.openPick(view) != nil { return .throwPick(pad: client.showsThrowPad) }
         if client.steersChance { return .stickFielding }
         // A ball coming to my side's glove that is mine to take (nobody runs it, or I do). A teammate's ball is

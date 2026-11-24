@@ -344,8 +344,21 @@ final class RacingCupTests: XCTestCase {
     // MARK: Cups catalogue
 
     func testCupsCoverEveryClassicOnceAndThePantryIsFourGoodCircuits() {
-        XCTAssertEqual(RaceCups.all.count, 4)
-        XCTAssertEqual(RaceCups.all.map(\.id), [0, 1, 2, 3])
+        // 1.0 offers exactly the four scene cups, easiest first; the Bake Sale Cup kept a new id so none moved.
+        XCTAssertEqual(RaceCups.all.map(\.name), ["Dinner Cup", "Cookout Cup", "Midnight Snack Cup", "Bake Sale Cup"])
+        XCTAssertEqual(RaceCups.all.map(\.id), [0, 1, 2, 4])
+        for cup in RaceCups.all { XCTAssertEqual(RaceCups.cup(cup.id)?.name, cup.name) }
+        XCTAssertNil(RaceCups.cup(5))
+        // The Mystery Pantry is hidden from every list but still resolves (a host on an older build may pick it),
+        // its circuits still count as a valid vote, and the generator is still raced.
+        let pantry = RaceCups.cup(RaceCups.pantryCupID)
+        XCTAssertEqual(pantry?.tracks, RaceCups.pantrySeeds.map { .generated(seed: $0) })
+        XCTAssertFalse(RaceCups.pickableTracks.contains { $0.isGenerated })
+        XCTAssertTrue(RaceChoice.cup(RaceCups.pantryCupID).isValid)
+        XCTAssertTrue(RaceChoice.track(.generated(seed: RaceCups.pantrySeeds[0])).isValid)
+        #if DEBUG
+        XCTAssertEqual(RaceTracks.debugTrack(named: "gen:2024"), .generated(seed: 2024))
+        #endif
         for cup in RaceCups.all { XCTAssertEqual(cup.tracks.count, RaceCups.racesPerCup, cup.name) }
         let classics = RaceCups.all.flatMap(\.tracks).filter { !$0.isGenerated }
         XCTAssertEqual(Set(classics), Set((0..<RaceTracks.count).map { RaceTrackID.classic($0) }))

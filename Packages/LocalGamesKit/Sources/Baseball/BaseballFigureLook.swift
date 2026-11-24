@@ -18,7 +18,7 @@ extension SpoonBallLook {
     /// "mitt" (the forearm in the oven mitt, shown) and "bareForearm" (hidden), swapped by
     /// `SpoonBallFigureRig.showMitt`.
     /// As `look`, when given: the person (their head, hair under the team cap, face, skin, build and height) in
-    /// the team's kit (`ToyFigureLook.figure(palette:outfit:scale:look:)`); still ten draws.
+    /// the team's kit (`ToyFigureLook.figure(palette:outfit:scale:look:)`); still twelve draws.
     static func figure(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook? = nil) -> Entity {
         let t = min(max(team, 0), 1)
         // The band from the team's kit (`SpoonBallPieces.Kind.hasBand`, which the 2D team style agrees with).
@@ -78,9 +78,22 @@ struct SpoonBallFigureState {
         toy.gait(feet: feet, delta: delta)
     }
 
+    /// `gait`, with Spoon Ball's sprint stride (`SpoonBallFigure.sprintAdvance`): matched to the speed, so a
+    /// runner's feet keep up with the ground (the shared run's cadence tops out a third of the way there).
+    mutating func sprint(feet: SIMD3<Float>, delta: Float) -> (run: Float, heading: Float?) {
+        let before = toy.stride, stood = toy.stood
+        let gait = toy.gait(feet: feet, delta: delta)
+        guard let stood, delta > 0 else { return gait }
+        let moved = simd_length((feet - stood) * SIMD3<Float>(1, 0, 1))
+        guard moved < ToyFigureState.jump else { return gait }
+        let speed = moved / delta / toy.scale
+        toy.stride = Fig.sprintAdvance(stride: before, speed: gait.run > 0 ? speed : 0, delta: delta)
+        return gait
+    }
+
     /// Turns toward `target` (eased; at once the first time), returning the turn now.
-    mutating func turn(toward target: Float?, delta: Float) -> Float {
-        toy.turn(toward: target, delta: delta)
+    mutating func turn(toward target: Float?, delta: Float, most: Float = .infinity) -> Float {
+        toy.turn(toward: target, delta: delta, most: most)
     }
 
     /// Sets the figure's entity (feet, turn, scale) and its "body" (tip and lift, about the feet) to `place`. The

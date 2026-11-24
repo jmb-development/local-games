@@ -88,6 +88,19 @@ enum RaceSceneSurfaces {
         case .suds: return Finish(roughness: 0.3, clearcoat: (0.6, 0.15))
         case .gravy: return Finish(roughness: 0.25, clearcoat: (0.8, 0.1))
         case .iceCream: return Finish(roughness: 0.45, clearcoat: (0.4, 0.3))
+        // The Midnight Snack Cup's (`RaceSurfacePatterns`): frost glints, snow is soft and sparkles under a sheen,
+        // milk is glossy, cereal is dry and toasty.
+        case .frost: return Finish(roughness: 0.3, clearcoat: (0.7, 0.12), detail: .glaze)
+        case .snow: return Finish(roughness: 0.85, sheen: 0.5)
+        case .milk: return Finish(roughness: 0.18, clearcoat: (0.9, 0.05))
+        case .cereal: return Finish(roughness: 0.7, clearcoat: (0.2, 0.5))
+        // The Bake Sale Cup's (`BakeSaleSurfaces`): flour is a dry powder with a soft sheen, dough soft and matte,
+        // icing glossy, sprinkles a little shiny, the rack's wires bright steel.
+        case .flour: return Finish(roughness: 0.96, sheen: 0.35)
+        case .dough: return Finish(roughness: 0.82, sheen: 0.2)
+        case .icing: return Finish(roughness: 0.14, clearcoat: (1, 0.04))
+        case .sprinkles: return Finish(roughness: 0.5, clearcoat: (0.4, 0.25))
+        case .rack: return Finish(roughness: 0.32, metallic: 0.8)
         }
     }
 
@@ -115,6 +128,8 @@ enum RaceSceneSurfaces {
             case .suds: suds(&pen, base)
             case .gravy: swirl(&pen, base, light: base.mixed(with: KitchenPalette.syrup, amount: 0.55), specks: false)
             case .iceCream: swirl(&pen, base, light: base.mixed(with: KitchenPalette.chalk, amount: 0.6), specks: true)
+            case .frost, .snow, .milk, .cereal: RaceSurfacePatterns.draw(look, in: pen.ctx, size: pen.s, base: base)
+            case .flour, .dough, .icing, .sprinkles, .rack: BakeSaleSurfaces.draw(look, in: pen.ctx, size: pen.s, base: base)
             }
         }), let texture = KitchenTextures.texture(image, name: key) else { return nil }
         textures[key] = texture

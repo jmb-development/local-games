@@ -23,7 +23,7 @@ final class ToyFigureMeshTests: XCTestCase {
     }
 
     private let joints: Set<String> = ["chest", "head", "upperLeft", "foreLeft", "upperRight", "foreRight",
-                                       "thighLeft", "shinLeft", "thighRight", "shinRight"]
+                                       "thighLeft", "shinLeft", "thighRight", "shinRight", "footLeft", "footRight"]
 
     private func joint(_ name: String, in pose: Fig.Pose) -> Fig.Joint {
         switch name {
@@ -36,18 +36,20 @@ final class ToyFigureMeshTests: XCTestCase {
         case "thighLeft": return pose.thighLeft
         case "shinLeft": return pose.shinLeft
         case "thighRight": return pose.thighRight
-        default: return pose.shinRight
+        case "shinRight": return pose.shinRight
+        case "footLeft": return pose.footLeft
+        default: return pose.footRight
         }
     }
 
-    /// Ten draws in every outfit (one mesh on each joint; the mitt forearm's two take turns), only the chest and
+    /// Twelve draws in every outfit (one mesh on each joint, the feet their own since they turn at the ankle; the mitt forearm's two take turns), only the chest and
     /// the head casting shadows; the cap, the band and the mitt are there exactly when the outfit wears them.
     func testEveryOutfitIsTenDrawsAndTwoShadows() {
         for outfit in outfits {
             let models = Fig.models(outfit)
-            XCTAssertEqual(Fig.drawn(models, mitt: true), 10, "\(outfit)")
-            XCTAssertEqual(Fig.drawn(models, mitt: false), 10, "\(outfit)")
-            XCTAssertEqual(models.count, outfit.mitt == nil ? 10 : 11, "\(outfit)")
+            XCTAssertEqual(Fig.drawn(models, mitt: true), 12, "\(outfit)")
+            XCTAssertEqual(Fig.drawn(models, mitt: false), 12, "\(outfit)")
+            XCTAssertEqual(models.count, outfit.mitt == nil ? 12 : 13, "\(outfit)")
             XCTAssertEqual(Set(models.filter(\.castsShadow).map(\.joint)), ["chest", "head"])
             XCTAssertEqual(Set(models.map(\.joint)), joints)
             for mitt in [false, true] {
@@ -134,6 +136,15 @@ final class ToyFigureMeshTests: XCTestCase {
                     let local = part.turn.conjugate.act(p - part.centre)
                     lo = SIMD3(min(lo.x, local.x), min(lo.y, local.y), min(lo.z, local.z))
                     hi = SIMD3(max(hi.x, local.x), max(hi.y, local.y), max(hi.z, local.z))
+                }
+                if case let .ring(tube, _) = part.shape {
+                    // A ring: its tube's middle through the half-sizes' x and z, so it reaches a tube further.
+                    for k in [0, 2] {
+                        XCTAssertEqual(hi[k], part.half[k] + tube, accuracy: 0.002, "\(part.name) \(k)")
+                        XCTAssertEqual(lo[k], -part.half[k] - tube, accuracy: 0.002, "\(part.name) \(k)")
+                    }
+                    XCTAssertEqual(hi[1], tube, accuracy: 0.15 * tube, part.name)
+                    continue
                 }
                 for k in 0..<3 {
                     XCTAssertEqual(hi[k], part.half[k], accuracy: 0.002, "\(part.name) \(k)")

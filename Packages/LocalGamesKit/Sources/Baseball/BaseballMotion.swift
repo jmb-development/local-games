@@ -17,9 +17,12 @@ extension Baseball {
 
     /// Where the pitcher lets go (`releaseWorld`), in zone units at depth 0: beside the pitcher on the first-base
     /// side, at shoulder height, above the top of the zone's middle.
-    public static var releasePoint: Vec2 {
-        let s = Double(SpoonBallFraming.zoneScale)
-        return Vec2(releaseWorld.x / s, (releaseWorld.y - Double(SpoonBallFraming.zoneY)) / s)
+    public static var releasePoint: Vec2 { releasePoint(third: false) }
+
+    /// `releasePoint` from either side of the mound (`PitchRecord.third`).
+    public static func releasePoint(third: Bool) -> Vec2 {
+        let s = Double(SpoonBallFraming.zoneScale), r = releaseWorld(third: third)
+        return Vec2(r.x / s, (r.y - Double(SpoonBallFraming.zoneY)) / s)
     }
 
     /// The pitch's flight (`PitchFlight`) in zone units: from the hand to the plate (depth 1, exactly the record's
@@ -29,7 +32,8 @@ extension Baseball {
     public static func pitchPoint(_ pitch: PitchRecord, at time: Double) -> PitchPoint {
         let u = (time - windup) / pitch.flight
         guard u > 0 else {
-            return PitchPoint(x: releasePoint.x, y: releasePoint.y, depth: 0, released: false)
+            let r = releasePoint(third: pitch.fromThird)
+            return PitchPoint(x: r.x, y: r.y, depth: 0, released: false)
         }
         // Timed from the plate on the pitch clock, so it is exactly on the record's spot at `plateTime`.
         let toPlate = u >= 1.3 ? 0.3 * pitch.flight : time - pitch.plateTime
@@ -469,16 +473,61 @@ extension Baseball {
     /// How far past first the batter rounds the bag while a ball is still in the air.
     public static let pendingBatterTop = 1.35
 
-    /// How far (in bases along the path) a runner waiting on `base` stands off the bag toward the next one: far
-    /// enough that, seen from behind home in every shot, they stand beside the fielder there rather than in front
-    /// of them (first and third: a quarter of the way, clear of the corner infielder; second: an eighth, between
-    /// the short-stop and the second baseman).
+    /// How far (in bases along the path) a runner on `base` is off the bag toward the next one as the ball meets
+    /// the spoon: the lead they stood at (`standingLead`, a couple of steps) and the shuffle out with the pitch
+    /// (`pitchLead`). It was a quarter of the way at first and third, standing that far off before the pitch (6.75
+    /// field units, three figures' heights: John, Nov 23, "weirdly large").
     public static func leadOff(base: Int) -> Double {
         switch base {
-        case 1, 3: return 0.25
-        case 2: return 0.12
+        case 1, 3: return 0.2
+        case 2: return 0.1
         default: return 0
         }
+    }
+
+    /// How far off the bag a runner stands before the pitch (bases): a couple of toy steps (2.4 field units at first
+    /// and second, a figure being about 2.4 tall; it was 6.75 at first, John, Nov 23: "weirdly large"). The first
+    /// baseman holds the runner on at the bag (`fielderBeforePlay`), so the runner stands beside him rather than in
+    /// front. Any less at second and a late stealer's lean-out to `stealLead` outruns a full stride. At third 4.3
+    /// (it was 6.75), the shortest that keeps the runner in the pitcher's shot and above its pad
+    /// (`testThePitchersViewShowsTheOtherPiecesAsAccepted`). With the pitch they shuffle out to `leadOff`
+    /// (`pitchLead`); a stealer leans out a little further, to `stealLead`.
+    public static func standingLead(base: Int) -> Double {
+        switch base {
+        case 1: return 0.09
+        case 2: return 0.09
+        case 3: return 0.16
+        default: return 0
+        }
+    }
+
+    /// Whether the first baseman holds a runner on before the pitch: someone on first with second open behind them
+    /// (the way real baseball does it, so the runner can't take a big lead).
+    public static func holdsRunnerOn(bases: Int) -> Bool { bases & 0b001 != 0 && bases & 0b010 == 0 }
+
+    /// Where the first baseman stands holding a runner on: on the bag's home and foul-line corner, facing the
+    /// pitcher (inside the bag's 1.2 radius), clear of the runner leading off toward second.
+    public static let holdSpot = basePosition(1) + Vec2(0.75, -0.55)
+
+    /// Fielder `index`'s spot before a ball is in play (the aim and the pitch): their own spot, except the first
+    /// baseman holding a runner on (`holdsRunnerOn`), who is at the bag (`holdSpot`) until the pitch is on its way and
+    /// steps off to their spot by the time it reaches the plate (pitch clock `pitchTime`, the plate at `plateTime`; nil
+    /// before the pitch). The scene runs them there (`followedFielder`).
+    public static func fielderBeforePlay(_ index: Int, bases: Int, pitchTime: Double?, plateTime: Double?) -> Vec2 {
+        guard index == 2, holdsRunnerOn(bases: bases) else { return fielderHomes[index] }
+        guard let t = pitchTime, let plate = plateTime, plate > windup else { return holdSpot }
+        let u = Easing.clamp01((t - windup) / (plate - windup))
+        return Vec2.lerp(holdSpot, fielderHomes[2], u * u * (3 - 2 * u))
+    }
+
+    /// Where a runner on `base` stands off it at pitch-clock `time` on `pitch` (nil: before the pitch, standing):
+    /// at `standingLead` through the wind-up, shuffling out to `leadOff` while the ball is on its way (the
+    /// secondary lead), so they are at the lead the play starts from as it meets the spoon.
+    public static func pitchLead(base: Int, pitchTime time: Double?, plateTime: Double?) -> Double {
+        let standing = standingLead(base: base)
+        guard let time, let plateTime, plateTime > windup else { return standing }
+        let u = Easing.clamp01((time - windup) / (plateTime - windup))
+        return standing + (leadOff(base: base) - standing) * u * u * (3 - 2 * u)
     }
 }
 
@@ -603,6 +652,33 @@ extension Baseball {
         public var relayCaught: Double?
         /// The fielder ran the ball onto the bag themselves (`HitRecord.carried`): no throw.
         public var carried = false
+        /// The throws after the throw on (`HitRecord.onward`), each from the bag the one before went to.
+        public var onward: [Leg] = []
+
+        /// One throw of the play: from `from` (the bag `fromBase`; nil the fielder's own spot, the first throw) to
+        /// the cover at `base`, leaving at `start`, landing at `arrive`, on the bag with it at `caught`; `miss` where
+        /// a wild one comes down instead.
+        public struct Leg: Sendable, Hashable {
+            public var from: Vec2
+            public var fromBase: Int?
+            public var base: Int
+            public var start: Double
+            public var arrive: Double
+            public var caught: Double
+            public var miss: Vec2?
+            public var metOnTheWay: Bool { caught > arrive + 1e-9 }
+        }
+
+        /// Every throw of the play in order: the first, the throw on and the ones after (`onward`).
+        public var legs: [Leg] {
+            var all = [Leg(from: from, fromBase: nil, base: base, start: start, arrive: arrive, caught: caught,
+                           miss: miss)]
+            if let relayStart, let relayArrive {
+                all.append(Leg(from: Baseball.basePosition(base), fromBase: base, base: relayBase, start: relayStart,
+                               arrive: relayArrive, caught: relayCaught ?? relayArrive, miss: nil))
+            }
+            return all + onward
+        }
 
         public init(from: Vec2, base: Int, start: Double, arrive: Double, caught: Double? = nil) {
             self.from = from
@@ -617,7 +693,7 @@ extension Baseball {
         public var target: Vec2 { miss ?? Baseball.basePosition(base) }
 
         /// When the ball is on its last base.
-        public var end: Double { relayCaught ?? relayArrive ?? caught }
+        public var end: Double { onward.last?.caught ?? relayCaught ?? relayArrive ?? caught }
         /// Whether the cover took the throw on the way to the bag (and carries it on).
         public var metOnTheWay: Bool { caught > arrive + 1e-9 }
         public var relayMetOnTheWay: Bool {
@@ -665,6 +741,17 @@ extension Baseball {
             let relayArrive = start + (hit.relayFlight ?? throwFlight(from: basePosition(base), to: relayBase))
             plan.relayArrive = relayArrive
             plan.relayCaught = max(relayArrive, hit.relayHeld ?? relayArrive)
+            // And on: each further throw from the bag the one before went to.
+            var fromBase = relayBase
+            for more in hit.onward ?? [] where (1...4).contains(more.to) {
+                let from = basePosition(fromBase)
+                let arrive = more.at + more.flight
+                plan.onward.append(ThrowTimeline.Leg(
+                    from: from, fromBase: fromBase, base: more.to, start: more.at, arrive: arrive,
+                    caught: max(arrive, more.held ?? arrive),
+                    miss: more.wide == true ? wideThrowMiss(from: from, to: more.to) : nil))
+                fromBase = more.to
+            }
         } else if hit.relayBase != nil {
             if chance.flight != nil {
                 // Real flight: the double-play rule's relay (`relayArrival`, as `turnMargin`), held at second for
@@ -750,39 +837,101 @@ extension Baseball {
             return chance.point + pose.toward * (throwStep(fielder: chance.fielder) * pose.step)
         }
         if time <= plan.start { return (stepped(time), inHand(time)) }
-        // A live play's throw ends in the cover's glove, a step off the bag's middle; the old play's on the bag.
-        let target = plan.miss ?? (covers != nil ? coverSpot(plan.base) : basePosition(plan.base))
+        // A live play's throw ends in the glove of the fielder covering the bag, reached out toward the throw a
+        // step off the bag's middle (`catchSpot`); the old play's on the bag.
+        let legs = plan.legs
+        var spots: [Vec2] = []
+        for (k, leg) in legs.enumerated() {
+            let origin = k == 0 ? stepped(plan.start) : spots[k - 1]
+            if k == 0, plan.carried {
+                spots.append(coverSpot(leg.base))
+                continue
+            }
+            spots.append(leg.miss ?? (covers != nil ? catchSpot(leg.base, from: origin)
+                                                    : basePosition(leg.base)))
+        }
         if plan.carried, time <= plan.arrive {
             // No throw: the fielder runs it onto the bag in the glove (`HitRecord.carried`).
             return (carriedSpot(plan, from: chance.point, at: time), inHand(plan.start))
         }
-        if time <= plan.arrive {
-            let lift = inHand(plan.start)
-            let glove = plan.miss == nil && plan.metOnTheWay
-                ? coverGlove(plan.base, covers: covers, at: plan.arrive) : target
-            return arc(from: stepped(plan.start), lift, to: glove, flight: plan.arrive - plan.start,
-                       elapsed: time - plan.start)
+        // The latest throw that has left by now.
+        let k = legs.lastIndex { time > $0.start } ?? 0
+        let leg = legs[k]
+        let target = spots[k]
+        let origin = k == 0 ? stepped(plan.start) : spots[k - 1]
+        if time <= leg.arrive {
+            let lift = k == 0 ? inHand(plan.start) : gloveHeight
+            let glove = leg.miss == nil && leg.metOnTheWay
+                ? catchGlove(leg.base, covers: covers, from: origin, at: leg.arrive) : target
+            return arc(from: origin, lift, to: glove, flight: leg.arrive - leg.start, elapsed: time - leg.start)
         }
-        if plan.miss == nil, time < plan.caught {
-            return (coverGlove(plan.base, covers: covers, at: time), gloveHeight)
+        if leg.miss == nil, time < leg.caught {
+            return (catchGlove(leg.base, covers: covers, from: origin, at: time), gloveHeight)
         }
-        if let relay = plan.relayStart, let relayArrive = plan.relayArrive, time > relay {
-            let on = covers != nil ? coverSpot(plan.relayBase) : basePosition(plan.relayBase)
-            let caught = plan.relayCaught ?? relayArrive
-            if time <= relayArrive {
-                let glove = plan.relayMetOnTheWay ? coverGlove(plan.relayBase, covers: covers, at: relayArrive) : on
-                return arc(from: target, gloveHeight, to: glove, flight: relayArrive - relay, elapsed: time - relay)
-            }
-            if time < caught { return (coverGlove(plan.relayBase, covers: covers, at: time), gloveHeight) }
-            return (on, gloveHeight)
-        }
-        if plan.miss != nil {
+        if leg.miss != nil {
             // Wide: nobody's glove there, so it drops to the grass beside the bag and stays.
-            let k = Easing.easeIn(Easing.clamp01((time - plan.arrive) / wideThrowDrop))
+            let k = Easing.easeIn(Easing.clamp01((time - leg.arrive) / wideThrowDrop))
             return (target, gloveHeight + (wideThrowRest - gloveHeight) * k)
         }
         return (target, gloveHeight)
     }
+
+    /// How far in front of the fielder covering a bag their glove takes a throw (field units, toward the thrower):
+    /// the mitt reached out, as the figure stretches for it (`bagWork`), so the throw ends in the glove, not on the
+    /// bag (John, Nov 23: "the ball flies to the base marker itself").
+    public static let gloveReach = 0.8
+
+    /// Where a throw from `from` to the fielder covering `base` is caught (`thrownBall`): their glove, reached
+    /// `gloveReach` out toward the throw from where they stand on the bag (`coverSpot`).
+    public static func catchSpot(_ base: Int, from: Vec2) -> Vec2 {
+        reached(coverSpot(base), toward: from)
+    }
+
+    /// `body` with the glove reached `gloveReach` toward `from`.
+    static func reached(_ body: Vec2, toward from: Vec2) -> Vec2 {
+        let d = from - body
+        return d.length > 1e-6 ? body + d.normalized * gloveReach : body
+    }
+
+    /// The glove of the fielder covering `base` at `time` on a live play, reached toward a throw from `from`: on
+    /// their run to the bag (a throw that leads them), then on it.
+    static func catchGlove(_ base: Int, covers: LiveCovers?, from: Vec2, at time: Double) -> Vec2 {
+        reached(coverGlove(base, covers: covers, at: time), toward: from)
+    }
+
+    /// Whose glove the ball is in, or going into, on a live play's throw at `time` (the fielder by index), and how
+    /// fully (0 ... 1): over the last part of each throw's flight it eases into the receiver's glove, stays there
+    /// while they have it (the tag and all), and leaves it over the first moment of the next throw. The scene pulls
+    /// the drawn ball onto that figure's real mitt by this much (`BaseballWorld3D`), so wherever the figure's arm is
+    /// (a stretch, a tag, a cover still running), the ball is in the glove. Nil: in nobody's glove (in the hand,
+    /// loose, wild, or an old play).
+    public static func throwGlove(_ hit: HitRecord?, covers: LiveCovers?, at time: Double) -> (fielder: Int, weight: Double)? {
+        guard let hit, let covers, let plan = throwTimeline(hit), let chance = hit.chance else { return nil }
+        let legs = plan.legs
+        guard let k = legs.lastIndex(where: { time > $0.start }) else { return nil }
+        if plan.carried && k == 0 { return nil }
+        let leg = legs[k]
+        func receiver(_ base: Int) -> Int? { covers.cover(base)?.fielder }
+        // Into the glove over the last `gloveIn` of the flight.
+        if time <= leg.arrive {
+            if k > 0, time < leg.start + gloveOut, legs[k - 1].miss == nil, !(k == 1 && plan.carried),
+               let from = receiver(legs[k - 1].base) {
+                return (from, 1 - Easing.easeOut(Easing.clamp01((time - leg.start) / gloveOut)))
+            }
+            if k == 1, plan.carried, time < leg.start + gloveOut { return (chance.fielder, 1) }
+            guard leg.miss == nil, let to = receiver(leg.base) else { return nil }
+            let flight = max(leg.arrive - leg.start, 0.05)
+            let u = Easing.clamp01((time - (leg.arrive - gloveIn * flight)) / (gloveIn * flight))
+            return u > 0 ? (to, Easing.easeIn(u)) : nil
+        }
+        guard leg.miss == nil, let to = receiver(leg.base) else { return nil }
+        return (to, 1)
+    }
+
+    /// The share of a throw's flight over which the drawn ball eases into the catching glove, and the seconds over
+    /// which it leaves the glove on the next throw (`throwGlove`).
+    public static let gloveIn = 0.35
+    public static let gloveOut = 0.15
 
     /// A fielder making a throw on a play (`hit`), at `time`: how far through the throw they are drawn
     /// (`progress`, 0 ... 1 as `SpoonBallFigure.throwHand` has it: the ball leaves the hand at
@@ -803,11 +952,14 @@ extension Baseball {
             legs.append((chance.fielder, chance.time, plan.start, chance.point, coverSpot(plan.base),
                          releaseSeconds(fielder: chance.fielder, realFlight: chance.flight != nil)))
         }
-        if let relayStart = plan.relayStart {
-            // Carried onto the bag, the fielder who ran it there throws it on.
-            let thrower = plan.carried ? chance.fielder
-                : covers?.cover(plan.base)?.fielder ?? coverer(of: plan.base, fielder: chance.fielder)
-            legs.append((thrower, plan.caught, relayStart, coverSpot(plan.base), coverSpot(plan.relayBase),
+        let all = plan.legs
+        for k in all.indices.dropFirst() {
+            let before = all[k - 1], leg = all[k]
+            // Carried onto the bag, the fielder who ran it there throws it on; otherwise whoever covers the bag the
+            // ball went to.
+            let thrower = k == 1 && plan.carried ? chance.fielder
+                : covers?.cover(before.base)?.fielder ?? coverer(of: before.base, fielder: chance.fielder)
+            legs.append((thrower, before.caught, leg.start, coverSpot(before.base), coverSpot(leg.base),
                          relayTurn(realFlight: chance.flight != nil)))
         }
         for leg in legs where leg.fielder == index {

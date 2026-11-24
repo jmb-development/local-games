@@ -59,7 +59,7 @@ final class BaseballSwingKindTests: XCTestCase {
         var powerLate = late
         powerLate.kind = .power
         XCTAssertNil(B.contact(pitch: pitch, swing: powerLate, difficulty: .easy), "too late for Power")
-        let off = B.Swing(pitch: 1, time: pitch.plateTime, height: 0.4, x: 0, kind: .swing)
+        let off = B.Swing(pitch: 1, time: pitch.plateTime, height: 0.52, x: 0, kind: .swing)
         XCTAssertNotNil(B.contact(pitch: pitch, swing: off, difficulty: .easy))
         var powerOff = off
         powerOff.kind = .power
@@ -94,7 +94,7 @@ final class BaseballSwingKindTests: XCTestCase {
         XCTAssertLessThan(neck.quality, B.foulTipQuality, "a foul with real flight too")
         XCTAssertNotNil(at(1 + B.neckLength - 0.01, 0))
         XCTAssertNil(at(1 + B.neckLength + 0.05, 0), "past the hands")
-        XCTAssertNil(at(-1.05, 0), "past the tip")
+        XCTAssertNil(at(-(1.05 + B.ballOverlap / r.x), 0), "past the tip, the ball's edge too")
         XCTAssertNil(at(1.3, B.neckHalf + 0.05), "above the neck")
         XCTAssertNil(at(1.3, 0, kind: nil), "an older phone's swing: the bowl alone")
         XCTAssertEqual(B.neckHit(pitch: pitch, swing: B.Swing(pitch: 1, time: 1, x: 0.5 * r.x, kind: .swing),
@@ -118,9 +118,12 @@ final class BaseballSwingKindTests: XCTestCase {
                                             difficulty: .easy))
             return B.contactReadout(c, pitch: pitch, difficulty: .easy)
         }
-        let top = try readout(under: -0.9)
+        let top = try readout(under: -0.8)
         XCTAssertTrue(top.what.hasPrefix("Top of the spoon"), top.what)
-        XCTAssertTrue(try readout(under: 0.9).what.hasPrefix("Bottom of the spoon"))
+        XCTAssertTrue(try readout(under: 0.8).what.hasPrefix("Bottom of the spoon"))
+        // On the very edge it is a foul, and the card says which way (`Baseball.edgeFoul`).
+        XCTAssertEqual(try readout(under: -0.95).what, "Fouled straight back")
+        XCTAssertEqual(try readout(under: 0.95).what, "Chopped foul")
         XCTAssertNil(try readout(under: 0).part)
         // The card's titles say the swing.
         XCTAssertEqual(B.SwingReport(timing: .onTime, grade: .perfect, aim: nil, outsideRing: false, kind: .power)
@@ -148,7 +151,7 @@ final class BaseballSwingKindTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(bunt(-0.6, 0)).spray, 10, "off the tip: toward first")
         XCTAssertGreaterThan(try XCTUnwrap(bunt(0, -0.8)).launch, 30, "spoon under it: a pop-up")
         XCTAssertTrue(try XCTUnwrap(bunt(0.95, 0)).isFoul, "the very edge: foul")
-        XCTAssertNil(bunt(0, 1.2), "off the spoon: no bunt")
+        XCTAssertNil(bunt(0, 1.45), "off the spoon: no bunt")
         // Real flight: it dies in front of the plate, short of where the pitcher stands.
         let real = B.flightPreview(try XCTUnwrap(B.contact(pitch: pitch, swing: B.Swing(pitch: 1, time: pitch.plateTime,
                                                                                          x: 0, kind: .bunt),

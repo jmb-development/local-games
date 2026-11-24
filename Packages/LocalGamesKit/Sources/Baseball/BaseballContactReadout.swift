@@ -92,13 +92,48 @@ extension Baseball {
         /// the bowl, or a bunt; the quality says it then).
         public var part: SpoonPart? = nil
 
-        /// What the ball did off the spoon in a child's words: where it met the spoon when that explains it
-        /// ("Top of the spoon: pop-up", "Off the handle"), else how it came off ("Sweet spot", "Solid").
-        public var what: String { part?.words(quality) ?? quality.title }
+        /// Which way it went foul, when it surely did (`FoulWay`; nil: fair, or too near the line to say before
+        /// the host's call).
+        public var foul: FoulWay? = nil
+        /// What the ball did off the spoon in a child's words: foul and which way ("Pulled foul", "Fouled back"),
+        /// else where it met the spoon when that explains it ("Top of the spoon: pop-up", "Off the handle"), else
+        /// how it came off ("Sweet spot", "Solid").
+        public var what: String { foul?.words ?? part?.words(quality) ?? quality.title }
         /// The line under the timing, e.g. "Sweet spot, 92 mph", "Top of the spoon: pop-up, 58 mph".
         public var detail: String { "\(what), \(exitSpeed) mph" }
         /// `detail` for VoiceOver: "Sweet spot, 92 miles an hour".
         public var spokenDetail: String { "\(what), \(exitSpeed) miles an hour" }
+    }
+
+    /// Which way a ball went foul (the Nov 23 fouls, `timingSpray` and `edgeFoul`), for the swing card.
+    public enum FoulWay: String, Sendable, Hashable {
+        /// Early: pulled across the line.
+        case pulled
+        /// Late: pushed the other way across it.
+        case pushed
+        /// Off the bowl's top edge: popped straight back into the net.
+        case back
+        /// Off the bowl's bottom edge: chopped down off the plate.
+        case chopped
+
+        public var words: String {
+            switch self {
+            case .pulled: return "Pulled foul"
+            case .pushed: return "Pushed foul"
+            case .back: return "Fouled straight back"
+            case .chopped: return "Chopped foul"
+            }
+        }
+
+        /// The way `ball` (the preview of contact `c`) goes foul, when it does whatever the host's spread (4
+        /// degrees of spray either way) and its flight make of it; nil otherwise (fair, near the line, or only
+        /// ticked off the neck, which the spoon's part says).
+        static func of(_ c: Contact, ball: BattedBall) -> FoulWay? {
+            guard c.kind != .bunt, c.quality >= foulTipQuality else { return nil }
+            if edgeFoul(under: c.under) > 0 { return c.under < 0 ? .back : .chopped }
+            guard abs(ball.spray) > foulAngle + 4 else { return nil }
+            return c.timing < 0 ? .pulled : .pushed
+        }
     }
 
     /// Where on the spoon a ball met it, off its middle (John's playtest: two balls met the bowl's top rim and
@@ -145,7 +180,7 @@ extension Baseball {
         let quality = contactQuality(exitSpeed: mph, launch: ball.launch, carry: furthestCarry(ball))
         // The sweet spot says itself; anything else off the bowl's middle names the part.
         return ContactReadout(timing: c.grade, quality: quality, exitSpeed: mph,
-                              part: quality == .sweetSpot ? nil : SpoonPart.of(c))
+                              part: quality == .sweetSpot ? nil : SpoonPart.of(c), foul: FoulWay.of(c, ball: ball))
     }
 
     /// The readout for `swing` at `pitch`, or nil for a miss: from the pitch and swing every view carries, so no

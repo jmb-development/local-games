@@ -15,7 +15,12 @@ final class BaseballFoulPopTests: XCTestCase {
     /// first whose ball (the one the host flies, worked out from the host's RNG as it stood before the swing) is
     /// foul, in the air and passes `want`, with the match right after the swing. A foul tip (contact under
     /// `foulTipQuality`) never passes: the spoon only ticked it.
+    ///
+    /// `drops`: a foul pop-up that comes down untaken. Since routine balls catch themselves (`Baseball.catchesItself`,
+    /// `autoCatch`: a fielder under the ball takes it with no press), the fielder's runner steers them the wrong way
+    /// right after the swing (unless it is one only a dive could get, or one they misplay, `routineMisplays`).
     static func foulInTheAir(strikes: Int = 0, outs: Int = 0, bases: Int = 0, seeds: ClosedRange<UInt64> = 1...6000,
+                             drops: Bool = false,
                              _ want: (B.BattedBall) -> Bool) throws -> (state: B.State, ball: B.BattedBall)? {
         let players = [PlayerInfo].sample(4)
         for seed in seeds {
@@ -40,8 +45,21 @@ final class BaseballFoulPopTests: XCTestCase {
             let ball = B.flightBattedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &host)
             guard ball.isFoul, contact.quality >= B.foulTipQuality, ball.launch > B.flightLaunch(B.airborneLaunch),
                   want(ball) else { continue }
-            _ = try B.reduce(&state, .action(.swing(swing), from: batter))
-            return (state, ball)
+            var after = state
+            _ = try B.reduce(&after, .action(.swing(swing), from: batter))
+            if drops, let chance = after.chance, B.catchesItself(chance, route: after.route),
+               !B.routineMisplays(chance, pitch: after.pitchNumber) {
+                // The fielder's runner steers them the wrong way (a thumb in the wrong place), so they never get
+                // under it.
+                guard let by = chance.by else { continue }
+                let home = B.fielderHomes[chance.fielder]
+                let away = home + (home - chance.point).normalized * 11
+                _ = try B.reduce(&after, .action(.chase(B.ChaseMark(pitch: after.pitchNumber, seq: 1,
+                                                                    time: B.phaseElapsed(after), target: away)),
+                                                 from: by))
+                guard let open = after.chance, !B.catchesItself(open, route: after.route) else { continue }
+            }
+            return (after, ball)
         }
         return nil
     }
@@ -114,7 +132,8 @@ final class BaseballFoulPopTests: XCTestCase {
     /// batter stays, and every phone follows the ball on past the glove until the next pitch. A plain foul with
     /// two strikes is the same.
     func testATwoStrikeFoulIsNotAStrikeout() throws {
-        let found = try XCTUnwrap(Self.foulInTheAir(strikes: 2) { Self.reachable($0) }, "a two-strike foul pop-up")
+        let found = try XCTUnwrap(Self.foulInTheAir(strikes: 2, drops: true) { Self.reachable($0) },
+                                  "a two-strike foul pop-up nobody gets")
         var state = found.state
         let chance = try XCTUnwrap(state.chance)
         XCTAssertEqual(chance.foul, true)
@@ -218,6 +237,12 @@ final class BaseballFoulPopTests: XCTestCase {
                 XCTAssertNil(play, "\(launch): a foul tip or a foul on the ground")
                 continue
             }
+            // Popped straight back off the bowl's edge into the net behind the plate (the Nov 23 foul rules,
+            // `Baseball.edgeFoul`, `foulIntoNet`): nobody plays it.
+            guard abs(launch.spray) < B.foulIntoNet else {
+                XCTAssertNil(play, "\(launch): into the net")
+                continue
+            }
             var first: Double?
             var k = Int((B.airReady * 100 - B.gridSlack).rounded(.up))
             while first == nil, Double(k) / 100 < flight.firstContact, Double(k) / 100 <= flight.end.time {
@@ -272,7 +297,7 @@ final class BaseballFoulPopTests: XCTestCase {
     /// second, and the frame the miss arrived (its index).
     typealias Frame = (now: Double, ball: (position: Vec2, height: Double), shot: SpoonBallFraming.ShotKind)
     static func watchAMissedFoulPop(lag: Double) throws -> (chance: B.FieldChance, frames: [Frame], arrival: Int?) {
-        let found = try XCTUnwrap(foulInTheAir { reachable($0) }, "a reachable foul pop-up")
+        let found = try XCTUnwrap(foulInTheAir(drops: true) { reachable($0) }, "a reachable foul pop-up that drops")
         var state = found.state
         let chance = try XCTUnwrap(state.chance)
         let phone = BaseballClient(me: try XCTUnwrap(state.pitcher))
@@ -358,10 +383,10 @@ final class BaseballFoulPopTests: XCTestCase {
     /// A fielder who held their thumb in the wrong place and lifted in time is told to run to the shadow, and still
     /// is once the host's miss arrives (it is still their play), as with a fair ball dropped.
     func testRunToTheShadowStaysWhenTheMissArrives() throws {
-        let found = try XCTUnwrap(Self.foulInTheAir { ball in
+        let found = try XCTUnwrap(Self.foulInTheAir(drops: true) { ball in
             B.flightFoulPlay(ball, quality: 1, bases: 0, outs: 0, difficulty: .easy)
                 .map { B.chaseBandOpens($0.chance) > 0.8 && !$0.chance.dive } ?? false
-        }, "a foul pop-up to run to")
+        }, "a foul pop-up to run to (steered the wrong way on the host)")
         var state = found.state
         let chance = try XCTUnwrap(state.chance)
         let phone = BaseballClient(me: try XCTUnwrap(chance.by))
@@ -397,7 +422,15 @@ final class BaseballFoulPopTests: XCTestCase {
     /// `testACaughtFoulIsTheOutAFairCatchThereWouldBe`, so the caught record here is the deep fly's, made the way
     /// `flightFoulPlay` makes one.)
     func testATagUpThrowAfterAFoulCatch() throws {
-        let found = try XCTUnwrap(Self.foulInTheAir(bases: 0b100) { Self.reachable($0) }, "a foul pop-up, third taken")
+        // Caught by someone other than the catcher: a throw home needs a fielder covering home (the catcher), and
+        // a catcher who caught it himself has nobody to throw to.
+        let found = try XCTUnwrap(Self.foulInTheAir(bases: 0b100) { ball in
+            // (Within the infield's arm, `infieldThrow`: since the tag counts in the race, Nov 23, a throw home from
+            // a foul caught deep down the line no longer beats a runner tagging from third, so nothing lights.)
+            B.flightFoulPlay(ball, quality: 1, bases: 0b100, outs: 0, difficulty: .easy).map {
+                $0.chance.fielder != 1 && $0.chance.point.length < B.infieldThrow - 4
+            } ?? false
+        }, "a foul pop-up, third taken")
         var state = found.state
         let chance = try XCTUnwrap(state.chance)
         var deep = try XCTUnwrap(state.ifFielded)
@@ -415,6 +448,12 @@ final class BaseballFoulPopTests: XCTestCase {
         let by = try XCTUnwrap(state.run?.by)
         let go = B.RunCall(pitch: state.pitchNumber, seq: 1, runner: 3, go: true, time: B.phaseElapsed(state))
         _ = try B.reduce(&state, .action(.run(go), from: by))
+        // The fielders read the Run once the runner has acted on it (`Baseball.fielderReaction`, Nov 23: no
+        // reading intent), then home lights.
+        let seen = B.phaseElapsed(state) + B.fielderReaction + 0.05
+        while B.phaseElapsed(state) < seen, state.throwChoice?.targets.isEmpty == true {
+            _ = try B.reduce(&state, .tick(elapsed: B.dt))
+        }
         let choice = try XCTUnwrap(state.throwChoice, "the tag-up's throw choice")
         XCTAssertEqual(choice.targets, [4])
         XCTAssertEqual(state.chance?.foul, true, "still the foul pop-up's chance while the throw is picked")
@@ -457,7 +496,7 @@ final class BaseballFoulPopTests: XCTestCase {
     func testAPlayerLeavingDuringAFoulChance() throws {
         // The fielder running it.
         do {
-            var state = try XCTUnwrap(Self.foulInTheAir { Self.reachable($0) }, "a foul pop-up").state
+            var state = try XCTUnwrap(Self.foulInTheAir(drops: true) { Self.reachable($0) }, "a foul pop-up").state
             let chance = try XCTUnwrap(state.chance)
             let fielder = try XCTUnwrap(chance.by)
             let batter = state.batter
@@ -466,17 +505,30 @@ final class BaseballFoulPopTests: XCTestCase {
             let open = try XCTUnwrap(state.chance, "the chance carries on")
             XCTAssertEqual(open.foul, true)
             XCTAssertNotEqual(open.by, fielder)
-            while state.chance != nil { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
-            XCTAssertEqual(state.call, .foul, "nobody took it: a foul ball")
-            XCTAssertNotNil(B.publicView(state).foul)
-            XCTAssertEqual(state.strikes, 1)
-            try Self.playOut(&state)
-            XCTAssertEqual(state.batter, batter, "the at-bat goes on")
-            XCTAssertFalse(state.left.contains(state.fieldBy ?? fielder), "a fielder still there runs the next one")
+            // The one who takes over has run nothing yet: the fielder runs under it by themselves and a routine
+            // ball catches itself (`Baseball.catchesItself`), a foul out; one they can't get to drops, a foul ball.
+            let caughtItself = B.catchesItself(open, route: state.route)
+                && !B.routineMisplays(open, pitch: state.pitchNumber)
+            while state.chance != nil, state.hit == nil { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            if caughtItself {
+                XCTAssertEqual(state.hit?.fielded, true, "caught by itself: a foul out")
+                XCTAssertEqual(state.hit?.chance?.foul, true)
+                try Self.playOut(&state)
+                XCTAssertNotEqual(state.batter, batter, "the next batter steps in")
+                XCTAssertFalse(state.left.contains(state.fieldBy ?? fielder), "a fielder still there runs the next one")
+            } else {
+                XCTAssertEqual(state.call, .foul, "nobody took it: a foul ball")
+                XCTAssertNotNil(B.publicView(state).foul)
+                XCTAssertEqual(state.strikes, 1)
+                try Self.playOut(&state)
+                XCTAssertEqual(state.batter, batter, "the at-bat goes on")
+                XCTAssertFalse(state.left.contains(state.fieldBy ?? fielder), "a fielder still there runs the next one")
+            }
         }
         // The batter.
         do {
-            var state = try XCTUnwrap(Self.foulInTheAir(strikes: 1) { Self.reachable($0) }, "a foul pop-up").state
+            var state = try XCTUnwrap(Self.foulInTheAir(strikes: 1, drops: true) { Self.reachable($0) },
+                                      "a foul pop-up").state
             let batter = try XCTUnwrap(state.batter)
             _ = try B.reduce(&state, .playerLeft(batter))
             XCTAssertEqual(state.chance?.foul, true, "their ball is still in the air")

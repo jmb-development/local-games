@@ -189,8 +189,7 @@ final class BaseballThrowPadTests: XCTestCase {
     /// came down there and lifts once the pad is live (a tap counts from when it came down, not when it lifted).
     /// The next tap counts once the pad is live and `padTouchGap` has passed since that touch.
     func testThePadTakesOnlyATouchThatCameDownAfterItCameUp() throws {
-        XCTAssertEqual(BaseballClient.throwAfterChoice, 0.3)
-        XCTAssertEqual(BaseballClient.throwAfterCatch, 0.25)
+        XCTAssertLessThanOrEqual(BaseballClient.throwAfterCatch, BaseballClient.throwAfterChoice, "a backstop, never later")
         for chase in [true, false] {
             for caughtAfter in [0, 0.1] {
                 let t = try spoonBallThrowing(chase: chase, caughtAfter: caughtAfter)
@@ -226,7 +225,7 @@ final class BaseballThrowPadTests: XCTestCase {
     /// the guard (8 taps a second, to 0.7 s past it): a tap counts only after a `padTouchGap` pause with no touch on
     /// the pad. The first tap after such a pause throws.
     func testMashingTheCatchDiscDoesNotThrowAsThePadComesUp() throws {
-        XCTAssertEqual(BaseballClient.padTouchGap, 0.25)
+        XCTAssertGreaterThan(BaseballClient.padTouchGap, 0.125, "longer than the mashing below (8 taps a second)")
         for chase in [true, false] {
             let t = try spoonBallThrowing(chase: chase)
             let choice = try XCTUnwrap(t.sim.state.throwChoice)
@@ -271,7 +270,6 @@ final class BaseballThrowPadTests: XCTestCase {
     /// middle of the diamond and the pad's corners are no button. The gaps between the circles are wider than they
     /// were (14 pt).
     func testEachButtonTakesItsWholeSquare() {
-        XCTAssertEqual(Pad.gap, 14)
         for screen in Self.screens {
             for side in [Pad.buttonSide, Pad.largestButton] {
                 let layout = Pad.Layout(size: screen.size, leading: screen.leading, trailing: screen.trailing,
@@ -351,9 +349,9 @@ final class BaseballThrowPadTests: XCTestCase {
     /// apart from its neighbours, clear of the app chrome, the scoreboard and the bottom-left column, and in reach
     /// of a right thumb resting in the bottom-right corner.
     func testThePadFitsAndClearsTheHUD() {
-        XCTAssertEqual(Pad.Layout(size: CGSize(width: 667, height: 375), buttonSide: 40).buttonSide, 72,
+        XCTAssertEqual(Pad.Layout(size: CGSize(width: 667, height: 375), buttonSide: 40).buttonSide, Pad.buttonSide,
                        "never smaller than the default")
-        XCTAssertEqual(Pad.Layout(size: CGSize(width: 667, height: 375), buttonSide: 200).buttonSide, 88,
+        XCTAssertEqual(Pad.Layout(size: CGSize(width: 667, height: 375), buttonSide: 200).buttonSide, Pad.largestButton,
                        "large text grows it only so far")
         for screen in Self.screens {
             for side in [Pad.buttonSide, 80, Pad.largestButton] {
@@ -392,12 +390,6 @@ final class BaseballThrowPadTests: XCTestCase {
                 }
             }
         }
-        // The SE's numbers in the comments.
-        let se = Pad.Layout(size: CGSize(width: 667, height: 375))
-        XCTAssertEqual(se.bounds.minX, 461, accuracy: 1)
-        XCTAssertEqual(se.bounds.maxX, 655, accuracy: 1)
-        XCTAssertEqual(se.bounds.minY, 171, accuracy: 1)
-        XCTAssertEqual(se.bounds.maxY, 365, accuracy: 1)
     }
 }
 

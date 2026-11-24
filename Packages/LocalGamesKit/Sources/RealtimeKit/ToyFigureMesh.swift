@@ -7,9 +7,9 @@ import simd
 /// per joint (`Model`), and those meshes' triangles (`mesh`). Platform-free, so what a scene draws is counted and
 /// checked on Linux (`ToyFigureMeshTests`); `ToyFigureLook` (AppUI) only hands the triangles to RealityKit.
 ///
-/// One figure is ten draws: chest (torso, and the optional band), head (face, eyes, and the cap if it wears one),
-/// two sleeves, two forearms (the mitt hand's with the oven mitt while it shows), two thighs, two shins (with their
-/// shoes). Every part of a figure shares one material, a toy-paint palette texture (`Swatch`, coloured by
+/// One figure is twelve draws: chest (torso, and the optional band), head (face, eyes, and the cap if it wears one),
+/// two sleeves, two forearms (the mitt hand's with the oven mitt while it shows), two thighs, two shins and two
+/// feet (the shoes, turned at the ankle). Every part of a figure shares one material, a toy-paint palette texture (`Swatch`, coloured by
 /// `ToyFigurePalette` in AppUI): a part's vertices all sample the middle of its colour's cell, so a joint's parts in
 /// several colours are still one draw. Only the chest and the head cast shadows (the soft contact shadow grounds
 /// the feet), so the shadow pass adds two draws a figure, not one for every eye and shoe.
@@ -31,6 +31,10 @@ extension ToyFigure {
         /// own cap or beanie and its deeper band or brim (and headphone cups), and a crown's gold. Past the plain
         /// palette's eight cells, so a plain figure's palette is unchanged.
         case hair = 8, hat, hatDeep, gold
+        /// The kit below the team's (also only in a person's atlas): an undershirt's sleeves, socks, a shoe's
+        /// upper and its sole and toe. With none chosen these are painted the colour the part had before (skin,
+        /// the legs' deep, rubber), so a look without them is the figure it always was.
+        case under = 12, sock, shoe, sole
     }
 
     /// How many cells across the palette texture (one spare).
@@ -190,8 +194,10 @@ extension ToyFigure {
                              parts: [rod("thigh", .deep, length: thigh, radius: legRadius)],
                              castsShadow: false, showing: .always))
             all.append(Model(name: "shin\(name)", joint: "shin\(name)",
-                             parts: [rod("shin", .deep, length: shin, radius: legRadius),
-                                     Part("shoe", .box(corner: 0.15), .rubber, at: [shoeAhead, -shin - 0.12, 0],
+                             parts: [rod("shin", .deep, length: shin, radius: legRadius)],
+                             castsShadow: false, showing: .always))
+            all.append(Model(name: "foot\(name)", joint: "foot\(name)",
+                             parts: [Part("shoe", .box(corner: shoeCorner), .rubber, at: [shoeAhead, -shoeDrop, 0],
                                           half: shoe / 2, detail: 2)],
                              castsShadow: false, showing: .always))
         }
@@ -201,13 +207,21 @@ extension ToyFigure {
     /// How far the band stands out from the torso on every side.
     public static let bandProud: Float = 0.04
 
-    /// The oven mitt in its forearm's frame (`mittCentre`): a linen palm over the hand, a thumb on
-    /// the inside (toward the body's middle), a blue cuff round the wrist.
+    /// The oven mitt in its forearm's frame (`mittCentre`): a rounded palm over the hand, about its size, with a
+    /// raised lip round its face so it reads cupped toward the ball; a thumb lobe on the inside (toward the body's
+    /// middle), tilted out; and a snug cuff wrapping the wrist and the lower forearm, the palm starting inside it.
     static func mittParts(side: Side) -> [Part] {
-        [Part("palm", .ball, .linen, at: mittCentre, half: mittHalf, detail: 12),
-         Part("thumb", .ball, .linen, at: [thumbCentre.x, thumbCentre.y, -side.sign * thumbCentre.z], half: thumbHalf,
-              detail: 8),
-         Part("cuff", .cylinder, .cuff, at: [0, cuffAt, 0], half: [cuffRadius, cuffHeight / 2, cuffRadius], detail: 16)]
+        let inside = -side.sign
+        // Eight slices round each part (smooth-shaded, it reads round at the few points a mitt is drawn), so
+        // the busiest person stays under the triangle budget.
+        return [Part("palm", .ball, .linen, at: mittCentre, half: mittHalf, detail: 8),
+                Part("lip", .ring(tube: mittLipTube), .linen, at: mittLipCentre,
+                     half: [mittLipHalf.x, mittLipTube, mittLipHalf.y], turn: Quat(angle: .pi / 2, axis: [0, 0, 1]),
+                     detail: 8),
+                Part("thumb", .ball, .linen, at: [thumbCentre.x, thumbCentre.y, inside * thumbCentre.z],
+                     half: thumbHalf, turn: Quat(angle: inside * 0.5, axis: [1, 0, 0]), detail: 8),
+                Part("cuff", .cylinder, .cuff, at: [0, cuffAt, 0], half: [cuffRadius, cuffHeight / 2, cuffRadius],
+                     detail: 8)]
     }
 
     /// How many models a figure draws at once (the mitt forearm's two count once).
