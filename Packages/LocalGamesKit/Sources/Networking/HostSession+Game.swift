@@ -184,6 +184,8 @@ extension HostSession {
         m.localRuntime = local
         match = m
         phase = .playing(game: game, runtime: local)
+        markAllHeard()            // time idle in the lobby isn't a quiet link
+        updateDiscoverability()   // everyone is here: stop advertising (`wantsDiscoverable`)
         seatBots(m, seed: seed)
         startHabitWatchers(m)
         deliverLocal(m, publicView: nil, privateView: nil)   // lets protocol games emit their first auto actions
@@ -369,6 +371,7 @@ extension HostSession {
 
     func playerLeftMatch(_ pid: PlayerID) {
         guard let m = match, !m.isFinished, m.active.contains(pid) else { return }
+        defer { updateDiscoverability() }   // a seat given up is no longer someone to wait for
         m.active.remove(pid)
         m.bots.removeValue(forKey: pid)?.stop()
         apply(.playerLeft(pid), source: .system)

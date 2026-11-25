@@ -5,13 +5,28 @@ import GameCore
 /// The lag profiles same-room play is tested under: the local radio (no added lag) and a FaceTime-like link.
 let localPlayLagProfiles: [SimulatedLag] = [.off, .faceTime]
 
-/// A transport that counts `restartDiscovery()` calls and otherwise passes everything to `base`.
+/// A transport that counts `restartDiscovery()` calls and otherwise passes everything to `base`. With
+/// `pausable: false` it stands in for a transport that can't pause discovery (FaceTime).
 @MainActor
 final class DiscoverySpyTransport: Transport {
     let base: any Transport
+    let pausable: Bool
     private(set) var restarts = 0
+    /// Every `setDiscoverable` call, in order.
+    private(set) var discoverableCalls: [Bool] = []
+    /// Bytes of every message sent (to look for pings).
+    private(set) var sent: [Data] = []
 
-    init(wrapping base: any Transport) { self.base = base }
+    init(wrapping base: any Transport, pausable: Bool = true) {
+        self.base = base
+        self.pausable = pausable
+    }
+
+    var canPauseDiscovery: Bool { pausable && base.canPauseDiscovery }
+    func setDiscoverable(_ discoverable: Bool) {
+        discoverableCalls.append(discoverable)
+        base.setDiscoverable(discoverable)
+    }
 
     var localPeer: PeerID { base.localPeer }
     var connectedPeers: [PeerID] { base.connectedPeers }
@@ -19,7 +34,10 @@ final class DiscoverySpyTransport: Transport {
         get { base.onEvent }
         set { base.onEvent = newValue }
     }
-    func send(_ data: Data, to peers: [PeerID], mode: SendMode) throws { try base.send(data, to: peers, mode: mode) }
+    func send(_ data: Data, to peers: [PeerID], mode: SendMode) throws {
+        sent.append(data)
+        try base.send(data, to: peers, mode: mode)
+    }
     func start() { base.start() }
     func stop() { base.stop() }
     func reconnect(to peer: PeerID) { base.reconnect(to: peer) }

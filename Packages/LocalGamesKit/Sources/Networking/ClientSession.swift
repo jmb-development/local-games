@@ -15,6 +15,10 @@ import Observation
 /// and drops the player straight back into the running match. Only after `reconnectGrace` (90 s) without the host
 /// does it end with "Lost connection to the host". Time this phone spends in the background doesn't count:
 /// `returnToForeground()` looks for the host again and restarts the wait.
+///
+/// When the host's app goes to the background the lobby says so (`LobbyState.isHostAway`), often while the radio
+/// still shows the host connected. This phone then waits `reconnectGrace` for the host to come back, linked or not,
+/// and if it doesn't the session ends with `EndReason.hostLeft` ("Ava left the game"), never waiting forever.
 @MainActor
 @Observable
 public final class ClientSession: PlaySession {
@@ -26,6 +30,9 @@ public final class ClientSession: PlaySession {
         case removed
         /// The link to the host dropped and did not come back.
         case lostConnection
+        /// The host's app went to the background (or was closed) and did not come back within `reconnectGrace`.
+        /// Decided on this phone; never sent by a host.
+        case hostLeft
         /// This phone and the host run different versions of the app.
         case versionMismatch
         /// No seat was free.
@@ -39,6 +46,7 @@ public final class ClientSession: PlaySession {
             case .hostEnded: return "The host ended the session"   // wording kept: older phones show it as is
             case .removed: return "You were removed from the game"
             case .lostConnection: return "Lost connection to the host"
+            case .hostLeft: return "The host left the game"
             case .versionMismatch:
                 return "You and the host have different versions of KTG. Update KTG on both devices to play together."
             case .full: return "This game is full"
@@ -140,6 +148,8 @@ public final class ClientSession: PlaySession {
     /// Channel for this match's actions (`GameInfo.actionSendMode`).
     @ObservationIgnored private var actionMode: SendMode = .reliable
     @ObservationIgnored private var reconnectTimer: BotTimer?
+    /// Runs while the lobby says the host is away (`LobbyState.isHostAway`); see the type's notes.
+    @ObservationIgnored private var hostAwayTimer: BotTimer?
 
     /// Creates the session, takes over `transport.onEvent`, starts the transport and says hello to the host
     /// as soon as it is connected.
@@ -187,6 +197,8 @@ public final class ClientSession: PlaySession {
             self.isInBackground = true
             self.reconnectTimer?.cancel()
             self.reconnectTimer = nil
+            self.hostAwayTimer?.cancel()
+            self.hostAwayTimer = nil
         }
     }
 
@@ -197,6 +209,7 @@ public final class ClientSession: PlaySession {
         pump.perform { [weak self] in
             guard let self, !self.hasLeft, self.isInBackground else { return }
             self.isInBackground = false
+            self.syncHostAwayTimer()
             guard self.isReconnecting else { return }
             self.transport.restartDiscovery()
             if let host = self.hostPeer { self.transport.reconnect(to: host) }
@@ -359,6 +372,7 @@ public final class ClientSession: PlaySession {
         } else if !state.isMatchPaused, wasPaused {
             runtime?.matchResumed()
         }
+        syncHostAwayTimer()
     }
 
     private func startMatch(gameID: String, players: [PlayerInfo]) {
@@ -432,7 +446,25 @@ public final class ClientSession: PlaySession {
         reconnectTimer = clock.schedule(after: grace) { [weak self] in
             self?.pump.perform { [weak self] in
                 guard let self, self.isReconnecting, !self.hasLeft else { return }
-                self.end(.lostConnection)
+                // The host had said it was going away before the link went: it left, as far as anyone can tell.
+                self.end(self.lobby.isHostAway ? .hostLeft : .lostConnection)
+            }
+        }
+    }
+
+    /// Starts the wait for an away host (`LobbyState.isHostAway`) or stops it once the host is back. It doesn't count
+    /// while this phone is in the background, and starts afresh when this phone is back.
+    private func syncHostAwayTimer() {
+        guard lobby.isHostAway, hasJoined, !isInBackground, !hasLeft else {
+            hostAwayTimer?.cancel()
+            hostAwayTimer = nil
+            return
+        }
+        guard hostAwayTimer == nil else { return }
+        hostAwayTimer = clock.schedule(after: min(reconnectGrace, 3600)) { [weak self] in
+            self?.pump.perform { [weak self] in
+                guard let self, !self.hasLeft, self.lobby.isHostAway else { return }
+                self.end(.hostLeft)
             }
         }
     }
@@ -480,6 +512,8 @@ public final class ClientSession: PlaySession {
         isReconnecting = false
         reconnectTimer?.cancel()
         reconnectTimer = nil
+        hostAwayTimer?.cancel()
+        hostAwayTimer = nil
         endReason = reason
         phase = .disconnected
         transport.onEvent = nil

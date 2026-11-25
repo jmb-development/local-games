@@ -29,7 +29,51 @@ import Foundation
 ///
 /// **Fallbacks.** Empty → `nil`. One snapshot → that snapshot. Render time before the oldest → the oldest. Render
 /// time past the newest (packets late or lost: a gap) → the newest, held still (clamped, never extrapolated).
+///
+/// **Adaptive delay** (`adaptive`, tick timeline only). A link that stalls for longer than `delay` and then delivers
+/// in a burst (peer-to-peer Wi-Fi does, about once a second) runs a fixed-delay buffer dry: the others freeze, then
+/// hop. With `adaptive` set, `delay` is the least delay, and the delay used (`currentDelay(at:)`) follows the link:
+/// the latest any snapshot arrived (behind the tick timeline) over the last `Adaptive.window` seconds, plus one tick,
+/// at most `Adaptive.maxDelay`. It never jumps: it moves toward that target at `riseRate` or `fallRate` seconds per
+/// second (the others play briefly a little slower or faster). And when a snapshot arrives after a gap or moves the
+/// timeline, the delay takes up the difference, so the view carries on from the moment it was showing instead of
+/// hopping to catch up (only a gap longer than `maxDelay` still hops). On a steady link it stays at `delay`.
 public struct SnapshotBuffer<S> {
+    /// How the delay follows the link (see the type's documentation).
+    public struct Adaptive: Hashable, Sendable {
+        /// The most delay ever used (seconds); `delay` wins if larger.
+        public var maxDelay: Double
+        /// Seconds of arrivals the latest-arrival measure looks back over.
+        public var window: Double
+        /// Seconds of delay added per second while below the target (playback at `1 − riseRate` speed).
+        public var riseRate: Double
+        /// Seconds of delay removed per second while above the target (playback at `1 + fallRate` speed).
+        public var fallRate: Double
+
+        public init(maxDelay: Double = 0.3, window: Double = 3, riseRate: Double = 0.25, fallRate: Double = 0.1) {
+            self.maxDelay = maxDelay
+            self.window = window
+            self.riseRate = min(max(riseRate, 0), 0.9)
+            self.fallRate = max(fallRate, 0)
+        }
+
+        /// The defaults: up to 0.3 s, a 3 s window, rising at 0.25 s/s and falling at 0.1 s/s.
+        public static var standard: Adaptive { Adaptive() }
+    }
+
+    /// The delay in force from `time` on, heading for `target`.
+    private struct DelayLine: Equatable, Sendable {
+        var time: Double
+        var value: Double
+        var target: Double
+    }
+
+    /// How late (seconds behind the tick timeline) the snapshot arriving at `at` was.
+    private struct Lateness: Equatable, Sendable {
+        var at: Double
+        var late: Double
+    }
+
     /// One buffered snapshot.
     public struct Entry {
         /// The host tick the snapshot describes.
@@ -80,6 +124,12 @@ public struct SnapshotBuffer<S> {
     }
     /// Seconds of host time per tick number (e.g. `1 / tickRate`), or `nil` to place snapshots at `receivedAt`.
     public let tickInterval: Double?
+    /// Whether and how the delay follows the link (tick timeline only; `nil`: always `delay`).
+    public var adaptive: Adaptive?
+    /// The adaptive delay's current course (`nil`: `delay`).
+    private var delayLine: DelayLine?
+    /// Recent arrivals' lateness, oldest first, for the adaptive delay.
+    private var lateness: [Lateness] = []
     /// Buffered snapshots, oldest first, strictly increasing `tick`.
     public private(set) var entries: [Entry] = []
     /// Tick-timeline mode only: the estimated local time of tick 0, tracking the least-delayed recent arrival
@@ -105,8 +155,10 @@ public struct SnapshotBuffer<S> {
     ///   - delay: interpolation delay in seconds (default 0.1).
     ///   - tickInterval: seconds per tick on the host (e.g. `1.0 / 30`) to interpolate on the host's regular
     ///     timeline; `nil` (default) to use arrival times. Non-positive values count as `nil`.
-    public init(capacity: Int = 32, delay: Double = 0.1, tickInterval: Double? = nil) {
+    ///   - adaptive: let the delay grow above `delay` on a link that delivers late or in bursts (tick timeline only).
+    public init(capacity: Int = 32, delay: Double = 0.1, tickInterval: Double? = nil, adaptive: Adaptive? = nil) {
         self.capacity = max(2, capacity)
+        self.adaptive = adaptive
         self.delay = Self.sanitizedDelay(delay)
         if let tickInterval, tickInterval > 0, tickInterval.isFinite {
             self.tickInterval = tickInterval
@@ -131,6 +183,10 @@ public struct SnapshotBuffer<S> {
         guard receivedAt.isFinite else { return false }
         let previous = entries.last
         if let previous, tick <= previous.tick { return false }
+        // What the view shows at this moment, before the snapshot changes anything (for the adaptive delay).
+        // (A lone snapshot, or one held at the oldest, is not a moment to keep: the delay has not run out yet.)
+        let shown = adaptive != nil && entries.count >= 2 ? samplePair(renderTime: receivedAt) : nil
+        let shownTick = shown.flatMap { $0.isClamped && $0.t == 0 ? nil : $0.tick }
         var arrival = receivedAt
         if tickInterval == nil, let previous {
             // Arrival timeline: playback times must never decrease (the sample search relies on it).
@@ -141,8 +197,43 @@ public struct SnapshotBuffer<S> {
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
         if let interval = tickInterval {
             updateTimeOffset(newest: entry, previousArrival: previous?.receivedAt, interval: interval)
+            if let adaptive { adapt(newest: entry, shownTick: shownTick, interval: interval, adaptive) }
         }
         return true
+    }
+
+    /// The delay in use at `time` (local clock seconds): `delay`, or with `adaptive` the delay on its way to the
+    /// link's target, never below 0.
+    public func currentDelay(at time: Double) -> Double {
+        guard adaptive != nil, let line = delayLine else { return delay }
+        let elapsed = time.isFinite ? Swift.max(0, time - line.time) : 0
+        let a = adaptive!
+        if line.target > line.value { return Swift.min(line.target, line.value + a.riseRate * elapsed) }
+        return Swift.max(line.target, line.value - a.fallRate * elapsed)
+    }
+
+    /// Measures how late `newest` arrived and sets the delay's course from its arrival on: starting from the delay
+    /// that keeps showing `shownTick` (what was on screen just before), heading for the latest lateness in the
+    /// window plus one tick.
+    private mutating func adapt(newest: Entry, shownTick: Double?, interval: Double, _ a: Adaptive) {
+        guard let offset = timeOffset else { return }
+        let now = newest.receivedAt
+        let ceiling = Swift.max(delay, a.maxDelay)
+        let late = now - playbackTime(of: newest)
+        if late.isFinite { lateness.append(Lateness(at: now, late: Swift.max(0, late))) }
+        if let stale = lateness.firstIndex(where: { $0.at >= now - a.window }), stale > 0 {
+            lateness.removeFirst(stale)
+        }
+        let worst = lateness.reduce(0) { Swift.max($0, $1.late) }
+        let target = Swift.min(Swift.max(delay, worst + interval), ceiling)
+        var start = currentDelay(at: now)
+        if let shownTick {
+            // Keep the moment on screen where it was: a burst after a gap, or the timeline moving, is taken up by
+            // the delay instead of a hop.
+            let keep = now - offset - shownTick * interval
+            if keep.isFinite { start = Swift.min(Swift.max(keep, 0), ceiling) }
+        }
+        delayLine = DelayLine(time: now, value: start, target: target)
     }
 
     private mutating func updateTimeOffset(newest: Entry, previousArrival: Double?, interval: Double) {
@@ -163,6 +254,7 @@ public struct SnapshotBuffer<S> {
             let allowed = Self.maxDriftRate * Swift.max(0, newest.receivedAt - previousArrival)
             offset = Swift.min(floor, offset + allowed)
         }
+        let delay = currentDelay(at: newest.receivedAt)
         if implied - delay > offset {
             // The newest snapshot is already behind the render point as it arrives: the host's tick timeline has
             // slipped (e.g. the host stalled). Re-anchor so it plays now. The view was holding the previous newest
@@ -178,6 +270,8 @@ public struct SnapshotBuffer<S> {
         entries.removeAll()
         timeOffset = nil
         floorFromTick = .min
+        delayLine = nil
+        lateness = []
     }
 
     /// Where `entry` sits on the local playback timeline, in local clock seconds.
@@ -193,7 +287,7 @@ public struct SnapshotBuffer<S> {
     public func samplePair(renderTime: Double) -> Sample? {
         guard let first = entries.first, let last = entries.last else { return nil }
         if entries.count == 1 { return Sample(from: last, to: last, t: 1, isClamped: true) }
-        let target = renderTime - delay
+        let target = renderTime - currentDelay(at: renderTime)
         if !(target > playbackTime(of: first)) {   // also catches NaN render times
             return Sample(from: first, to: first, t: 0, isClamped: target < playbackTime(of: first) || target.isNaN)
         }

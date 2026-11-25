@@ -132,6 +132,12 @@ final class RealtimeKitAdversarialTests: XCTestCase {
     /// Random network conditions: 0–40 ms jitter, 5 % loss, reordering, host stalls of 0.1–0.6 s (tick counter
     /// loses the time) and client frame hitches. The view must never visibly rewind, and must not stay starved.
     func testRandomNetworkFuzzNeverRewinds() {
+        for adaptive in [nil, SnapshotBuffer<Vec2>.Adaptive.standard] {
+            randomNetworkFuzz(adaptive: adaptive)
+        }
+    }
+
+    private func randomNetworkFuzz(adaptive: SnapshotBuffer<Vec2>.Adaptive?) {
         for seed0 in UInt64(1)...40 {
             var seed = seed0 &* 0x9E3779B97F4A7C15
             func rand() -> Double {
@@ -139,7 +145,7 @@ final class RealtimeKitAdversarialTests: XCTestCase {
                 return Double(seed >> 11) / Double(1 << 53)
             }
             let dt = 1.0 / 30
-            var buffer = SnapshotBuffer<Vec2>(delay: 0.1, tickInterval: dt)
+            var buffer = SnapshotBuffer<Vec2>(delay: 0.1, tickInterval: dt, adaptive: adaptive)
             var arrivals: [(tick: Int, at: Double)] = []
             var hostTime = 5.0
             for tick in 0..<600 {
@@ -168,6 +174,32 @@ final class RealtimeKitAdversarialTests: XCTestCase {
             XCTAssertLessThan(worstBackStep, 0.1, "seed \(seed0): rendered tick moved back by \(worstBackStep)")
             XCTAssertGreaterThan(Double(healthy) / Double(frames), 0.8, "seed \(seed0): mostly interpolating, not starved")
         }
+    }
+
+    /// The same host stall with the adaptive delay: the view never rewinds, the delay never passes its ceiling, and
+    /// once the link is steady again the delay comes back down to `delay`.
+    func testHostStallWithAdaptiveDelayNeverRewindsAndSettles() {
+        let dt = 1.0 / 30
+        let adaptive = SnapshotBuffer<Vec2>.Adaptive.standard
+        var buffer = SnapshotBuffer<Vec2>(delay: 0.1, tickInterval: dt, adaptive: adaptive)
+        var arrivals: [(tick: Int, at: Double)] = []
+        for tick in 0..<60 { arrivals.append((tick, 10 + Double(tick) * dt + 0.01)) }
+        for tick in 60..<600 { arrivals.append((tick, 10 + Double(tick) * dt + 0.01 + 0.3)) }
+        var next = 0
+        var previous = -Double.infinity
+        var now = 10.5
+        while now < 10 + 600 * dt {
+            while next < arrivals.count && arrivals[next].at <= now {
+                buffer.insert(Vec2(Double(arrivals[next].tick), 0), tick: arrivals[next].tick, receivedAt: arrivals[next].at)
+                next += 1
+            }
+            let x = buffer.sample(renderTime: now, interpolate: Vec2.lerp)!.x
+            XCTAssertGreaterThanOrEqual(x, previous - 1e-9, "rendered tick went backwards at t=\(now)")
+            previous = x
+            XCTAssertLessThanOrEqual(buffer.currentDelay(at: now), adaptive.maxDelay + 1e-9)
+            now += 1.0 / 60
+        }
+        XCTAssertEqual(buffer.currentDelay(at: now), buffer.delay, accuracy: 1e-9, "back to the least delay")
     }
 
     func testFasterRouteIsAdoptedAndLateBurstDoesNotPinTheEstimate() {

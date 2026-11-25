@@ -1,6 +1,7 @@
 import XCTest
 import GameCore
 import RealtimeKit
+import Networking
 @testable import Racing
 
 /// Frame smoothness. The chase camera is pinned to my kart, so any wobble in where my kart is drawn moves the whole
@@ -169,14 +170,18 @@ final class RaceSmoothnessTests: XCTestCase {
         /// side by side and drive the same line).
         var times: [Double] = []
         var knocks: [Double] = []
+        /// The rival as the snapshot buffer shows it on each frame (world position): how a rival away from my kart is
+        /// drawn (one beside me is drawn on my own timeline instead).
+        var rival: [Vec2] = []
     }
 
     /// A race against one autopiloted rival: the real `Racing` reducer as the host, stepped at 30 Hz (each tick a
     /// little late), joined to this phone's `RaceClient` by a loopback with `latency` and arrival `jitter`, drawn
     /// at `refresh` Hz through `RaceClient.frame(wall:displayTime:)` exactly as the 3D view does (display time on
     /// the even vsync clock, the wall clock read with jitter).
+    /// With `link`, both directions go over that made-up link instead (`LinkModel`: stalls, bursts and loss).
     static func loopback(seconds: Double = 5, latency: Double, jitter: Double, refresh: Double = 120,
-                         seed: UInt64 = 7) throws -> Run {
+                         seed: UInt64 = 7, link: LaggedTransport.Settings? = nil, adaptive: Bool = true) throws -> Run {
         var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 42)
         let me = sim[0], rival = sim[1]
         let client = RaceClient(me: me)
@@ -184,6 +189,14 @@ final class RaceSmoothnessTests: XCTestCase {
         func noise() -> Double {
             rng = rng &* 6364136223846793005 &+ 1442695040888963407
             return Double(rng >> 11) / Double(1 << 53)
+        }
+        client.adaptsDelay = adaptive
+        var up = link.map { LinkModel(settings: $0, seed: seed) }
+        var down = link.map { LinkModel(settings: $0, seed: seed &+ 1) }
+        /// When something sent now arrives (`nil`: lost).
+        func arrival(_ model: inout LinkModel?, _ now: Double) -> Double? {
+            guard model != nil else { return now + latency + noise() * jitter }
+            return model!.deliveryTime(sentAt: now, reliable: false)
         }
         var toHost: [(at: Double, action: Racing.Action)] = []
         var toClient: [(at: Double, view: Racing.PublicView, priv: Racing.PrivateView)] = []
@@ -205,7 +218,10 @@ final class RaceSmoothnessTests: XCTestCase {
                     try? sim.send(.input(steer: drive.steer, throttle: drive.throttle), as: rival)
                 }
                 try sim.step()
-                toClient.append((t + latency + noise() * jitter, sim.publicView(), sim.privateView(for: me)))
+                if let at = arrival(&down, t) {
+                    let index = toClient.firstIndex { $0.at > at } ?? toClient.endIndex
+                    toClient.insert((at, sim.publicView(), sim.privateView(for: me)), at: index)
+                }
                 nextTick += Racing.dt
             }
             while let first = toClient.first, first.at <= t {
@@ -217,8 +233,10 @@ final class RaceSmoothnessTests: XCTestCase {
                 nextInput = t + 0.033
                 if let mine = drawn?.view.car(me) {
                     let steer = min(max(autopilot(mine, track: track).steer + sin(t * 2.5) * 0.35, -1), 1)
-                    if let action = client.action(for: CarInput(steer: steer, throttle: 1), at: t) {
-                        toHost.append((t + latency, action))
+                    if let action = client.action(for: CarInput(steer: steer, throttle: 1), at: t),
+                       let at = link == nil ? t + latency : arrival(&up, t) {
+                        let index = toHost.firstIndex { $0.at > at } ?? toHost.endIndex
+                        toHost.insert((at, action), at: index)
                     }
                 }
             }
@@ -226,6 +244,9 @@ final class RaceSmoothnessTests: XCTestCase {
                   let mine = drawn.view.car(me), let other = drawn.view.car(rival) else { continue }
             run.mine.append(mine.position)
             run.relative.append(other.position - mine.position)
+            if let shown = client.buffer.sample(renderTime: t, interpolate: RaceInterpolation.interpolate)?.car(rival) {
+                run.rival.append(shown.position)
+            }
             run.times.append(t)
             let push = client.predictor.kart.push.length
             if push > lastPush + 5 { run.knocks.append(t) }
@@ -283,6 +304,31 @@ final class RaceSmoothnessTests: XCTestCase {
         XCTAssertLessThan(Self.rms(jerks), 0.2)
     }
 
+    /// How the rival moves on screen frame to frame: the share of frames it stood still (while racing at speed) and
+    /// its biggest move in one frame, against its typical one.
+    static func rivalMotion(_ run: Run) -> (frozen: Double, worst: Double, typical: Double) {
+        let moves = zip(run.rival.dropFirst(), run.rival).map { $0.distance(to: $1) }
+        guard !moves.isEmpty else { return (0, 0, 0) }
+        let typical = moves.sorted()[moves.count / 2]
+        let frozen = Double(moves.filter { $0 < typical * 0.05 }.count) / Double(moves.count)
+        return (frozen, moves.max() ?? 0, typical)
+    }
+
+    /// Peer-to-peer Wi-Fi (stalls of 100–200 ms about once a second, then a burst): the rival keeps moving instead
+    /// of freezing and then hopping, and my own kart is drawn as smoothly as before.
+    func testRacingOverPeerToPeerWiFiKeepsTheRivalMoving() throws {
+        let fixed = try Self.loopback(seconds: 10, latency: 0, jitter: 0.002, link: .peerToPeer, adaptive: false)
+        let adaptive = try Self.loopback(seconds: 10, latency: 0, jitter: 0.002, link: .peerToPeer)
+        let before = Self.rivalMotion(fixed), after = Self.rivalMotion(adaptive)
+        XCTAssertGreaterThan(after.typical, 0.5, "the rival is racing")
+        XCTAssertLessThan(after.frozen, before.frozen / 2, "far fewer frames with the rival standing still")
+        XCTAssertLessThan(after.worst, before.worst, "a smaller hop when a burst lands")
+        XCTAssertLessThan(after.worst, after.typical * 4, "no visible hop")
+        // My kart is predicted at "now": the adaptive delay leaves it alone.
+        let mineBefore = Self.rms(Self.steadyJerk(fixed.mine, fixed)), mineAfter = Self.rms(Self.steadyJerk(adaptive.mine, adaptive))
+        XCTAssertLessThan(mineAfter, mineBefore * 1.2 + 0.005)
+    }
+
     /// Prints the smoothness numbers (set `SMOOTH_REPORT` to see them).
     func testReportSmoothness() throws {
         guard ProcessInfo.processInfo.environment["SMOOTH_REPORT"] != nil else { return }
@@ -292,6 +338,17 @@ final class RaceSmoothnessTests: XCTestCase {
                          latency, refresh, Self.rms(Self.jerk(run.mine)), Self.rms(Self.steadyJerk(run.mine, run)),
                          Self.rms(Self.jerk(run.relative)), Self.rms(Self.steadyJerk(run.relative, run)),
                          run.knocks.count))
+        }
+        let links: [(String, LaggedTransport.Settings?)] = [("same room", nil), ("FaceTime", SimulatedLag.faceTime.settings),
+                                                            ("no Wi-Fi", .peerToPeer)]
+        for (name, link) in links {
+            for adaptive in [false, true] {
+                let run = try Self.loopback(seconds: 10, latency: 0.002, jitter: 0.002, link: link, adaptive: adaptive)
+                let rival = Self.rivalMotion(run)
+                print(String(format: "RIVAL %@ %@: rival frozen %.1f%%, worst move %.1f (typical %.2f), mine steady jerk %.4f",
+                             name, adaptive ? "adaptive" : "fixed   ", rival.frozen * 100, rival.worst, rival.typical,
+                             Self.rms(Self.steadyJerk(run.mine, run))))
+            }
         }
     }
 }

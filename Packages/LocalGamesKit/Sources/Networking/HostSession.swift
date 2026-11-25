@@ -96,6 +96,15 @@ public final class HostSession: PlaySession {
         let timer: BotTimer
     }
     @ObservationIgnored var linkProbes: [PlayerID: LinkProbe] = [:]
+    /// When each peer was last heard from (`clock.now`), for `wantsDiscoverable`'s quiet-link check.
+    @ObservationIgnored var lastHeard: [PeerID: TimeInterval] = [:]
+    /// Pings every player while a match runs with nobody missing (`livenessPingInterval`), so a link that died
+    /// without the radio noticing still turns advertising back on.
+    @ObservationIgnored var livenessTimer: BotTimer?
+    /// True while the transport is asked to advertise this game (`setDiscoverable`); see `wantsDiscoverable`.
+    public internal(set) var isDiscoverable = true
+    /// After the host's app comes back to the foreground it advertises until this time (`clock.now`) at least.
+    @ObservationIgnored var advertiseAfterReturnUntil: TimeInterval?
 
     /// How long an old link that still looks connected gets to answer a ping before a newcomer with the same
     /// `PlayerID` (the same phone, relaunched) takes its place.
@@ -340,6 +349,8 @@ public final class HostSession: PlaySession {
         guard !hasLeft else { return }
         for probe in linkProbes.values { probe.timer.cancel() }
         linkProbes = [:]
+        livenessTimer?.cancel()
+        livenessTimer = nil
         send(.kicked(reason: ClientSession.EndReason.hostEnded.message), to: playerPeers)
         for pid in awayPlayers { endAway(pid) }
         endMatch()
@@ -391,6 +402,11 @@ public final class HostSession: PlaySession {
         pump.perform { [weak self] in
             guard let self, !self.hasLeft, self.isInBackground else { return }
             self.isInBackground = false
+            self.markAllHeard()   // the time away doesn't count as a quiet link
+            // Advertise for a while whatever the radio says: links that died while this app was suspended may still
+            // look connected, and those phones are looking for this one now (`wantsDiscoverable`).
+            // Until the first ping round after `quietPeerTimeout`, which is when a silent link is first counted missing.
+            self.advertiseAfterReturnUntil = self.clock.now + Self.quietPeerTimeout + Self.livenessPingInterval
             self.transport.restartDiscovery()
             for pid in self.awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) { self.armAwayTimer(pid) }
             self.publishLobby()   // phones still linked play on; the rest hear it in their welcome
@@ -419,11 +435,15 @@ public final class HostSession: PlaySession {
         guard !hasLeft else { return }
         pump.perform { [weak self] in
             guard let self, !self.hasLeft else { return }
+            let isLinkChange: Bool = if case .message = event { false } else { true }
+            defer { if isLinkChange { self.updateDiscoverability() } }
             switch event {
             case let .peerConnected(peer):
                 NetworkLog.log("host: \(peer) connected; waiting for hello")
+                self.lastHeard[peer] = self.clock.now
             case let .peerDisconnected(peer):
                 self.lastActionSeq[peer] = nil
+                self.lastHeard[peer] = nil
                 for (pid, probe) in self.linkProbes where probe.newcomer == peer {
                     probe.timer.cancel()
                     self.linkProbes[pid] = nil
@@ -442,12 +462,15 @@ public final class HostSession: PlaySession {
                 if let probe { self.admit(probe.info, games: probe.games, from: probe.newcomer) }
             case let .message(data, from: peer):
                 self.receive(data, from: peer)
+                // Only a quiet link coming back can change the wish here; skip the check on every input otherwise.
+                if self.isDiscoverable { self.updateDiscoverability() }
             }
         }
     }
 
     private func receive(_ data: Data, from peer: PeerID) {
         guard !kickedPeers.contains(peer) else { return }
+        lastHeard[peer] = clock.now
         let message: WireMessage
         do {
             message = try WireCodec.decode(data)
@@ -469,6 +492,7 @@ public final class HostSession: PlaySession {
                 probe.timer.cancel()
                 linkProbes[pid] = nil
                 send(.kicked(reason: ClientSession.EndReason.alreadyJoinedMessage), to: [probe.newcomer])
+                updateDiscoverability()
                 return
             }
             guard let sent = pingsSent[nonce], let pid = playerOfPeer[peer] else { return }
@@ -562,11 +586,13 @@ public final class HostSession: PlaySession {
         }
         linkProbes[pid] = LinkProbe(nonce: nonce, old: old, newcomer: newcomer, info: info, games: games, timer: timer)
         send(.ping(nonce), to: [old])
+        updateDiscoverability()
     }
 
     /// The old link never answered: it is dead. Tell it (in case it was only slow) and give the newcomer the seat.
     private func oldLinkTimedOut(_ pid: PlayerID) {
         guard !hasLeft, let probe = linkProbes.removeValue(forKey: pid) else { return }
+        defer { updateDiscoverability() }
         guard transport.connectedPeers.contains(probe.newcomer) else { return }
         if peerOfPlayer[pid] == probe.old {
             send(.kicked(reason: ClientSession.EndReason.alreadyJoinedMessage), to: [probe.old])
@@ -688,6 +714,7 @@ public final class HostSession: PlaySession {
     func forget(peer: PeerID) {
         if let pid = playerOfPeer.removeValue(forKey: peer) { peerOfPlayer[pid] = nil }
         lastActionSeq[peer] = nil
+        lastHeard[peer] = nil
     }
 
     /// Removes a player from the lobby and, if they were in the running match, feeds `.playerLeft`.
@@ -703,8 +730,10 @@ public final class HostSession: PlaySession {
     /// Broadcasts the lobby. Every change of who is away goes through here, so it first brings the match's pause
     /// (`syncPause`) up to date.
     func publishLobby(except excluded: PeerID? = nil) {
+        if lobby.isHostAway != isInBackground { lobby.isHostAway = isInBackground }   // phones stop waiting in time
         syncPause()
         send(.lobby(lobby), to: playerPeers.filter { $0 != excluded })
+        updateDiscoverability()
     }
 
     /// Encodes and sends to the connected subset of `peers`; failures are logged. Pass `connected` (a snapshot of

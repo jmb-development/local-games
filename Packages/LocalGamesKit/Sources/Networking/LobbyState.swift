@@ -32,6 +32,10 @@ public struct LobbyState: Codable, Hashable, Sendable {
     /// saves it so that after a relaunch it can find this game again. Random and fresh for each hosted game; nil
     /// from older hosts and over FaceTime.
     public var rejoinToken: String?
+    /// True while the host's app is in the background (`HostSession.enterBackground()`): the host is away, maybe for
+    /// good, and every phone waits at most `ClientSession.reconnectGrace` for it before saying the host left.
+    /// Sent only while true; older hosts never send it.
+    public var isHostAway = false
 
     /// Creates a lobby snapshot.
     public init(sessionName: String, hostID: PlayerID, players: [PlayerInfo], selectedGameID: String? = nil,
@@ -55,7 +59,7 @@ public struct LobbyState: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case sessionName, hostID, players, selectedGameID, maxPlayers, isGameInProgress, awayPlayerIDs, botSkills
-        case gameVersions, gameSettings, isMatchPaused, rejoinToken
+        case gameVersions, gameSettings, isMatchPaused, rejoinToken, isHostAway
     }
 
     /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`, `gameVersions`, `gameSettings`,
@@ -74,6 +78,7 @@ public struct LobbyState: Codable, Hashable, Sendable {
         gameSettings = try c.decodeIfPresent([String: [String: String]].self, forKey: .gameSettings) ?? [:]
         isMatchPaused = try c.decodeIfPresent(Bool.self, forKey: .isMatchPaused) ?? false
         rejoinToken = try c.decodeIfPresent(String.self, forKey: .rejoinToken)
+        isHostAway = try c.decodeIfPresent(Bool.self, forKey: .isHostAway) ?? false
     }
 
     /// Encodes a snapshot as it always was; `gameSettings` only once the host has picked something, and
@@ -93,6 +98,7 @@ public struct LobbyState: Codable, Hashable, Sendable {
         if !gameSettings.isEmpty { try c.encode(gameSettings, forKey: .gameSettings) }
         if isMatchPaused { try c.encode(isMatchPaused, forKey: .isMatchPaused) }
         try c.encodeIfPresent(rejoinToken, forKey: .rejoinToken)
+        if isHostAway { try c.encode(isHostAway, forKey: .isHostAway) }
     }
 
     /// The picks for `game`'s settings: the host's where valid, the defaults otherwise (every setting present).

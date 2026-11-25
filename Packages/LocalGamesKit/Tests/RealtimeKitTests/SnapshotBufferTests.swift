@@ -219,6 +219,75 @@ final class SnapshotBufferTests: XCTestCase {
         XCTAssertNil(SnapshotBuffer<Snap>(tickInterval: 0).tickInterval, "non-positive interval means arrival timeline")
     }
 
+    // MARK: Adaptive delay
+
+    /// Delivers ticks `0..<count` arriving at `at(tick)` into `buffer` in arrival order, sampling at 120 Hz from
+    /// `from`; returns the shown tick and the delay on every frame.
+    private func play(_ buffer: inout SnapshotBuffer<Snap>, ticks count: Int, dt: Double, from: Double,
+                      at: (Int) -> Double) -> [(time: Double, tick: Double, delay: Double)] {
+        let arrivals = (0..<count).map { ($0, at($0)) }.sorted { $0.1 < $1.1 }
+        var next = 0
+        var frames: [(Double, Double, Double)] = []
+        var now = from
+        while next < arrivals.count {
+            while next < arrivals.count, arrivals[next].1 <= now {
+                buffer.insert(Snap(x: Double(arrivals[next].0)), tick: arrivals[next].0, receivedAt: arrivals[next].1)
+                next += 1
+            }
+            if let tick = buffer.samplePair(renderTime: now)?.tick { frames.append((now, tick, buffer.currentDelay(at: now))) }
+            now += 1.0 / 120
+        }
+        return frames
+    }
+
+    func testAdaptiveDelayStaysAtTheLeastDelayOnASteadyLink() {
+        let dt = 1.0 / 30
+        var buffer = SnapshotBuffer<Snap>(delay: 0.1, tickInterval: dt, adaptive: .standard)
+        let frames = play(&buffer, ticks: 300, dt: dt, from: 0.01) { Double($0) * dt + 0.01 + Double($0 % 3) * 0.005 }
+        for f in frames { XCTAssertEqual(f.delay, 0.1, accuracy: 1e-9) }
+    }
+
+    /// A link that stalls: the first stall freezes the view, and the burst after it carries on from the frozen
+    /// moment (no hop); the delay then grows to cover the stalls, so later ones don't freeze it at all.
+    func testAdaptiveDelayTakesUpStallsWithoutAHop() {
+        let dt = 1.0 / 30
+        let adaptive = SnapshotBuffer<Snap>.Adaptive.standard
+        var buffer = SnapshotBuffer<Snap>(delay: 0.1, tickInterval: dt, adaptive: adaptive)
+        // A 0.18 s stall at the start of every second: what was sent during it arrives when it ends.
+        func arrival(_ tick: Int) -> Double {
+            let sent = Double(tick) * dt
+            let second = sent.rounded(.down)
+            return sent - second < 0.18 && second >= 1 ? second + 0.18 : sent + 0.005
+        }
+        let frames = play(&buffer, ticks: 300, dt: dt, from: 0.005, at: arrival)
+        let steady = 1.0 / 120 / dt   // ticks a frame moves on a steady link
+        var frozenLate = 0
+        for (a, b) in zip(frames, frames.dropFirst()) {
+            let moved = b.tick - a.tick
+            XCTAssertGreaterThanOrEqual(moved, -1e-9, "never rewinds at \(b.time)")
+            XCTAssertLessThan(moved, steady * 1.5, "no hop at \(b.time)")
+            XCTAssertLessThanOrEqual(b.delay, adaptive.maxDelay + 1e-9)
+            if b.time > 4, moved < 1e-9 { frozenLate += 1 }
+        }
+        // A fixed 0.1 s delay freezes for ~10 frames in each of these stalls. Once the stalls are measured, at most
+        // the odd frame (a stall a touch longer than any before it).
+        XCTAssertLessThanOrEqual(frozenLate, 3, "once it has measured the stalls the view hardly ever freezes")
+        XCTAssertGreaterThan(frames.last!.delay, 0.18, "the delay covers the stall")
+    }
+
+    func testAdaptiveDelayIsForgottenWithTheBuffer() {
+        let dt = 1.0 / 30
+        var buffer = SnapshotBuffer<Snap>(delay: 0.1, tickInterval: dt, adaptive: .standard)
+        _ = play(&buffer, ticks: 60, dt: dt, from: 0) { Double($0) * dt + ($0 == 40 ? 0.25 : 0) + ($0 > 40 ? 0.25 : 0) }
+        XCTAssertGreaterThan(buffer.currentDelay(at: 3), 0.1)
+        buffer.removeAll()
+        XCTAssertEqual(buffer.currentDelay(at: 3), 0.1)
+        // Without a tick timeline the delay is always `delay`.
+        var arrivalTimeline = SnapshotBuffer<Snap>(delay: 0.1, adaptive: .standard)
+        _ = play(&arrivalTimeline, ticks: 60, dt: dt, from: 0) { Double($0) * dt + ($0 > 40 ? 0.25 : 0) }
+        XCTAssertEqual(arrivalTimeline.currentDelay(at: 3), 0.1)
+    }
+
     func testDrivenByManualClock() {
         let clock = ManualClock(100)
         var buffer = SnapshotBuffer<Vec2>(delay: 0.1, tickInterval: 0.05)

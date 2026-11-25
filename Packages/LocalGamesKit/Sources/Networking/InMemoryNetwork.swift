@@ -240,6 +240,11 @@ public final class InMemoryTransport: Transport {
     public var recordsEvents = false
     /// Events emitted while `recordsEvents` was on, in order (handy for assertions).
     public private(set) var eventLog: [TransportEvent] = []
+    /// What the session last asked through `setDiscoverable` (a real radio would advertise only while true).
+    /// Starts true, as a radio advertises from `start()`. Links are unaffected: tests check the state machine.
+    public private(set) var isDiscoverable = true
+    /// How many times `setDiscoverable` changed `isDiscoverable` (tests: no flapping).
+    public private(set) var discoverableChanges = 0
     private let hub: InMemoryHub
 
     init(localPeer: PeerID, hub: InMemoryHub) {
@@ -272,6 +277,16 @@ public final class InMemoryTransport: Transport {
         guard isStarted else { return }
         hub.unlinkAll(localPeer)
         isStarted = false
+    }
+
+    /// True: in-memory endpoints stand in for an advertising radio.
+    public var canPauseDiscovery: Bool { true }
+
+    /// Records the wish (see `isDiscoverable`).
+    public func setDiscoverable(_ discoverable: Bool) {
+        guard discoverable != isDiscoverable else { return }
+        isDiscoverable = discoverable
+        discoverableChanges += 1
     }
 
     func emit(_ event: TransportEvent) {

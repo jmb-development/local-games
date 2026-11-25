@@ -48,4 +48,61 @@ final class LaggedTransportTests: XCTestCase {
         XCTAssertLessThan(got, 160)
         XCTAssertNil(SimulatedLag.off.settings)
     }
+
+    // MARK: The link model
+
+    func testPeerToPeerLinkStallsThenDeliversInABurst() {
+        let dt = 1.0 / 30
+        XCTAssertEqual(SimulatedLag.peerToPeer.settings, .peerToPeer)
+        var model = LinkModel(settings: .peerToPeer, seed: 3)
+        var arrivals: [(sent: Double, at: Double)] = []
+        for k in 0..<300 {
+            let sent = Double(k) * dt
+            if let at = model.deliveryTime(sentAt: sent, reliable: true) { arrivals.append((sent, at)) }
+        }
+        XCTAssertEqual(arrivals.count, 300, "reliable messages are never lost")
+        let lateness = arrivals.map { $0.at - $0.sent }
+        XCTAssertLessThan(lateness.sorted()[150], 0.03, "most messages are near instant")
+        XCTAssertGreaterThan(lateness.max()!, 0.09, "some wait out a stall")
+        XCTAssertLessThan(lateness.max()!, 0.25)
+        XCTAssertEqual(arrivals.map(\.at), arrivals.map(\.at).sorted(), "a burst arrives in the order sent")
+        // Over ten seconds, several stalls: gaps between arrivals well over a tick.
+        let gaps = zip(arrivals.dropFirst(), arrivals).map { $0.at - $1.at }
+        XCTAssertGreaterThanOrEqual(gaps.filter { $0 > 0.09 }.count, 6)
+    }
+
+    func testLossesComeInRuns() {
+        var model = LinkModel(settings: .init(latency: 0, jitter: 0, unreliableDrop: 0.05, dropRun: 0.5), seed: 5)
+        let lost = (0..<20_000).map { model.deliveryTime(sentAt: Double($0) * 0.01, reliable: false) == nil }
+        let share = Double(lost.filter { $0 }.count) / Double(lost.count)
+        let afterLoss = zip(lost, lost.dropFirst()).filter(\.0)
+        let runOn = Double(afterLoss.filter(\.1).count) / Double(afterLoss.count)
+        XCTAssertGreaterThan(runOn, share * 4, "a loss makes the next one more likely")
+    }
+
+    func testTheSameSeedReplaysTheSameLink() {
+        var a = LinkModel(settings: .peerToPeer, seed: 11), b = LinkModel(settings: .peerToPeer, seed: 11)
+        for k in 0..<200 {
+            let t = Double(k) * 0.02
+            XCTAssertEqual(a.deliveryTime(sentAt: t, reliable: false), b.deliveryTime(sentAt: t, reliable: false))
+        }
+    }
+
+    func testStallsHoldBackLiveSendsToo() async throws {
+        let network = InMemoryNetwork()
+        let a = network.addPeer(named: "a"), b = network.addPeer(named: "b")
+        network.connect(a, to: b)
+        a.start(); b.start()
+        var got = 0
+        b.onEvent = { if case .message = $0 { got += 1 } }
+        // A stall from the very start (0 s after "the previous one") lasting 0.15 s.
+        let settings = LaggedTransport.Settings(latency: 0, jitter: 0, unreliableDrop: 0, stallEvery: 0...0,
+                                                stallLength: 0.15...0.15)
+        let lagged = LaggedTransport(wrapping: a, settings: settings)
+        for _ in 0..<3 { lagged.broadcast(Data("s".utf8), mode: .unreliable) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(got, 0, "held during the stall")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(got, 3, "then all at once")
+    }
 }

@@ -42,7 +42,10 @@ struct JoinView: View {
             browser?.restartDiscovery()   // access works now: clear the old error and look again
         }
         .navigationTitle("Join a game")
-        .onAppear { if !needsPrimer { startBrowsing() } }
+        .onAppear {
+            WiFiRadio.debugLog("join")
+            if !needsPrimer { startBrowsing() }
+        }
         .onDisappear(perform: stopBrowsing)
         .onChange(of: browser?.joinState) { _, state in handle(state) }
         // Back from Settings (Local Network turned on) or from another app: iOS may have stopped browsing.
@@ -173,6 +176,15 @@ private struct JoinBrowserContent: View {
                         }
                     }
                 }
+                // Always there for play in the room (not on a call, where joining doesn't use the radio).
+                if !isInCall {
+                    Label(NearbyTip.text, systemImage: "wifi")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, AppTheme.Spacing.xxs)
+                }
             }
             .padding(AppTheme.Spacing.gutter)
             // On an iPad the list of games sits in a readable centred column. No change on a phone.
@@ -212,7 +224,7 @@ private struct JoinBrowserContent: View {
             }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 StepRow(number: 1, text: "Ask a friend to open KTG and tap Host.", systemImage: "antenna.radiowaves.left.and.right")
-                StepRow(number: 2, text: "Keep your devices close, with Wi-Fi or Bluetooth on.", systemImage: "wave.3.right")
+                StepRow(number: 2, text: "Keep your devices close, with Wi-Fi on.", systemImage: "wave.3.right")
                 StepRow(number: 3, text: "Tap their game when it appears.", systemImage: "hand.tap.fill")
             }
             .padding(AppTheme.Spacing.m)
@@ -291,7 +303,7 @@ struct LocalNetworkHelpCard: View {
 
     var body: some View {
         InfoCard(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.duckEgg, title: title,
-                 message: "Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi and Bluetooth on. Everyone should be close together.") {
+                 message: "Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi on. Everyone should be close together.") {
             Button("Open Settings", systemImage: "gear") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }

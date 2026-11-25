@@ -71,6 +71,13 @@ public protocol Transport: AnyObject {
     /// The app is back from the background, where iOS may have stopped discovery: advertise (host) or browse
     /// (client) again. Links that survived are kept. Default: nothing.
     func restartDiscovery()
+    /// Host role: whether a phone looking for games can find this one (advertising). The host turns it off during
+    /// a match where nobody is missing, because advertising costs peer-to-peer Wi-Fi airtime, and back on as soon
+    /// as anyone drops. It does not touch links already up. Default: nothing (nothing to advertise).
+    func setDiscoverable(_ discoverable: Bool)
+    /// True when `setDiscoverable` does something (a radio that advertises). Only then does a host go quiet during a
+    /// match and ping its players to notice a dead link. Default: false (FaceTime, solo, wrappers).
+    var canPauseDiscovery: Bool { get }
     /// Last discovery problem worth showing (e.g. Local Network access denied); `nil` when fine. Default: `nil`.
     var lastError: String? { get }
 }
@@ -87,6 +94,10 @@ public extension Transport {
     func reconnect(to peer: PeerID) {}
     /// Default: does nothing (nothing to rediscover).
     func restartDiscovery() {}
+    /// Default: does nothing (nothing advertises).
+    func setDiscoverable(_ discoverable: Bool) {}
+    /// Default: false.
+    var canPauseDiscovery: Bool { false }
     /// Default: never reports a problem.
     var lastError: String? { nil }
 

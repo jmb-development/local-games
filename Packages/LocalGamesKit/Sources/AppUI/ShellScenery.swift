@@ -153,11 +153,10 @@ extension View {
 
 // MARK: - Invite ("get KTG so we can play")
 
-/// Where to send someone who doesn't have KTG yet. Set `download` to the App Store (or a public TestFlight) link
-/// when there is one; until then the invite is the message alone.
+/// Where to send someone who doesn't have KTG yet: the App Store page (KTG's Apple ID in App Store Connect).
 enum KTGLinks {
-    /// The app's download page. `nil` while KTG is on private TestFlight only.
-    static let download: URL? = nil
+    /// The app's App Store page.
+    static let download: URL? = URL(string: "https://apps.apple.com/app/id6829124821")
 
     /// The invite text: plain, no exclamation marks, with the link when there is one.
     static var inviteMessage: String {

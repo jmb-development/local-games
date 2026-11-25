@@ -332,10 +332,12 @@ public struct RaceFrame {
 /// triggering SwiftUI updates. Keep one per view in `@State`; feed it with the same clock for receive and frame.
 public final class RaceClient {
     public let me: PlayerID
-    /// Rivals are drawn 0.15 s in the past: peer-to-peer Wi-Fi often delivers updates in bursts a tenth of a second
-    /// or more apart, and a shorter delay ran the buffer dry (rivals stopped, then hopped). Near my kart they are
-    /// drawn on my own timeline anyway (`bringRivalsToMyTime`), so contact is unaffected.
-    public private(set) var buffer = SnapshotBuffer<Racing.PublicView>(capacity: 32, delay: 0.15, tickInterval: Racing.dt)
+    /// Rivals are drawn at least 0.15 s in the past, more when the link delivers late or in bursts (adaptive, up
+    /// to 0.3 s): peer-to-peer Wi-Fi often delivers updates in bursts a tenth of a second or more apart, and a
+    /// delay shorter than the gaps ran the buffer dry (rivals stopped, then hopped). Near my kart they are drawn on
+    /// my own timeline anyway (`bringRivalsToMyTime`), so contact is unaffected.
+    public private(set) var buffer = SnapshotBuffer<Racing.PublicView>(capacity: 32, delay: 0.15, tickInterval: Racing.dt,
+                                                                       adaptive: .standard)
     public private(set) var predictor = CarPredictor()
     public private(set) var trackID: RaceTrackID?
     public private(set) var track: Track?
@@ -376,6 +378,12 @@ public final class RaceClient {
     private var finishedRecorded = false
 
     public init(me: PlayerID) { self.me = me }
+
+    /// Rivals' delay follows the link (off only to measure what that brings, in tests).
+    var adaptsDelay: Bool {
+        get { buffer.adaptive != nil }
+        set { buffer.adaptive = newValue ? .standard : nil }
+    }
 
     /// My kart's prediction bumps into rivals (off only to measure what that brings, in tests).
     var predictsBumps: Bool {

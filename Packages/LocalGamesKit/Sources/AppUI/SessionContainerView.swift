@@ -399,7 +399,10 @@ struct SessionEnding: Equatable {
             self.init(title: "Lost connection to \(host)", symbol: "wifi.exclamationmark",
                       subtitle: isOnSharePlay
                         ? "Make sure you both stay on the call, then join again."
-                        : "Make sure you're both nearby with Wi-Fi or Bluetooth on, then join again.")
+                        : "If \(host) closed KTG, that game is over. If not, stay close with Wi-Fi on and join again.")
+        case .hostLeft:
+            self.init(title: "\(host) left the game", symbol: "door.left.hand.open",
+                      subtitle: "The game can't go on without them. You can start a new one from home.")
         case .versionMismatch:
             self.init(title: "Update needed", symbol: "arrow.down.app",
                       subtitle: "You and \(host) have different versions of KTG. Update both devices, then join again.")

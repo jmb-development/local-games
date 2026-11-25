@@ -79,7 +79,8 @@ public struct DuelFrame: Sendable {
 /// `TimelineView` without SwiftUI updates.
 ///
 /// What each phone draws (spec 8.4):
-/// - Rivals about 100 ms behind, between two snapshots (`SnapshotBuffer`); a jump over 90 u is not blended.
+/// - Rivals about 100 ms behind (more on a link that delivers in bursts: the buffer's adaptive delay), between two
+///   snapshots (`SnapshotBuffer`); a jump over 90 u is not blended.
 /// - My figure predicted (`FighterPredictor`), so it answers the thumb at once.
 /// - Peas in my present: each pea in the newest snapshot is flown on by `shotLead = min(0.30 s, time since it
 ///   arrived + rtt)`, the moment my own figure is drawn at, so what visibly reaches me is what the host judges.
@@ -90,7 +91,8 @@ public final class DuelClient {
     public let me: PlayerID
     private var cache: PerkDuel.PerkCache
     private var sender = DuelInputSender()
-    private var buffer = SnapshotBuffer<PerkDuel.PublicView>(capacity: 32, delay: 0.1, tickInterval: PerkDuel.Tuning.dt)
+    private var buffer = SnapshotBuffer<PerkDuel.PublicView>(capacity: 32, delay: 0.1, tickInterval: PerkDuel.Tuning.dt,
+                                                             adaptive: .standard)
     private var newest: PerkDuel.PublicView?
     private var mine = PerkDuel.PrivateView()
     private var mySeat: Int?

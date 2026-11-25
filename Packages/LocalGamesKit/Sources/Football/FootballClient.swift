@@ -459,7 +459,8 @@ public final class FootballClient {
     /// The most the near-ball blend changes per second while the ball stays in the same hands.
     public static let ballLeadRate: Double = 8
 
-    /// How far behind "now" a phone draws the snapshots: 100 ms covers FaceTime jitter.
+    /// How far behind "now" a phone draws the snapshots, at least: 100 ms covers FaceTime jitter, and the buffer
+    /// draws further behind (adaptive, up to 0.3 s) on a link that delivers in bursts, such as peer-to-peer Wi-Fi.
     public static let networkDelay: Double = 0.1
     /// On the host's own phone the snapshots come straight from its own steps (no network): one step plus a
     /// display frame of slack for the main thread is enough, so the ball and the other figurines are drawn about
@@ -470,7 +471,7 @@ public final class FootballClient {
     /// True on the phone that runs the match.
     public let isHost: Bool
     public private(set) var buffer = SnapshotBuffer<Football.PublicView>(capacity: 32, delay: FootballClient.networkDelay,
-                                                                          tickInterval: Football.dt)
+                                                                          tickInterval: Football.dt, adaptive: .standard)
     public private(set) var predictor = FigurePredictor()
     public private(set) var sender = FootballInputSender()
     public private(set) var buttons = Football.Buttons()
@@ -497,6 +498,7 @@ public final class FootballClient {
         self.isHost = isHost
         if isHost {
             buffer.delay = Self.hostDelay
+            buffer.adaptive = nil   // no network in between: the short delay stays
             sender.throttle = Football.dt
         }
     }

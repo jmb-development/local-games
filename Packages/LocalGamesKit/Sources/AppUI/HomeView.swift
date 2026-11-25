@@ -110,6 +110,13 @@ struct HomeView: View {
                                       filter: $model.filter, sideInset: sideInset)
                     }
                     gameGrid
+                    // Once the intro card (which carries the invite) is closed, the invite still has a home at the
+                    // end of the games, so KTG can always be shared.
+                    if introDismissed {
+                        InviteShareButton()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, AppTheme.Spacing.s)
+                    }
                 }
             }
             .padding(.bottom, AppTheme.Spacing.xl)

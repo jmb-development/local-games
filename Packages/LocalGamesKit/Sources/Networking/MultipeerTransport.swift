@@ -70,6 +70,8 @@ import Observation
 /// The v1 transport: MultipeerConnectivity over Wi-Fi and Bluetooth with zero setup.
 ///
 /// - Host role: advertises `MultipeerService.serviceType` with the session name and auto-accepts invitations.
+///   The session stops advertising during a match where nobody is missing (`setDiscoverable`) and starts again
+///   the moment anyone drops, so a dropped phone finds the host again.
 /// - Client role: browses, publishes `discoveredHosts`, and joins with `invite(_:)` (15 s timeout).
 ///
 /// One `MCSession` per transport (encryption required). The local `MCPeerID` display name is the
@@ -118,12 +120,18 @@ public final class MultipeerTransport: Transport {
     /// Host role: the game's rejoin token (`HostSession.rejoinToken`), advertised so a relaunched phone can find
     /// this game again. Set before `start()`.
     @ObservationIgnored public var rejoinToken: String?
+    /// Host role: whether this game is advertised (`setDiscoverable`). True from `start()` until the session says
+    /// nobody is missing from a running match.
+    public private(set) var isDiscoverable = true
 
     @ObservationIgnored private let mcPeer: MCPeerID
     @ObservationIgnored private let session: MCSession
     @ObservationIgnored private let proxy = MultipeerDelegateProxy()
-    @ObservationIgnored private var advertiser: MCNearbyServiceAdvertiser?
-    @ObservationIgnored private var browser: MCNearbyServiceBrowser?
+    /// Host role: the advertiser, started and stopped only through this (see `DiscoverySwitch`).
+    @ObservationIgnored private var advertising: DiscoverySwitch<MCNearbyServiceAdvertiser>?
+    /// Client role: the browser, started and stopped only through this (see `DiscoverySwitch`).
+    @ObservationIgnored private var browsing: DiscoverySwitch<MCNearbyServiceBrowser>?
+    @ObservationIgnored private let discoveryClock = LiveBotClock()
     @ObservationIgnored private var knownPeers: [PeerID: MCPeerID] = [:]
     @ObservationIgnored private var inviteTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var reconnectTarget: PeerID?
@@ -140,6 +148,40 @@ public final class MultipeerTransport: Transport {
         self.session = MCSession(peer: mc, securityIdentity: nil, encryptionPreference: .required)
         proxy.owner = self
         session.delegate = proxy
+        installDiscoverySwitches()
+    }
+
+    /// Fresh discovery switches for the role (at creation, and after `stop()` retired the old ones). Every stopped or
+    /// replaced MultipeerConnectivity object goes to `MultipeerRetirement`, never straight to deallocation.
+    private func installDiscoverySwitches() {
+        let mc = mcPeer
+        let proxy = proxy
+        switch role {
+        case let .host(sessionName):
+            advertising = DiscoverySwitch(clock: discoveryClock, hooks: .init(
+                make: { [weak self] in
+                    Self.makeAdvertiser(peer: mc, proxy: proxy, sessionName: sessionName, rejoinToken: self?.rejoinToken)
+                },
+                start: { $0.startAdvertisingPeer() },
+                stop: { $0.stopAdvertisingPeer() },
+                keep: { old in
+                    old.delegate = nil
+                    MultipeerRetirement.keep(old)
+                }))
+        case .client:
+            browsing = DiscoverySwitch(clock: discoveryClock, hooks: .init(
+                make: {
+                    let b = MCNearbyServiceBrowser(peer: mc, serviceType: MultipeerService.serviceType)
+                    b.delegate = proxy
+                    return b
+                },
+                start: { $0.startBrowsingForPeers() },
+                stop: { $0.stopBrowsingForPeers() },
+                keep: { old in
+                    old.delegate = nil
+                    MultipeerRetirement.keep(old)
+                }))
+        }
     }
 
     /// MCPeerID display names must be 1...63 UTF-8 bytes (MC throws otherwise); leave room for the 5-byte `#suffix`.
@@ -155,14 +197,32 @@ public final class MultipeerTransport: Transport {
         isRunning = true
         lastError = nil
         switch role {
-        case let .host(sessionName):
-            startAdvertising(sessionName: sessionName)
+        case .host:
+            if isDiscoverable { advertising?.turnOn() }
         case .client:
-            startBrowsing()
+            browsing?.turnOn()
         }
     }
 
-    private func startAdvertising(sessionName: String) {
+    /// True for the host role, which advertises.
+    public var canPauseDiscovery: Bool {
+        if case .host = role { return true }
+        return false
+    }
+
+    /// Host role: stops advertising (a full match with nobody missing) or starts it again (someone dropped, back in
+    /// the lobby). Connected phones stay connected either way. The same advertiser is stopped and started
+    /// (`DiscoverySwitch`: never twice, and not again within half a second of a stop).
+    public func setDiscoverable(_ discoverable: Bool) {
+        guard case .host = role, discoverable != isDiscoverable else { return }
+        isDiscoverable = discoverable
+        NetworkLog.log("multipeer: advertising \(discoverable ? "on" : "off")")
+        guard isRunning else { return }
+        if discoverable { advertising?.turnOn() } else { advertising?.turnOff() }
+    }
+
+    private static func makeAdvertiser(peer mcPeer: MCPeerID, proxy: MultipeerDelegateProxy, sessionName: String,
+                                       rejoinToken: String?) -> MCNearbyServiceAdvertiser {
         // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
         var info = [MultipeerService.sessionNameKey:
                         MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
@@ -172,37 +232,27 @@ public final class MultipeerTransport: Transport {
         }
         let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
         adv.delegate = proxy
-        adv.startAdvertisingPeer()
-        advertiser = adv
-    }
-
-    private func startBrowsing() {
-        let b = MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
-        b.delegate = proxy
-        b.startBrowsingForPeers()
-        browser = b
+        return adv
     }
 
     /// Back from the background, where iOS may have stopped the advertiser or browser of a suspended app: starts a
-    /// fresh one. Links that are still up are untouched. A host always advertises again (its players look for it
+    /// fresh one. Links that are still up are untouched. A host advertises again unless it is quiet on purpose
+    /// (`setDiscoverable(false)`: a running match with nobody missing; its players look for it
     /// by its unchanged `PeerID`); a client browses again only while it has no host or is getting back to one, and
     /// a reconnecting client re-invites its host as soon as it shows up.
     public func restartDiscovery() {
         guard isRunning else { return }
         switch role {
-        case let .host(sessionName):
-            advertiser?.stopAdvertisingPeer()
-            advertiser?.delegate = nil
-            advertiser = nil
+        case .host:
             lastError = nil   // a fresh try (e.g. back from turning Local Network on in Settings)
-            startAdvertising(sessionName: sessionName)
+            // A fresh advertiser; it starts only if wanted (a full match with nobody missing stays quiet, and the
+            // session turns it back on when someone drops).
+            advertising?.restart()
         case .client:
             guard reconnectTarget != nil || connectedPeers.isEmpty else { return }
-            browser?.stopBrowsingForPeers()
-            browser?.delegate = nil
-            browser = nil
             lastError = nil
-            startBrowsing()
+            browsing?.restart()
+            browsing?.turnOn()
             retryReconnect()
         }
     }
@@ -211,12 +261,11 @@ public final class MultipeerTransport: Transport {
     public func stop() {
         guard isRunning else { return }
         isRunning = false
-        advertiser?.stopAdvertisingPeer()
-        advertiser?.delegate = nil
-        advertiser = nil
-        browser?.stopBrowsingForPeers()
-        browser?.delegate = nil
-        browser = nil
+        // Stopped once and kept alive while MultipeerConnectivity cleans up (`DiscoverySwitch`), even if this
+        // transport is released right after.
+        advertising?.retire()
+        browsing?.retire()
+        installDiscoverySwitches()   // in case this transport is started again
         inviteTimeoutTask?.cancel()
         inviteTimeoutTask = nil
         reconnectTarget = nil
@@ -236,8 +285,8 @@ public final class MultipeerTransport: Transport {
     /// reaches the other phones. `MCSession.send` only queues; an immediate `disconnect()` usually drops it.
     public func stopAfterFlushing() {
         guard isRunning else { return }
-        advertiser?.stopAdvertisingPeer()
-        browser?.stopBrowsingForPeers()
+        advertising?.turnOff()   // `stop()` later retires them without stopping them a second time
+        browsing?.turnOff()
         reconnectTarget = nil
         reconnectTask?.cancel()
         guard !connectedPeers.isEmpty else { return stop() }
@@ -249,15 +298,13 @@ public final class MultipeerTransport: Transport {
     }
 
     /// Client role: browses again and keeps re-inviting `peer` (the host) until it is connected or `stop()`.
-    /// The host keeps advertising during a match and its `PeerID` never changes, so it is found by identity.
+    /// The host advertises again as soon as it notices a player is missing (`HostSession.wantsDiscoverable`) and its
+    /// `PeerID` never changes, so it is found by identity.
     public func reconnect(to peer: PeerID) {
         guard case .client = role, isRunning, !connectedPeers.contains(peer) else { return }
         reconnectTarget = peer
         if case .failed = joinState { joinState = .idle }
-        let b = browser ?? MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
-        b.delegate = proxy
-        b.startBrowsingForPeers()
-        browser = b
+        browsing?.turnOn()   // the same browser, started only if it isn't already
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -294,7 +341,7 @@ public final class MultipeerTransport: Transport {
 
     /// Client role: asks `host` to let us in. Watch `joinState`; on success `.peerConnected(host.peer)` fires.
     public func invite(_ host: DiscoveredHost) {
-        guard case .client = role, isRunning, let browser, let mc = knownPeers[host.peer] else {
+        guard case .client = role, isRunning, let browser = browsing?.currentObject(), let mc = knownPeers[host.peer] else {
             joinState = .failed("\(host.sessionName) is no longer nearby")
             return
         }
@@ -310,7 +357,7 @@ public final class MultipeerTransport: Transport {
         inviteTimeoutTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(MultipeerService.inviteTimeout + 1))
             guard !Task.isCancelled, let self, self.joinState == .inviting(host.peer) else { return }
-            self.joinState = .failed("Couldn't join \(host.sessionName). Keep both devices close with Wi-Fi or Bluetooth on.")
+            self.joinState = .failed("Couldn't join \(host.sessionName). Keep both devices close with Wi-Fi on.")
         }
     }
 
@@ -331,7 +378,7 @@ public final class MultipeerTransport: Transport {
             if joinState == .inviting(id) {
                 joinState = .connected(id)
                 inviteTimeoutTask?.cancel()
-                browser?.stopBrowsingForPeers()   // joined: save radio and battery
+                browsing?.turnOff()   // joined: save radio and battery
             }
             onEvent?(.peerConnected(id))
         case .notConnected:
@@ -394,6 +441,20 @@ public final class MultipeerTransport: Transport {
     fileprivate func discoveryFailed(_ error: Error) {
         NetworkLog.log("multipeer: discovery failed: \(error)")
         lastError = "Couldn't search for nearby devices. Allow Local Network access for KTG in Settings."
+    }
+}
+
+/// Holds stopped MultipeerConnectivity browsers and advertisers for a few seconds before they are released.
+/// Stopping one schedules Bonjour clean-up on the main run loop; releasing the object before that runs crashed the
+/// app in CFNetwork (`_BrowserCancel`). See `DiscoverySwitch`.
+@MainActor
+enum MultipeerRetirement {
+    /// Long enough for the clean-up queued by a stop to run many times over.
+    static let holdSeconds: TimeInterval = 3
+
+    static func keep(_ object: AnyObject) {
+        let box = MainQueueBox(value: object)
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdSeconds) { withExtendedLifetime(box) {} }
     }
 }
 

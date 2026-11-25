@@ -94,7 +94,9 @@ final class HostLifecycleTests: XCTestCase {
             XCTAssertTrue(t.clients.allSatisfy(\.isReconnecting), "\(lag): still waiting at 89.5 s")
             t.clock.advance(by: 0.5)
             XCTAssertTrue(t.clients.allSatisfy { $0.phase == .disconnected }, "\(lag): gave up at 90 s")
-            XCTAssertTrue(t.clients.allSatisfy { $0.endReason == .lostConnection }, "\(lag)")
+            // A phone that heard the host go away says the host left; one whose link went first lost it.
+            XCTAssertTrue(t.clients.allSatisfy { $0.endReason == ($0.lobby.isHostAway ? .hostLeft : .lostConnection) },
+                          "\(lag)")
 
             // The host comes back later: the seats get a fresh hold, so a phone that rejoins still finds its seat.
             t.host.returnToForeground()
@@ -223,5 +225,89 @@ final class HostLifecycleTests: XCTestCase {
         t.host.leave()
         t.host.enterBackground()
         XCTAssertFalse(t.host.isInBackground, "a session that ended ignores the app's lifecycle")
+    }
+
+    // MARK: - The host leaves (and the radio may not notice)
+
+    /// The host's app goes to the background and never comes back (closed from the app switcher, or iOS ended it),
+    /// while every phone's radio still shows it connected: no phone waits forever. After the reconnect window each
+    /// says the host left, with the way home. Real-time and turn-based alike, so lobby or game, nobody is stuck.
+    func testPhonesStopWaitingForAHostThatWentAwayAndNeverCameBack() async throws {
+        for (lag, game) in localPlayLagProfiles.flatMap({ lag in ["tally", "fast-tally"].map { (lag, $0) } }) {
+            let t = LocalPlayTable(clients: 2, lag: lag)
+            let started = await t.start(game)
+            XCTAssertTrue(started, "\(lag) \(game)")
+            t.host.enterBackground()
+            let told = await waitUntil(timeout: t.timeout) { t.clients.allSatisfy(\.lobby.isHostAway) }
+            XCTAssertTrue(told, "\(lag) \(game): every phone hears the host is away")
+            // The host's app is gone; its links still look connected.
+            t.radios[0].onEvent = nil
+            t.clock.advance(by: ClientSession.defaultReconnectGrace - 1)
+            XCTAssertTrue(t.clients.allSatisfy { $0.phase.kind == .playing }, "\(lag) \(game): still waiting")
+            t.clock.advance(by: 1)
+            for c in t.clients {
+                XCTAssertEqual(c.phase, .disconnected, "\(lag) \(game): not waiting forever")
+                XCTAssertEqual(c.endReason, .hostLeft, "\(lag) \(game)")
+            }
+        }
+    }
+
+    /// The same in the lobby (nothing to play, nothing paused): the wait still ends.
+    func testLobbyPhonesStopWaitingForAnAwayHost() async throws {
+        let t = LocalPlayTable(clients: 1, lag: .off)
+        let joined = await t.joined()
+        XCTAssertTrue(joined)
+        t.host.enterBackground()
+        await t.network.settle()
+        XCTAssertTrue(t.clients[0].lobby.isHostAway)
+        t.clock.advance(by: ClientSession.defaultReconnectGrace)
+        XCTAssertEqual(t.clients[0].endReason, .hostLeft)
+    }
+
+    /// A host back in time: nobody gives up, now or later, and the flag is gone from every phone.
+    func testAHostBackInTimeEndsTheWait() async throws {
+        for lag in localPlayLagProfiles {
+            let t = LocalPlayTable(clients: 2, lag: lag)
+            let started = await t.start("fast-tally")
+            XCTAssertTrue(started, "\(lag)")
+            t.host.enterBackground()
+            _ = await waitUntil(timeout: t.timeout) { t.clients.allSatisfy(\.lobby.isHostAway) }
+            t.clock.advance(by: 80)
+            t.host.returnToForeground()
+            let back = await waitUntil(timeout: t.timeout) { t.clients.allSatisfy { !$0.lobby.isHostAway } }
+            XCTAssertTrue(back, "\(lag)")
+            t.clock.advance(by: 600)
+            XCTAssertTrue(t.clients.allSatisfy { $0.phase.kind == .playing && $0.endReason == nil }, "\(lag)")
+            t.host.leave()
+        }
+    }
+
+    /// A phone in the background doesn't count the wait for an away host; it gets a fresh one when it is back.
+    func testAClientInTheBackgroundDoesNotCountTheHostsTimeAway() async throws {
+        let t = LocalPlayTable(clients: 1, lag: .off)
+        let started = await t.start("tally")
+        XCTAssertTrue(started)
+        let client = t.clients[0]
+        t.host.enterBackground()
+        await t.network.settle()
+        client.enterBackground()
+        t.clock.advance(by: 600)
+        XCTAssertEqual(client.phase.kind, .playing)
+        client.returnToForeground()
+        t.clock.advance(by: ClientSession.defaultReconnectGrace - 1)
+        XCTAssertEqual(client.phase.kind, .playing)
+        t.clock.advance(by: 1)
+        XCTAssertEqual(client.endReason, .hostLeft)
+    }
+
+    /// The away flag never reaches the wire while the host is here, so an ordinary lobby is what it always was, and
+    /// a lobby from an older host (no flag) reads as not away.
+    func testTheAwayFlagIsSentOnlyWhileAway() throws {
+        var lobby = LobbyState(sessionName: "Kitchen", hostID: PlayerID("h"), players: [])
+        let plain = try JSONEncoder().encode(lobby)
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("isHostAway"))
+        XCTAssertFalse(try JSONDecoder().decode(LobbyState.self, from: plain).isHostAway, "older hosts: not away")
+        lobby.isHostAway = true
+        XCTAssertTrue(try JSONDecoder().decode(LobbyState.self, from: JSONEncoder().encode(lobby)).isHostAway)
     }
 }

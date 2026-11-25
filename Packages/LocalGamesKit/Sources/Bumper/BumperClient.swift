@@ -306,8 +306,9 @@ public struct BumperFrame {
 /// RealityKit's update event every frame without triggering SwiftUI updates. Feed it with one clock for receiving, sending and drawing.
 public final class BumperClient {
     public let me: PlayerID
+    /// Others drawn at least 100 ms behind, more on a link that delivers in bursts (adaptive, up to 0.3 s).
     public private(set) var buffer = SnapshotBuffer<Bumper.PublicView>(capacity: 32, delay: 0.1,
-                                                                        tickInterval: Bumper.dt)
+                                                                        tickInterval: Bumper.dt, adaptive: .standard)
     public private(set) var predictor = PuckPredictor()
     public private(set) var sender = BumperInputSender()
     /// Local time when Bonk is ready again.

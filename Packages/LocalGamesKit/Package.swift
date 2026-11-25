@@ -28,7 +28,7 @@ var targets: [Target] = [
     .testTarget(name: "MentalPokerTests", dependencies: ["MentalPoker"]),
 
     .target(name: "RealtimeKit", dependencies: ["GameCore"]),
-    .testTarget(name: "RealtimeKitTests", dependencies: ["RealtimeKit"]),
+    .testTarget(name: "RealtimeKitTests", dependencies: ["RealtimeKit", "Networking"]),
 
     .target(name: "Networking", dependencies: ["GameCore"]),
     .testTarget(name: "NetworkingTests", dependencies: ["Networking", "GameCore", "TicTacToe"]),

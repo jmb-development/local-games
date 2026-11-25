@@ -79,7 +79,9 @@ struct HostSetupView: View {
                         .creamListRow()
                 }
                 if !isInCall {
-                    Label("Keep your devices close, with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
+                    Label("Keep your devices close. No internet needed.", systemImage: "wave.3.right")
+                        .creamListRow()
+                    Label(NearbyTip.text, systemImage: "wifi")
                         .creamListRow()
                     Label("Playing with someone far away? Start a phone or FaceTime call first, then come back here.",
                           systemImage: "video.fill")
@@ -125,6 +127,7 @@ struct HostSetupView: View {
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: chosenGameID)
+        .onAppear { WiFiRadio.debugLog("host setup") }
         .sheet(isPresented: $showingPrimer, onDismiss: {
             guard hostAfterPrimer else { return }
             hostAfterPrimer = false
