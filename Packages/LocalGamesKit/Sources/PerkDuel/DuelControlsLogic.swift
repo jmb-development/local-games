@@ -23,6 +23,8 @@ public enum DuelStick {
     public static let downOn = 0.6
     /// Points the aim thumb must move before the drag aims; released sooner than `tapTime` without that is a tap.
     public static let aimThreshold = 14.0, tapTime = 0.18
+    /// An aimed thumb brought back this close to the stick's centre cancels: letting go there flicks nothing.
+    public static let cancelRadius = 14.0
     /// A thumb that landed on Jump or Roll aims only once it has slid this far from where it landed (about the
     /// button's rim), so a thumb rolling a little while it holds Jump never starts flicking.
     public static let buttonArm = 28.0
@@ -91,9 +93,9 @@ public enum DuelStick {
 /// One thumb on the aim pad, from touch-down to lift. Pure state; the view feeds it the thumb's positions and the
 /// input loop reads it.
 ///
-/// Holding flicks, but only once the touch has shown it is not a tap: it has aimed (dragged past the threshold),
-/// or it has been down for `tapTime`. Otherwise a quick tap would also send a hold flick in the old aim direction
-/// before its auto-aimed flick.
+/// Aim and release: dragging aims (the arc shows) and letting go flicks once along the aim (`releaseAim`). Dragging
+/// back into the centre (`isCancelling`) and letting go there flicks nothing. A quick tap without a drag is one
+/// auto-aimed flick (`isTap`).
 public struct DuelAimTouch: Equatable, Sendable {
     /// When the thumb went down (seconds, the view's clock).
     public var downAt: Double
@@ -129,8 +131,19 @@ public struct DuelAimTouch: Equatable, Sendable {
         }
     }
 
-    /// Whether the figure should be flicking now.
+    /// Whether the figure should be flicking now (the old hold-to-fire model; kept for tools and tests).
     public func fires(at now: Double) -> Bool { dragged || now - downAt >= DuelStick.tapTime }
+
+    /// The thumb has aimed and is now back in the centre: letting go here cancels the flick.
+    public var isCancelling: Bool {
+        dragged && location.distance(to: origin) < DuelStick.cancelRadius
+    }
+
+    /// Aiming now: dragged and not in the cancel zone. Draws the arc and the arrow.
+    public var isAiming: Bool { dragged && !isCancelling && aimed != nil }
+
+    /// The aim (direction times power) to flick when this thumb lets go, or nil (never aimed, or cancelled).
+    public var releaseAim: Vec2? { isAiming ? aimed : nil }
 
     /// Whether lifting the thumb at `now` makes this touch a tap.
     public func isTap(liftedAt now: Double) -> Bool { DuelStick.isTap(duration: now - downAt, dragged: dragged) }

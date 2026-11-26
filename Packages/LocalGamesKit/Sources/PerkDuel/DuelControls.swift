@@ -9,6 +9,9 @@ import RealtimeKit
 // (`PerkDuelView.pushInput`). Thumb state lives in gesture state, so a cancelled touch can never leave the figure
 // running or flicking.
 
+/// How solid the aim ring is under the thumb (the kit's default, 0.4, read as too see-through over the rooms).
+private let duelRingFill = 0.75
+
 /// One thumb on the move stick: where it landed (the centre, trailing the thumb past full travel) and where it is.
 struct DuelMoveTouch: Equatable {
     var origin: Vec2
@@ -46,7 +49,7 @@ struct DuelMoveStick: View {
                 .position(rest)
                 .opacity(touch == nil ? 1 : 0)
             JoystickRing(origin: touch?.origin.cgPoint ?? rest, knob: touch?.knob, isActive: touch != nil, tint: tint,
-                         travel: CGFloat(DuelStick.travel), idle: .hidden)
+                         travel: CGFloat(DuelStick.travel), idle: .hidden, activeFill: duelRingFill)
         }
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -66,9 +69,9 @@ struct DuelMoveStick: View {
     }
 }
 
-/// The aim zone: a floating stick wherever the right thumb lands. Push toward where the pea should go; the
-/// longer the push, the further it flies. Holding keeps flicking; a tap without a drag does nothing. `onTap` is
-/// VoiceOver's activate only (one auto-aimed flick, since a drag is not available there).
+/// The aim zone: a floating stick wherever the right thumb lands. Push toward where the pea should go (the
+/// longer the push, the further it flies) and let go to flick; slide back into the centre and let go to cancel.
+/// A quick tap flicks once at the nearest rival (`PerkDuelView.thumbLifted`). `onTap` is VoiceOver's activate.
 struct DuelAimPad: View {
     /// The ring's resting centre, in this zone's own points.
     let rest: CGPoint
@@ -94,10 +97,12 @@ struct DuelAimPad: View {
             if let touch {
                 let knob = (touch.origin + (touch.location - touch.origin).clamped(length: DuelStick.travel)).cgPoint
                 JoystickRing(origin: touch.origin.cgPoint, knob: knob, isActive: true, tint: tint,
-                             travel: CGFloat(DuelStick.travel))
-                if let aimed = touch.aimed {
+                             travel: CGFloat(DuelStick.travel), activeFill: duelRingFill)
+                if touch.isAiming, let aimed = touch.aimed {
                     AimArrow(direction: aimed, color: mark)
                         .position(touch.origin.cgPoint)
+                } else if touch.isCancelling {
+                    CancelMark().position(touch.origin.cgPoint)
                 }
             } else {
                 ThumbHint(symbol: "scope", covered: covered)
@@ -115,9 +120,20 @@ struct DuelAimPad: View {
         .accessibilityElement()
         .accessibilityLabel(Text("Aim and flick"))
         .accessibilityValue(Text(peas ?? ""))
-        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Holding while falling slows your fall for a moment. Activate to flick at the nearest rival."))
+        .accessibilityHint(Text("Drag toward where the pea should go and let go to flick. Aiming while falling slows your fall for a moment. Activate to flick at the nearest rival."))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
+    }
+}
+
+/// An aimed thumb back in the centre of its ring: letting go here flicks nothing.
+private struct CancelMark: View {
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: 18, weight: .heavy))
+            .foregroundStyle(KitchenPalette.contact.color)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -132,15 +148,16 @@ private struct ThumbHint: View {
         let size = CGFloat(DuelControlsLayout.hintSize)
         ZStack {
             Circle()
-                .fill(AppTheme.Surface.card.opacity(0.55))
-                .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 1.5) }
+                .fill(AppTheme.Surface.card.opacity(0.85))
+                .overlay { Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 2) }
                 .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.2), lineWidth: 1).padding(1.5) }
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(AppTheme.Ink.secondary)
         }
         .frame(width: size, height: size)
-        .opacity(covered ? 0.15 : 0.45)
+        // Players lost the faint hint against busy rooms; it stays clear while a figure is under it.
+        .opacity(covered ? 0.4 : 0.9)
         .animation(AppTheme.Motion.state, value: covered)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -216,10 +233,12 @@ private struct DragThroughButton<Label: View>: View {
                     if let touch, touch.dragged {
                         let knob = (touch.origin + (touch.location - touch.origin).clamped(length: DuelStick.travel)).cgPoint
                         JoystickRing(origin: touch.origin.cgPoint, knob: knob, isActive: true, tint: tint,
-                                     travel: CGFloat(DuelStick.travel))
-                        if let aimed = touch.aimed {
+                                     travel: CGFloat(DuelStick.travel), activeFill: duelRingFill)
+                        if touch.isAiming, let aimed = touch.aimed {
                             AimArrow(direction: aimed, color: mark)
                                 .position(touch.origin.cgPoint)
+                        } else if touch.isCancelling {
+                            CancelMark().position(touch.origin.cgPoint)
                         }
                     }
                 }

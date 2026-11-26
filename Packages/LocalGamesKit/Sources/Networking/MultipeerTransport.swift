@@ -17,8 +17,10 @@ public enum MultipeerService {
     public static let rejoinTokenKey = "rejoin"
     /// Longest rejoin token advertised; longer ones are left out rather than cut (a cut token never matches).
     public static let maxRejoinTokenBytes = 64
-    /// How long a client waits for a host to accept an invitation.
-    public static let inviteTimeout: TimeInterval = 15
+    /// How long a client waits for a host to accept one invitation. Generous: with no Wi-Fi network (a plane, a
+    /// car) or a poor one, MultipeerConnectivity first tries the network's addresses, gives up on them, and only then
+    /// finishes over peer-to-peer Wi-Fi or Bluetooth, which can take well over ten seconds.
+    public static let inviteTimeout: TimeInterval = 20
     /// `stopAfterFlushing()`: how long queued messages get before the session disconnects.
     static let flushDelay: Duration = .milliseconds(400)
     /// `reconnect(to:)`: how often a client checks whether to invite the lost host again.
@@ -41,6 +43,30 @@ public enum MultipeerService {
             bytes += n
         }
         return out
+    }
+}
+
+/// How a client retries joining a host (`MultipeerTransport.invite`). A first handshake that fails is common
+/// without a shared Wi-Fi network (issue 75: two phones side by side on a plane saw each other's games but every join
+/// was "rejected"), and a second one on a fresh radio session usually gets through. Pure, so the numbers are
+/// tested off the phone.
+public struct InviteRetryPolicy: Hashable, Sendable {
+    /// Invitations sent in all before the join is reported failed.
+    public var maxAttempts: Int
+    /// Pause before the second invitation; each later one waits this much longer again.
+    public var backoff: TimeInterval
+
+    public init(maxAttempts: Int = 3, backoff: TimeInterval = 0.75) {
+        self.maxAttempts = max(1, maxAttempts)
+        self.backoff = max(0, backoff)
+    }
+
+    public static let standard = InviteRetryPolicy()
+
+    /// After `attempt` (1-based) failed: the pause before trying again, or nil to give up.
+    public func delay(afterFailedAttempt attempt: Int) -> TimeInterval? {
+        guard attempt >= 1, attempt < maxAttempts else { return nil }
+        return backoff * Double(attempt)
     }
 }
 
@@ -111,6 +137,11 @@ public final class MultipeerTransport: Transport {
     public private(set) var discoveredHosts: [DiscoveredHost] = []
     /// Join progress (client role).
     public private(set) var joinState: JoinState = .idle
+    /// Client role: which invitation of the current join this is (1 = the first; more means a retry is under way,
+    /// see `InviteRetryPolicy`). 0 when not joining.
+    public private(set) var inviteAttempt = 0
+    /// Client role: how failed invitations are retried.
+    @ObservationIgnored public var retryPolicy = InviteRetryPolicy.standard
     /// Last discovery/connection problem, for the UI (e.g. local network permission denied).
     public private(set) var lastError: String?
     /// True between `start()` and `stop()`.
@@ -125,7 +156,9 @@ public final class MultipeerTransport: Transport {
     public private(set) var isDiscoverable = true
 
     @ObservationIgnored private let mcPeer: MCPeerID
-    @ObservationIgnored private let session: MCSession
+    /// The radio session. A client that is connected to nobody gets a fresh one before re-inviting a host
+    /// (`freshClientSession`): a session whose handshake failed can stay wedged and fail every later one.
+    @ObservationIgnored private var session: MCSession
     @ObservationIgnored private let proxy = MultipeerDelegateProxy()
     /// Host role: the advertiser, started and stopped only through this (see `DiscoverySwitch`).
     @ObservationIgnored private var advertising: DiscoverySwitch<MCNearbyServiceAdvertiser>?
@@ -134,6 +167,7 @@ public final class MultipeerTransport: Transport {
     @ObservationIgnored private let discoveryClock = LiveBotClock()
     @ObservationIgnored private var knownPeers: [PeerID: MCPeerID] = [:]
     @ObservationIgnored private var inviteTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var inviteRetryTask: Task<Void, Never>?
     @ObservationIgnored private var reconnectTarget: PeerID?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
@@ -145,10 +179,34 @@ public final class MultipeerTransport: Transport {
         self.role = role
         let mc = MCPeerID(displayName: peer.rawValue)
         self.mcPeer = mc
-        self.session = MCSession(peer: mc, securityIdentity: nil, encryptionPreference: .required)
+        self.session = Self.makeSession(peer: mc)
         proxy.owner = self
         session.delegate = proxy
         installDiscoverySwitches()
+    }
+
+    /// A radio session. Encryption is `.optional`, not `.required`: the extra encrypted handshake is what most
+    /// often fails on a slow link or with no Wi-Fi network, and it adds nothing the games need (moves and views; the
+    /// card games that hide secrets encrypt them themselves, `MentalPoker`). `.optional` still connects to a phone on
+    /// an older build that requires encryption (and then encrypts).
+    private static func makeSession(peer: MCPeerID) -> MCSession {
+        MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .optional)
+    }
+
+    /// Whether a delegate callback came from the session in use (not one replaced by `freshClientSession`).
+    fileprivate func isCurrent(_ s: MCSession) -> Bool { s === session }
+
+    /// Client role, connected to nobody: replaces the radio session with a fresh one before a retry. The old one is
+    /// disconnected, cut off from the delegate and kept alive a few seconds while MultipeerConnectivity cleans up.
+    private func freshClientSession() {
+        guard case .client = role, connectedPeers.isEmpty else { return }
+        let old = session
+        old.delegate = nil
+        old.disconnect()
+        MultipeerRetirement.keep(old)
+        session = Self.makeSession(peer: mcPeer)
+        session.delegate = proxy
+        NetworkLog.log("multipeer: fresh session for a retry")
     }
 
     /// Fresh discovery switches for the role (at creation, and after `stop()` retired the old ones). Every stopped or
@@ -268,6 +326,9 @@ public final class MultipeerTransport: Transport {
         installDiscoverySwitches()   // in case this transport is started again
         inviteTimeoutTask?.cancel()
         inviteTimeoutTask = nil
+        inviteRetryTask?.cancel()
+        inviteRetryTask = nil
+        inviteAttempt = 0
         reconnectTarget = nil
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -340,8 +401,10 @@ public final class MultipeerTransport: Transport {
     }
 
     /// Client role: asks `host` to let us in. Watch `joinState`; on success `.peerConnected(host.peer)` fires.
+    /// A failed or unanswered invitation is retried by itself (`retryPolicy`, on a fresh radio session) while
+    /// `joinState` stays `.inviting`; only the last failure is reported.
     public func invite(_ host: DiscoveredHost) {
-        guard case .client = role, isRunning, let browser = browsing?.currentObject(), let mc = knownPeers[host.peer] else {
+        guard case .client = role, isRunning, browsing?.currentObject() != nil, knownPeers[host.peer] != nil else {
             joinState = .failed("\(host.sessionName) is no longer nearby")
             return
         }
@@ -351,14 +414,54 @@ public final class MultipeerTransport: Transport {
         }
         // A second tap while the first invitation is pending would make MC run two handshakes for one peer.
         if joinState == .inviting(host.peer) { return }
+        inviteRetryTask?.cancel()
+        inviteAttempt = 1
         joinState = .inviting(host.peer)
+        sendInvitation(to: host)
+    }
+
+    /// Sends one invitation for the join under way and arms its timeout.
+    private func sendInvitation(to host: DiscoveredHost) {
+        guard let browser = browsing?.currentObject(), let mc = knownPeers[host.peer] else {
+            return inviteFailed(host, reason: "\(host.sessionName) is no longer nearby")
+        }
+        NetworkLog.log("multipeer: inviting \(host.peer.rawValue), attempt \(inviteAttempt)")
         browser.invitePeer(mc, to: session, withContext: nil, timeout: MultipeerService.inviteTimeout)
         inviteTimeoutTask?.cancel()
+        let attempt = inviteAttempt
         inviteTimeoutTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(MultipeerService.inviteTimeout + 1))
-            guard !Task.isCancelled, let self, self.joinState == .inviting(host.peer) else { return }
-            self.joinState = .failed("Couldn't join \(host.sessionName). Keep both devices close with Wi-Fi on.")
+            guard !Task.isCancelled, let self, self.joinState == .inviting(host.peer), self.inviteAttempt == attempt else { return }
+            self.inviteFailed(host, reason: Self.joinFailedMessage(host))
         }
+    }
+
+    /// One invitation failed (declined, dropped mid-handshake or timed out): tries again on a fresh radio session
+    /// after a short pause, or reports `reason` once the attempts are used up.
+    private func inviteFailed(_ host: DiscoveredHost, reason: String) {
+        guard joinState == .inviting(host.peer) else { return }
+        inviteTimeoutTask?.cancel()
+        guard let pause = retryPolicy.delay(afterFailedAttempt: inviteAttempt), isRunning else {
+            NetworkLog.log("multipeer: join failed after \(inviteAttempt) attempt(s)")
+            inviteAttempt = 0
+            joinState = .failed(reason)
+            return
+        }
+        NetworkLog.log("multipeer: attempt \(inviteAttempt) failed, retrying in \(pause) s")
+        inviteRetryTask?.cancel()
+        inviteRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(pause))
+            guard !Task.isCancelled, let self, self.isRunning, self.joinState == .inviting(host.peer) else { return }
+            self.freshClientSession()
+            self.inviteAttempt += 1
+            // The newest advertisement for this host, if it changed while we waited.
+            let current = self.discoveredHosts.first { $0.peer == host.peer } ?? host
+            self.sendInvitation(to: current)
+        }
+    }
+
+    private static func joinFailedMessage(_ host: DiscoveredHost) -> String {
+        "Couldn't join \(host.sessionName). Keep the phones close with Wi-Fi and Bluetooth on. They don't need to be on the same Wi-Fi network."
     }
 
     // MARK: - Delegate events (already on the main actor)
@@ -377,7 +480,9 @@ public final class MultipeerTransport: Transport {
             }
             if joinState == .inviting(id) {
                 joinState = .connected(id)
+                inviteAttempt = 0
                 inviteTimeoutTask?.cancel()
+                inviteRetryTask?.cancel()
                 browsing?.turnOff()   // joined: save radio and battery
             }
             onEvent?(.peerConnected(id))
@@ -385,8 +490,8 @@ public final class MultipeerTransport: Transport {
             // A stale MCPeerID (same name, earlier connection) must not tear down the current one.
             if let current = knownPeers[id], current != mc { return }
             if joinState == .inviting(id) {
-                joinState = .failed("The host didn't let us in. Try again.")
-                inviteTimeoutTask?.cancel()
+                let host = discoveredHosts.first { $0.peer == id } ?? DiscoveredHost(peer: id, sessionName: id.displayName)
+                inviteFailed(host, reason: Self.joinFailedMessage(host))
             }
             guard let index = connectedPeers.firstIndex(of: id) else { return }
             connectedPeers.remove(at: index)
@@ -480,12 +585,29 @@ private final class MultipeerDelegateProxy: NSObject, MCSessionDelegate, MCNearb
     }
 
     // MCSessionDelegate
+    // Callbacks from a session the transport has replaced (`freshClientSession`) are dropped: a late
+    // "not connected" from the old handshake must not fail the retry on the new one.
     func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
-        onMain { $0.peer(peerID, didChange: state) }
+        let box = MainQueueBox(value: session)
+        onMain { owner in
+            guard owner.isCurrent(box.value) else { return }
+            owner.peer(peerID, didChange: state)
+        }
     }
 
     func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
-        onMain { $0.received(data, from: peerID) }
+        let box = MainQueueBox(value: session)
+        onMain { owner in
+            guard owner.isCurrent(box.value) else { return }
+            owner.received(data, from: peerID)
+        }
+    }
+
+    /// Accepts the other phone's certificate. Without this delegate method some iOS versions stall the handshake
+    /// until it times out; there is no identity to check (no `securityIdentity` is used).
+    func session(_ session: MCSession, didReceiveCertificate certificate: [Any]?, fromPeer peerID: MCPeerID,
+                 certificateHandler: @escaping (Bool) -> Void) {
+        certificateHandler(true)
     }
 
     func session(_ session: MCSession, didReceive stream: InputStream, withName streamName: String, fromPeer peerID: MCPeerID) {}

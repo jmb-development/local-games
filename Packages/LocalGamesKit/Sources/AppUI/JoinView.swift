@@ -255,7 +255,9 @@ private struct JoinBrowserContent: View {
             HStack(spacing: AppTheme.Spacing.s) {
                 ProgressView()
                     .tint(AppTheme.Ink.secondary)
-                Text("Joining \(host.sessionName)\u{2026}")
+                // A first handshake often fails with no shared Wi-Fi network; the transport retries by itself.
+                Text(browser.inviteAttempt > 1 ? "Still trying to join \(host.sessionName)\u{2026}"
+                                               : "Joining \(host.sessionName)\u{2026}")
                     .font(.subheadline.weight(.semibold))
                     .fontDesign(.rounded)
                     .foregroundStyle(AppTheme.Ink.primary)

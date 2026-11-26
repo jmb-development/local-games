@@ -229,13 +229,13 @@ struct PerkDuelView: View {
             if showButtons {
                 DuelRollButton(wait: hud.rollWait, tint: myTint, ringTint: myMark, isEnabled: hud.canAct, canAim: hud.canAim,
                                now: { [clock] in clock.now() }, action: roll,
-                               onAim: { thumbs.rollAim = $1; pushInput() })
+                               onAim: { old, new in thumbs.rollAim = new; thumbLifted(old, new, canTap: false) })
                     .position(center(layout.roll))
                     .transition(.opacity)
                 DuelJumpButton(tint: myTint, mark: myMark, isEnabled: hud.canAct, canAim: hud.canAim,
                                now: { [clock] in clock.now() }, onPress: jump,
                                onHeld: { thumbs.buttonJump = $0; pushInput() },
-                               onAim: { thumbs.jumpAim = $1; pushInput() })
+                               onAim: { old, new in thumbs.jumpAim = new; thumbLifted(old, new, canTap: false) })
                     .position(center(layout.jump))
                     .transition(.opacity)
                 if let ammo = hud.ammo {
@@ -290,7 +290,7 @@ struct PerkDuelView: View {
     private var notice: DuelNotice? {
         // Before the first two rounds, the one thing the buttons do that a player would not guess.
         if hud.phase == .countdown && hud.round <= 2 && hud.alive {
-            return DuelNotice(text: "Press Jump, then slide your thumb to keep aiming", symbol: "hand.point.up.left")
+            return DuelNotice(text: "Drag to aim, let go to flick", symbol: "hand.point.up.left")
         }
         if outNotice { return DuelNotice(text: "You're out. Watch the others finish.", symbol: "eye") }
         if hud.kettleNotice { return DuelNotice(text: "The kettle is boiling", symbol: "flame.fill", urgent: true) }
@@ -335,7 +335,28 @@ struct PerkDuelView: View {
 
     private func aimChanged(_ old: DuelAimTouch?, _ new: DuelAimTouch?) {
         thumbs.aim = new
+        thumbLifted(old, new, canTap: true)
+    }
+
+    /// Aim and release: a thumb that aimed flicks once along its aim as it lets go (none when it was brought back
+    /// into the centre to cancel). A quick tap on the aim pad is one auto-aimed flick. Then sends the input.
+    private func thumbLifted(_ old: DuelAimTouch?, _ new: DuelAimTouch?, canTap: Bool) {
+        if let old, new == nil, hud.canAct {
+            if let hand = old.releaseAim {
+                client.release(aim: assisted(hand) ?? hand)
+            } else if canTap, old.isTap(liftedAt: clock.now()) {
+                client.pressTap()
+            }
+        }
         pushInput()
+    }
+
+    /// `hand` with the aim help (spec 3.2), from where the host last had me; nil when I am not standing.
+    private func assisted(_ hand: Vec2) -> Vec2? {
+        guard let latest = client.latest else { return nil }
+        let view = client.resolved(latest)
+        guard let mine = view.fighter(context.me), mine.alive else { return nil }
+        return PerkDuel.assistedAim(hand, view, me: context.me, from: mine.position, world: view.world())
     }
 
     /// One auto-aimed flick, for VoiceOver's activate on the aim pad only.
@@ -383,14 +404,16 @@ struct PerkDuelView: View {
 
         let touch = thumbs.aiming
         var aim: Vec2?
-        if aiming, let hand = touch?.aimed {
+        if aiming, let touch, touch.isAiming, let hand = touch.aimed {
             // A gentle nudge toward a clear arc at a rival, never a snap. From where the host last had me: the
             // prediction is stepped by the drawing clock only, and 6 degrees of cone forgives the difference.
             aim = PerkDuel.assistedAim(hand, view, me: context.me, from: mine.position, world: view.world())
         }
         client.aim = aim
-        // Only an aimed touch flicks: the thumb has to have dragged far enough to give a direction.
-        client.fire = combat && (touch?.dragged ?? false)
+        // Aim and release: holding only aims (arc, air hover); the flick leaves when the thumb lets go
+        // (`thumbLifted`). Back in the centre it cancels, so the arc goes away there.
+        client.fire = false
+        client.aiming = combat && (touch?.isAiming ?? false)
 
         if let action = client.action(at: now) { context.send(action) }
         if client.myFlicks != myFlicks { myFlicks = client.myFlicks }

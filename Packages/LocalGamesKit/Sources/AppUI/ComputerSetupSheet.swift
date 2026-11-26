@@ -137,16 +137,26 @@ struct ComputerSetupSheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
-            SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 64)
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                Text(game.info.title)
-                    .textRole(.displaySmall)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                Label("Just you and the computer. Works offline.", systemImage: "iphone")
-                    .textRole(.secondary)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            HStack(spacing: AppTheme.Spacing.s) {
+                SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 64)
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    Text(game.info.title)
+                        .textRole(.displaySmall)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                    Label("Just you and the computer. Works offline.", systemImage: "iphone")
+                        .textRole(.secondary)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            // Tapping a game card with "Just me" chosen comes straight here, so say what the game is (issue 76).
+            Text(game.info.tagline)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !game.info.quickStart.isEmpty {
+                QuickStartList(steps: game.info.quickStart, tint: AppTheme.color(for: game.info), compact: true)
+            }
         }
         .padding(.vertical, AppTheme.Spacing.xxs)
         .padding(.horizontal, AppTheme.Spacing.xxs)

@@ -109,6 +109,7 @@ extension PerkDuel {
                 f.body.jumpsSeen = f.input.jumps
                 f.body.dodgesSeen = f.input.dodges
                 f.tapsSeen = f.input.tap
+                f.shotsSeen = f.input.shots
                 var params = f.stats.moveParams(seat: i, status: f.status)
                 params.canMove = false
                 params.canRoll = false
@@ -401,7 +402,7 @@ extension PerkDuel {
         if a.lengthSquared > 1e-6 {
             f.aim = a.normalized
             f.power = min(max(a.length, Tuning.minPower), 1)
-        } else if !input.fire {
+        } else if !input.aimHeld {
             // Hands off the aim: the spoon turns with the figure, so it faces the way it runs.
             f.aim = restingAim(f.aim, facing: f.body.facing)
         }
@@ -412,8 +413,13 @@ extension PerkDuel {
         let tapped = input.tap > f.tapsSeen
         // A tap on an empty bowl is spent, not saved up for after the reload.
         if tapped && f.ammo <= 0 { f.tapsSeen = input.tap }
+        if input.shots < f.shotsSeen { f.shotsSeen = input.shots }
+        // A release waits out the fire interval like a tap (one flick per release, never lost to a quick
+        // re-aim), but a release on an empty bowl is spent too.
+        let released = input.shots > f.shotsSeen
+        if released && f.ammo <= 0 { f.shotsSeen = input.shots }
         state.fighters[i] = f
-        guard tapped || input.fire, f.ammo > 0, f.cooldown <= 1e-9, !f.status.frozen else { return }
+        guard tapped || released || input.fire, f.ammo > 0, f.cooldown <= 1e-9, !f.status.frozen else { return }
         for p in perkPackages where !p.canFire(state, i) { return }
         var aim = f.aim, power = f.power
         if tapped {
@@ -423,6 +429,15 @@ extension PerkDuel {
                 power = 1
                 state.fighters[i].aim = auto
                 state.fighters[i].power = 1
+            }
+        } else if released {
+            state.fighters[i].shotsSeen = input.shots
+            let s = input.shotAim
+            if s.lengthSquared > 1e-6 {
+                aim = s.normalized
+                power = min(max(s.length, Tuning.minPower), 1)
+                state.fighters[i].aim = aim
+                state.fighters[i].power = power
             }
         }
         flick(&state, i, stats, aim: aim, power: power)

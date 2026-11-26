@@ -29,10 +29,11 @@ struct GameCardView: View {
                 .modifier(CardTitleStyle(featured: featured))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
+            // Whole: two lines cut most taglines off in the phone's two-column grid (issue 76). The grid row grows
+            // to its tallest card.
             Text(info.tagline)
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.Ink.secondary)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             ViewThatFits(in: .horizontal) {
@@ -169,20 +170,43 @@ struct RulesContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .cardSurface()
             }
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                heading(info.quickStart.isEmpty ? "How to play" : "All the rules")
-                ForEach(Array(info.rulesParagraphs.enumerated()), id: \.offset) { _, paragraph in
-                    Text(paragraph)
-                        .font(.body)
-                        .foregroundStyle(AppTheme.Ink.primary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if info.quickStart.isEmpty {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                    heading("How to play")
+                    paragraphs
                 }
+                .padding(AppTheme.Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSurface()
+            } else {
+                // The quick start says enough to begin; the full rules wait behind a tap so the sheet isn't a wall
+                // of text (issue 76).
+                DisclosureGroup(isExpanded: $showsAllRules) {
+                    paragraphs
+                        .padding(.top, AppTheme.Spacing.s)
+                } label: {
+                    heading("All the rules")
+                }
+                .tint(AppTheme.Ink.secondary)
+                .padding(AppTheme.Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSurface()
             }
-            .padding(AppTheme.Spacing.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardSurface()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @State private var showsAllRules = false
+
+    private var paragraphs: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            ForEach(Array(info.rulesParagraphs.enumerated()), id: \.offset) { _, paragraph in
+                Text(paragraph)
+                    .font(.body)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// An eyebrow heading with the tea-towel rule beside it.

@@ -170,10 +170,12 @@ public struct JoystickRing: View {
     public let knobSize: CGFloat
     /// Look at rest.
     public let idle: Idle
+    /// How opaque the ring's fill is while held (0...1).
+    public let activeFill: Double
 
     /// Creates the visual.
     public init(origin: CGPoint, knob: CGPoint? = nil, isActive: Bool, tint: Color, travel: CGFloat,
-                knobSize: CGFloat = 56, idle: Idle = .faint) {
+                knobSize: CGFloat = 56, idle: Idle = .faint, activeFill: Double = 0.4) {
         self.origin = origin
         self.knob = knob
         self.isActive = isActive
@@ -181,6 +183,7 @@ public struct JoystickRing: View {
         self.travel = travel
         self.knobSize = knobSize
         self.idle = idle
+        self.activeFill = activeFill
     }
 
     /// The view content.
@@ -188,7 +191,7 @@ public struct JoystickRing: View {
         let ring = travel * 2 + knobSize * 0.5
         ZStack {
             Circle()
-                .fill(AppTheme.Surface.card.opacity(isActive ? 0.4 : 0.2))
+                .fill(AppTheme.Surface.card.opacity(isActive ? activeFill : 0.2))
                 .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 2.5) }
                 .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.22), lineWidth: 1).padding(2.5) }
                 .frame(width: ring, height: ring)
