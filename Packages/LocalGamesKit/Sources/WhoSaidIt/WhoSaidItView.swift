@@ -23,8 +23,8 @@ struct WhoSaidItView: View {
     @State private var phaseStart = Date()
     /// The action on its way to the host, keyed by this player's accepted-action count.
     @State private var pending = PendingAction<Int>()
-    /// The guess tapped but not confirmed yet, so the tile lights at once.
-    @State private var pendingGuess: PlayerID?
+    /// Guesses tapped but not confirmed yet, by answer id, so each chip lights at once.
+    @State private var pendingPicks: [Int: PlayerID] = [:]
     @State private var draft = ""
     /// The player tapped "Change answer" (or "Answer after all") after sending.
     @State private var reopened = false
@@ -67,7 +67,7 @@ struct WhoSaidItView: View {
         .animation(AppTheme.Motion.state, value: composerFocused)
         .onChange(of: view.phaseSerial) { _, _ in
             phaseStart = .now
-            pendingGuess = nil
+            pendingPicks = [:]
             pending.clear()
             if view.phase != .writing {
                 draft = ""
@@ -79,10 +79,13 @@ struct WhoSaidItView: View {
             draft = ""
             reopened = false
         }
-        .onChange(of: me.actionCount) { _, _ in pendingGuess = nil }
-        .onChange(of: context.lastError) { _, error in if error != nil { pendingGuess = nil } }
+        // A pick the host has confirmed no longer needs its pending copy.
+        .onChange(of: me.myPicks) { _, picks in
+            for pick in picks where pendingPicks[pick.answer] == pick.writer { pendingPicks[pick.answer] = nil }
+        }
+        .onChange(of: context.lastError) { _, error in if error != nil { pendingPicks = [:] } }
         .releasesPending($pending, error: context.lastError)
-        .sensoryFeedback(.selection, trigger: pendingGuess)
+        .sensoryFeedback(.selection, trigger: pendingPicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: me.myAnswer) { old, new in old == nil && new != nil }
         // A new prompt: once its card has landed, open the keyboard so people can start typing straight away.
         .task(id: view.phaseSerial) {
@@ -123,10 +126,11 @@ struct WhoSaidItView: View {
                                                                 height: Double(space.height)))
                 .transition(.opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)))
         case .guessing:
-            GuessingStage(context: context, pendingGuess: pendingGuess) { target in
-                guard !isSending else { return }
-                pendingGuess = target
-                send(.guess(target))
+            GuessingStage(context: context, pendingPicks: pendingPicks) { answer, writer in
+                // Picks on different answers go straight out (each one only sets that answer's pick), so quick taps
+                // down the list are never swallowed while an earlier one is on its way.
+                pendingPicks[answer] = writer
+                context.send(.guess(answer: answer, writer: writer))
             }
             .transition(.opacity)
         case .reveal:

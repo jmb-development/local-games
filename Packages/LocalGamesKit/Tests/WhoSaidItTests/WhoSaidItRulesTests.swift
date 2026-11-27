@@ -89,13 +89,20 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [], players: 3), .mix)
     }
 
-    func testSpicyNeedsAClearMajorityAndNoFamilyVote() {
+    func testEmbarrassingNeedsEveryVote() {
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy, .catchUp], players: 4), .catchUp,
+                       "three kids can't outvote a parent into it")
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy], players: 4), .mix, "a missing vote keeps it off")
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy, .spicy], players: 4), .spicy)
+    }
+
+    func testEmbarrassingIsOffWithoutEveryVote() {
         // Two kids can't outvote a parent who wants Family.
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .family], players: 3), .family)
         // Half the table isn't enough.
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .catchUp, .catchUp], players: 4), .catchUp)
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy], players: 3), .mix, "one keen voter isn't a majority")
-        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .catchUp], players: 3), .spicy)
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .catchUp], players: 3), .catchUp)
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy], players: 3), .spicy)
     }
 

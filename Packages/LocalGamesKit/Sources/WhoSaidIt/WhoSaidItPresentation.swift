@@ -18,7 +18,8 @@ public extension WhoSaidIt {
         switch view.phase {
         case .packVote: return "Pick a prompt pack"
         case .writing, .roundEnd: return "Round \(view.round) of \(view.roundCount)"
-        case .guessing, .reveal: return "Round \(view.round) · Answer \(view.answerNumber) of \(view.answerCount)"
+        case .guessing: return "Round \(view.round) · Who wrote what?"
+        case .reveal: return "Round \(view.round) · Answer \(view.answerNumber) of \(view.answerCount)"
         case .gameOver: return "Game over"
         }
     }
@@ -29,7 +30,7 @@ public extension WhoSaidIt {
         switch view.phase {
         case .packVote: return me.packVote == nil
         case .writing: return me.myAnswer == nil && !me.passed
-        case .guessing: return me.myGuess == nil
+        case .guessing: return guessesLeft(view, me) > 0
         case .reveal, .roundEnd: return !me.isReady
         case .gameOver: return false
         }
@@ -47,8 +48,11 @@ public extension WhoSaidIt {
             if me.passed { return "Skipped. \(waitingText)" }
             return me.myAnswer == nil ? "Write your answer" : "Answer in. \(waitingText)"
         case .guessing:
-            if me.isMyAnswer { return me.myGuess == nil ? "This one's yours. Pick someone anyway." : "Decoy in. \(waitingText)" }
-            return me.myGuess == nil ? "Who wrote this?" : "Guess in. \(waitingText)"
+            let left = guessesLeft(view, me)
+            if left == 0 { return "Guesses in. \(waitingText)" }
+            let total = view.cards.count - me.myCards.count
+            if left == total { return "Tap who you think wrote each answer" }
+            return left == 1 ? "1 answer left to guess" : "\(left) answers left to guess"
         case .reveal:
             return me.isReady ? waitingText : "Talk about it, then tap Next"
         case .roundEnd:
@@ -56,6 +60,12 @@ public extension WhoSaidIt {
         case .gameOver:
             return "Game over"
         }
+    }
+
+    /// Answers I still have to pick a writer for (my own cards don't count).
+    static func guessesLeft(_ view: PublicView, _ me: PrivateView) -> Int {
+        let picked = Set(me.myPicks.map(\.answer))
+        return view.cards.filter { !me.myCards.contains($0.id) && !picked.contains($0.id) }.count
     }
 
     /// "Waiting for Ben…", "Waiting for Ben and Cleo…", or a count for three or more (or without names).

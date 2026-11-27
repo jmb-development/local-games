@@ -14,16 +14,19 @@ moment to talk: "wait, that was YOU?"
 
 ## Flow
 
-1. **Pack vote** (25 s): Catch-up, Family, Spicy (a little cheeky, never explicit) or Mix (Catch-up + Family).
-   Most votes wins and a tie goes to the milder pack (Family, Mix, Catch-up, Spicy). Spicy (shown as "for
-   grown-ups") needs more than half the table and no Family vote against it. No votes means Mix.
+1. **Pack vote** (25 s): Catch-up, Family, Embarrassing (`spicy` in code: awkward stories and white lies, never
+   explicit) or Mix (Catch-up + Family). Most votes wins and a tie goes to the milder pack (Family, Mix,
+   Catch-up, Embarrassing). Embarrassing needs every player's vote. No votes means Mix.
 2. **Writing** (90 s): everyone gets the same prompt and writes up to 80 characters, or taps "Stuck?" for
    three quick picks (example answers that fill the box to edit), or skips. Answers and skips can be changed until everyone is done.
-3. **Guessing** (40 s per answer): the answers in shuffled order, anonymous. Everyone taps a player other than
-   themselves. The writer taps too (a decoy, ignored), so "who has guessed" never gives them away. Identical
-   answers (ignoring case, spacing and punctuation) are one card with several writers: picking any of them is
-   right, each writer scores for everyone fooled, and the reveal says "Jinx!".
-4. **Reveal** (until everyone taps Next; a 90 s backstop so a story is never cut off): who wrote it, how everyone guessed, the points, and a
+3. **Guessing** (20 s per answer, at least 45 s): every answer of the round at once, shuffled and anonymous.
+   Everyone picks a writer for each card they didn't write (their own is marked "Yours"). Nobody is revealed
+   until guessing ends, so a reveal never narrows down the next answer (wire version 2; version 1 guessed and
+   revealed one answer at a time). Identical answers (ignoring case, spacing and punctuation) are one card with
+   several writers: picking any of them is right, each writer scores for everyone fooled, and the reveal says
+   "Jinx!".
+4. **Reveals**, one answer at a time (each until everyone taps Next; a 90 s backstop so a story is never cut off):
+   who wrote it, how everyone guessed, the points (added to the scores as each answer is revealed), and a
    question to get people talking.
 5. **Round summary** (20 s, or Next) between rounds. Rounds: 4 with 3 players, 3 with 4-5, 2 with 6-8.
 

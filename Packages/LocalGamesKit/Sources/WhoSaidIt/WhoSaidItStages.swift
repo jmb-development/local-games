@@ -71,7 +71,7 @@ private struct PackTile: View {
     var body: some View {
         VStack(spacing: AppTheme.Spacing.xs) {
             SaucerTile(systemImage: pack.symbol,
-                       tint: pack == .spicy ? AppTheme.Accent.tomato : AppTheme.color(for: WhoSaidIt.info), size: 48)
+                       tint: pack == .spicy ? AppTheme.Accent.butter : AppTheme.color(for: WhoSaidIt.info), size: 48)
                 .symbolEffect(.bounce, value: isSelected)
             Text(pack.title)
                 .textRole(.cardTitle)
@@ -160,99 +160,112 @@ struct PromptCard: View {
 
 // MARK: - Guessing
 
-/// The anonymous answer on an index card, dealt onto the table, and a tile for everyone who could have written it.
+/// Every answer of the round at once, each on its own index card with a row of the players who could have written
+/// it. Tap a player under each answer; your own card is marked and has nothing to pick. Nobody is revealed until
+/// everyone has guessed (or time runs out), so one reveal never gives away the next.
 struct GuessingStage: View {
     let context: GameViewContext<WhoSaidIt>
-    let pendingGuess: PlayerID?
-    let onGuess: (PlayerID) -> Void
+    /// Picks tapped but not confirmed yet, by answer id, so the chip lights at once.
+    let pendingPicks: [Int: PlayerID]
+    let onGuess: (_ answer: Int, _ writer: PlayerID) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        let selected = pendingGuess ?? me.myGuess
+        var picks: [Int: PlayerID] = [:]
+        for pick in me.myPicks { picks[pick.answer] = pick.writer }
+        for (answer, writer) in pendingPicks { picks[answer] = writer }
         let candidates = context.players.filter { view.active.contains($0.id) && $0.id != context.me }
-        VStack(spacing: AppTheme.Spacing.m) {
-            IndexCard(header: view.prompt, tilt: reduceMotion ? 0 : (view.answerNumber % 2 == 0 ? 0.9 : -0.9)) {
-                QuotedAnswer(text: view.answerText ?? "")
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(WhoSaidIt.answerAccessibilityLabel(view)))
-            .id(view.phaseSerial)
-            .transition(reduceMotion ? AnyTransition.opacity
-                        : .asymmetric(insertion: .offset(x: 60, y: -10).combined(with: .opacity),
-                                      removal: .offset(x: -60).combined(with: .opacity)))
-            WhoPlate(padding: AppTheme.Spacing.s) {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                    if me.isMyAnswer {
-                        Label("This one's yours. Tap someone anyway so nobody can tell.", systemImage: "theatermasks.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .fontDesign(.rounded)
-                            .foregroundStyle(AppTheme.Ink.secondary)
-                    }
-                    Text(me.isMyAnswer ? "Pick a decoy" : "Who wrote it?")
+        return VStack(spacing: AppTheme.Spacing.m) {
+            if let prompt = view.prompt {
+                WhoPlate(padding: AppTheme.Spacing.s) {
+                    Text(prompt)
                         .textRole(.cardTitle)
                         .foregroundStyle(AppTheme.Ink.primary)
-                    GuessGrid(players: candidates, selected: selected, enabled: me.isPlaying, onPick: onGuess)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            }
+            ForEach(Array(view.cards.enumerated()), id: \.element.id) { index, card in
+                let isMine = me.myCards.contains(card.id)
+                IndexCard(header: isMine ? "Yours" : "Answer \(index + 1)", headerSymbol: isMine ? "pencil" : nil,
+                          tilt: reduceMotion ? 0 : (index % 2 == 0 ? -0.6 : 0.6)) {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                        QuotedAnswer(text: card.text)
+                        if isMine {
+                            Text("You wrote this one. Keep a straight face.")
+                                .font(.subheadline.weight(.semibold))
+                                .fontDesign(.rounded)
+                                .foregroundStyle(AppTheme.Ink.secondary)
+                        } else {
+                            WriterChips(players: candidates, selected: picks[card.id], answerNumber: index + 1,
+                                        enabled: me.isPlaying) { onGuess(card.id, $0) }
+                        }
+                    }
+                }
+                .transition(.opacity)
             }
             DoneRow(players: context.players.filter { view.active.contains($0.id) }, done: view.done,
                     text: "\(view.done.count) of \(view.active.count) guessed")
         }
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: view.phaseSerial)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: view.cards)
     }
 }
 
-/// Big tappable player tiles: the one I picked lifts, gets a tick and an outline in that player's colour.
-struct GuessGrid: View {
+/// The players who could have written one answer, as small avatar chips: the one I picked lifts, gets a tick and an
+/// outline in that player's colour.
+struct WriterChips: View {
     let players: [PlayerInfo]
     let selected: PlayerID?
+    let answerNumber: Int
     let enabled: Bool
     let onPick: (PlayerID) -> Void
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: AppTheme.Spacing.xs)], spacing: AppTheme.Spacing.xs) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: AppTheme.Spacing.xxs)], spacing: AppTheme.Spacing.xxs) {
             ForEach(players) { player in
                 let isSelected = player.id == selected
                 Button {
                     onPick(player.id)
                 } label: {
-                    VStack(spacing: 6) {
-                        PlayerAvatarView(player: player, size: 50)
-                            .playerMark(colorIndex: player.colorIndex, avatarSize: 50)
+                    VStack(spacing: 4) {
+                        PlayerAvatarView(player: player, size: 34)
+                            .playerMark(colorIndex: player.colorIndex, avatarSize: 34)
                         Text(player.name)
-                            .font(.subheadline.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .fontDesign(.rounded)
                             .foregroundStyle(AppTheme.Ink.primary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.7)
                     }
-                    .padding(.vertical, AppTheme.Spacing.s)
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 100)
+                    .padding(.vertical, AppTheme.Spacing.xs)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 68)
                     .background(isSelected ? AppTheme.Surface.raised : AppTheme.Surface.oat,
-                                in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-                    .selectionOutline(isSelected ? Color(buttonPaletteIndex: player.colorIndex) : nil, radius: AppTheme.Radius.tile)
+                                in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
+                    .selectionOutline(isSelected ? Color(buttonPaletteIndex: player.colorIndex) : nil,
+                                      radius: AppTheme.Radius.small)
                     .overlay(alignment: .topTrailing) {
                         if isSelected {
                             Image(systemName: "checkmark")
-                                .font(.caption.weight(.heavy))
+                                .font(.system(size: 9, weight: .heavy))
                                 .foregroundStyle(AppTheme.Label.onSage)
-                                .frame(width: 22, height: 22)
+                                .frame(width: 18, height: 18)
                                 .background(AppTheme.Accent.sage, in: .circle)
-                                .padding(6)
+                                .padding(3)
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
-                    .elevation(isSelected ? .contact : .resting)
-                    .offset(y: isSelected ? -3 : 0)
-                    .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
+                    .offset(y: isSelected ? -2 : 0)
+                    .contentShape(.rect(cornerRadius: AppTheme.Radius.small))
                 }
                 .buttonStyle(.pressable)
                 .disabled(!enabled)
                 .accessibilityLabel(Text(player.name))
-                .accessibilityHint(Text("Guess that \(player.name) wrote it"))
+                .accessibilityHint(Text("Guess that \(player.name) wrote answer \(answerNumber)"))
                 .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : AccessibilityTraits())
             }
         }
