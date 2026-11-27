@@ -30,6 +30,7 @@
 	<array>
 		<string>_local-games._tcp</string>
 		<string>_local-games._udp</string>
+		<string>_ktg-direct._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>KTG connects to nearby iPhones and iPads so you can play together without internet.</string>

@@ -199,9 +199,19 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
   messages). The app uses it for the test-build **Fake FaceTime lag** setting (`SimulatedLag`, under Show
   experimental games), so FaceTime-like play can be felt with phones in one room. Nearby play only.
 - `SharePlayTransport` — play over FaceTime / Messages via GroupActivities; see "Playing over FaceTime (SharePlay)".
-- `MultipeerTransport` (iOS only) — service type `local-games`; host advertises, clients browse and invite.
-  MultipeerConnectivity remains the transport for v1 (it discovers over Wi‑Fi and Bluetooth with no setup); the
-  `Transport` protocol keeps the door open for a Network.framework / Wi‑Fi Aware transport later.
+- `NearbyTransport` (protocol on top of `Transport`: role, discovered hosts, join state, invite, rejoin token) is
+  what the Join and Rejoin screens and `AppModel` use; `NearbyRadio.make(displayName:role:link:)` builds one for a
+  `NearbyLink`. Test builds pick the link under the Labs switch ("Nearby connection"; `AppModel.nearbyLink`);
+  every phone in a game must use the same one, since each only sees games on its own Bonjour type.
+- `MultipeerTransport` (`.multipeer`, "Classic", the default) — MultipeerConnectivity, service type `local-games`;
+  host advertises, clients browse and invite. Optional encryption; a failed invitation is retried on a fresh
+  `MCSession` (`InviteRetryPolicy`, 3 attempts of `inviteTimeout` 20 s).
+- `DirectLinkTransport` (`.direct`, "Direct", `#if canImport(Network)`) — Network.framework over peer-to-peer
+  Wi-Fi, never cellular: Bonjour `_ktg-direct._tcp` (the TXT record carries the host's `PeerID`, session name and
+  rejoin token), one TCP connection per phone with fast keep-alive, frames of `DirectFrame` (kind byte + 4-byte
+  length) starting with a `DirectHello` each way. `.unreliable` rides the same connection but is skipped while
+  `maxUnreliableInFlight` sends to that phone are still queued. The pure half (`DirectLinkWire.swift`) is
+  testable on Linux. Added for issue 75 (phones next to each other with no Wi-Fi network couldn't join).
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.

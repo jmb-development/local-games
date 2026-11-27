@@ -49,7 +49,7 @@ struct RejoinCard: View {
 struct RejoinView: View {
     let model: AppModel
     @State private var record: RejoinRecord?
-    @State private var browser: MultipeerTransport?
+    @State private var browser: (any NearbyTransport)?
     @State private var invited: DiscoveredHost?
     @State private var handedOff = false
     @State private var search = RejoinSearch()
@@ -121,7 +121,7 @@ struct RejoinView: View {
     private func start() {
         guard browser == nil else { return }
         record = record ?? model.rejoinOffer
-        let transport = MultipeerTransport(displayName: model.profile.name, role: .client)
+        guard let transport = model.makeNearbyClient() else { return }
         transport.start()
         browser = transport
         handedOff = false
@@ -168,7 +168,7 @@ struct RejoinView: View {
         tryJoin()
     }
 
-    private func handle(_ state: MultipeerTransport.JoinState?) {
+    private func handle(_ state: NearbyJoinState?) {
         guard let state, let browser, let record, !handedOff else { return }
         switch state {
         case let .connected(peer):

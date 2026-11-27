@@ -79,6 +79,25 @@ public final class AppModel {
     }
     /// The `UserDefaults` key for `simulatedLag`.
     public static let simulatedLagKey = "LocalGames.simulatedLag"
+    /// Testing aid: which radio nearby games use (`NearbyLink`), so the Network.framework direct link can be tried
+    /// on real phones beside MultipeerConnectivity. Every phone in a game must pick the same one. Saved in
+    /// `preferences`; only where `labsAvailable`, and applied while `showsExperimentalGames` is on.
+    public var nearbyLink: NearbyLink {
+        didSet {
+            if nearbyLink != .standard && !labsAvailable { nearbyLink = .standard; return }
+            preferences?.set(nearbyLink.rawValue, forKey: Self.nearbyLinkKey)
+        }
+    }
+    /// The radio nearby games use now: `nearbyLink`, unless Labs is off or hidden.
+    public var activeNearbyLink: NearbyLink {
+        labsAvailable && showsExperimentalGames ? nearbyLink : .standard
+    }
+    /// The `UserDefaults` key for `nearbyLink`.
+    public static let nearbyLinkKey = "LocalGames.nearbyLink"
+    /// A client transport for the Join and Rejoin screens on `activeNearbyLink` (nil where no radio exists).
+    public func makeNearbyClient() -> (any NearbyTransport)? {
+        NearbyRadio.make(displayName: profile.name, role: .client, link: activeNearbyLink)
+    }
     /// True in a debug build, or a Release build made with the `KTG_LABS` flag (`scripts/testflight.sh --labs`):
     /// these get Labs and testing aids like `simulatedLag`. A plain Release build (the one for the App Store) is
     /// false. A compile-time flag, not a runtime check, because App Review runs builds in the same sandbox as
@@ -108,6 +127,8 @@ public final class AppModel {
     /// The running vs-computer session's difficulty and adaptive gain (to count a quit as a loss).
     @ObservationIgnored private var computerMatch: (session: HostSession, difficulty: BotDifficulty, gain: Double)?
     @ObservationIgnored private let makeHostTransport: HostTransportFactory
+    /// No factory was passed in: hosting uses the phone's radio (`activeNearbyLink`).
+    @ObservationIgnored private let usesRadioForHosting: Bool
     @ObservationIgnored private var nextSessionID = 1
     @ObservationIgnored private let rejoinStore: any RejoinStore
     @ObservationIgnored private let now: () -> Date
@@ -134,6 +155,9 @@ public final class AppModel {
         self.simulatedLag = labsAvailable
             ? preferences?.string(forKey: Self.simulatedLagKey).flatMap(SimulatedLag.init(rawValue:)) ?? .off
             : .off
+        self.nearbyLink = labsAvailable
+            ? preferences?.string(forKey: Self.nearbyLinkKey).flatMap(NearbyLink.init(rawValue:)) ?? .standard
+            : .standard
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         if let learnedHabits {
             habitStore = learnedHabits
@@ -144,6 +168,7 @@ public final class AppModel {
         }
         self.profile = store.loadOrCreate()
         self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
+        self.usesRadioForHosting = hostTransport == nil
         self.rejoinStore = rejoin ?? preferences.map { UserDefaultsRejoinStore(defaults: $0) } ?? InMemoryRejoinStore()
         self.now = now
         refreshRejoinOffer()
@@ -203,13 +228,17 @@ public final class AppModel {
     public func host(sessionName: String, gameID: String? = nil) -> HostSession {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
-        let radio = makeHostTransport(profile.name, name)
+        let radio: any Transport
+        if usesRadioForHosting,
+           let nearby = NearbyRadio.make(displayName: profile.name, role: .host(sessionName: name), link: activeNearbyLink) {
+            radio = nearby
+        } else {
+            radio = makeHostTransport(profile.name, name)
+        }
         // Fresh for this game and advertised, so a friend's phone that was closed mid-game finds this host again
         // (`RejoinRecord`) without the host's lasting player id going out to everyone nearby.
         let rejoinToken = HostSession.makeRejoinToken()
-        #if canImport(MultipeerConnectivity)
-        (radio as? MultipeerTransport)?.rejoinToken = rejoinToken
-        #endif
+        if let nearby = radio as? any NearbyTransport { nearby.rejoinToken = rejoinToken }
         let transport = withSimulatedLag(radio)
         let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames,
                                   rejoinToken: rejoinToken)

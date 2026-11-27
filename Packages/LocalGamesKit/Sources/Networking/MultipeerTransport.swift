@@ -30,6 +30,14 @@ public enum MultipeerService {
     /// and MultipeerConnectivity rejects discovery info that does not.
     static let maxSessionNameBytes = 200
 
+    /// A display name fit for a `PeerID` on a radio: trimmed, no `#` (it separates the random suffix), at most 58
+    /// UTF-8 bytes so the 5-byte `#suffix` keeps it inside MultipeerConnectivity's 63-byte limit. "Player" if empty.
+    static func peerDisplayName(_ name: String) -> String {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "#" }
+        let out = clamp(cleaned, maxUTF8Bytes: 58)
+        return out.isEmpty ? "Player" : out
+    }
+
     /// `string` cut to at most `maxUTF8Bytes` UTF-8 bytes without splitting a character. Limits that MC enforces
     /// (peer display name 63 bytes, TXT entries 255 bytes) count bytes, not `Character`s: one emoji can be 25 bytes.
     static func clamp(_ string: String, maxUTF8Bytes: Int) -> String {
@@ -106,26 +114,11 @@ import Observation
 /// connection/disconnection reports for the same peer are collapsed. Call `stop()` when done.
 @MainActor
 @Observable
-public final class MultipeerTransport: Transport {
+public final class MultipeerTransport: NearbyTransport {
     /// Which side of the session this device is.
-    public enum Role: Hashable, Sendable {
-        /// Advertise a session with this name.
-        case host(sessionName: String)
-        /// Browse for hosts.
-        case client
-    }
-
+    public typealias Role = NearbyRole
     /// Progress of a client's join attempt.
-    public enum JoinState: Hashable, Sendable {
-        /// Not trying to join.
-        case idle
-        /// Invitation sent, waiting for the host.
-        case inviting(PeerID)
-        /// Connected to this host.
-        case connected(PeerID)
-        /// The attempt failed; the message is suitable for the UI.
-        case failed(String)
-    }
+    public typealias JoinState = NearbyJoinState
 
     /// This device's peer.
     public let localPeer: PeerID
@@ -243,11 +236,7 @@ public final class MultipeerTransport: Transport {
     }
 
     /// MCPeerID display names must be 1...63 UTF-8 bytes (MC throws otherwise); leave room for the 5-byte `#suffix`.
-    private static func clampedName(_ name: String) -> String {
-        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "#" }
-        let out = MultipeerService.clamp(cleaned, maxUTF8Bytes: 58)
-        return out.isEmpty ? "Player" : out
-    }
+    private static func clampedName(_ name: String) -> String { MultipeerService.peerDisplayName(name) }
 
     /// Starts advertising (host) or browsing (client). Idempotent.
     public func start() {

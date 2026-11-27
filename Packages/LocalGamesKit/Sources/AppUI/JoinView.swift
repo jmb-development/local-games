@@ -9,7 +9,7 @@ import Networking
 /// Local Network, so it starts only after Continue.
 struct JoinView: View {
     let model: AppModel
-    @State private var browser: MultipeerTransport?
+    @State private var browser: (any NearbyTransport)?
     @State private var flow = JoinFlow()
     @State private var handedOff = false
     @State private var needsPrimer = LocalNetworkPrimer.isNeeded()
@@ -58,7 +58,7 @@ struct JoinView: View {
 
     private func startBrowsing() {
         guard browser == nil else { return }
-        let transport = MultipeerTransport(displayName: model.profile.name, role: .client)
+        guard let transport = model.makeNearbyClient() else { return }
         transport.start()
         browser = transport
         flow = JoinFlow()
@@ -85,7 +85,7 @@ struct JoinView: View {
         if case .inviting = browser.joinState { pending = true }
         guard pending else { return }
         browser.stop()
-        let fresh = MultipeerTransport(displayName: model.profile.name, role: .client)
+        guard let fresh = model.makeNearbyClient() else { return }
         fresh.start()
         self.browser = fresh
     }
@@ -102,7 +102,7 @@ struct JoinView: View {
         handle(browser.joinState)
     }
 
-    private func handle(_ state: MultipeerTransport.JoinState?) {
+    private func handle(_ state: NearbyJoinState?) {
         guard let state, let browser, !handedOff else { return }
         switch state {
         case let .connected(peer):
@@ -118,7 +118,7 @@ struct JoinView: View {
 }
 
 private struct JoinBrowserContent: View {
-    let browser: MultipeerTransport
+    let browser: any NearbyTransport
     let flow: JoinFlow
     /// iOS reports Local Network access as denied (`LocalNetworkProbe`).
     let isDenied: Bool
