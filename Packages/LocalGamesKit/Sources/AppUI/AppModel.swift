@@ -79,9 +79,9 @@ public final class AppModel {
     }
     /// The `UserDefaults` key for `simulatedLag`.
     public static let simulatedLagKey = "LocalGames.simulatedLag"
-    /// Testing aid: which radio nearby games use (`NearbyLink`), so the Network.framework direct link can be tried
-    /// on real phones beside MultipeerConnectivity. Every phone in a game must pick the same one. Saved in
-    /// `preferences`; only where `labsAvailable`, and applied while `showsExperimentalGames` is on.
+    /// Which radio nearby games use (`NearbyLink`): Direct (Network.framework) for everyone, with Classic
+    /// (MultipeerConnectivity) as a fallback test builds can switch to. Every phone in a game must use the same one.
+    /// Saved in `preferences`; only where `labsAvailable`, and applied while `showsExperimentalGames` is on.
     public var nearbyLink: NearbyLink {
         didSet {
             if nearbyLink != .standard && !labsAvailable { nearbyLink = .standard; return }

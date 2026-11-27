@@ -470,8 +470,8 @@ private struct SectionHeading: View {
     }
 }
 
-/// Test builds only, under the Labs switch: which radio nearby games use (`NearbyLink`). Classic is
-/// MultipeerConnectivity; Direct is the Network.framework peer-to-peer link being tried for issue 75.
+/// Test builds only, under the Labs switch: which radio nearby games use (`NearbyLink`). Direct (Network.framework,
+/// the default) or Classic (MultipeerConnectivity, the 1.0 radio) to compare against.
 private struct NearbyLinkPicker: View {
     @Binding var link: NearbyLink
 

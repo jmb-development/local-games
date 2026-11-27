@@ -201,12 +201,13 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
 - `SharePlayTransport` — play over FaceTime / Messages via GroupActivities; see "Playing over FaceTime (SharePlay)".
 - `NearbyTransport` (protocol on top of `Transport`: role, discovered hosts, join state, invite, rejoin token) is
   what the Join and Rejoin screens and `AppModel` use; `NearbyRadio.make(displayName:role:link:)` builds one for a
-  `NearbyLink`. Test builds pick the link under the Labs switch ("Nearby connection"; `AppModel.nearbyLink`);
-  every phone in a game must use the same one, since each only sees games on its own Bonjour type.
-- `MultipeerTransport` (`.multipeer`, "Classic", the default) — MultipeerConnectivity, service type `local-games`;
+  `NearbyLink`. Direct is the default and the only link in App Store builds; test builds can switch to Classic
+  under the Labs switch ("Nearby connection"; `AppModel.nearbyLink`). Every phone in a game must use the same one,
+  since each only sees games on its own Bonjour type (so 1.0 phones, which only have Classic, can't see 1.1 games).
+- `MultipeerTransport` (`.multipeer`, "Classic", the 1.0 radio, now a fallback) — MultipeerConnectivity, service type `local-games`;
   host advertises, clients browse and invite. Optional encryption; a failed invitation is retried on a fresh
   `MCSession` (`InviteRetryPolicy`, 3 attempts of `inviteTimeout` 20 s).
-- `DirectLinkTransport` (`.direct`, "Direct", `#if canImport(Network)`) — Network.framework over peer-to-peer
+- `DirectLinkTransport` (`.direct`, "Direct", the default, `#if canImport(Network)`) — Network.framework over peer-to-peer
   Wi-Fi, never cellular: Bonjour `_ktg-direct._tcp` (the TXT record carries the host's `PeerID`, session name and
   rejoin token), one TCP connection per phone with fast keep-alive, frames of `DirectFrame` (kind byte + 4-byte
   length) starting with a `DirectHello` each way. `.unreliable` rides the same connection but is skipped while

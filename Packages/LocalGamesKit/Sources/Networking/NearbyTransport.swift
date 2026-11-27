@@ -45,15 +45,16 @@ public protocol NearbyTransport: Transport {
 
 /// Which radio nearby games use. Every phone in a game must use the same one: each only sees games on its own.
 public enum NearbyLink: String, CaseIterable, Identifiable, Hashable, Sendable {
-    /// MultipeerConnectivity, the 1.0 radio (`MultipeerTransport`).
+    /// MultipeerConnectivity, the 1.0 radio (`MultipeerTransport`). Kept as a fallback test builds can switch to.
     case multipeer
-    /// Network.framework, phone to phone over peer-to-peer Wi-Fi, never cellular (`DirectLinkTransport`).
+    /// Network.framework, phone to phone over peer-to-peer Wi-Fi, never cellular (`DirectLinkTransport`). The
+    /// default from 1.1.
     case direct
 
     public var id: String { rawValue }
 
-    /// The radio when nothing was chosen.
-    public static let standard: NearbyLink = .multipeer
+    /// The radio when nothing was chosen, and the only one in App Store builds.
+    public static let standard: NearbyLink = .direct
 
     public var title: String {
         switch self {
