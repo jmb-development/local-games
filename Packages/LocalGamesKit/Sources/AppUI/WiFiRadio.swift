@@ -1,12 +1,12 @@
 import Foundation
 
 /// Whether this device's Wi-Fi radio is switched on, for same-room play. Playing in the same room needs Wi-Fi on,
-/// but not joined to a network: phones talk over peer-to-peer Wi-Fi (AWDL) then. With the radio off,
-/// MultipeerConnectivity falls back to Bluetooth, which is far too slow for the real-time games.
+/// but not joined to a network: phones talk over peer-to-peer Wi-Fi (AWDL) then. With the radio off, nearby play
+/// can't connect at all (`DirectLinkTransport` uses Wi-Fi only; 1.0's MultipeerConnectivity fell back to Bluetooth).
 ///
 /// iOS has no API that says "the Wi-Fi radio is on". `NWPathMonitor(requiredInterfaceType: .wifi)` is satisfied only
 /// while joined to a network, so it can't tell "on, not joined" (fine) from "off" (Bluetooth only), and
-/// MultipeerConnectivity never says which radio a link uses. What can be seen is the interface list
+/// a nearby link only says which interface it uses once it is up. What can be seen is the interface list
 /// (`getifaddrs`): with the radio on, the Wi-Fi interface (`en0`) and the peer-to-peer one (`awdl0`) carry at least
 /// an IPv6 link-local address; switched off in Settings (or by Airplane Mode), neither has an address.
 /// This is a long-standing observation, not a documented contract, so the app decides nothing from it: debug builds

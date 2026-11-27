@@ -7,8 +7,8 @@ import GameCore
 
 /// Constants for the direct link (`DirectLinkTransport`).
 public enum DirectLinkService {
-    /// Bonjour service type: 1-15 lowercase letters, digits and hyphens. Different from MultipeerConnectivity's
-    /// (`MultipeerService.serviceType`), so each transport only ever sees games on the same one.
+    /// Bonjour service type: 1-15 lowercase letters, digits and hyphens. Not 1.0's `local-games`
+    /// (MultipeerConnectivity), so 1.0 phones and these never mistake each other's games for their own.
     public static let serviceType = "ktg-direct"
     /// What the browser and listener use.
     public static let bonjourType = "_\(serviceType)._tcp"
@@ -17,8 +17,8 @@ public enum DirectLinkService {
 
     /// TXT record keys: the host's `PeerID`, its session name, and the hosted game's rejoin token.
     public static let peerKey = "peer"
-    public static let sessionNameKey = MultipeerService.sessionNameKey
-    public static let rejoinTokenKey = MultipeerService.rejoinTokenKey
+    public static let sessionNameKey = NearbyService.sessionNameKey
+    public static let rejoinTokenKey = NearbyService.rejoinTokenKey
 
     /// How long one connection attempt gets to finish the hello exchange before it is retried
     /// (`InviteRetryPolicy`). TCP over peer-to-peer Wi-Fi normally connects in well under a second.
@@ -149,8 +149,8 @@ public enum DirectAdvert {
     public static func txt(peer: PeerID, sessionName: String, rejoinToken: String?) -> [String: String] {
         var txt = [DirectLinkService.peerKey: peer.rawValue,
                    DirectLinkService.sessionNameKey:
-                       MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
-        if let rejoinToken, rejoinToken.utf8.count <= MultipeerService.maxRejoinTokenBytes {
+                       NearbyService.clamp(sessionName, maxUTF8Bytes: NearbyService.maxSessionNameBytes)]
+        if let rejoinToken, rejoinToken.utf8.count <= NearbyService.maxRejoinTokenBytes {
             txt[DirectLinkService.rejoinTokenKey] = rejoinToken
         }
         return txt
@@ -168,6 +168,6 @@ public enum DirectAdvert {
 
     /// The Bonjour instance name for a host: its `PeerID`, cut to fit (the TXT record carries the full one).
     public static func instanceName(for peer: PeerID) -> String {
-        MultipeerService.clamp(peer.rawValue, maxUTF8Bytes: DirectLinkService.maxInstanceNameBytes)
+        NearbyService.clamp(peer.rawValue, maxUTF8Bytes: DirectLinkService.maxInstanceNameBytes)
     }
 }

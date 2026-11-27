@@ -3,7 +3,7 @@ import GameCore
 
 /// Identity of a device on a `Transport`, stable for the lifetime of that transport.
 ///
-/// `MultipeerTransport` builds it from the device's display name plus a short random suffix
+/// `DirectLinkTransport` builds it from the device's display name plus a short random suffix
 /// (e.g. `"Ava's iPhone#k3f9"`) so two phones with the same name never collide. It is distinct from
 /// `PlayerID`: a player is bound to a peer by the host when that peer says `hello`.
 public struct PeerID: Hashable, Codable, Sendable, Comparable, CustomStringConvertible {

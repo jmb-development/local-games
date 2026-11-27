@@ -39,7 +39,8 @@ public enum TransportError: Error, Hashable, Sendable, CustomStringConvertible {
 }
 
 /// A peer-to-peer message pipe. The session layer (`HostSession` / `ClientSession`) is written only against
-/// this protocol, so MultipeerConnectivity can later be swapped for a Network.framework / Wi-Fi Aware transport.
+/// this protocol: nearby play runs on `DirectLinkTransport` (Network.framework; MultipeerConnectivity until 1.1),
+/// FaceTime on `SharePlayTransport`, tests on `InMemoryNetwork`.
 ///
 /// Contract:
 /// - Every `onEvent` callback is invoked on the main actor, in the order events happened.

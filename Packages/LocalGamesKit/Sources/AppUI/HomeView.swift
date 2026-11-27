@@ -280,8 +280,6 @@ struct HomeView: View {
             if model.showsExperimentalGames {
                 SimulatedLagPicker(lag: $model.simulatedLag)
                     .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
-                NearbyLinkPicker(link: $model.nearbyLink)
-                    .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
             }
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),
@@ -467,39 +465,6 @@ private struct SectionHeading: View {
                     .textRole(.secondary)
             }
         }
-    }
-}
-
-/// Test builds only, under the Labs switch: which radio nearby games use (`NearbyLink`). Direct (Network.framework,
-/// the default) or Classic (MultipeerConnectivity, the 1.0 radio) to compare against.
-private struct NearbyLinkPicker: View {
-    @Binding var link: NearbyLink
-
-    var body: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(AppTheme.Ink.secondary)
-                .frame(width: 40, height: 40)
-                .background(AppTheme.Surface.oat, in: .circle)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Nearby connection")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.Ink.primary)
-                Text("Pick the same one on every device. They can't see each other's games.")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.Ink.secondary)
-            }
-            Spacer(minLength: 0)
-            Picker("Nearby connection", selection: $link) {
-                ForEach(NearbyLink.allCases) { Text($0.title).tag($0) }
-            }
-            .labelsHidden()
-            .tint(AppTheme.Ink.secondary)
-        }
-        .padding(AppTheme.Spacing.s)
-        .cardSurface(radius: AppTheme.Radius.tile, elevation: nil)
     }
 }
 

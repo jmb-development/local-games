@@ -5,8 +5,9 @@ import Network
 import Observation
 
 /// Nearby play over Network.framework: Bonjour to find games, then one TCP connection per phone over peer-to-peer
-/// Wi-Fi (the link AirDrop uses), never cellular. The replacement for `MultipeerTransport`, which gives the app no
-/// say in how it connects and failed to join at all for two phones side by side at an airport (issue 75).
+/// Wi-Fi (the link AirDrop uses), never cellular. The only nearby radio since 1.1. It replaced MultipeerConnectivity,
+/// which gave the app no say in how it connected and failed to join at all for two phones side by side at an
+/// airport (issue 75).
 ///
 /// What this does differently:
 /// - **Routes.** `includePeerToPeer` and `prohibitedInterfaceTypes = [.cellular]`: a phone on cellular never spends
@@ -20,7 +21,7 @@ import Observation
 /// `PeerID`; the client is connected when the host's hello arrives. `.unreliable` sends go over the same TCP
 /// connection, but a phone that still has `maxUnreliableInFlight` of them queued skips the new one, so a slow link
 /// sheds old real-time snapshots instead of falling behind. No TLS: the games send moves and views, and the card
-/// games that hide secrets encrypt them themselves (`MentalPoker`), as with `MultipeerTransport`'s optional mode.
+/// games that hide secrets encrypt them themselves (`MentalPoker`).
 ///
 /// Every callback is delivered on the main queue (`start(queue: .main)`) and handled on the main actor.
 @MainActor
@@ -69,7 +70,7 @@ public final class DirectLinkTransport: NearbyTransport {
 
     /// Creates a transport. `displayName` is what other phones see.
     public init(displayName: String, role: NearbyRole) {
-        localPeer = PeerID.make(displayName: MultipeerService.peerDisplayName(displayName))
+        localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(displayName))
         self.role = role
     }
 

@@ -22,8 +22,7 @@ public enum NearbyJoinState: Hashable, Sendable {
 }
 
 /// A transport for phones in the same room: discovery, joining and the message pipe. The Join and Rejoin screens
-/// and `AppModel` use only this, so the radio underneath can be MultipeerConnectivity (`MultipeerTransport`) or
-/// Network.framework's direct peer-to-peer link (`DirectLinkTransport`).
+/// and `AppModel` use only this; on a phone it is `DirectLinkTransport` (`NearbyRadio.make`).
 @MainActor
 public protocol NearbyTransport: Transport {
     /// Host or client.
@@ -43,45 +42,16 @@ public protocol NearbyTransport: Transport {
     func invite(_ host: DiscoveredHost)
 }
 
-/// Which radio nearby games use. Every phone in a game must use the same one: each only sees games on its own.
-public enum NearbyLink: String, CaseIterable, Identifiable, Hashable, Sendable {
-    /// MultipeerConnectivity, the 1.0 radio (`MultipeerTransport`). Kept as a fallback test builds can switch to.
-    case multipeer
-    /// Network.framework, phone to phone over peer-to-peer Wi-Fi, never cellular (`DirectLinkTransport`). The
-    /// default from 1.1.
-    case direct
-
-    public var id: String { rawValue }
-
-    /// The radio when nothing was chosen, and the only one in App Store builds.
-    public static let standard: NearbyLink = .direct
-
-    public var title: String {
-        switch self {
-        case .multipeer: return "Classic"
-        case .direct: return "Direct"
-        }
-    }
-}
-
-/// Makes the nearby transport for a `NearbyLink`.
+/// Makes the nearby transport.
 @MainActor
 public enum NearbyRadio {
-    /// A transport on `link`, or nil where that radio does not exist (Linux, where tests use `InMemoryNetwork`).
-    public static func make(displayName: String, role: NearbyRole, link: NearbyLink) -> (any NearbyTransport)? {
-        switch link {
-        case .multipeer:
-            #if canImport(MultipeerConnectivity)
-            return MultipeerTransport(displayName: displayName, role: role)
-            #else
-            return nil
-            #endif
-        case .direct:
-            #if canImport(Network)
-            return DirectLinkTransport(displayName: displayName, role: role)
-            #else
-            return nil
-            #endif
-        }
+    /// The phone's nearby transport (`DirectLinkTransport`), or nil where Network.framework does not exist (Linux,
+    /// where tests use `InMemoryNetwork`).
+    public static func make(displayName: String, role: NearbyRole) -> (any NearbyTransport)? {
+        #if canImport(Network)
+        return DirectLinkTransport(displayName: displayName, role: role)
+        #else
+        return nil
+        #endif
     }
 }

@@ -200,19 +200,16 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
   experimental games), so FaceTime-like play can be felt with phones in one room. Nearby play only.
 - `SharePlayTransport` — play over FaceTime / Messages via GroupActivities; see "Playing over FaceTime (SharePlay)".
 - `NearbyTransport` (protocol on top of `Transport`: role, discovered hosts, join state, invite, rejoin token) is
-  what the Join and Rejoin screens and `AppModel` use; `NearbyRadio.make(displayName:role:link:)` builds one for a
-  `NearbyLink`. Direct is the default and the only link in App Store builds; test builds can switch to Classic
-  under the Labs switch ("Nearby connection"; `AppModel.nearbyLink`). Every phone in a game must use the same one,
-  since each only sees games on its own Bonjour type (so 1.0 phones, which only have Classic, can't see 1.1 games).
-- `MultipeerTransport` (`.multipeer`, "Classic", the 1.0 radio, now a fallback) — MultipeerConnectivity, service type `local-games`;
-  host advertises, clients browse and invite. Optional encryption; a failed invitation is retried on a fresh
-  `MCSession` (`InviteRetryPolicy`, 3 attempts of `inviteTimeout` 20 s).
-- `DirectLinkTransport` (`.direct`, "Direct", the default, `#if canImport(Network)`) — Network.framework over peer-to-peer
+  what the Join and Rejoin screens and `AppModel` use; `NearbyRadio.make(displayName:role:)` builds the phone's one.
+  Shared limits and keys (`DiscoveredHost`, `InviteRetryPolicy`, name clamping) are in `NearbyService.swift`.
+- `DirectLinkTransport` (`#if canImport(Network)`), the only nearby radio since 1.1 — Network.framework over peer-to-peer
   Wi-Fi, never cellular: Bonjour `_ktg-direct._tcp` (the TXT record carries the host's `PeerID`, session name and
   rejoin token), one TCP connection per phone with fast keep-alive, frames of `DirectFrame` (kind byte + 4-byte
   length) starting with a `DirectHello` each way. `.unreliable` rides the same connection but is skipped while
   `maxUnreliableInFlight` sends to that phone are still queued. The pure half (`DirectLinkWire.swift`) is
-  testable on Linux. Added for issue 75 (phones next to each other with no Wi-Fi network couldn't join).
+  testable on Linux. Wi-Fi only (no Bluetooth). It replaced MultipeerConnectivity (1.0, service `local-games`) after
+  issue 75: phones next to each other with no Wi-Fi network could see each other's games but never join. 1.0 phones
+  and 1.1 phones can't see each other's games.
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.

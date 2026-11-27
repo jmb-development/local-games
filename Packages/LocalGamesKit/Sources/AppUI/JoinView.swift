@@ -3,7 +3,7 @@ import SwiftUI
 import GameCore
 import Networking
 
-/// Browse for nearby hosts over MultipeerConnectivity, tap one to join, show progress, retry on failure.
+/// Browse for nearby hosts (`NearbyTransport`), tap one to join, show progress, retry on failure.
 /// Once the host accepts, the transport is handed to a `ClientSession` (via `AppModel.join`) and the lobby opens.
 /// The first time on this phone, `LocalNetworkPrimerView` comes first: browsing is what makes iOS ask about the
 /// Local Network, so it starts only after Continue.
@@ -74,7 +74,7 @@ struct JoinView: View {
         flow.cancel()
     }
 
-    /// Gives up on the current host. MultipeerConnectivity can't withdraw an invitation, so if one is still
+    /// Gives up on the current host. A join attempt can't be withdrawn from the host's side, so if one is still
     /// pending (or the host let us in after we stopped waiting) the browser is replaced: otherwise a late accept
     /// would leave this phone connected to a host that never gets our hello, and joining another host would
     /// share that radio session.
@@ -126,7 +126,7 @@ private struct JoinBrowserContent: View {
     let onRetry: () -> Void
     let onCancel: () -> Void
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
-    /// Nothing found for a while: likely Local Network access was denied, which MultipeerConnectivity reports
+    /// Nothing found for a while: likely Local Network access was denied, which can show up
     /// as silence rather than an error.
     @State private var searchIsSlow = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

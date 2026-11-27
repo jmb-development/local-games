@@ -178,9 +178,9 @@ final class RejoinRecordTests: XCTestCase {
             XCTAssertEqual(token.count, 32)
             XCTAssertTrue(token.allSatisfy(\.isHexDigit))
             XCTAssertFalse(token.contains("ava"))
-            XCTAssertLessThanOrEqual(token.utf8.count, MultipeerService.maxRejoinTokenBytes)
+            XCTAssertLessThanOrEqual(token.utf8.count, NearbyService.maxRejoinTokenBytes)
         }
-        XCTAssertEqual(MultipeerService.rejoinTokenKey, "rejoin")
+        XCTAssertEqual(NearbyService.rejoinTokenKey, "rejoin")
         XCTAssertNotEqual(HostSession.makeRejoinToken(), HostSession.makeRejoinToken())
     }
 
