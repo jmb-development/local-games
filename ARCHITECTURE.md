@@ -1,8 +1,8 @@
 # KTG — Architecture
 
 A native iOS app where nearby phones connect directly to each other (no server, no internet) and play
-party games together. One phone **hosts** a session; the others **join** over MultipeerConnectivity
-(Wi‑Fi + Bluetooth). Every phone shows the shared table plus that player's private hand.
+party games together. One phone **hosts** a session; the others **join** over peer-to-peer Wi‑Fi
+(Network.framework). Every phone shows the shared table plus that player's private hand.
 
 ## Repository layout
 
@@ -15,7 +15,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     Cards/                     playing-card model, deck, hand evaluators, CardView
     MentalPoker/               BigUInt + SRA commutative encryption + verifiable shuffle/deal protocol
     RealtimeKit/               fixed-step simulation helpers, interpolation, vector math for real-time games; the shared toy figure (ToyFigure)
-    Networking/                Transport protocol, InMemoryTransport (tests), MultipeerTransport (iOS), lobby + game sessions
+    Networking/                Transport protocol, InMemoryTransport (tests), DirectLinkTransport (iOS), lobby + game sessions
     AppUI/                     app shell: home, lobby, join, game container, game-over; shared screen template components
     TicTacToe/                 reference game (copy its shape)
     CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/   one module per game
@@ -55,13 +55,13 @@ swift test  --scratch-path /tmp/lg-build-$NAME --filter <YourModule>Tests
 ```
 
 Swift 6.0.3 toolchain, Swift **5 language mode** (tools-version 5.9). No external package dependencies — ever.
-SwiftUI, Combine, UIKit, MultipeerConnectivity, CoreHaptics, AVFoundation, OSLog do **not** exist on Linux.
+SwiftUI, Combine, UIKit, Network, CoreHaptics, AVFoundation, OSLog do **not** exist on Linux.
 
 **UI guard convention: every SwiftUI/UIKit file or block is wrapped in `#if os(iOS)`.** (If a task brief says
 `#if canImport(SwiftUI)`, use `#if os(iOS)` instead — the brief predates this rule.) Reason: the package also declares
 macOS so `swift test` works on a Mac, and that build must compile only logic, never views that use iOS-only APIs such
-as `fullScreenCover` or navigation-bar modifiers. Xcode builds the iOS app and compiles all views. MultipeerConnectivity
-code uses `#if canImport(MultipeerConnectivity)` (it exists on macOS too). Everything else — all game logic — must
+as `fullScreenCover` or navigation-bar modifiers. Xcode builds the iOS app and compiles all views. Network.framework
+code uses `#if canImport(Network)` (it exists on macOS too). Everything else — all game logic — must
 compile and be tested on Linux. `Observation` (`@Observable`) **is** available on Linux and is used by `GameViewContext`.
 
 XCTest on Linux: a `@MainActor` test method must be `async` (`func testX() async throws`). Synchronous
