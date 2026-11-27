@@ -14,6 +14,8 @@ struct JoinView: View {
     @State private var handedOff = false
     @State private var needsPrimer = LocalNetworkPrimer.isNeeded()
     @State private var probe = LocalNetworkProbe()
+    /// 1.0 games nearby, which this version can't join (shown as "ask them to update").
+    @State private var olderGames = OlderVersionScout()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
 
@@ -28,7 +30,7 @@ struct JoinView: View {
                     startBrowsing()
                 }
             } else if let browser {
-                JoinBrowserContent(browser: browser, flow: flow, isDenied: probe.isDenied,
+                JoinBrowserContent(browser: browser, flow: flow, isDenied: probe.isDenied, olderGames: olderGames.games,
                                    onJoin: join, onRetry: retry, onCancel: cancel)
             } else {
                 ProgressView()
@@ -64,10 +66,12 @@ struct JoinView: View {
         flow = JoinFlow()
         handedOff = false
         probe.start()
+        olderGames.start()
     }
 
     private func stopBrowsing() {
         probe.stop()
+        olderGames.stop()
         guard !handedOff else { return }
         browser?.stop()
         browser = nil
@@ -122,6 +126,8 @@ private struct JoinBrowserContent: View {
     let flow: JoinFlow
     /// iOS reports Local Network access as denied (`LocalNetworkProbe`).
     let isDenied: Bool
+    /// Session names of 1.0 games nearby (`OlderVersionScout`).
+    var olderGames: [String] = []
     let onJoin: (DiscoveredHost) -> Void
     let onRetry: () -> Void
     let onCancel: () -> Void
@@ -150,6 +156,11 @@ private struct JoinBrowserContent: View {
                 // waits out the permission prompt.
                 if help == .denied {
                     LocalNetworkDeniedCard()
+                        .transition(.opacity)
+                }
+                if !isInCall, let older = OlderVersionScout.message(for: olderGames) {
+                    InfoCard(systemImage: "arrow.down.app", tint: AppTheme.Accent.butter, title: older.title,
+                             message: older.message)
                         .transition(.opacity)
                 }
                 if let message = flow.failureMessage {
@@ -193,6 +204,7 @@ private struct JoinBrowserContent: View {
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: searchIsSlow)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: help)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: olderGames)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: flow.failureMessage)
         }
         .safeAreaBar(edge: .bottom) { joiningBar }

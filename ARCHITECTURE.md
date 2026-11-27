@@ -209,7 +209,8 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
   `maxUnreliableInFlight` sends to that phone are still queued. The pure half (`DirectLinkWire.swift`) is
   testable on Linux. Wi-Fi only (no Bluetooth). It replaced MultipeerConnectivity (1.0, service `local-games`) after
   issue 75: phones next to each other with no Wi-Fi network could see each other's games but never join. 1.0 phones
-  and 1.1 phones can't see each other's games.
+  and 1.1 phones can't play together; the Join screen listens for 1.0's `_local-games._tcp` advertisements
+  (`OlderVersionScout`, never connects) and shows "ask them to update" when one is nearby.
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.
