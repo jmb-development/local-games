@@ -5,8 +5,10 @@
 #
 #   scripts/ci-test.sh [pr|slow|all]      default pr; build first (`swift build --build-tests`)
 #
-# Why: on Linux, Swift 6.0's XCTest now and then never finishes a test that waits on the main actor, even though
-# the same class passes when run again. `swift test --parallel` has no time limit, so such a run never ended.
+# Why: Swift's Linux XCTest runs every test as a main-actor job and now and then loses that job, so the process
+# waits forever (about one class run in three on Swift 6.2, even for a class that takes milliseconds; seen with
+# lldb: the main thread idles in the run loop, nothing is queued). It's in the toolchain, not this code, so CI
+# doesn't run tests on pull requests (it only builds them); this script is for a hand-started run, best effort.
 # On a Mac use scripts/test.sh, which runs the same tiers through `swift test`.
 #
 # Build optimized, as CI does: Spoon Ball's figure posing is many times slower in a debug build, enough to run a
@@ -16,7 +18,8 @@
 # (release or debug, default release). CI_CLASS_TIMEOUT sets the time limit per class in seconds (default 120);
 # CI_JOBS how many classes run at once (default: the number of cores).
 set -uo pipefail
-cd "$(dirname "$0")/../Packages/LocalGamesKit"
+scripts=$(cd "$(dirname "$0")" && pwd)
+cd "$scripts/../Packages/LocalGamesKit"
 
 tier=${1:-pr}
 scratch=${SWIFT_TEST_SCRATCH:-.build}
@@ -47,7 +50,6 @@ binary="$scratch/$config/LocalGamesKitPackageTests.xctest"
 
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
-echo "Running the $tier tier: $count classes, $jobs at a time, ${limit}s each" >&2
 
 run_class() {
     local class=$1 log="$logs/$1.log" rc

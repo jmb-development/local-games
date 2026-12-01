@@ -5,7 +5,7 @@ is to confirm a pull request, not to find out whether it works. You find that ou
 
 ## The two tiers
 
-**PR tier** (`scripts/test.sh`, runs in CI on every pull request that touches `Packages/`):
+**PR tier** (`scripts/test.sh`, run on your Mac before every push; CI only builds it, see below):
 
 - the rules, scoring and turn flow of the ten 1.0 games: Racing, Table Kickabout (`Football`), Placemat Party
   (`PartyBoard`), Splat Pack (`PerkDuel`), Bumper Pan (`Bumper`), Spoon Ball (`Baseball`), Who Said It?, Sketch,
@@ -101,13 +101,14 @@ number moved, rewrite the test to check the invariant. Don't re-record the numbe
    whole suite in CI to check one test.
 4. **Never add macOS jobs, Xcode builds or archives to CI.** John builds and archives the app in Xcode himself.
 
-**How CI runs the tests.** On Linux, `scripts/ci-test.sh` runs the tier one test class per process, a few at a time,
-from an optimized build (`-c release -Xswiftc -enable-testing`; Spoon Ball's figure posing is far slower in a
-debug build). Each class gets a time limit and one more try if it runs out, because Swift 6.0's Linux XCTest now
-and then never finishes a main-actor test that passes when run again. A class that fails twice fails the job, and
-its log lines are printed. On a Mac keep using `scripts/test.sh`. Two Linux-only rules for tests: a synchronous
-test on a `@MainActor` class doesn't compile into Linux's test list, so make main-actor tests `async`; and guard
-`import simd` with `#if canImport(simd)`.
+**What CI does.** On pull requests CI only builds the package and its tests on Linux: it catches a test that
+doesn't compile and code that only builds on Apple platforms, in a couple of minutes. It doesn't run them, because
+Swift's Linux XCTest loses a test's main-actor job in about one class run in three, even for a class that takes
+milliseconds (a toolchain bug, checked with lldb on Swift 6.0 and 6.2). So the tests you run on your Mac are the
+real check. Actions, Tests, Run workflow with a tier tries a Linux run anyway (`scripts/ci-test.sh`: one class per
+process from an optimized build, under a time limit with one retry): best effort. Two Linux-only rules for tests,
+which the build checks: a synchronous test on a `@MainActor` class doesn't compile into Linux's test list, so make
+main-actor tests `async`; and guard `import simd` with `#if canImport(simd)`.
 
 ## Playtesting Spoon Ball on a phone
 
