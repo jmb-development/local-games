@@ -3,9 +3,10 @@ import SwiftUI
 import GameCore
 import Networking
 
-/// Home: on a FaceTime call a "You're on FaceTime" card first; otherwise, until dismissed, a short "how playing
-/// together works" card. Then the header (what KTG is, the profile chip), category chips, the Featured row (the
-/// front door), the sectioned game grid, the Labs switch, and a floating Host / Join bar that content scrolls under.
+/// Home: the header (what KTG is, the profile chip), on a FaceTime call a "You're on FaceTime" card, category chips,
+/// the Featured row (the front door), the sectioned game grid, the Labs switch, and a floating Host / Join bar (each
+/// with a line saying what it does) that content scrolls under. The first launch opens the intro (`IntroSheet`),
+/// then the name sheet; the "?" in the top bar opens the intro again.
 struct HomeView: View {
     @Bindable var model: AppModel
     @State private var detailGame: AnyGame?
@@ -17,17 +18,15 @@ struct HomeView: View {
     /// DEBUG only (`-LGDebugScreen lineup`): the generated characters side by side, for judging them.
     @State private var debugLineup = false
     @State private var welcoming = false
+    @State private var showingIntro = false
+    /// The name sheet is waiting for the intro to close (first launch, or a friend's invite arrived meanwhile).
+    @State private var welcomeAfterIntro = false
     @State private var tapTick = 0
-    /// The "how playing together works" card was closed with Got it.
-    @AppStorage(HomeView.introDismissedKey) private var introDismissed = false
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Home's measured width. On an iPad it is wider than the readable column, and `sideInset` centres the content.
     @State private var screenWidth: CGFloat = 0
-
-    /// `UserDefaults` key for the dismissed intro card.
-    static let introDismissedKey = "home.togetherIntroDismissed"
 
     private var isInCall: Bool { sharePlay?.isInCall == true }
 
@@ -65,19 +64,11 @@ struct HomeView: View {
                             .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
                             .transition(.opacity)
                     }
-                    // FaceTime shows up only while on a call; off a call, the intro explains how to play together.
+                    // FaceTime shows up only while on a call. How playing together works is the intro ("?").
                     if let sharePlay, sharePlay.isInCall {
                         SharePlayCard(controller: sharePlay)
                             .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
                             .transition(.move(edge: .top).combined(with: .opacity))
-                    } else if !introDismissed {
-                        TogetherIntroCard(hasComputerGames: !model.botGames.isEmpty) {
-                            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion)) {
-                                introDismissed = true
-                            }
-                        }
-                        .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     }
                 }
                 // Reaches up under the toolbar, so there's no edge where the safe area starts.
@@ -110,13 +101,10 @@ struct HomeView: View {
                                       filter: $model.filter, sideInset: sideInset)
                     }
                     gameGrid
-                    // Once the intro card (which carries the invite) is closed, the invite still has a home at the
-                    // end of the games, so KTG can always be shared.
-                    if introDismissed {
-                        InviteShareButton()
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, AppTheme.Spacing.s)
-                    }
+                    // KTG can always be shared from the end of the games (both phones need it).
+                    InviteShareButton()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, AppTheme.Spacing.s)
                 }
             }
             .padding(.bottom, AppTheme.Spacing.xl)
@@ -153,18 +141,36 @@ struct HomeView: View {
         #if DEBUG
         .fullScreenCover(isPresented: $debugLineup) { AvatarLineupSheet(own: model.profile.look) }
         #endif
+        // Skip, Done, Let's play or a swipe down all count as seen; the name sheet follows when it's waiting.
+        .sheet(isPresented: $showingIntro, onDismiss: introClosed) {
+            IntroSheet(games: featuredGames?.map(\.info) ?? Array(model.visibleGames.prefix(3).map(\.info)))
+        }
         // Closing the welcome (Done or Skip for now) joins a friend's invite that was waiting for a name.
         .sheet(isPresented: $welcoming, onDismiss: { sharePlay?.resumePending() }) {
             ProfileEditorSheet(model: model, isWelcome: true)
         }
         .onChange(of: sharePlay?.needsWelcome == true) { _, needs in
-            if needs { welcoming = true }
+            guard needs else { return }
+            // A friend's invite is waiting for a name: close the intro first (one sheet at a time).
+            if showingIntro {
+                welcomeAfterIntro = true
+                showingIntro = false
+            } else {
+                welcoming = true
+            }
         }
         .task {
-            // First launch: ask for a name once. Done and Skip for now both mark it as confirmed.
-            // A DEBUG screenshot launch (`-LGDebugScreen`) skips it, so a fresh simulator goes straight in.
-            if !ProfileConfirmation.isConfirmed() && model.activeSession == nil && !Self.isDebugScreenLaunch {
-                welcoming = true
+            // First launch: the intro once, then the name once (Done and Skip for now both confirm it).
+            // A DEBUG screenshot launch (`-LGDebugScreen`) skips both, so a fresh simulator goes straight in.
+            switch Onboarding.launchStep(introSeen: Onboarding.hasSeenIntro(),
+                                         profileConfirmed: ProfileConfirmation.isConfirmed(),
+                                         inSession: model.activeSession != nil,
+                                         isScreenshotLaunch: Self.isDebugScreenLaunch) {
+            case .intro:
+                welcomeAfterIntro = !ProfileConfirmation.isConfirmed()
+                showingIntro = true
+            case .welcome: welcoming = true
+            case .none: break
             }
             #if DEBUG
             openDebugScreen()
@@ -184,7 +190,7 @@ struct HomeView: View {
     }
 
     #if DEBUG
-    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|lobby|lineup` opens that screen
+    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|intro|lobby|lineup` opens that screen
     /// at launch (detail and computer use the first game that offers it).
     private func openDebugScreen() {
         let args = ProcessInfo.processInfo.arguments
@@ -196,6 +202,7 @@ struct HomeView: View {
         case "computer": computerGame = model.botGames.first
         case "profile": editingProfile = true
         case "welcome": welcoming = true
+        case "intro": showingIntro = true
         case "lineup": debugLineup = true
         case let screen where screen == "lobby" || screen.hasPrefix("lobby:"):
             // `lobby` or `lobby:<gameID>` starts hosting and shows the lobby (alone, with that game picked).
@@ -211,6 +218,14 @@ struct HomeView: View {
         }
     }
     #endif
+
+    private func introClosed() {
+        Onboarding.markIntroSeen()
+        if welcomeAfterIntro {
+            welcomeAfterIntro = false
+            welcoming = true
+        }
+    }
 
     private func close(then action: @escaping () -> Void) {
         afterDetail = action
@@ -368,6 +383,9 @@ struct HomeView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            IntroHelpButton { showingIntro = true }
+        }
         // On an iPad the Players filter sits beside the chips instead (`isWide`).
         if !isWide {
             ToolbarItem(placement: .topBarTrailing) { playersMenu() }
@@ -411,10 +429,12 @@ struct HomeView: View {
     /// at most `homeBarWidth` wide, rather than two very long buttons across the column.
     private var actionBar: some View {
         GlassEffectContainer(spacing: AppTheme.Spacing.s) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AppTheme.Spacing.s) { actionButtons }
-                VStack(spacing: AppTheme.Spacing.xs) { actionButtons }
-            }
+            // Side by side, each line wrapping under its button (a wrapping line never "fits" a ViewThatFits test,
+            // so pick by text size); stacked at accessibility sizes.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: AppTheme.Spacing.xs))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: AppTheme.Spacing.s))
+            layout { actionButtons }
         }
         .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.xs)
@@ -426,19 +446,19 @@ struct HomeView: View {
         Button {
             model.path.append(.hostSetup(gameID: nil))
         } label: {
-            Label("Host", systemImage: "antenna.radiowaves.left.and.right")
+            ActionButtonLabel(title: "Host", line: Onboarding.hostLine, systemImage: "antenna.radiowaves.left.and.right")
         }
         .buttonStyle(.bigPrimary)
         .accessibilityLabel(Text("Host a game"))
-        .accessibilityHint(Text("Start a game that friends can join"))
+        .accessibilityHint(Text(Onboarding.hostLine))
         Button {
             model.path.append(.join)
         } label: {
-            Label("Join", systemImage: "person.badge.plus")
+            ActionButtonLabel(title: "Join", line: Onboarding.joinLine, systemImage: "person.badge.plus")
         }
         .buttonStyle(.bigSecondary)
         .accessibilityLabel(Text("Join a game"))
-        .accessibilityHint(Text("Find a game a friend is hosting nearby"))
+        .accessibilityHint(Text(Onboarding.joinLine))
     }
 }
 
@@ -598,88 +618,22 @@ private struct HomeHeader: View {
     }
 }
 
-/// First-run help on Home (until Got it), off a call. Call first: the far-away path is the headline (start a
-/// FaceTime call, open KTG, everyone joins from the call), with "send them KTG" right there because both phones need
-/// the app; sitting together is one short line (the Host and Join bar below covers it). Two short ways in, side by
-/// side when they fit, instead of a numbered list that pushed the games below the fold.
-private struct TogetherIntroCard: View {
-    let hasComputerGames: Bool
-    let onDismiss: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Two ways to play together")
-                    .textRole(.cardTitle)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: AppTheme.Spacing.xs)
-                Button(action: onDismiss) {
-                    Text("Got it")
-                        .padding(.horizontal, AppTheme.Spacing.xs)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
-                .padding(.vertical, -AppTheme.Spacing.s)
-                .padding(.trailing, -AppTheme.Spacing.xs)
-                .accessibilityHint(Text("Hides this card"))
-            }
-            // Side by side up to the largest standard text size (wrapping text never "fits" a ViewThatFits test,
-            // so pick by size); stacked beyond it.
-            let layout = dynamicTypeSize > .xxLarge
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: AppTheme.Spacing.xs))
-            layout { ways }
-            InviteShareButton(title: "Send KTG to someone", fullWidth: true)
-            if hasComputerGames {
-                Label("On your own? The vs Computer chip lists games you can play alone.", systemImage: "cpu")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.Ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(AppTheme.Spacing.m)
-        .cardSurface()
-    }
-
-    @ViewBuilder
-    private var ways: some View {
-        WayTile(systemImage: "video.fill", tint: AppTheme.Accent.sage, title: "Far apart",
-                text: "Start a phone or FaceTime call and open KTG. Everyone on the call joins with one tap.")
-        WayTile(systemImage: "person.2.fill", tint: AppTheme.Accent.terracotta, title: "Same room",
-                text: "One person taps Host. Everyone else taps Join.")
-    }
-}
-
-/// One way in on the intro card: a small saucer, a bold title and one plain line, on an oat well.
-private struct WayTile: View {
-    let systemImage: String
-    let tint: Color
+/// A Host or Join label: the icon and word, and under them a short line saying what the button does (a friend
+/// couldn't tell what Host was for). The line wraps to two lines rather than truncating.
+private struct ActionButtonLabel: View {
     let title: String
-    let text: String
+    let line: String
+    let systemImage: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-            HStack(spacing: AppTheme.Spacing.xs) {
-                SaucerTile(systemImage: systemImage, tint: tint, size: 32)
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.primary)
-            }
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(AppTheme.Ink.secondary)
+        VStack(spacing: 2) {
+            Label(title, systemImage: systemImage)
+            Text(line)
+                .font(.footnote.weight(.medium))
+                .fontDesign(.rounded)
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(AppTheme.Spacing.s)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -10,7 +10,6 @@ struct LobbyView: View {
     let model: AppModel
     let session: any PlaySession
     @State private var pickingGame = false
-    @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var kickTarget: PlayerInfo?
     /// The host has been alone for a while: offer Local Network help (a denied permission is silent).
@@ -33,9 +32,20 @@ struct LobbyView: View {
                 LobbyHeroCard(game: session.selectedGame?.info, isHost: host != nil, hostName: hostName,
                               isOnSharePlay: model.isOnSharePlay, players: lobby.players,
                               openSeats: openSeats, readiness: readiness,
-                              onRules: { showingRules = true },
                               onChange: host != nil ? { pickingGame = true } : nil)
                     .shellListRow(horizontal: AppTheme.Spacing.xxs)
+            }
+            // How to play the chosen game, for everyone while they wait: open the first time, one line after.
+            if let game = session.selectedGame {
+                Section {
+                    LobbyHowToCard(game: game.info,
+                                   startsExpanded: LobbyHowTo.startsExpanded(
+                                       hasQuickStart: !game.info.quickStart.isEmpty,
+                                       hasPlayed: model.hasPlayed(gameID: game.id),
+                                       accessibilityText: dynamicTypeSize.isAccessibilitySize))
+                        .id(game.id)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                }
             }
             // The selected game's lobby settings (Spoon Ball's difficulty): the host picks, everyone sees the pick.
             if let game = session.selectedGame, !game.settings.isEmpty {
@@ -132,9 +142,6 @@ struct LobbyView: View {
                 GamePickerSheet(games: host.games, selectedID: lobby.selectedGameID,
                                 playerCount: lobby.players.count) { id in host.selectGame(id) }
             }
-        }
-        .sheet(isPresented: $showingRules) {
-            if let game = session.selectedGame { RulesSheet(info: game.info) }
         }
         .confirmationDialog(kickTitle, isPresented: kickBinding, titleVisibility: .visible,
                             presenting: kickTarget) { (player: PlayerInfo) in
@@ -417,9 +424,10 @@ enum LobbyReadiness: Equatable {
 }
 
 /// The top of the lobby: the chosen game's saucer set down on its wooden board (the "On FaceTime" badge in the
-/// board's corner on a call), the serif game title, its tagline and three-line quick start, who's here as seat pips with the empty seats still needed, and
-/// a status chip that turns sage with a check when the game can start. Someone who just joined sees "You joined
-/// Ava" above the title, so the first thing they read is that it worked. The host also gets How to play and Change.
+/// board's corner on a call), the serif game title, its tagline, who's here as seat pips with the empty seats still
+/// needed, and a status chip that turns sage with a check when the game can start. Someone who just joined sees
+/// "You joined Ava" above the title, so the first thing they read is that it worked. The host also gets Change.
+/// How to play is the card under it (`LobbyHowToCard`).
 private struct LobbyHeroCard: View {
     let game: GameInfo?
     let isHost: Bool
@@ -428,9 +436,7 @@ private struct LobbyHeroCard: View {
     let players: [PlayerInfo]
     let openSeats: Int
     let readiness: LobbyReadiness
-    let onRules: () -> Void
     let onChange: (() -> Void)?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -448,13 +454,6 @@ private struct LobbyHeroCard: View {
                         .textRole(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    // How to play in three lines, so everyone waiting reads it before the host starts. At accessibility
-                    // text sizes the lines would push the players off screen, so they stay in the How to play sheet.
-                    if !game.quickStart.isEmpty, !dynamicTypeSize.isAccessibilitySize {
-                        QuickStartList(steps: game.quickStart, tint: AppTheme.color(for: game), compact: true)
-                            .padding(.top, AppTheme.Spacing.xs)
-                            .id(game.id)
-                    }
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.xxs)
@@ -470,24 +469,13 @@ private struct LobbyHeroCard: View {
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.xxs)
-            if game != nil {
-                // One line normally; stacked at accessibility text sizes so labels never break.
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
-                    : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
-                layout {
-                    Button("How to play", systemImage: "questionmark.circle", action: onRules)
-                        .buttonStyle(.capsuleSecondary)
-                        .fixedSize(horizontal: true, vertical: false)
-                    if let onChange {
-                        Button("Change", systemImage: "arrow.left.arrow.right", action: onChange)
-                            .buttonStyle(.capsuleSecondary)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel(Text("Change game"))
-                    }
-                }
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
+            if game != nil, let onChange {
+                Button("Change", systemImage: "arrow.left.arrow.right", action: onChange)
+                    .buttonStyle(.capsuleSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel(Text("Change game"))
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
             }
         }
         .padding(AppTheme.Spacing.s)
