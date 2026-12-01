@@ -62,6 +62,8 @@ struct ChessView: View {
                         moveHint
                         ChessMoveList(san: view.sanMoves, vertical: true)
                             .frame(maxHeight: .infinity)
+                            // Learn's coach card: over the move list, clear of the board and the buttons.
+                            .gameHintSlot(.center)
                         playerBar(myColor ?? .white, position: position)
                         controls
                     }
@@ -71,10 +73,17 @@ struct ChessView: View {
                 .padding(.vertical, AppTheme.Spacing.xs)
             } else {
                 VStack(spacing: AppTheme.Spacing.xs) {
+                    if hints?.isLesson == true {
+                        // Learn: room for the coach card over the status line and their card (the board gives
+                        // up a little height until the lesson ends).
+                        Color.clear.frame(height: CGFloat(ChessPresentation.lessonCardRoom))
+                    }
                     banner
                     playerBar(opponentColor, position: position)
                     board(position)
                         .layoutPriority(1)
+                        // Learn's coach card stands on top of the board, never over it or the buttons.
+                        .gameHintSlot(.above)
                     playerBar(myColor ?? .white, position: position)
                     moveHint
                     ChessMoveList(san: view.sanMoves, vertical: false)
@@ -166,8 +175,8 @@ struct ChessView: View {
     /// "Tap a piece to see where it can go" for the first few moves, swapped in place as the step changes.
     @ViewBuilder
     private var moveHint: some View {
-        // Not while the first-time hint says it (one instruction at a time).
-        if hints?.current?.id != GameHintCatalog.ID.chessMove,
+        // Not while the first-time hint or a Learn lesson says it (one instruction at a time).
+        if hints?.current?.id != GameHintCatalog.ID.chessMove, hints?.isLesson != true,
            let hint = ChessPresentation.moveHint(movesPlayed: view.sanMoves.count, canMove: canMove,
                                                  hasSelection: selected != nil) {
             Label(hint, systemImage: selected == nil ? "hand.tap.fill" : "circle.fill")
@@ -297,9 +306,12 @@ struct ChessView: View {
     /// Sends a move once; further taps wait until the host answers, refuses, or 1.5 s pass.
     private func send(_ move: Move) {
         guard canMove, pending.begin(at: view.moveNumber) else { return }
+        let capture = ChessPresentation.isCapture(move, in: position)
         pendingMove = move
         selected = nil
         hints?.complete(GameHintCatalog.ID.chessMove)
+        hints?.complete(LessonCatalog.ChessStep.move)
+        if capture { hints?.complete(LessonCatalog.ChessStep.capture) }
         context.send(.move(move))
     }
 }

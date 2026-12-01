@@ -69,6 +69,12 @@ struct MemoryMatchView: View {
                   initial: true) { _, mine in
             hints?.cue(GameHintCatalog.ID.flip, mine)
         }
+        // Learn: a pair of my own (each new one; the step only counts one found after it shows).
+        .onChange(of: view.lastEvent) { _, event in
+            if MemoryMatchPresentation.isPair(event, by: context.me) {
+                hints?.complete(LessonCatalog.MemoryMatchStep.pair)
+            }
+        }
     }
 
     // MARK: - Pieces
@@ -98,8 +104,11 @@ struct MemoryMatchView: View {
                 }
                 // The wooden table still fills the space; only the towel hugs the cards.
                 .background { MemoryTableTop(towel: false) }
+                // Learn's coach card stands on top of the table, over the players and the turn line.
+                .gameHintSlot(.above)
             } else {
                 towelGrid(view)
+                    .gameHintSlot(.above)
             }
         }
         .padding(.horizontal, AppTheme.Spacing.xs)
@@ -166,9 +175,11 @@ struct MemoryMatchView: View {
         guard MemoryMatchPresentation.canFlip(context.publicView, index: index, me: context.me, inFlight: inFlight) else {
             return
         }
+        let second = MemoryMatchPresentation.isSecondFlip(context.publicView, inFlight: inFlight)
         inFlight.append(index)
         tapCount += 1
         hints?.complete(GameHintCatalog.ID.flip)
+        if second { hints?.complete(LessonCatalog.MemoryMatchStep.flipTwo) }
         context.send(.flip(index))
     }
 

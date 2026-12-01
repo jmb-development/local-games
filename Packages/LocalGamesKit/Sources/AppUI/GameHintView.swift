@@ -54,6 +54,8 @@ public struct GameHintPlacesKey: PreferenceKey {
     public struct Places: Equatable {
         public var slot: GameHintSlot?
         public var toast: ToastPlace?
+        /// A Learn lesson's coach card stays off the screen for now (`lessonCoachHidden(_:)`).
+        public var coachHidden = false
     }
 
     /// The game's toast slot (`sessionToastSlot`) and whether the game holds it now.
@@ -67,6 +69,7 @@ public struct GameHintPlacesKey: PreferenceKey {
         let next = nextValue()
         if let slot = next.slot { value.slot = slot }
         if let toast = next.toast { value.toast = toast }
+        if next.coachHidden { value.coachHidden = true }
     }
 }
 
@@ -78,6 +81,15 @@ public extension View {
     func gameHintSlot(_ placement: GameHintPlacement = .below, busy: Bool = false) -> some View {
         transformAnchorPreference(key: GameHintPlacesKey.self, value: .bounds) { places, anchor in
             places.slot = GameHintSlot(bounds: anchor, placement: placement, busy: busy)
+        }
+    }
+
+    /// Keeps a Learn lesson's coach card off the screen while `hidden`: for a moment that fills the screen and
+    /// teaches itself (a minigame with its own intro card). The step waits, and a report still counts for it.
+    /// First-time hints are not affected (they use the slot's `busy`).
+    func lessonCoachHidden(_ hidden: Bool) -> some View {
+        transformPreference(GameHintPlacesKey.self) { places in
+            if hidden { places.coachHidden = true }
         }
     }
 }

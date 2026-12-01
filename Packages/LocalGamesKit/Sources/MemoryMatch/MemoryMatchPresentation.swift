@@ -112,6 +112,17 @@ public enum MemoryMatchPresentation {
         return (skipping ? 0 : view.faceUpCount) + inFlight.count < 2
     }
 
+    /// A flip now (with `inFlight` already sent) turns the second card of a turn, not the first. A solo player
+    /// flipping straight on from a showing mismatch starts a new turn, so that is a first card.
+    public static func isSecondFlip(_ view: MemoryMatch.PublicView, inFlight: [Int]) -> Bool {
+        !view.pendingFlipBack && view.faceUpCount + inFlight.count == 1
+    }
+
+    /// `event` is `player` finding a pair.
+    public static func isPair(_ event: MemoryMatch.Event?, by player: PlayerID) -> Bool {
+        event?.kind == .match && event?.player == player
+    }
+
     /// True while a mismatch locks `me` out of a turn that is theirs, so a tap can at least get a nudge.
     public static func isWaitingForFlipBack(_ view: MemoryMatch.PublicView, me: PlayerID) -> Bool {
         view.pendingFlipBack && !view.canSkipFlipBack && view.currentPlayer == me

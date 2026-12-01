@@ -90,6 +90,16 @@ public enum ChessPresentation {
         position.legalMoves(from: from).filter { $0.to == to }
     }
 
+    /// `move` takes a piece in `position` (en passant included: a pawn changing file onto an empty square).
+    public static func isCapture(_ move: Move, in position: Position) -> Bool {
+        if position.piece(at: move.to) != nil { return true }
+        return position.piece(at: move.from)?.kind == .pawn && move.from.file != move.to.file
+    }
+
+    /// Room kept above the status line in portrait during a Learn lesson, so the coach card (standing on top of
+    /// the board) covers the status line and the opponent's card but not the navigation bar.
+    public static let lessonCardRoom: Double = 48
+
     /// Status line for `me`: whose move, check, or how the game ended. A computer opponent (`isComputer`) on
     /// the move "is thinking" rather than "to move".
     public static func status(_ view: Chess.PublicView, me: PlayerID, name: (PlayerID) -> String,

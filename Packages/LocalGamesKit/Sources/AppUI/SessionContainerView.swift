@@ -56,7 +56,8 @@ struct SessionContainerView: View {
                         // A Learn lesson: the coach card instead of hints, in the same place.
                         GeometryReader { proxy in
                             LessonCoachOverlay(hints: hints, place: hintPlace(places, in: proxy),
-                                               blocked: curtainReason != nil, onLeave: leaveGame)
+                                               blocked: curtainReason != nil || places.coachHidden,
+                                               onLeave: leaveGame)
                         }
                     } else if let hints, session.phase.kind == .playing {
                         GeometryReader { proxy in
