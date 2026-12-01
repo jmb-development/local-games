@@ -167,6 +167,8 @@ struct WhoSaidItView: View {
                 case .writing:
                     writingControls(me: me)
                         .readableColumn(maxWidth: ScreenLayout.sheetWidth)
+                        // Learn's coach card stands on the answer box, clear of the prompt.
+                        .lessonHintSlot(.above)
                 case .reveal, .roundEnd:
                     nextButton(view: view, me: me)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
@@ -361,6 +363,8 @@ struct WhoSaidItTopBar: View {
     let context: GameViewContext<WhoSaidIt>
     let phaseStart: Date
     let compact: Bool
+    /// In a Learn walk-through the clock stands still: the lesson waits for the player.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -386,8 +390,12 @@ struct WhoSaidItTopBar: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if view.phase != .gameOver && view.phaseDuration > 0 {
-                    WhoSaidItClock(start: phaseStart, duration: view.phaseDuration)
-                        .id(view.phaseSerial)
+                    if hints?.lesson != nil {
+                        CountdownRing(remaining: view.phaseDuration, total: view.phaseDuration, size: 46)
+                    } else {
+                        WhoSaidItClock(start: phaseStart, duration: view.phaseDuration)
+                            .id(view.phaseSerial)
+                    }
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)

@@ -191,37 +191,83 @@ private struct LessonFinishCard: View {
 /// A game's Learn walk-through (`LessonDemoGame`): its pretend round full screen, the coach card over it.
 struct LessonDemoScreen: View {
     let game: AnyGame
+    /// This phone's player, so the pretend round shows their own name and character (`\.lessonPlayer`).
+    var me: PlayerInfo?
     @State private var hints: GameHints
     @Environment(\.dismiss) private var dismiss
 
-    init(game: AnyGame) {
+    init(game: AnyGame, me: PlayerInfo? = nil) {
         self.game = game
+        self.me = me
         _hints = State(initialValue: GameHints(lesson: LessonCatalog.steps(for: game.id)))
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            AppBackground()
+        VStack(spacing: 0) {
+            // A strip of its own for the way out, so it never sits on the game's top bar (a clock, a score).
+            HStack {
+                Text("Learn \(game.info.title)")
+                    .textRole(.eyebrow)
+                    .lineLimit(1)
+                Spacer(minLength: AppTheme.Spacing.s)
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+            }
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.vertical, AppTheme.Spacing.xxs)
             (game.makeLessonDemo() ?? AnyView(EmptyView()))
                 .environment(\.gameHints, hints)
+                .environment(\.lessonPlayer, me)
                 .overlayPreferenceValue(GameHintPlacesKey.self) { places in
-                    // Clear of the close button at the top.
                     GeometryReader { proxy in
                         LessonCoachOverlay(hints: hints, place: Self.place(places, in: proxy), leaveTitle: "Done",
                                            onLeave: { dismiss() }, canKeepPlaying: false)
                     }
-                    .padding(.top, 52)
                 }
-            Button("Close", systemImage: "xmark") { dismiss() }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .padding(AppTheme.Spacing.m)
         }
+        .background { AppBackground() }
     }
 
     private static func place(_ places: GameHintPlacesKey.Places, in proxy: GeometryProxy) -> GameHintOverlay.Place {
         if let slot = places.slot { return .slot(proxy[slot.bounds], slot.placement) }
         return .top
+    }
+}
+
+public extension View {
+    /// Marks where the coach card goes during a Learn lesson only (`gameHintSlot`); in a match it changes nothing,
+    /// so the first-time hints keep their place. For a walk-through whose card must stay clear of what a step is
+    /// about (the prompt, the drawing).
+    func lessonHintSlot(_ placement: GameHintPlacement, when active: Bool = true) -> some View {
+        modifier(LessonHintSlot(placement: placement, active: active))
+    }
+}
+
+private struct LessonHintSlot: ViewModifier {
+    let placement: GameHintPlacement
+    let active: Bool
+    @Environment(\.gameHints) private var hints
+
+    func body(content: Content) -> some View {
+        if active, hints?.lesson != nil {
+            content.gameHintSlot(placement)
+        } else {
+            content
+        }
+    }
+}
+
+private struct LessonPlayerKey: EnvironmentKey {
+    static let defaultValue: PlayerInfo? = nil
+}
+
+public extension EnvironmentValues {
+    /// In a Learn walk-through (`LessonDemoGame`): this phone's player, to seat in the pretend round. Nil in a
+    /// preview, where the walk-through seats a plain "You".
+    var lessonPlayer: PlayerInfo? {
+        get { self[LessonPlayerKey.self] }
+        set { self[LessonPlayerKey.self] = newValue }
     }
 }
 #endif
