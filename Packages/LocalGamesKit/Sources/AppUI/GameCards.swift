@@ -198,16 +198,7 @@ struct RulesContent: View {
 
     @State private var showsAllRules = false
 
-    private var paragraphs: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            ForEach(Array(info.rulesParagraphs.enumerated()), id: \.offset) { _, paragraph in
-                Text(paragraph)
-                    .font(.body)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
+    private var paragraphs: some View { RulesParagraphs(info: info) }
 
     /// An eyebrow heading with the tea-towel rule beside it.
     private func heading(_ title: LocalizedStringKey) -> some View {
@@ -226,6 +217,22 @@ struct RulesContent: View {
         InfoPill(text: "Ages \(info.ageText)", systemImage: "figure.and.child.holdinghands")
         if info.supportsBots {
             InfoPill(text: "Computer", systemImage: "cpu")
+        }
+    }
+}
+
+/// A game's full rules as body paragraphs (the "All the rules" text).
+struct RulesParagraphs: View {
+    let info: GameInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            ForEach(Array(info.rulesParagraphs.enumerated()), id: \.offset) { _, paragraph in
+                Text(paragraph)
+                    .font(.body)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

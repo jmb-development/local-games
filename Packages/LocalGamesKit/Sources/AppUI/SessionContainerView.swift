@@ -107,6 +107,11 @@ struct SessionContainerView: View {
         .onChange(of: session.phase) { _, phase in
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
+        // Played once (vs Computer and solo open straight into the match, hence `initial`): the lobby's how-to
+        // card starts closed for this game from now on.
+        .onChange(of: session.phase.kind, initial: true) { _, kind in
+            if kind == .playing, let game = session.phase.game { model.markPlayed(gameID: game.id) }
+        }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: session.phase.kind)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isJoining)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),

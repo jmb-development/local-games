@@ -104,6 +104,9 @@ public final class AppModel {
     /// `RejoinRecord` while it is fresh and no session is on screen. Refreshed at launch, when a session closes and by
     /// `refreshRejoinOffer()` (Home, coming back to the foreground).
     public private(set) var rejoinOffer: RejoinRecord?
+    /// The games this phone has played a match of (the lobby's how-to card starts closed for them). Saved in
+    /// `preferences` when the model has one.
+    public private(set) var playedGames: PlayedGames
 
     @ObservationIgnored private let store: any ProfileStore
     @ObservationIgnored private let preferences: UserDefaults?
@@ -150,6 +153,7 @@ public final class AppModel {
         self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
         self.rejoinStore = rejoin ?? preferences.map { UserDefaultsRejoinStore(defaults: $0) } ?? InMemoryRejoinStore()
         self.now = now
+        self.playedGames = PlayedGames.load(from: preferences)
         refreshRejoinOffer()
     }
 
@@ -194,6 +198,17 @@ public final class AppModel {
         guard updated != profile else { return }
         profile = updated
         store.save(updated)
+    }
+
+    // MARK: - Played games
+
+    /// True when this phone has played a match of `gameID`.
+    public func hasPlayed(gameID: String) -> Bool { playedGames.contains(gameID) }
+
+    /// Records that a match of `gameID` started on this phone (call when a match begins).
+    public func markPlayed(gameID: String) {
+        guard playedGames.insert(gameID) else { return }
+        playedGames.save(to: preferences)
     }
 
     // MARK: - Sessions
