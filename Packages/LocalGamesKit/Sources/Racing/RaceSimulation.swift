@@ -313,6 +313,8 @@ enum RaceSimulation {
         r.lapStart = crossTime
         r.lap += 1
         r.nextCheckpoint = 1
+        // Learn: nobody finishes while the computer players are held back; the last lap goes round again.
+        if s.lessonHeld != nil && r.lap >= s.laps { r.lap = max(s.laps - 1, 0) }
         guard r.lap >= s.laps else {
             effects.append(.haptic(.light, players: [r.id]))
             return

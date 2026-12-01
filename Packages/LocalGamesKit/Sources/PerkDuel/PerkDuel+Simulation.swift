@@ -124,6 +124,11 @@ extension PerkDuel {
             }
         case .combat:
             state.roundSteps += 1
+            if state.lessonHeld != nil && state.roundSteps >= lessonClockLoop {
+                // Learn, computers held back: the clock goes round again, so the kettle never boils.
+                state.roundSteps -= lessonClockLoop
+                for i in state.fighters.indices { state.fighters[i].lastHitBy = nil }
+            }
             combatStep(&state, effects: &effects)
             checkRoundEnd(&state, effects: &effects)
         case .roundOver:
@@ -240,6 +245,8 @@ extension PerkDuel {
         flushSpawned(&state)
 
         for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].hp <= 0 {
+            // Learn, computers held back: nobody is knocked out.
+            if state.lessonHeld != nil { state.fighters[i].hp = 1; continue }
             knockOut(&state, i, credited: creditedSeat(state, i), effects: &effects)
         }
         if patchSignature(state) != patchesBefore { state.patchesChangedAt = state.clock.tick }
@@ -369,6 +376,8 @@ extension PerkDuel {
         addPop(&state, at: Vec2(min(max(pos.x, 0), map.size.x), min(pos.y, map.size.y)), .fall, data: i, by: credited)
         effects.append(.haptic(.medium, players: [state.fighters[i].id]))
         state.fighters[i].hp = state.kettleBoiling ? 0 : max(0, state.fighters[i].hp - Tuning.fallDamage)
+        // Learn, computers held back: a fall always sets you back.
+        if state.lessonHeld != nil { state.fighters[i].hp = max(state.fighters[i].hp, 1) }
         if state.fighters[i].hp <= 0 {
             knockOut(&state, i, credited: credited, effects: &effects)
             return

@@ -136,6 +136,11 @@ struct RacingView: View {
         .animation(.smooth, value: view.phase)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
+            if hints?.isLesson == true { reportLessonFromSnapshot() }
+        }
+        // Learn: brake and drift have a pair of steps per steering scheme; pass over the pair this phone doesn't use.
+        .onChange(of: "\(hints?.lessonStep?.id ?? "")|\(steeringRaw)", initial: true) { _, _ in
+            skipLessonStepForOtherScheme()
         }
         .onChange(of: leftHeld) { _, _ in pushInput() }
         .onChange(of: rightHeld) { _, _ in pushInput() }
@@ -216,6 +221,7 @@ struct RacingView: View {
     /// The item button: count the tap (it rides on every input from now on, so it can't get lost) and send at once.
     private func useItem() {
         hints?.complete(GameHintCatalog.ID.item)
+        hints?.complete(LessonCatalog.RacingStep.useItem)
         client.useItem()
         pushInput()
     }
@@ -229,6 +235,39 @@ struct RacingView: View {
         if let action = client.action(for: controls.input, drift: controls.drift, at: now) {
             context.send(action)
         }
+        if view.phase == .racing, let hints, hints.isLesson { reportLessonControls(controls.input, to: hints) }
+    }
+
+    // MARK: Learn
+
+    /// Learn: steering both ways, and braking, as the controls go out.
+    private func reportLessonControls(_ input: CarInput, to hints: GameHints) {
+        if abs(input.steer) > 0.3 { halves.lessonSides.insert(input.steer < 0 ? -1 : 1) }
+        if halves.lessonSides.count == 2 { hints.complete(LessonCatalog.RacingStep.steer) }
+        if input.throttle < 0 {
+            hints.complete(scheme == .halves ? LessonCatalog.RacingStep.brakeHalves
+                                             : LessonCatalog.RacingStep.brakeButton)
+        }
+    }
+
+    /// Learn: a drift under way, and an item in hand, from the host's snapshot.
+    private func reportLessonFromSnapshot() {
+        let view = context.publicView
+        guard view.phase == .racing, let mine = view.car(context.me), !mine.isFinished else { return }
+        if mine.kart.driftSide != 0 {
+            hints?.complete(scheme == .halves ? LessonCatalog.RacingStep.driftHalves
+                                              : LessonCatalog.RacingStep.driftButton)
+        }
+        if mine.item != nil { hints?.complete(LessonCatalog.RacingStep.getItem) }
+    }
+
+    /// Learn: a step for the other steering scheme goes by unseen (done and on to the next at once).
+    private func skipLessonStepForOtherScheme() {
+        guard let hints, let id = hints.lessonStep?.id else { return }
+        let other = scheme == .halves ? LessonCatalog.RacingStep.buttonsOnly : LessonCatalog.RacingStep.halvesOnly
+        guard other.contains(id) else { return }
+        hints.complete(id)
+        hints.advanceLesson()
     }
 
     private func countdownNumber(_ view: Racing.PublicView) -> Int {
@@ -248,5 +287,7 @@ struct RacingView: View {
 @MainActor
 private final class HalvesBox {
     var machine = HalvesSteering()
+    /// Learn: the ways (-1 left, +1 right) this phone has steered during the race.
+    var lessonSides: Set<Int> = []
 }
 #endif
