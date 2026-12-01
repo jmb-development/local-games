@@ -10,9 +10,11 @@ public enum BumperPhysics {
         public var onButter: Bool
         public var heavy: Bool
         public var dashing: Bool
+        /// The live pan radius (rim grip works within `Bumper.rimBand` of it); infinite means no rim.
+        public var radius: Double
 
-        public init(onButter: Bool = false, heavy: Bool = false, dashing: Bool = false) {
-            self.onButter = onButter; self.heavy = heavy; self.dashing = dashing
+        public init(onButter: Bool = false, heavy: Bool = false, dashing: Bool = false, radius: Double = .infinity) {
+            self.onButter = onButter; self.heavy = heavy; self.dashing = dashing; self.radius = radius
         }
     }
 
@@ -25,12 +27,31 @@ public enum BumperPhysics {
         velocity += stick * (push * dt)
         let grip = c.dashing ? Bumper.dashFriction : (c.onButter ? Bumper.butterFriction : Bumper.friction)
         velocity *= exp(-grip * dt)
+        // Rim grip: near the edge, pulling back toward the middle bites into the outward slide.
+        let extra = rimGrip(position: position, stick: stick, conditions: c)
+        if extra > 0 {
+            let out = position.normalized
+            let outward = velocity.dot(out)
+            if outward > 0 { velocity -= out * (outward * (1 - exp(-extra * dt))) }
+        }
         velocity = velocity.clamped(length: Bumper.maxSpeed)
         position += velocity * dt
         if !position.isFinite || !velocity.isFinite {
             position = .zero
             velocity = .zero
         }
+    }
+
+    /// The extra grip (per second) against sliding outward for a puck at `position` holding `stick`: up to
+    /// `Bumper.rimGrip` within `Bumper.rimBand` of the rim, in proportion to how much of the stick points back toward
+    /// the middle. None while dashing (a Bonk carries its momentum) or away from the rim.
+    public static func rimGrip(position: Vec2, stick: Vec2, conditions c: Conditions) -> Double {
+        guard !c.dashing, c.radius.isFinite else { return 0 }
+        let d = position.length
+        guard d > 1, d > c.radius - Bumper.rimBand else { return 0 }
+        let inward = -stick.dot(position / d)
+        guard inward > 0 else { return 0 }
+        return Bumper.rimGrip * min(inward, 1)
     }
 
     /// A stick at least this long counts as pointing somewhere (Bonk goes that way, the face turns to it). Low,
@@ -72,7 +93,7 @@ public enum BumperPhysics {
         if aJelly { extraToB += Bumper.jellyKnock }
         if bJelly { extraToA += Bumper.jellyKnock }
         // A jelly puck soaks up some of what it receives.
-        let soakA = aJelly ? 0.6 : 1.0, soakB = bJelly ? 0.6 : 1.0
+        let soakA = aJelly ? Bumper.jellySoak : 1.0, soakB = bJelly ? Bumper.jellySoak : 1.0
         let deltaA = (bounce + bonk + 2 * extraToA * closing * pair) * invA * soakA
         let deltaB = (bounce + bonk + 2 * extraToB * closing * pair) * invB * soakB
         return (deltaA, deltaB)
@@ -234,7 +255,8 @@ enum BumperSimulation {
                 }
             }
             let conditions = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(p.position, butter: s.butter),
-                                                      heavy: p.effect == .iron, dashing: p.dashing > 0)
+                                                      heavy: p.effect == .iron, dashing: p.dashing > 0,
+                                                      radius: s.radius)
             BumperPhysics.move(position: &p.position, velocity: &p.velocity, stick: stick, conditions: conditions,
                                dt: Bumper.dt)
             // The face turns toward the stick (or the slide) quickly but not instantly.
@@ -315,11 +337,30 @@ enum BumperSimulation {
             }
         } else if s.fightSteps >= s.nextPickupAt && s.radius > Bumper.minRadius + 50 {
             let kind = Bumper.PickupKind.allCases[Int.random(in: 0..<Bumper.PickupKind.allCases.count, using: &s.rng)]
-            let a = Double.random(in: 0..<(2 * Double.pi), using: &s.rng)
-            let r = Double.random(in: 0...(s.radius * 0.6), using: &s.rng)
+            var a = Double.random(in: 0..<(2 * Double.pi), using: &s.rng)
+            var r = Double.random(in: 0...(s.radius * 0.6), using: &s.rng)
+            if let side = comebackSide(s) {
+                // A nudge for whoever is behind: the same draw, folded into the half of the pan on their side
+                // (within about 60 degrees of it), and not right in the middle.
+                a = side + (a - Double.pi) * Bumper.comebackSpread / Double.pi
+                r = max(r, s.radius * 0.2)
+            }
             s.pickup = Bumper.Pickup(kind: kind, position: Vec2(angle: a, length: r),
                                      expiresAt: s.fightSteps + Bumper.pickupLifeSteps)
         }
+    }
+
+    /// The direction (angle from the pan's centre) of the players with the fewest round wins still on the pan,
+    /// when someone has more wins than they do; nil when everyone is level (or they are all off the pan, or
+    /// gathered on the middle), so the pickup lands anywhere as before.
+    static func comebackSide(_ s: Bumper.State) -> Double? {
+        let present = s.pucks.filter { !$0.hasLeft }
+        guard let low = present.map(\.wins).min(), let high = present.map(\.wins).max(), low < high else { return nil }
+        let trailing = present.filter { $0.wins == low && $0.isActive }
+        guard !trailing.isEmpty else { return nil }
+        let centre = trailing.reduce(Vec2.zero) { $0 + $1.position } / Double(trailing.count)
+        guard centre.length > 1 else { return nil }
+        return centre.angle
     }
 
     // MARK: Falling off

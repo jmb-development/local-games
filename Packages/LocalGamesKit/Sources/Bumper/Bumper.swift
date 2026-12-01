@@ -24,11 +24,12 @@ public enum Bumper: GameDefinition {
     public static let dt: Double = 1 / stepRate
 
     /// Radius of the pan at the start of each round (world units; world y points down like the screen).
-    public static let panRadius: Double = 280
+    /// (290: as large as the smallest phone allows while a toy in the middle still reads at 32 pt, `BumperStage`.)
+    public static let panRadius: Double = 290
     /// The pan never shrinks below this radius.
     public static let minRadius: Double = 64
-    /// The pan starts shrinking after this many fight steps (6 s)...
-    public static let shrinkDelaySteps = 180
+    /// The pan starts shrinking after this many fight steps (8 s)...
+    public static let shrinkDelaySteps = 240
     /// ...by this much per step (8 units per second).
     public static let shrinkPerStep: Double = 8.0 / 30
     /// Hard round time limit in fight steps (45 s): then the puck closest to the middle wins.
@@ -40,8 +41,9 @@ public enum Bumper: GameDefinition {
     public static let countdownSteps = 60
     /// How long the round-over (or match-over) card shows, in steps.
     public static let roundOverSteps = 75
-    /// Safety net: the match ends after this many rounds even without a clear winner.
-    public static let maxRounds = 9
+    /// Safety net: the match ends after this many rounds even without a clear winner. Enough for every way a match
+    /// can go without a round nobody wins (six players at 2 wins each, then the decider: 13).
+    public static let maxRounds = 13
 
     /// Puck radius.
     public static let puckRadius: Double = 22
@@ -57,6 +59,14 @@ public enum Bumper: GameDefinition {
     public static let butterControl: Double = 0.4
     /// Safety cap on any puck's speed.
     public static let maxSpeed: Double = 900
+
+    /// Rim grip: within this distance of the live rim, a puck whose stick pulls back toward the middle gets extra
+    /// grip against sliding outward, so a late correction can still save it...
+    public static let rimBand: Double = 30
+    /// ...this much extra grip on the outward part of its slide at a full inward pull (scaled by how much of the
+    /// stick points inward). Crossing the whole band takes about `rimGrip * rimBand` off the outward speed: enough
+    /// to save a slip at top speed, not enough to stop a real bonk.
+    public static let rimGrip: Double = 6
 
     /// Velocity added by a dash (Bonk).
     public static let dashBoost: Double = 380
@@ -74,19 +84,24 @@ public enum Bumper: GameDefinition {
     /// Extra knockback a dashing puck deals.
     public static let dashKnock: Double = 0.35
     /// Extra knockback a jelly puck deals (and receives less of).
-    public static let jellyKnock: Double = 0.5
+    public static let jellyKnock: Double = 0.3
+    /// Share of a hit a jelly puck takes (it soaks up the rest).
+    public static let jellySoak: Double = 0.75
     /// Hits closing slower than this make no haptic or flash.
     public static let feltHitSpeed: Double = 70
 
     /// Mass of a cast-iron puck (everyone else weighs 1).
-    public static let heavyMass: Double = 2.6
+    public static let heavyMass: Double = 1.8
     /// Share of the stick's push a cast-iron puck gets (it is slow to steer).
-    public static let heavyControl: Double = 0.8
+    public static let heavyControl: Double = 0.85
 
-    /// Steps a pickup's effect lasts (6 s).
-    public static let effectSteps = 180
+    /// Steps a pickup's effect lasts (4.5 s). Everyone sees it run down as a ring round the toy (`effectFraction`).
+    public static let effectSteps = 135
     /// First pickup of a round appears after this many fight steps.
     public static let pickupFirstSteps = 150
+    /// When someone has fewer round wins than the leader, the next pickup lands within this angle (radians, either
+    /// side) of where the trailing players are on the pan: a nudge toward them, never on top of them.
+    public static let comebackSpread: Double = 1.05
     /// Gap after a pickup is taken or expires before the next one.
     public static let pickupGapSteps = 210
     /// An untaken pickup disappears after this many steps.
@@ -257,18 +272,21 @@ public enum Bumper: GameDefinition {
         /// True for a few steps after a hard hit (flash).
         public var hit: Bool?
         public var effect: PickupKind?
+        /// Share of the effect still to run (1 just taken, toward 0 as it wears off), drawn as a ring round the toy
+        /// that everyone sees. Nil without an effect, and from hosts older than the ring.
+        public var effectShare: Double?
 
         enum CodingKeys: String, CodingKey {
             case id = "i", x, y, vx = "u", vy = "v", heading = "h", status = "s", fall = "f", wins = "w",
-                 dashing = "d", hit = "k", effect = "e"
+                 dashing = "d", hit = "k", effect = "e", effectShare = "el"
         }
 
         public init(id: PlayerID, x: Double, y: Double, vx: Double = 0, vy: Double = 0, heading: Double = 0,
                     status: PuckStatus = .active, fall: Double? = nil, wins: Int = 0, dashing: Bool? = nil,
-                    hit: Bool? = nil, effect: PickupKind? = nil) {
+                    hit: Bool? = nil, effect: PickupKind? = nil, effectShare: Double? = nil) {
             self.id = id; self.x = x; self.y = y; self.vx = vx; self.vy = vy; self.heading = heading
             self.status = status; self.fall = fall; self.wins = wins; self.dashing = dashing; self.hit = hit
-            self.effect = effect
+            self.effect = effect; self.effectShare = effectShare
         }
 
         public var position: Vec2 { Vec2(x, y) }
@@ -341,15 +359,15 @@ public enum Bumper: GameDefinition {
         title: "Bumper Pan",
         tagline: "Knock the other wind-up toys off the frying pan.",
         rules: """
-        Everyone is a wind-up toy sliding around on a large frying pan. Knock the others over the edge. The last toy on the pan wins the round. Win 3 rounds to win the match (2 rounds when four or more are playing).
+        Everyone is a wind-up toy sliding around on a large frying pan. Knock the others over the edge. The last toy on the pan wins the round. Win 4 rounds to win the match (3 rounds when four or more are playing).
 
         Drag anywhere on the left half of the screen to roll. The further you drag, the faster you go. You slide a little, so start turning early.
 
         Tap Bonk on the right for a quick burst forward. Hit someone during the burst and they are pushed much further. Bonk needs a moment to wind up again; the ring around the button shows when it is ready.
 
-        The pan heats up as the round goes on and the safe middle gets smaller. The hot ring outside it knocks you out, and a dashed line shows where the edge goes next. The butter puddle is slippery and hard to steer on.
+        The pan heats up as the round goes on and the safe middle gets smaller. The hot ring outside it knocks you out, and a dashed line shows where the edge goes next. The butter puddle is slippery and hard to steer on. Near the edge, pull back toward the middle and your toy grips the pan harder, so a quick save can keep you on.
 
-        Grab a pickup when one appears. Cast iron makes you heavy and hard to push. Jelly makes you bouncy, so anyone who hits you is pushed away.
+        Grab a pickup when one appears. Cast iron makes you heavy and hard to push. Jelly makes you bouncy, so anyone who hits you is pushed away. Each lasts a few seconds, and a ring round the toy shows how long is left. Pickups tend to appear nearer whoever has won the fewest rounds.
 
         If a round runs out of time, the toy closest to the middle wins it.
         """,
@@ -360,7 +378,7 @@ public enum Bumper: GameDefinition {
         ],
         symbol: "frying.pan.fill",
         categories: [.realtime, .party, .kids],
-        minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 5,
+        minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 6,
         tickRate: Bumper.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true)
 
     // MARK: Setup
@@ -380,8 +398,8 @@ public enum Bumper: GameDefinition {
         return state
     }
 
-    /// Round wins to take the match: 3 at a small table, 2 with four or more players (so a match stays short).
-    public static func winsNeeded(players: Int) -> Int { players >= 4 ? 2 : 3 }
+    /// Round wins to take the match: 4 at a small table, 3 with four or more players (so a big match stays short).
+    public static func winsNeeded(players: Int) -> Int { players >= 4 ? 3 : 4 }
 
     // MARK: Reduce
 
@@ -460,7 +478,9 @@ public enum Bumper: GameDefinition {
                      fall: p.status == .falling ? round2(Double(p.fall) / Double(fallSteps)) : nil, wins: p.wins,
                      dashing: p.dashing > 0 && p.status == .active ? true : nil,
                      hit: p.hitFlash > 0 && p.status == .active ? true : nil,
-                     effect: p.status == .active ? p.effect : nil)
+                     effect: p.status == .active ? p.effect : nil,
+                     effectShare: p.status == .active && p.effect != nil && p.effectLeft > 0
+                        ? round2(Double(p.effectLeft) / Double(effectSteps)) : nil)
         }
         let countdown: Double
         switch state.phase {

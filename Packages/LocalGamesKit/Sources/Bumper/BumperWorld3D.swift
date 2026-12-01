@@ -74,6 +74,22 @@ final class Bumper3DScene {
     static let pointerHeight: Float = 68
     /// The drawn toy's scale over its collision size.
     static let drawScale = Float(BumperStage.toyDrawScale)
+    /// The effect timer's bars, over the surface (in the toy's root, which stands on it), above the shadow layers.
+    static let timerY: Float = 1.6
+
+    /// One draw order for the see-through layers lying on the surface (the butter, dash streaks, contact shadows,
+    /// bump rings): RealityKit sorts see-through meshes by distance, so without it a toy's shadow and the butter
+    /// under it swap order as the toy moves and the butter seems to cut through the toy's shadow and base.
+    private static let floorLayers = ModelSortGroup(depthPass: nil)
+    static func floorLayer(_ entity: Entity, order: Int32) {
+        entity.components.set(ModelSortGroupComponent(group: floorLayers, order: order))
+    }
+    enum FloorOrder {
+        static let butter: Int32 = 0
+        static let trail: Int32 = 1
+        static let shadow: Int32 = 2
+        static let ring: Int32 = 3
+    }
 
     private(set) lazy var root = Entity()
     var me: PlayerID? {
@@ -140,6 +156,10 @@ final class Bumper3DScene {
         let key: Entity
         let ironBand: Entity
         let jellyRing: Entity
+        /// The effect timer's bars, in order round the toy (`BumperStage.effectRingBars`).
+        let timerBars: [Entity]
+        var timerShown = 0
+        var timerKind: Bumper.PickupKind?
         /// Under the scene root, so it stays on the surface while the toy hops.
         let shadow: Entity
         /// Dash streak discs, under the scene root.
@@ -157,12 +177,13 @@ final class Bumper3DScene {
         var shadowHeight: Float = -1
         var seen = 0
 
-        init(heading: Entity, key: Entity, ironBand: Entity, jellyRing: Entity, shadow: Entity, trails: [Entity],
-             marker: Entity?, isMine: Bool) {
+        init(heading: Entity, key: Entity, ironBand: Entity, jellyRing: Entity, timerBars: [Entity], shadow: Entity,
+             trails: [Entity], marker: Entity?, isMine: Bool) {
             self.heading = heading
             self.key = key
             self.ironBand = ironBand
             self.jellyRing = jellyRing
+            self.timerBars = timerBars
             self.shadow = shadow
             self.trails = trails
             self.marker = marker
@@ -217,6 +238,7 @@ final class Bumper3DScene {
         let puddle = KitchenProps.model(BumperLook.mesh("butter") { .generatePlane(width: side, depth: side) },
                                         BumperLook.butterPuddle(), name: "butter")
         puddle.components.set(DynamicLightShadowComponent(castsShadow: false))
+        Self.floorLayer(puddle, order: FloorOrder.butter)
         butter.addChild(puddle)
         butter.orientation = simd_quatf(angle: 0.6, axis: [0, 1, 0])
         butter.isEnabled = false
@@ -232,6 +254,7 @@ final class Bumper3DScene {
             root.addChild(pickup)
         }
         pickupShadow = KitchenProps.contactShadow(radius: 22)
+        Self.floorLayer(pickupShadow, order: FloorOrder.shadow)
         pickupShadow.isEnabled = false
         root.addChild(pickupShadow)
 
@@ -262,6 +285,7 @@ final class Bumper3DScene {
             for _ in 0..<profile.particles(6) {
                 let e = ModelEntity(mesh: ringMesh, materials: [chalk])
                 e.components.set(DynamicLightShadowComponent(castsShadow: false))
+                Self.floorLayer(e, order: FloorOrder.ring)
                 e.isEnabled = false
                 root.addChild(e)
                 rings.append(Effect(entity: e))
@@ -303,6 +327,7 @@ final class Bumper3DScene {
         }
 
         let shadow = KitchenProps.contactShadow(radius: Float(Bumper.puckRadius) * 1.45 * Self.drawScale)
+        Self.floorLayer(shadow, order: FloorOrder.shadow)
         root.addChild(shadow)
         var trails: [Entity] = []
         let bright = PlayerTint(index: player.colorIndex).hex
@@ -311,13 +336,36 @@ final class Bumper3DScene {
             let disc = KitchenProps.model(BumperLook.mesh("trail-\(k)") { .generateCylinder(height: 0.3, radius: radius) },
                                           KitchenMaterial.unlit(bright, opacity: 0.3 - 0.07 * Float(k)), name: "trail")
             disc.components.set(DynamicLightShadowComponent(castsShadow: false))
+            Self.floorLayer(disc, order: FloorOrder.trail)
             disc.isEnabled = false
             root.addChild(disc)
             trails.append(disc)
         }
 
+        // The effect timer: short opaque bars lying round the toy, clockwise from the far side (12 o'clock as seen
+        // from the camera); the last ones go out first as the effect runs down.
+        let timer = Entity()
+        timer.name = "effectTimer"
+        timer.position = [0, Self.timerY, 0]
+        var timerBars: [Entity] = []
+        let n = BumperStage.effectRingSegments
+        let ringR = Float(BumperStage.effectRingRadius)
+        let barLength = 2 * .pi * ringR / Float(n) * 0.62
+        let barMesh = BumperLook.mesh("timer-bar") { .generateBox(width: barLength, height: 0.8, depth: 3.2, cornerRadius: 0.4) }
+        for k in 0..<n {
+            let a = -Float.pi / 2 + 2 * .pi * (Float(k) + 0.5) / Float(n)
+            let bar = KitchenProps.model(barMesh, KitchenMaterial.unlit(BumperColors.timerIron), name: "timerBar")
+            bar.position = [ringR * cos(a), 0, ringR * sin(a)]
+            bar.orientation = simd_quatf(angle: -a - .pi / 2, axis: [0, 1, 0])   // along the circle
+            bar.components.set(DynamicLightShadowComponent(castsShadow: false))
+            bar.isEnabled = false
+            timer.addChild(bar)
+            timerBars.append(bar)
+        }
+
         let rig = ToyRig(heading: parts.heading, key: parts.key, ironBand: parts.ironBand, jellyRing: parts.jellyRing,
-                         shadow: shadow, trails: trails, marker: marker, isMine: isMine)
+                         timerBars: timerBars, shadow: shadow, trails: trails, marker: marker, isMine: isMine)
+        rig.root.addChild(timer)
         // The player's character riding in the tub, turning with the toy.
         parts.heading.addChild(BumperRider.make(player, castsShadows: profile.castsKeyShadows))
         rig.body.addChild(parts.heading)
@@ -482,6 +530,7 @@ final class Bumper3DScene {
             if puck.isDashing, speed > 1 {
                 tilt = 0.16   // leaning into the burst
                 lean = puck.velocity / speed
+                height += BumperStage.tiltLift(tilt)   // on the low edge of its skirt, not through the surface
             }
             if latest.phase == .roundOver, latest.roundWinner == puck.id, !reduceMotion {
                 height += abs(sin(time * 7)) * 9   // the round's winner hops on the spot
@@ -497,6 +546,7 @@ final class Bumper3DScene {
         rig.key.orientation = simd_quatf(angle: rig.keyAngle, axis: [1, 0, 0])
         Self.setEnabled(rig.ironBand, puck.effect == .iron)
         Self.setEnabled(rig.jellyRing, puck.effect == .jelly)
+        updateTimer(rig, puck)
 
         var sx = 1.0, sy = 1.0
         if let started = rig.squashStarted {
@@ -552,6 +602,23 @@ final class Bumper3DScene {
             let back = puck.velocity / speed * (-Double(k + 1) * Bumper.puckRadius * BumperStage.toyDrawScale * 0.55)
             trail.position = Self.world(position + back, y: Self.trailY + 0.1 * Float(k))
         }
+    }
+
+    /// The effect timer ring: as many bars as `BumperStage.effectRingBars` says, in the pickup's light colour.
+    /// Touches entities only when the count or the kind changes (a twentieth of the effect, not every frame).
+    private func updateTimer(_ rig: ToyRig, _ puck: Bumper.PuckView) {
+        let kind = puck.isActive ? puck.effect : nil
+        let bars = kind == nil ? 0 : BumperStage.effectRingBars(share: puck.effectShare)
+        if kind != rig.timerKind, let kind {
+            let material = KitchenMaterial.unlit(kind == .iron ? BumperColors.timerIron : BumperColors.timerJelly)
+            for bar in rig.timerBars {
+                if let model = bar as? ModelEntity { model.model?.materials = [material] }
+            }
+        }
+        rig.timerKind = kind
+        guard bars != rig.timerShown else { return }
+        rig.timerShown = bars
+        for (k, bar) in rig.timerBars.enumerated() { Self.setEnabled(bar, k < bars) }
     }
 
     private func hide(_ rig: ToyRig) {

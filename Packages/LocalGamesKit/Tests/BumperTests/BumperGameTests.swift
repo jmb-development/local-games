@@ -19,8 +19,16 @@ final class BumperGameTests: XCTestCase {
         XCTAssertFalse(GameCategory.allCases.map(\.symbol).contains(info.symbol))
         XCTAssertTrue(info.categories.contains(.realtime))
         XCTAssertEqual(Bumper.botSupport.opponents, 1...5)
-        XCTAssertEqual(Bumper.winsNeeded(players: 2), 3)
-        XCTAssertEqual(Bumper.winsNeeded(players: 6), 2)
+        // A big table needs fewer round wins (so it stays short), never fewer than two, and the rules say so.
+        XCTAssertLessThan(Bumper.winsNeeded(players: 6), Bumper.winsNeeded(players: 2))
+        XCTAssertGreaterThanOrEqual(Bumper.winsNeeded(players: 6), 2)
+        XCTAssertTrue(info.rules.contains("Win \(Bumper.winsNeeded(players: 2)) rounds"))
+        XCTAssertTrue(info.rules.contains("\(Bumper.winsNeeded(players: 4)) rounds when four or more"))
+        // The safety net never cuts off a match that is still being decided by round wins: with every player one
+        // win short, one more round decides it.
+        for players in 2...6 {
+            XCTAssertGreaterThanOrEqual(Bumper.maxRounds, players * (Bumper.winsNeeded(players: players) - 1) + 1)
+        }
     }
 
     func testInitialStateLinesPucksUpInARingDuringTheCountdown() throws {
@@ -94,11 +102,11 @@ final class BumperGameTests: XCTestCase {
         }
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.winners, [ava])
-        XCTAssertEqual(result.standings.first?.score, 3)
+        XCTAssertEqual(result.standings.first?.score, sim.state.winsNeeded)
         XCTAssertEqual(result.headline, "Ava wins the match")
         XCTAssertEqual(result.standings.last?.playerID, ben)
         XCTAssertEqual(roundsSeen.count, sim.state.round)
-        XCTAssertGreaterThanOrEqual(sim.state.round, 3)
+        XCTAssertGreaterThanOrEqual(sim.state.round, sim.state.winsNeeded)
         let said = announcements(sim.effects)
         XCTAssertTrue(said.contains("Ava wins round 1"), "\(said)")
         XCTAssertTrue(said.contains("Ava knocked Ben off the pan"), "\(said)")
@@ -436,6 +444,7 @@ final class BumperGameTests: XCTestCase {
             s.pucks[i].dashing = 3
             s.pucks[i].hitFlash = 2
             s.pucks[i].effect = .iron
+            s.pucks[i].effectLeft = 77
             s.pucks[i].wins = 1
         }
         let pub = Bumper.publicView(s)
