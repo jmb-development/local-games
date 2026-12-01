@@ -9,12 +9,12 @@ import RealtimeKit
 /// World mapping (as in Table Kickabout): a 2D arena point `(x, y)` sits at `(x, height, y)` in 3D, so arena +y
 /// (screen down in the old top-down view) is RealityKit +z, toward the camera. The camera stands on the +z side
 /// looking down at the pan, so "up" on the stick is still "away from me" on the pan. One scene unit is one arena
-/// unit (the pan's floor is 280 across its radius).
+/// unit (the pan's floor is `Bumper.panRadius`, 290, across its radius).
 public enum BumperStage {
     // MARK: Pan geometry (scene units)
 
-    /// Outer radius of the pan's rolled lip.
-    public static let lipRadius: Double = 322
+    /// Outer radius of the pan's rolled lip (the flare from the floor to the lip is 42 wide).
+    public static let lipRadius: Double = Bumper.panRadius + 42
     /// Height of the lip's top above the pan's floor.
     public static let lipHeight: Double = 33
     /// Height of the safe cooking surface's top (the toys stand on it) above the pan's floor.
@@ -25,11 +25,11 @@ public enum BumperStage {
     public static let tubHeight: Double = 17.3
     /// The toys are drawn this much larger than their collision circle (`Bumper.puckRadius`), so a toy in the
     /// middle of the full pan reads as a 32 pt silhouette on the smallest phone (see `framing` below). Kept small
-    /// enough to stay honest: two toys touching overlap by under 4 scene units (about 2 pt) a side, which the bump
-    /// squash hides. Physics never sees it.
-    public static let toyDrawScale: Double = 1.18
+    /// enough to stay honest: two toys touching overlap by under 4.5 scene units (about 2 pt) a side, which the
+    /// bump squash hides. Physics never sees it.
+    public static let toyDrawScale: Double = 1.2
     /// Height of the name tag's centre above the surface: its bottom edge (72 - 14 = 58) clear of the rider's head
-    /// (46 x 1.18 = 54).
+    /// (46 x 1.2 = 55.2).
     public static let badgeHeight: Double = 72
     /// Height of the name tag, in scene units: about 17 pt on an SE at full framing, more as the camera closes in.
     public static let badgeSize: Double = 28
@@ -48,14 +48,12 @@ public enum BumperStage {
     ///
     /// Arithmetic (vertical field of view 40 degrees, so k = (H / 2) / tan 20 = 515 pt per unit depth on a
     /// 667 x 375 landscape SE; the fit is set by the height, every landscape phone is wider than 1.6 : 1):
-    /// - full pan (radius 280): distance 820. The floor plus a toy standing at its far rim spans y 39...370; the
-    ///   near lip runs a few points off the bottom edge (it is not playable). A toy in the middle is
-    ///   44 x 1.18 / 820 x 515 = 33 pt across, 47 pt tall with its rider (36 without); at the far rim 27 pt across (was 22 at 880,
-    ///   undrawn-scaled).
-    /// - radius 240: distance 710, middle toy 38 pt.
-    /// - radius 180 or less: distance 545, middle toy 50 pt, far-rim toy 42 pt; the floor plus a toy at the rim
-    ///   still spans y 31...373.
-    /// The distance is a straight line in the radius (50 + 2.75 r), which keeps the framed circle's on-screen
+    /// - full pan (radius 290): distance 832. The near lip runs a few points off the bottom edge (it is not
+    ///   playable). A toy in the middle is about 32 pt across (the 32 pt silhouette floor, so
+    ///   the pan cannot grow further without the toys shrinking below it on an SE); at the far rim about 27 pt.
+    /// - radius 240: distance 701, middle toy 38 pt.
+    /// - radius 180 or less: distance 545, middle toy 50 pt, far-rim toy 42 pt.
+    /// The distance is a straight line in the radius (75 + 2.61 r), which keeps the framed circle's on-screen
     /// height nearly constant; `BumperStageTests` checks it fits on every phone at every radius.
     public static let closestFramedRadius: Double = 180
 
@@ -66,7 +64,7 @@ public enum BumperStage {
     }
 
     /// Distance from the camera to the point it looks at, framing `radius` (scene units).
-    public static func distance(framing radius: Double) -> Double { 50 + 2.75 * framedRadius(radius) }
+    public static func distance(framing radius: Double) -> Double { 75 + 2.61 * framedRadius(radius) }
 
     /// The look-at point sits this far toward the camera from the pan's centre, so the near rim clears the
     /// bottom edge and the far one the top.
@@ -101,7 +99,7 @@ public enum BumperStage {
     /// sideways (1.78 to 2.2 : 1) that leaves 110 pt or more of rail either side for the stick and Bonk. An iPad
     /// is squarer (4:3 to about 1.5 : 1): at 4:3 the pan would still fit, but with rails of only 57 to 106 pt, so
     /// the thumbs' controls would sit over the pan's edge. Below `maxPanWidthShare` the field of view widens until
-    /// the pan's width is that share of the view's width (about 8% at 4:3, nothing from about 1.45 : 1). Widening
+    /// the pan's width is that share of the view's width (about 10% at 4:3, about 1% at 1.45 : 1). Widening
     /// the field of view scales the whole picture down round the view's centre, so the framing's look (elevation,
     /// perspective, the camera moving in on the shrinking heat) is unchanged; everything is just a little smaller.
     public static func zoomOut(viewSize: Vec2) -> Double {
@@ -192,7 +190,29 @@ public enum BumperStage {
         return current + (goal - current) * (1 - exp(-rate * max(dt, 0)))
     }
 
+    // MARK: Effect timer
+
+    /// The timer ring round a toy with a pickup's effect: this many short bars lying on the surface in a circle,
+    /// of radius `effectRingRadius` (just outside the drawn skirt and inside its contact shadow), seen by everyone.
+    public static let effectRingSegments = 20
+    public static let effectRingRadius: Double = 33
+
+    /// How many of the ring's bars show for an effect with `share` (0...1) of its time left: all of them when it
+    /// is fresh, one fewer each twentieth, none once it is over. A bar shows while any of its slice is left.
+    public static func effectRingBars(share: Double?) -> Int {
+        guard let share, share.isFinite, share > 0 else { return 0 }
+        return min(effectRingSegments, Int((min(share, 1) * Double(effectRingSegments)).rounded(.up)))
+    }
+
     // MARK: Motion
+
+    /// How far to lift a toy tipped by `tilt` radians about its base's centre so the low edge of its skirt (drawn
+    /// radius `Bumper.puckRadius * toyDrawScale`, widened by up to 6% by a squash) stays on the surface instead of
+    /// dipping into it and the butter puddle lying on it.
+    public static func tiltLift(_ tilt: Double) -> Double {
+        guard tilt.isFinite else { return 0 }
+        return Bumper.puckRadius * toyDrawScale * 1.06 * sin(min(abs(tilt), .pi / 2))
+    }
 
     /// Squash on landing or on a bonk (docs/ART_DIRECTION.md 7, `land`): 80 ms down to 0.88 tall and 1.06 wide,
     /// then the `setDown` spring (response 0.42, damping 0.74) back to 1. `age` in seconds since the hit.

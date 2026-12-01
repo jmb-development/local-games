@@ -14,6 +14,7 @@ public.cd:num
 public.n:num
 public.p[].d:num
 public.p[].e:str
+public.p[].el:num
 public.p[].f:num
 public.p[].h:num
 public.p[].i:str
