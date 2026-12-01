@@ -395,10 +395,15 @@ enum FootballSimulation {
         s.timeScale = target < s.timeScale ? max(target, s.timeScale - 0.25) : min(target, s.timeScale + 0.1)
         let h = F.dt * s.timeScale
 
-        // The computer runs every figurine nobody controls.
+        // The computer runs every figurine nobody controls (in a calm Learn match they stand still).
         s.aiClock += 1
         let pitch = FootballBrain.Pitch(state: s)
+        let calm = F.isCalm(s)
         for f in 0..<4 where controller(of: f, in: s) == nil {
+            guard !calm else {
+                s.figures[f].aiStick = .zero
+                continue
+            }
             guard (s.aiClock + f) % aiThinkSteps == 0 else { continue }
             var rng = s.rng
             let intent = FootballBrain.think(pitch, me: f, skill: helperSkill, rng: &rng)
@@ -420,7 +425,7 @@ enum FootballSimulation {
         moveFigures(&s, h: h)
         tackles(&s, effects: &effects)
         moveBall(&s, h: h, effects: &effects)
-        guard s.phase == .play else { return }
+        guard s.phase == .play, !F.isCalm(s) else { return }
         clock(&s, h: h, effects: &effects)
     }
 
@@ -678,7 +683,7 @@ enum FootballSimulation {
         }
         s.scores[team] += 1
         s.lastGoal = F.GoalInfo(team: team, scorer: scorer, ownGoal: ownGoal)
-        s.decided = s.scores[team] >= F.goalsToWin || s.overtime
+        s.decided = !F.isCalm(s) && (s.scores[team] >= F.goalsToWin || s.overtime)
         cancelAim(&s)
         s.ball.owner = nil
         s.timeScale = 1
