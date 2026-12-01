@@ -54,6 +54,9 @@ public struct LessonSequence: Equatable, Sendable {
     public private(set) var currentDone = false
     /// The player skipped the rest.
     public private(set) var skipped = false
+    /// The next step's thing, done during this step's ticked beat: the next step comes up already done, so a quick
+    /// player isn't made to wait a whole turn to do it again.
+    private var nextDoneEarly = false
 
     public init(steps: [LessonStep]) {
         self.steps = steps
@@ -67,17 +70,23 @@ public struct LessonSequence: Equatable, Sendable {
         isFinished || steps[...index].contains(where: \.computersJoin)
     }
 
-    /// The player did `id`. Counts only for the step showing, and only once.
+    /// The player did `id`. Counts for the step showing, and for the next one while the step showing is ticked.
     public mutating func complete(_ id: String) {
-        guard let current, current.id == id, !currentDone else { return }
-        currentDone = true
+        guard let current else { return }
+        if current.id == id {
+            currentDone = true
+        } else if currentDone, index + 1 < steps.count, steps[index + 1].id == id,
+                  steps[index + 1].advance == .whenDone {
+            nextDoneEarly = true
+        }
     }
 
     /// On to the next step: after a done step's beat, or the Next button on a step that only explains.
     public mutating func advance() {
         guard let current, currentDone || current.advance == .next else { return }
         index += 1
-        currentDone = false
+        currentDone = nextDoneEarly
+        nextDoneEarly = false
     }
 
     /// Ends the lesson now (Skip).
@@ -85,6 +94,7 @@ public struct LessonSequence: Equatable, Sendable {
         guard !isFinished else { return }
         index = steps.count
         currentDone = false
+        nextDoneEarly = false
         skipped = true
     }
 }

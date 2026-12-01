@@ -39,6 +39,22 @@ final class LessonTests: XCTestCase {
         XCTAssertEqual(lesson.current?.id, "finish", "the later step has to be done again once it is showing")
     }
 
+    func testTheNextStepDoneDuringTheTickedBeatComesUpDone() async {
+        let quick = [LessonStep("pick", "Pick", "Tap a card."), LessonStep("flip", "Flip", "Tap another.")]
+        var lesson = LessonSequence(steps: quick)
+        lesson.complete("pick")
+        lesson.complete("flip")
+        lesson.advance()
+        XCTAssertEqual(lesson.current?.id, "flip")
+        XCTAssertTrue(lesson.currentDone, "done during the beat, so it is ticked at once")
+
+        var notTicked = LessonSequence(steps: quick)
+        notTicked.complete("flip")
+        notTicked.complete("pick")
+        notTicked.advance()
+        XCTAssertFalse(notTicked.currentDone, "before the step showing was done, a later report still doesn't count")
+    }
+
     func testAStepThatExplainsMovesOnWithNext() async {
         var lesson = LessonSequence(steps: steps)
         lesson.complete("steer")
