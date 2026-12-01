@@ -354,6 +354,9 @@ public enum BoardHUD {
     public static let air: Double = 8
     /// The widest the top HUD and the bottom bar get (an iPad; every phone is narrower).
     public static let maxWidth: Double = 620
+    /// Learn: room the camera leaves over the bottom bar for the coach card standing on it (its tallest, a step
+    /// with a Next button, plus the gap).
+    public static let lessonCard: Double = 160
     /// From the navigation bar's bottom edge to the top of the free area: 4 + 40 + 4 + 36 + 8 = 92 pt (the last
     /// build's two-row strip and two-line status pill took 116).
     public static var belowNavigationBar: Double { topPadding + stripHeight + gap + statusHeight + air }

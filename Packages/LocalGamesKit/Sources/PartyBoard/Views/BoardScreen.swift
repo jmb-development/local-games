@@ -22,6 +22,8 @@ struct BoardStage: View {
     @State private var sceneFrame: CGRect = .zero
     @State private var topFrame: CGRect = .zero
     @State private var barFrame: CGRect = .zero
+    /// Learn: the coach card stands on the bottom bar, so the camera frames the action above it.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -57,7 +59,8 @@ struct BoardStage: View {
                 WholeBoardButton(control: scene.control)
             }
             .frame(maxWidth: BoardHUD.maxWidth)
-            // First-time hints stand on top of the bar, over the board's lower edge, not over the top strips.
+            // First-time hints and Learn's coach card stand on top of the bar, over the board's lower edge, not
+            // over the top strips.
             .gameHintSlot(.above)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.bottom, AppTheme.Spacing.xs)
@@ -73,7 +76,8 @@ struct BoardStage: View {
     private var viewport: BoardViewport {
         guard sceneFrame.width > 0, sceneFrame.height > 0 else { return BoardViewport(width: 375, height: 667) }
         let top = topFrame.height > 0 ? topFrame.maxY - sceneFrame.minY : 0
-        let bottom = barFrame.height > 0 ? sceneFrame.maxY - barFrame.minY : 0
+        var bottom = barFrame.height > 0 ? sceneFrame.maxY - barFrame.minY : 0
+        if hints?.isLesson == true { bottom += BoardHUD.lessonCard }
         // Rounded to whole points, so a sub-point layout wobble doesn't re-frame the camera.
         return BoardViewport(width: sceneFrame.width.rounded(), height: sceneFrame.height.rounded(),
                              top: (top + BoardHUD.air).rounded(), bottom: (bottom + BoardHUD.air).rounded())

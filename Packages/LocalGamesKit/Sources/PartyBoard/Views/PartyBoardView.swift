@@ -26,6 +26,8 @@ struct PartyBoardView: View {
     /// The 3D board, built once for the whole match and shown again after every minigame and bake-off.
     /// (`Board3DScene.init` is trivial: this default is re-evaluated on parent updates; entities come lazily.)
     @State private var boardScene = Board3DScene()
+    /// Learn: the steps this screen reports (`lessonReports`).
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -61,6 +63,18 @@ struct PartyBoardView: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: section(view.phase))
         .sensoryFeedback(.impact(weight: .medium), trigger: view.turn == context.me && view.phase == .roll)
         .gameOrientation(orientation)
+        // Learn: the coach card waits while a minigame plays, and the watched steps are reported as they happen.
+        .lessonCoachHidden(view.hidesLessonCoach)
+        .onChange(of: LessonReports(step: hints?.lessonStep?.id, done: view.lessonReports(me: context.me)),
+                  initial: true) { _, reports in
+            guard reports.step != nil else { return }
+            for id in reports.done { hints?.complete(id) }
+        }
+    }
+
+    private struct LessonReports: Equatable {
+        var step: String?
+        var done: [String]
     }
 
     private func table(_ view: PartyBoard.PublicView) -> some View {

@@ -38,6 +38,7 @@ struct BoardActionBar: View {
         Button {
             rolled += 1
             hints?.complete(GameHintCatalog.ID.roll)
+            hints?.complete(LessonCatalog.PartyBoardStep.roll)
             context.send(.roll)
         } label: {
             Label("Roll the die", systemImage: "dice.fill")

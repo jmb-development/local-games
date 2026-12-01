@@ -1,4 +1,5 @@
 import XCTest
+import AppUI
 import GameCore
 @testable import Chess
 
@@ -165,5 +166,25 @@ final class ChessPresentationTests: XCTestCase {
         // A small square Stage Manager window: never under the readable width (here the whole width).
         XCTAssertEqual(ChessPresentation.columnWidth(width: 620, height: 620), 620)
         XCTAssertEqual(ChessPresentation.columnWidth(width: 800, height: 700), 640)
+    }
+}
+
+/// Learn's Chess lesson: the steps that wait are the ones the game reports, and a capture is told from a move.
+final class ChessLessonTests: XCTestCase {
+    func testEveryStepThatWaitsIsOneTheGameReports() {
+        let waiting = Set(LessonCatalog.chess.filter { $0.advance == .whenDone }.map(\.id))
+        XCTAssertEqual(waiting, [LessonCatalog.ChessStep.move, LessonCatalog.ChessStep.capture])
+    }
+
+    func testCapturesIncludingEnPassant() throws {
+        // White pawn e5 next to a black pawn that has just moved d7-d5; a black knight on f6.
+        let p = try Position(fen: "rnbqkb1r/ppp1pppp/5n2/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3")
+        let take = try XCTUnwrap(Move(uci: "e5f6"))
+        let enPassant = try XCTUnwrap(Move(uci: "e5d6"))
+        let quiet = try XCTUnwrap(Move(uci: "g1f3"))
+        XCTAssertTrue(p.legalMoves().contains(take) && p.legalMoves().contains(enPassant))
+        XCTAssertTrue(ChessPresentation.isCapture(take, in: p))
+        XCTAssertTrue(ChessPresentation.isCapture(enPassant, in: p))
+        XCTAssertFalse(ChessPresentation.isCapture(quiet, in: p))
     }
 }
