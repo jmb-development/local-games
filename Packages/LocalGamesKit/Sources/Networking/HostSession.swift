@@ -117,6 +117,12 @@ public final class HostSession: PlaySession {
     }
     /// True for a session made by `vsComputer`: offline, the human against bots.
     public internal(set) var isVsComputer = false
+    /// A Learn session (`lesson(...)`): the next match starts with the Learn flag in its settings
+    /// (`GameSetting.isLesson`). Turned off once the lesson is over, so a rematch is an ordinary game.
+    public var isLesson = false
+    /// While true, real-time computer players don't act (a Learn session holds them back until the step that
+    /// needs them). Turn-based computer players always take their turns.
+    public var botsHeld = false
     /// People whose habits computer players learn (games whose bots learn, `HabitLearningGame`), in every match
     /// with at least one computer player. Usually just this phone's player. See `learnedHabits(for:)`.
     @ObservationIgnored public var learnsHabitsOf: Set<PlayerID> = []

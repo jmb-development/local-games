@@ -34,3 +34,15 @@ public extension HostSession {
         return session
     }
 }
+
+public extension HostSession {
+    /// A Learn session: `game` offline against `opponents` easy computer players, who hold still (`botsHeld`) until
+    /// the lesson lets them play, with the match flagged as a lesson (`isLesson`). Like `vsComputer`, no radio.
+    static func lesson(me: PlayerInfo, game: AnyGame, opponents: Int) -> HostSession? {
+        guard let session = vsComputer(me: me, game: game, opponents: opponents, skill: .easy,
+                                       sessionName: "Learn \(game.info.title)") else { return nil }
+        session.isLesson = true
+        session.botsHeld = game.info.tickRate != nil
+        return session
+    }
+}

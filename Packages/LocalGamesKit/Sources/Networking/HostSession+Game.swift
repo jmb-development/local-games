@@ -145,7 +145,9 @@ extension HostSession {
         // The same seed every client is sent (`ClientSession`): this match's generated teammates
         // (`AvatarLook.lineup`).
         AvatarLook.currentMatch = seed
-        let runtime = game.makeHostRuntime(players: players, seed: seed, settings: lobby.settings(for: game))
+        let picked = lobby.settings(for: game)
+        let runtime = game.makeHostRuntime(players: players, seed: seed,
+                                           settings: isLesson ? GameSetting.withLesson(picked) : picked)
         let m = HostMatch(game: game, runtime: runtime, players: players, seed: seed)
         let local: any ClientGameRuntime
         viewSeq += 1
@@ -322,7 +324,7 @@ extension HostSession {
 
     /// Real-time games: lets every computer player act on this tick (after its views were delivered).
     func tickBots(_ m: HostMatch, elapsed: TimeInterval) {
-        guard match === m, !m.isFinished, !m.clockPaused, m.game.info.tickRate != nil else { return }
+        guard match === m, !m.isFinished, !m.clockPaused, !botsHeld, m.game.info.tickRate != nil else { return }
         for p in m.players where m.active.contains(p.id) { m.bots[p.id]?.tick(elapsed: elapsed) }
     }
 

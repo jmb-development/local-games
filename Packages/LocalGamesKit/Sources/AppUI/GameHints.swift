@@ -144,11 +144,26 @@ public struct HintSequence: Equatable, Sendable {
 @MainActor
 public final class GameHints {
     public private(set) var sequence: HintSequence
+    /// A Learn lesson (`Lessons.swift`): the game's reports move it on instead of the hints, which stay off.
+    public private(set) var lesson: LessonSequence?
 
     /// `firstMatch`: this phone had not played the game before this match (read before the match is recorded).
     public init(steps: [GameHint], firstMatch: Bool) {
         sequence = HintSequence(steps: steps, isActive: firstMatch && !steps.isEmpty)
     }
+
+    /// A Learn lesson's steps: no hints, the lesson instead.
+    public init(lesson steps: [LessonStep]) {
+        sequence = HintSequence(steps: [], isActive: false)
+        lesson = LessonSequence(steps: steps)
+    }
+
+    /// True while a Learn lesson is running (not yet finished): a game may keep a control on screen or explain more.
+    public var isLesson: Bool { lesson.map { !$0.isFinished } ?? false }
+
+    /// The lesson step showing now, if any (a game can step something aside for the coach card, or show the
+    /// control the step is about).
+    public var lessonStep: LessonStep? { lesson?.current }
 
     /// The hints for `gameID` from the catalog.
     public convenience init(gameID: String, firstMatch: Bool) {
@@ -161,6 +176,23 @@ public final class GameHints {
 
     public func complete(_ id: String) {
         update { $0.complete(id) }
+        updateLesson { $0.complete(id) }
+    }
+
+    /// The lesson's next step (after a done step's beat, or Next).
+    public func advanceLesson() {
+        updateLesson { $0.advance() }
+    }
+
+    /// Skips the rest of the lesson.
+    public func skipLesson() {
+        updateLesson { $0.skip() }
+    }
+
+    private func updateLesson(_ change: (inout LessonSequence) -> Void) {
+        guard var next = lesson else { return }
+        change(&next)
+        if next != lesson { lesson = next }
     }
 
     /// Completes `id` when `condition` holds: for reporting from a value that changes often.

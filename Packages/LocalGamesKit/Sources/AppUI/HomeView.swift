@@ -12,6 +12,8 @@ struct HomeView: View {
     @State private var detailGame: AnyGame?
     /// The game whose "vs Computer" setup sheet is open.
     @State private var computerGame: AnyGame?
+    /// The game whose Learn walk-through is open (`LessonDemoGame`).
+    @State private var lessonDemoGame: AnyGame?
     /// What to do once a sheet has finished dismissing (presenting a cover mid-dismissal can fail).
     @State private var afterDetail: (() -> Void)?
     @State private var editingProfile = false
@@ -127,8 +129,11 @@ struct HomeView: View {
                                 launch(game) { _ = model.playSolo(game) }
                                 detailGame = nil
                             },
-                            onComputer: { close(then: { computerGame = game }) })
+                            onComputer: { close(then: { computerGame = game }) },
+                            onLearn: model.hasLesson(game) ? { learn(game) } : nil)
         }
+        // A game without computer players learns in a walk-through of its own.
+        .fullScreenCover(item: $lessonDemoGame) { game in LessonDemoScreen(game: game) }
         .sheet(item: $computerGame, onDismiss: runAfterDetail) { game in
             ComputerSetupSheet(model: model, game: game) { opponents, difficulty in
                 launch(game) { _ = model.playVsComputer(game, opponents: opponents, difficulty: difficulty) }
@@ -216,6 +221,17 @@ struct HomeView: View {
         }
     }
     #endif
+
+    /// Learn: a lesson match against held-back computer players, or the game's own walk-through.
+    /// Called from the game's page, which closes first.
+    private func learn(_ game: AnyGame) {
+        if game.hasLessonDemo {
+            close(then: { lessonDemoGame = game })
+        } else {
+            launch(game) { _ = model.playLesson(game) }
+            detailGame = nil
+        }
+    }
 
     private func introClosed() {
         Onboarding.markIntroSeen()

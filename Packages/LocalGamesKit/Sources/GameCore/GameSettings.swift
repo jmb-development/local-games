@@ -52,6 +52,24 @@ public struct GameSetting: Hashable, Sendable, Identifiable {
     public static func resolve(_ values: GameSettingValues, for settings: [GameSetting]) -> GameSettingValues {
         var out: GameSettingValues = [:]
         for setting in settings { out[setting.id] = setting.value(in: values) }
+        if isLesson(values) { out[lessonKey] = lessonOn }
+        return out
+    }
+
+    /// Set by a Learn session (`HostSession.isLesson`) on the match it starts: a solo match on this phone that walks
+    /// the player through the controls step by step. A game may make that match gentler (no hazard until the
+    /// computers join in, an item in reach); it is never a lobby pick, never shown, and only the host's state reads
+    /// it, like every setting.
+    public static let lessonKey = "lesson"
+    static let lessonOn = "on"
+
+    /// True when `values` (a game's settings at `initialState`) are a Learn session's.
+    public static func isLesson(_ values: GameSettingValues) -> Bool { values[lessonKey] == lessonOn }
+
+    /// `values` with the Learn flag set.
+    public static func withLesson(_ values: GameSettingValues) -> GameSettingValues {
+        var out = values
+        out[lessonKey] = lessonOn
         return out
     }
 }

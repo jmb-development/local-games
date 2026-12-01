@@ -52,7 +52,13 @@ struct SessionContainerView: View {
                 // First-time hints: in the game's hint slot, else its toast slot, else at the top. They wait while a
                 // toast is up, while the curtain covers the game, and while the game's own line has the place.
                 .overlayPreferenceValue(GameHintPlacesKey.self) { places in
-                    if let hints, session.phase.kind == .playing {
+                    if let hints, hints.lesson != nil, session.phase.kind == .playing {
+                        // A Learn lesson: the coach card instead of hints, in the same place.
+                        GeometryReader { proxy in
+                            LessonCoachOverlay(hints: hints, place: hintPlace(places, in: proxy),
+                                               blocked: curtainReason != nil, onLeave: leaveGame)
+                        }
+                    } else if let hints, session.phase.kind == .playing {
                         GeometryReader { proxy in
                             let place = hintPlace(places, in: proxy)
                             GameHintOverlay(hints: hints, place: place,
@@ -140,8 +146,19 @@ struct SessionContainerView: View {
             }
             let firstMatch = !model.hasPlayed(gameID: game.id)
             firstMatchOfGame = firstMatch
-            hints = GameHints(gameID: game.id, firstMatch: firstMatch)
+            if let host = active.host, host.isLesson {
+                hints = GameHints(lesson: LessonCatalog.steps(for: game.id))
+            } else {
+                hints = GameHints(gameID: game.id, firstMatch: firstMatch)
+            }
             model.markPlayed(gameID: game.id)
+        }
+        // Learn: the computer players join in at the lesson's step for it, and once it is over the session is an
+        // ordinary game against them (a rematch has no lesson).
+        .onChange(of: LessonProgress(hints?.lesson), initial: true) { _, progress in
+            guard let host = active.host, host.isLesson || host.botsHeld, let progress else { return }
+            if progress.computersPlay { host.botsHeld = false }
+            if progress.finished { host.isLesson = false }
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: session.phase.kind)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isJoining)
@@ -516,3 +533,15 @@ private struct DisconnectedView: View {
     }
 }
 #endif
+
+/// What the session container watches of a lesson.
+private struct LessonProgress: Equatable {
+    var computersPlay: Bool
+    var finished: Bool
+
+    init?(_ lesson: LessonSequence?) {
+        guard let lesson else { return nil }
+        computersPlay = lesson.computersPlay
+        finished = lesson.isFinished
+    }
+}

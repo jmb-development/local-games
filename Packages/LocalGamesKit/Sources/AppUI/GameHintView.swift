@@ -127,11 +127,11 @@ struct GameHintOverlay: View {
                 Color.clear
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 if let shown {
-                    let width = chipWidth(in: proxy.size)
+                    let width = Self.width(for: place, in: proxy.size)
                     GameHintChip(hint: shown)
                         .frame(width: width)
-                        .alignmentGuide(.leading) { _ in -left(width: width, in: proxy.size) }
-                        .alignmentGuide(.top) { d in -top(height: d.height) }
+                        .alignmentGuide(.leading) { _ in -Self.left(width: width, for: place, in: proxy.size) }
+                        .alignmentGuide(.top) { d in -Self.top(height: d.height, for: place) }
                         .transition(transition)
                         .id(shown.id)
                 }
@@ -171,16 +171,18 @@ struct GameHintOverlay: View {
         return .zero
     }
 
-    private func chipWidth(in size: CGSize) -> CGFloat {
+    /// The width of a card in `place` (the coach card passes its own limits).
+    static func width(for place: Place, in size: CGSize, minWidth: CGFloat = minWidth,
+                      maxWidth: CGFloat = maxWidth) -> CGFloat {
         let room = max(size.width - 2 * AppTheme.Spacing.gutter, 0)
         let wanted: CGFloat = switch place {
-        case let .slot(rect, _), let .toastSlot(rect): max(rect.width, Self.minWidth)
-        case .top: Self.maxWidth
+        case let .slot(rect, _), let .toastSlot(rect): max(rect.width, minWidth)
+        case .top: maxWidth
         }
-        return min(wanted, Self.maxWidth, room)
+        return min(wanted, maxWidth, room)
     }
 
-    private func left(width: CGFloat, in size: CGSize) -> CGFloat {
+    static func left(width: CGFloat, for place: Place, in size: CGSize) -> CGFloat {
         let mid: CGFloat = switch place {
         case let .slot(rect, _), let .toastSlot(rect): rect.midX
         case .top: size.width / 2
@@ -189,10 +191,10 @@ struct GameHintOverlay: View {
         return min(max(mid - width / 2, gutter), max(size.width - width - gutter, gutter))
     }
 
-    private func top(height: CGFloat) -> CGFloat {
+    static func top(height: CGFloat, for place: Place) -> CGFloat {
         switch place {
-        case let .slot(rect, .below): return rect.maxY + Self.gap
-        case let .slot(rect, .above): return rect.minY - Self.gap - height
+        case let .slot(rect, .below): return rect.maxY + gap
+        case let .slot(rect, .above): return rect.minY - gap - height
         case let .slot(rect, .center): return rect.midY - height / 2
         case let .toastSlot(rect): return rect.midY - height / 2
         case .top: return 4

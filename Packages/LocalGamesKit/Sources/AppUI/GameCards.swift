@@ -186,6 +186,8 @@ struct GameDetailSheet: View {
     let onHost: () -> Void
     let onSolo: () -> Void
     let onComputer: () -> Void
+    /// Starts the game's Learn lesson; `nil` for a game without one.
+    var onLearn: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
 
@@ -213,6 +215,9 @@ struct GameDetailSheet: View {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let onLearn {
+                        learnCard(info, action: onLearn)
+                    }
                     if info.supportsMultiplayer {
                         howToStart(info)
                     }
@@ -235,6 +240,42 @@ struct GameDetailSheet: View {
         }
         .shellSheetSizing()
         .presentationDragIndicator(.visible)
+    }
+
+    /// Learn: a step-by-step lesson on this phone, for anyone who'd rather try the controls than read the rules.
+    private func learnCard(_ info: GameInfo, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: AppTheme.Spacing.s) {
+                Image(systemName: "graduationcap.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.Accent.sage, in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Learn to play")
+                        .font(.ktgDisplay(.headline))
+                        .foregroundStyle(AppTheme.Ink.primary)
+                    Text(info.botSupport != nil
+                         ? "Try each control step by step, on your own against the computer."
+                         : "Try a pretend round step by step, on your own.")
+                        .font(.ktg(.subheadline))
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(AppTheme.Spacing.s)
+            .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.card, style: .continuous))
+            .printedEdge(RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressable)
     }
 
     /// One line on how the others get in, so the host knows what to tell them.

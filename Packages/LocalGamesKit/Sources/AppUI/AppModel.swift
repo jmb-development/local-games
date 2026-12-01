@@ -250,6 +250,36 @@ public final class AppModel {
         return session
     }
 
+    // MARK: - Learn
+
+    /// The game has a Learn lesson: steps in `LessonCatalog`, and a way to play them (computer players to learn
+    /// against, or a walk-through of its own, `AnyGame.hasLessonDemo`).
+    public func hasLesson(_ game: AnyGame) -> Bool {
+        guard !LessonCatalog.steps(for: game.id).isEmpty else { return false }
+        #if os(iOS)
+        if game.hasLessonDemo { return true }
+        #endif
+        return game.supportsBots
+    }
+
+    /// Starts `game`'s Learn lesson: a match on this phone against the fewest easy computer players, who wait
+    /// (real-time games) until the lesson brings them in. The session container shows the steps
+    /// (`LessonCoachOverlay`). Nothing is recorded against the computer. `nil` for a game without computer players
+    /// (its lesson is a walk-through, `AnyGame.makeLessonDemo`).
+    @discardableResult
+    public func playLesson(_ game: AnyGame) -> HostSession? {
+        guard let support = game.info.botSupport,
+              let session = HostSession.lesson(me: me, game: game, opponents: support.opponents.lowerBound) else {
+            return nil
+        }
+        guard session.startGame() else {
+            session.leave()
+            return nil
+        }
+        present(session)
+        return session
+    }
+
     // MARK: - Computer opponents
 
     /// Games that offer computer opponents, in catalog order.
@@ -329,7 +359,7 @@ public final class AppModel {
     /// True while a vs-computer match is being played: leaving now counts as a loss.
     public var isMidComputerMatch: Bool {
         guard let host = activeSession?.session as? HostSession, host.isVsComputer,
-              case .playing = host.phase else { return false }
+              computerMatch?.session === host, case .playing = host.phase else { return false }
         return true
     }
 
