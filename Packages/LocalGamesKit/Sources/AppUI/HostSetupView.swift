@@ -28,8 +28,7 @@ struct HostSetupView: View {
         Form {
             Section {
                 TextField("Name", text: $sessionName)
-                    .font(.title3.weight(.semibold))
-                    .fontDesign(.rounded)
+                    .font(.ktg(.title3, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
@@ -96,7 +95,7 @@ struct HostSetupView: View {
             } header: {
                 EyebrowHeader("How friends join")
             }
-            .font(.subheadline)
+            .font(.ktg(.subheadline))
             .foregroundStyle(AppTheme.Ink.secondary)
         }
         .scrollContentBackground(.hidden)

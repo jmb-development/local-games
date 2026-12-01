@@ -71,8 +71,6 @@ struct HomeView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
-                // Reaches up under the toolbar, so there's no edge where the safe area starts.
-                .background(alignment: .bottom) { HeroBackdrop().padding(.top, -240) }
                 // The featured games are the main event: always first, never moved by a filter, so the row stays
                 // where the thumb left it. Everything else sits under the chips.
                 if let featured = featuredGames, !featured.isEmpty {
@@ -254,11 +252,11 @@ struct HomeView: View {
         action?()
     }
 
-    /// Two cards side by side on a phone, three or four in an iPad's column, one at accessibility text sizes.
+    /// The shelf: one column of box spines on a phone, two in an iPad's column (`ScreenLayout.shelfColumns`).
     private var columns: [GridItem] {
-        let count = ScreenLayout.homeColumns(contentWidth: columnWidth,
-                                             accessibilityText: dynamicTypeSize.isAccessibilitySize)
-        return Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.s), count: count)
+        let count = ScreenLayout.shelfColumns(contentWidth: columnWidth,
+                                              accessibilityText: dynamicTypeSize.isAccessibilitySize)
+        return Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.s, alignment: .top), count: count)
     }
 
     @ViewBuilder
@@ -275,7 +273,7 @@ struct HomeView: View {
         model.homeSections.first { $0.section == .featured }?.games
     }
 
-    /// The unfiltered rest of Home: each section after Featured as a grid, then the Labs switch.
+    /// The unfiltered rest of Home: each section after Featured as a shelf of box spines, then the Labs switch.
     private var sectionedGames: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxl) {
             ForEach(model.homeSections.filter { $0.section != .featured }) { entry in
@@ -329,14 +327,15 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
                 ForEach(Array(games.enumerated()), id: \.element.id) { index, game in
                     card(for: game, featured: true)
-                        .frame(width: dynamicTypeSize.isAccessibilitySize ? 320 : 280)
+                        .frame(width: dynamicTypeSize.isAccessibilitySize ? 320 : 290)
                         .setDownEntrance(index: index, delay: 0.05)
                 }
             }
             .scrollTargetLayout()
             .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
-            // Room for the cards' shadows, which the scroll view would otherwise cut off.
+            // Room for the lids' hard shadows, which the scroll view would otherwise cut off.
             .padding(.vertical, AppTheme.Spacing.xs)
+            .padding(.trailing, AppTheme.Spacing.xs)
         }
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
@@ -383,17 +382,20 @@ struct HomeView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Printed paper squares of their own, so the bar's glass is hidden behind them.
         ToolbarItem(placement: .topBarLeading) {
             IntroHelpButton { showingIntro = true }
         }
+        .sharedBackgroundVisibility(.hidden)
         // On an iPad the Players filter sits beside the chips instead (`isWide`).
         if !isWide {
             ToolbarItem(placement: .topBarTrailing) { playersMenu() }
+                .sharedBackgroundVisibility(.hidden)
         }
     }
 
-    /// The player-count filter: a menu of "Any number", "Just me" and 2 to 8 players.
-    /// `inColumn` (iPad): an oat capsule with a 44 pt target beside the chips; otherwise the bare toolbar label.
+    /// The player-count filter: a menu of "Any number", "Just me" and 2 to 8 players, on a printed paper tab
+    /// (44 pt target), in the toolbar on a phone and beside the chips on an iPad (`inColumn`).
     private func playersMenu(inColumn: Bool = false) -> some View {
         Menu {
             Picker("Players", selection: $model.filter.playerCount) {
@@ -411,13 +413,14 @@ struct HomeView: View {
                 Text(model.filter.playerCount.map(Self.playersText) ?? "Players")
                     .lineLimit(1)
             }
-            .font(.subheadline.weight(.semibold))
+            .font(.ktg(.subheadline, weight: .bold))
             .foregroundStyle(AppTheme.Ink.primary)
             .fixedSize()
-            .padding(.horizontal, inColumn ? AppTheme.Spacing.s : 4)
-            .frame(minHeight: inColumn ? 44 : nil)
-            .background(inColumn ? AppTheme.Surface.oat : .clear, in: .capsule)
-            .contentShape(.capsule)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .frame(minHeight: 36)
+            .printedChrome()
+            .padding(.vertical, 4)
+            .contentShape(.rect)
         }
         .accessibilityLabel(Text("How many players"))
         .accessibilityValue(Text(model.filter.playerCount.map(Self.playersText) ?? "Any number"))
@@ -476,7 +479,8 @@ private struct SectionHeading: View {
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .padding(.horizontal, AppTheme.Spacing.xs)
                         .padding(.vertical, 2)
-                        .background(AppTheme.Surface.oat, in: .capsule)
+                        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.tiny,
+                                                                     style: .continuous))
                         .accessibilityLabel(Text("\(count) games"))
                 }
             }
@@ -498,14 +502,14 @@ private struct SimulatedLagPicker: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .frame(width: 40, height: 40)
-                .background(AppTheme.Surface.oat, in: .circle)
+                .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Fake FaceTime lag")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.ktg(.subheadline, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
                 Text("Nearby games only. Turn it on for every device.")
-                    .font(.footnote)
+                    .font(.ktg(.footnote))
                     .foregroundStyle(AppTheme.Ink.secondary)
             }
             Spacer(minLength: 0)
@@ -532,14 +536,14 @@ private struct ExperimentalToggle: View {
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .contentTransition(.symbolEffect(.replace.downUp))
                     .frame(width: 40, height: 40)
-                    .background(AppTheme.Surface.oat, in: .circle)
+                    .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Show experimental games")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.ktg(.subheadline, weight: .semibold))
                         .foregroundStyle(AppTheme.Ink.primary)
                     Text("Games still being tested appear in Labs.")
-                        .font(.footnote)
+                        .font(.ktg(.footnote))
                         .foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
@@ -552,7 +556,8 @@ private struct ExperimentalToggle: View {
     }
 }
 
-/// What KTG is in one look, and who you are: an eyebrow, the serif greeting, a plain line, and the profile chip.
+/// What KTG is in one look, and who you are: the printed logo (the name in condensed capitals on a box-red label,
+/// set down slightly crooked like a sticker on a box), the plain line, and the profile tab.
 private struct HomeHeader: View {
     let profile: PlayerProfile
     let isInCall: Bool
@@ -560,24 +565,15 @@ private struct HomeHeader: View {
     @State private var wave = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            HStack(spacing: AppTheme.Spacing.xs) {
-                Text("Kitchen Table Games").textRole(.eyebrow)
-                TeaTowelRule(width: 24)
-            }
-            .accessibilityElement(children: .combine)
-            Text("Games to play together")
-                .textRole(.display)
-                .foregroundStyle(AppTheme.Ink.primary)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
+            BoxLogo()
             Text(isInCall ? "You're on a call. Start a game and everyone on it can join."
-                          : "With anyone on a phone or FaceTime call, or in the same room.")
-                .font(.body)
-                .foregroundStyle(AppTheme.Ink.secondary)
+                          : "Games to play together, with anyone on a phone or FaceTime call, or in the same room.")
+                .font(.ktg(.body))
+                .foregroundStyle(AppTheme.Ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
             profileChip
-                .padding(.top, AppTheme.Spacing.xxs)
         }
         .padding(.horizontal, AppTheme.Spacing.l)
         .padding(.top, AppTheme.Spacing.s)
@@ -600,21 +596,42 @@ private struct HomeHeader: View {
                         .lineLimit(1)
                 }
                 Image(systemName: "pencil")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .font(.ktg(.subheadline, weight: .bold))
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .symbolEffect(.bounce, value: wave)
                     .padding(.leading, AppTheme.Spacing.xxs)
             }
             .padding(.leading, AppTheme.Spacing.xxs)
             .padding(.trailing, AppTheme.Spacing.m)
             .padding(.vertical, AppTheme.Spacing.xxs)
-            .background(AppTheme.Surface.card, in: .capsule)
-            .overlay { Capsule().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
-            .elevation(.contact)
-            .contentShape(.capsule)
+            .cardSurface(radius: AppTheme.Radius.small, elevation: .resting)
+            .contentShape(.rect)
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(Text("Playing as \(profile.name). Edit profile"))
+    }
+}
+
+/// The KTG logo as a printed label: "Kitchen Table Games" in condensed capitals, knocked out of a box-red block with
+/// an ink outline and a hard shadow, turned a degree and a half like a sticker on a box (square at accessibility
+/// text sizes, where it wraps).
+struct BoxLogo: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+        Text("Kitchen Table Games")
+            .textRole(.boxTitle)
+            .foregroundStyle(AppTheme.Label.onBoxRed)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .background(AppTheme.Accent.boxRed, in: shape)
+            .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.ink) }
+            .elevation(.resting)
+            .rotationEffect(.degrees(dynamicTypeSize.isAccessibilitySize ? 0 : -1.5), anchor: .bottomLeading)
+            .padding(.top, AppTheme.Spacing.xs)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -629,16 +646,15 @@ private struct ActionButtonLabel: View {
         VStack(spacing: 2) {
             Label(title, systemImage: systemImage)
             Text(line)
-                .font(.footnote.weight(.medium))
-                .fontDesign(.rounded)
+                .font(.ktg(.footnote, weight: .bold))
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-/// "All", "vs Computer" (games with computer opponents) and one chip per category: oat capsules, the selected one
-/// filled terracotta. Exactly one chip is selected at a time.
+/// "All", "vs Computer" (games with computer opponents) and one chip per category: printed tabs, the selected one
+/// filled box red. Exactly one chip is selected at a time.
 private struct CategoryChips: View {
     let categories: [GameCategory]
     let showsComputerChip: Bool

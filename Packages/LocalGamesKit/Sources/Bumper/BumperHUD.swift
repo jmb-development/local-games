@@ -157,7 +157,7 @@ struct BumperHUD: View, Equatable {
         } else if state.iAmOut {
             HUDPill(surface: .solid) {
                 Image(systemName: "flame.fill")
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                 Text("You're out this round")
                     .textRole(.cardTitle)
                     .lineLimit(1)
@@ -336,7 +336,7 @@ private struct RoundOverCard: View {
                 } else {
                     Image(systemName: "flame.fill")
                         .font(.system(size: 40, weight: .semibold))
-                        .foregroundStyle(AppTheme.Accent.terracotta)
+                        .foregroundStyle(AppTheme.Accent.boxRed)
                         .accessibilityHidden(true)
                 }
                 Text(title(featured: featured))

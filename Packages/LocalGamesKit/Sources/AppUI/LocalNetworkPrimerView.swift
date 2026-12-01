@@ -44,7 +44,7 @@ struct LocalNetworkPrimerView: View {
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 Text("Next, KTG asks to find devices on your local network. Tap Allow so devices can find each other.")
-                    .font(.title3)
+                    .font(.ktg(.title3))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -68,7 +68,7 @@ private struct PhonesIllustration: View {
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.m) {
-            phone(tint: AppTheme.Accent.terracotta)
+            phone(tint: AppTheme.Accent.boxRed)
             Image(systemName: "wave.3.right")
                 .font(.system(size: 34, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.secondary)
@@ -100,15 +100,14 @@ struct LocalNetworkDeniedCard: View {
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
                 SaucerTile(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.tomato, size: 56)
                 Text(LocalNetworkHelp.deniedTitle)
-                    .font(.title2.weight(.bold))
-                    .fontDesign(.rounded)
+                    .font(.ktg(.title2, weight: .bold))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
             }
             Text(LocalNetworkHelp.deniedMessage)
-                .font(.title3)
+                .font(.ktg(.title3))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
@@ -172,19 +171,18 @@ struct LocalNetworkDeniedScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text("Ask a grown-up to fix it in Settings:")
-                .font(.title3)
+                .font(.ktg(.title3))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                 ForEach(Array(LocalNetworkHelp.deniedSteps(appName: appName).enumerated()), id: \.offset) { index, step in
                     HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.s) {
                         Text("\(index + 1)")
-                            .font(.title3.weight(.bold))
-                            .fontDesign(.rounded)
-                            .foregroundStyle(AppTheme.Accent.terracotta)
+                            .font(.ktg(.title3, weight: .bold))
+                            .foregroundStyle(AppTheme.Accent.boxRed)
                             .accessibilityHidden(true)
                         Text(step)
-                            .font(.title3.weight(.semibold))
+                            .font(.ktg(.title3, weight: .semibold))
                             .foregroundStyle(AppTheme.Ink.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

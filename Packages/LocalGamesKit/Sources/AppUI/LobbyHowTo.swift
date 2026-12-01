@@ -32,7 +32,7 @@ struct LobbyHowToCard: View {
                                 .padding(.top, AppTheme.Spacing.xs)
                         } label: {
                             Text("All the rules")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.ktg(.subheadline, weight: .semibold))
                                 .foregroundStyle(AppTheme.Ink.primary)
                         }
                         .tint(AppTheme.Ink.secondary)
@@ -54,16 +54,15 @@ struct LobbyHowToCard: View {
             expanded.toggle()
         } label: {
             HStack(spacing: AppTheme.Spacing.xs) {
-                Text("How to play").textRole(.eyebrow)
-                TeaTowelRule(width: 24)
+                Text("How to play").textRole(.cardTitle).foregroundStyle(AppTheme.Ink.primary)
                 Spacer(minLength: AppTheme.Spacing.xs)
                 Text(expanded ? "Hide" : "Show")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .font(.ktg(.subheadline, weight: .semibold))
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                     .contentTransition(.opacity)
                 Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .font(.ktg(.footnote, weight: .bold))
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                     .rotationEffect(.degrees(expanded ? 180 : 0))
             }
             .frame(minHeight: 44)
@@ -77,8 +76,8 @@ struct LobbyHowToCard: View {
     }
 }
 
-/// The quick-start steps, numbered, revealed one at a time (about half a second apart) when they first show, each
-/// step's picture giving a small bounce as it lands. Space for every step is kept from the start, so nothing below
+/// The quick-start steps, numbered like a rule leaflet (the number on an ink square), revealed one at a time (about
+/// half a second apart) when they first show. Space for every step is kept from the start, so nothing below
 /// moves. Under Reduce Motion they are all there at once.
 private struct SteppedQuickStart: View {
     let steps: [QuickStep]
@@ -95,17 +94,15 @@ private struct SteppedQuickStart: View {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                 let shown = index < revealed || reduceMotion
                 HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
-                    ZStack {
-                        Circle().fill(tint.opacity(0.16))
-                        Image(systemName: step.symbol)
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(tint)
-                            .symbolEffect(.bounce, value: shown)
-                    }
-                    .frame(width: badge + 8, height: badge + 8)
-                    .accessibilityHidden(true)
+                    // A rule leaflet's numbered step: the number printed on an ink square.
+                    Text("\(index + 1)")
+                        .font(.ktgDisplay(.callout))
+                        .foregroundStyle(AppTheme.Stamp.label)
+                        .frame(width: badge, height: badge)
+                        .background(AppTheme.Stamp.fill, in: .rect(cornerRadius: AppTheme.Radius.tiny, style: .continuous))
+                        .accessibilityHidden(true)
                     Text(step.text)
-                        .font(.system(.callout, design: .rounded, weight: .semibold))
+                        .font(.ktg(.callout, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -272,7 +272,7 @@ private struct HintBubble: View {
             Text(hint.text)
         } icon: {
             Image(systemName: hint.symbol)
-                .foregroundStyle(urgent ? AppTheme.Label.onTomato : AppTheme.Accent.terracotta)
+                .foregroundStyle(urgent ? AppTheme.Label.onTomato : AppTheme.Accent.boxRed)
         }
             .font(.headline)
             .fontDesign(.rounded)
@@ -347,7 +347,7 @@ private struct StatusPanel: View, Equatable {
             }
             if let closing {
                 CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 36,
-                              tint: AppTheme.Accent.terracotta)
+                              tint: AppTheme.Accent.boxRed)
                     .accessibilityLabel(Text("Hurry, \(Int(closing.rounded(.up))) seconds left to finish"))
             }
         }
@@ -633,7 +633,7 @@ private struct FinishCard: View {
             }
             if let closing {
                 HStack(spacing: AppTheme.Spacing.s) {
-                    CountdownRing(remaining: closing, total: closingTotal, size: 40, tint: AppTheme.Accent.terracotta)
+                    CountdownRing(remaining: closing, total: closingTotal, size: 40, tint: AppTheme.Accent.boxRed)
                     Text("Waiting for the others…")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -667,7 +667,7 @@ private struct FinishCard: View {
         if isSolo {
             Image(systemName: "stopwatch.fill")
                 .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .symbolEffect(.bounce, value: time)
         } else if place == 1 {
             Image(systemName: "trophy.fill")

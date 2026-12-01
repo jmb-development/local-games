@@ -155,7 +155,7 @@ enum PerkStyle {
         switch r {
         case .common: return AppTheme.Ink.tertiary
         case .uncommon: return AppTheme.Ink.secondary
-        case .rare: return AppTheme.Accent.terracotta
+        case .rare: return AppTheme.Accent.boxRed
         case .legendary: return legendaryEdge
         }
     }

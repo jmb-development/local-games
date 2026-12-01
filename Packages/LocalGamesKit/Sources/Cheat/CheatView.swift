@@ -144,7 +144,7 @@ struct CheatView: View {
                     Label("Call Cheat", systemImage: "hand.raised.fill")
                         .textRole(.bigButton)
                 }
-                .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta,
+                .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.boxRed, label: AppTheme.Label.onBoxRed,
                                              fullWidth: true))
                 .disabled(!mine.canCall)
                 .accessibilityHint(Text(mine.canCall ? "Challenge the last play"
@@ -177,7 +177,7 @@ struct CheatView: View {
             Button(CheatText.playButton(selected: picked.count, rank: view.currentRank, isMyPlay: mine.isMyPlay)) {
                 play()
             }
-            .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta,
+            .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.boxRed, label: AppTheme.Label.onBoxRed,
                                          fullWidth: true))
             .disabled(!CheatText.canPlay(selected: picked.count, isMyPlay: mine.isMyPlay))
         }

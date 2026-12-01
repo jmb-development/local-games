@@ -1,7 +1,7 @@
 import Foundation
 import GameCore
 
-// The "Warm Kitchen" design system: the raw token values (docs/ART_DIRECTION.md). Everything in this file is
+// The "Game Box" design system (over the Warm Kitchen worlds): the raw token values (docs/ART_DIRECTION.md). Everything in this file is
 // platform independent so the numbers and the contrast maths are unit-tested; the SwiftUI `Color`s, fonts,
 // animations and modifiers built from them live in `Theme.swift` and `KitchenStyle.swift` (iOS only), and the 3D
 // kit in `Kitchen/`.
@@ -88,51 +88,70 @@ public struct ThemeColor: Hashable, Sendable {
     }
 }
 
-/// The shell's raw colour values. On iOS use the `Color` versions: `AppTheme.Surface.base`, `AppTheme.Ink.primary`…
+/// The shell's raw colour values ("Game Box": printed board-game boxes on a kraft cardboard shelf; dark mode is the
+/// same boxes on a navy games-cupboard board, not an inverted kraft). On iOS use the `Color` versions:
+/// `AppTheme.Surface.base`, `AppTheme.Ink.primary`…
 public enum DesignTokens {
     /// Backgrounds, from the screen up.
     public enum Surface {
-        /// Screen background (linen). Replaces the old `AppBackground` colour blobs.
-        public static let base = ThemeColor(0xF6EFE3, 0x1C1714)
-        /// Cards, list rows, panels (cream crockery).
-        public static let card = ThemeColor(0xFFFAF2, 0x29211C)
-        /// Selected card, popovers, tiles on a card. In dark mode this is how elevation shows.
-        public static let raised = ThemeColor(0xFFFDF8, 0x342B25)
+        /// Screen background: kraft cardboard (light), navy cupboard board (dark).
+        public static let base = ThemeColor(0xD6B587, 0x1A2030)
+        /// Cards, box lids, list rows, panels: printed paper.
+        public static let card = ThemeColor(0xFFFDF7, 0x252D40)
+        /// Selected card, popovers, tiles on a card. In dark mode this is how a selected card shows.
+        public static let raised = ThemeColor(0xFFF6E6, 0x2F3850)
         /// Chips, pills, inactive segments, wells, empty seats.
-        public static let oat = ThemeColor(0xEDE3D3, 0x3D332C)
+        public static let oat = ThemeColor(0xF0E2C8, 0x38425C)
+        /// The lobby's seat tray: the punched cardboard insert of a game box.
+        public static let tray = ThemeColor(0xC9A26E, 0x141927)
+        /// A punched slot in the tray, darker than it.
+        public static let traySlot = ThemeColor(0xA9834F, 0x0E121C)
     }
 
     /// Strokes.
     public enum Line {
-        /// 1 pt strokes and separators. Darkens to `Ink.tertiary` under Increase Contrast.
-        public static let hairline = ThemeColor(0xE0D2BE, 0x4D4138, highContrast: (0x8F8175, 0x8F8175))
+        /// 1 pt separators inside a card. Darkens to `Ink.tertiary` under Increase Contrast.
+        public static let hairline = ThemeColor(0xD9C8A8, 0x434E68, highContrast: (0x6B5A45, 0x8D97AD))
+        /// The printed outline round every card, lid, button and chip (`AppTheme.Stroke.ink`), and the colour of
+        /// the hard offset shadow under it. Ink in light mode; a deeper navy than the board in dark mode.
+        public static let ink = ThemeColor(0x1D1A17, 0x0B0E16)
     }
 
     /// Text and symbols.
     public enum Ink {
-        /// Body text (13.7:1 on `Surface.base` light, 15.2:1 dark).
-        public static let primary = ThemeColor(0x2B211C, 0xF5ECDF)
-        /// Secondary text. Becomes `primary` under Increase Contrast.
-        public static let secondary = ThemeColor(0x6E6158, 0xBFAF9E, highContrast: (0x2B211C, 0xF5ECDF))
+        /// Body text (at least 7:1 on every surface).
+        public static let primary = ThemeColor(0x1D1A17, 0xF3EDE1)
+        /// Secondary text (4.5:1 on kraft and every card). Becomes `primary` under Increase Contrast.
+        public static let secondary = ThemeColor(0x4A3B2C, 0xC3CAD9, highContrast: (0x1D1A17, 0xF3EDE1))
         /// Captions and disabled text only; never body copy.
-        public static let tertiary = ThemeColor(0x8F8175, 0x8F8175)
+        public static let tertiary = ThemeColor(0x6B5A45, 0x8D97AD)
     }
 
-    /// The base of every 2D shadow (light mode only; dark mode uses `Surface.raised` instead).
+    /// The printed stamp: a solid block with a knocked-out label (numbered steps, the Home logo). Ink on paper in
+    /// light mode; cream on navy in dark mode, so it stays the strongest mark on the screen.
+    public enum Stamp {
+        /// The block.
+        public static let fill = ThemeColor(0x1D1A17, 0xF3EDE1)
+        /// The label on it.
+        public static let label = ThemeColor(0xFFFDF7, 0x1A2030)
+    }
+
+    /// The base of the soft contact shadow under 2D pieces on a table (light mode only). Cards, lids and buttons
+    /// use the hard printed shadow in `Line.ink` instead (`AppTheme.Elevation.printOffset`).
     public static let shadowWarm = HexColor(0x5A3A22)
 
     /// Brand accents. Never player colours.
     public enum Accent {
-        /// App accent and AccentColor: primary Host / Start. White label in light, ink label in dark.
-        public static let terracotta = ThemeColor(0xB9503A, 0xE4805F)
-        /// Ready, success, "Play on FaceTime".
-        public static let sage = ThemeColor(0x4F7D5C, 0x8DB89A)
-        /// Current-turn glow, winner, featured badge. Fill only, ink text.
-        public static let butter = ThemeColor(0xEDC25A, 0xEDC25A)
+        /// App accent and AccentColor: box red. Host, Start, the selected chip. White label in light, ink in dark.
+        public static let boxRed = ThemeColor(0xCF3A24, 0xF2735C)
+        /// Ready, success, "Play on the call": baize green.
+        public static let sage = ThemeColor(0x2F7D4F, 0x7CC593)
+        /// Current-turn glow, winner, featured badge: yolk. Fill only, ink text.
+        public static let butter = ThemeColor(0xF2B632, 0xF2B632)
         /// Info, ice / frost effects. Fill only, ink text.
         public static let duckEgg = ThemeColor(0x7FB7BE, 0x7FB7BE)
         /// Destructive actions and errors.
-        public static let tomato = ThemeColor(0xB83B2E, 0xE86A5A)
+        public static let tomato = ThemeColor(0xB3261E, 0xF07A6A)
     }
 
     /// True when a label on `fill` should be `Ink.primary` (light) rather than white: whichever has more contrast.
@@ -142,6 +161,38 @@ public enum DesignTokens {
 
     /// The label colour (white or light-mode `Ink.primary`) for text on `fill`.
     public static func label(on fill: HexColor) -> HexColor { prefersInkLabel(on: fill) ? Ink.primary.light : .white }
+}
+
+/// The fixed printing colours of the Game Box art (`BoxArt`, the intro's panels): flat, saturated fields with ink
+/// outlines, the same in light and dark mode, like a printed box. Never player colours on their own: a game's art
+/// has its own field so players still own their colours in play.
+public enum BoxPalette {
+    /// Ink outlines and marks.
+    public static let ink = HexColor(0x1D1A17)
+    /// Printed cream (paper on the art, track bands, chalk lines).
+    public static let paper = HexColor(0xFFF7E8)
+    /// Racing's field, and red details.
+    public static let red = HexColor(0xE0442E)
+    /// Bumper Pan's field, gingham checks, a blue kart.
+    public static let cobalt = HexColor(0x2E5FA6)
+    /// Placemat Party's field, a yellow kart, a pea.
+    public static let yolk = HexColor(0xF2B632)
+    /// Spoon Ball's tablecloth field.
+    public static let baize = HexColor(0x2F7D4F)
+    /// Splat Pack's field.
+    public static let pea = HexColor(0x7DBA3A)
+    /// A pea, darker than the field.
+    public static let peaDeep = HexColor(0x4E9A2A)
+    /// A splat.
+    public static let peaLight = HexColor(0xA6D86A)
+    /// Pawns.
+    public static let plum = HexColor(0x653399)
+    /// Pawns.
+    public static let teal = HexColor(0x1D8C97)
+    /// The pan's floor.
+    public static let panFloor = HexColor(0x45423F)
+    /// The intro pages' panels, one per page.
+    public static let introPanels: [HexColor] = [cobalt, baize, yolk]
 }
 
 /// Fixed colours of the kitchen worlds (3D scenes and 2D tables). Never switch with dark mode. No pure white or
@@ -294,19 +345,19 @@ public enum TeamColor {
 
 /// Shell spacing, radii, elevation and motion. The `Color`s, fonts and animations are added on iOS in `Theme.swift`.
 public enum AppTheme {
-    /// Corner radii, always used with `style: .continuous`. Nested shapes are concentric (inner = outer - padding,
-    /// min `tiny`).
+    /// Corner radii, always used with `style: .continuous`. Game Box corners are tight, like die-cut card: boxes
+    /// and paper, not pills. Nested shapes are concentric (inner = outer - padding, min `tiny`).
     public enum Radius {
-        /// 6 pt: swatches, score cells, badges inside pills.
-        public static let tiny: CGFloat = 6
-        /// 12 pt: pills, icon tiles, chips.
-        public static let small: CGFloat = 12
-        /// 18 pt: lobby rows, avatar tiles, HUD panels.
-        public static let tile: CGFloat = 18
-        /// 24 pt: game cards, panels, result cards.
-        public static let card: CGFloat = 24
-        /// 32 pt: sheets, goal / result pop-up cards.
-        public static let sheet: CGFloat = 32
+        /// 3 pt: swatches, score cells, badges inside pills.
+        public static let tiny: CGFloat = 3
+        /// 5 pt: pills, icon tiles, chips, small buttons.
+        public static let small: CGFloat = 5
+        /// 7 pt: lobby rows, avatar tiles, HUD panels, big buttons.
+        public static let tile: CGFloat = 7
+        /// 9 pt: box lids, game cards, panels, result cards.
+        public static let card: CGFloat = 9
+        /// 14 pt: sheets, goal / result pop-up cards.
+        public static let sheet: CGFloat = 14
     }
 
     /// The spacing scale: every gap and inset comes from these. The side gutter is `gutter` (16).
@@ -333,8 +384,12 @@ public enum AppTheme {
 
     /// Stroke widths.
     public enum Stroke {
-        /// Card and row outlines (`Line.hairline`).
+        /// Separators inside a card (`Line.hairline`).
         public static let hairline: CGFloat = 1
+        /// The printed ink outline of cards, lids and big buttons (`Line.ink`).
+        public static let ink: CGFloat = 2
+        /// The printed outline of small things: chips, pills, small buttons, icon tiles.
+        public static let inkFine: CGFloat = 1.5
         /// Selected / "you" / your-turn outline in the player's deep colour, offset by `selectedOffset`.
         public static let selected: CGFloat = 2
         /// Gap between a selected item and its outline.
@@ -355,15 +410,25 @@ public enum AppTheme {
         public let y: CGFloat
     }
 
-    /// Shadow depth, light mode only (dark mode shows elevation with `Surface.raised`). Apply on iOS with
-    /// `.elevation(_:)`.
+    /// Depth. Cards, lids and buttons cast a hard printed shadow (no blur, in `Line.ink`, offset down and right by
+    /// `printOffset`), in both modes, like stacked cardboard. 2D pieces on a table keep a soft contact shadow
+    /// (`layers`, light mode only). Apply on iOS with `.elevation(_:)`.
     public enum Elevation: Hashable, Sendable, CaseIterable {
-        /// Cards resting on `Surface.base`.
+        /// Cards and buttons resting on `Surface.base`.
         case resting
-        /// A dragged card, a card in hand, a pop-up card.
+        /// A dragged card, a card in hand, a pop-up card, a box lid lifted by a press.
         case lifted
-        /// 2D pieces sitting on a table.
+        /// 2D pieces sitting on a table (soft, blurred).
         case contact
+
+        /// The hard printed shadow's offset (x right, y down), or nil for the soft contact shadow.
+        public var printOffset: CGSize? {
+            switch self {
+            case .resting: return CGSize(width: 3, height: 4)
+            case .lifted: return CGSize(width: 5, height: 7)
+            case .contact: return nil
+            }
+        }
 
         /// The shadow layers, drawn in order.
         public var layers: [ShadowLayer] {

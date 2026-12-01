@@ -14,7 +14,7 @@ enum WhoLook {
     /// Index card stock.
     static let card = KitchenPalette.cardStock
     /// The card's printed header rule.
-    static let rule = AppTheme.Accent.terracotta
+    static let rule = AppTheme.Accent.boxRed
     static let wood = KitchenPalette.woodLight
     static let woodShade = KitchenPalette.woodLight.mixed(with: KitchenPalette.woodDark, amount: 0.55)
     static let grain = KitchenPalette.woodDark

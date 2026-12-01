@@ -25,7 +25,7 @@ struct ResultSpotlightCard: View {
                     .foregroundStyle(AppTheme.Ink.primary)
                 if !spotlight.reason.isEmpty {
                     Text(spotlight.reason)
-                        .font(.subheadline)
+                        .font(.ktg(.subheadline))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -109,7 +109,6 @@ struct ResultTablesView: View {
                     ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
                         Text(cell)
                             .font(.subheadline.weight(row.isTotal ? .bold : .regular))
-                            .fontDesign(.rounded)
                             .monospacedDigit()
                             .foregroundStyle(AppTheme.Ink.primary)
                             .accessibilityHidden(true)

@@ -12,6 +12,7 @@ public struct RootView: View {
 
     /// Creates the app UI for `games`, with the profile and vs-computer records stored in `UserDefaults`.
     public init(games: [AnyGame]) {
+        KTGFonts.register()
         let store = UserDefaultsProfileStore()
         ProfileConfirmation.adoptExistingProfile(hasStoredProfile: store.load() != nil)
         _model = State(initialValue: AppModel(games: games, store: store,
@@ -21,12 +22,15 @@ public struct RootView: View {
 
     /// Creates the app UI around an existing model (previews, UI tests).
     public init(model: AppModel) {
+        KTGFonts.register()
         _model = State(initialValue: model)
     }
 
     /// The view content.
     public var body: some View {
         RootContent(model: model)
+            // Atkinson Hyperlegible for any text that doesn't pick a role or font of its own.
+            .font(.ktg(.body))
             .environment(sharePlay)
             // Listen for SharePlay sessions from launch on, so accepting a friend's invite opens their lobby.
             .task { sharePlay.attach(model) }

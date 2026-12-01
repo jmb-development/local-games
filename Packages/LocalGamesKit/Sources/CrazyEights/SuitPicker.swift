@@ -101,7 +101,7 @@ struct SuitTile: View {
                         .offset(y: -9)
                 }
             }
-            .selectionOutline(isSuggested ? AppTheme.Accent.terracotta : nil, radius: Self.radius)
+            .selectionOutline(isSuggested ? AppTheme.Accent.boxRed : nil, radius: Self.radius)
             .elevation(.resting)
             .contentShape(shape)
         }

@@ -104,10 +104,10 @@ struct PileTag<Content: View>: View {
             .fontDesign(.rounded)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .foregroundStyle(isCallToAction ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
+            .foregroundStyle(isCallToAction ? AppTheme.Label.onBoxRed : AppTheme.Ink.primary)
             .padding(.horizontal, AppTheme.Spacing.s)
             .frame(minHeight: 30)
-            .hudSolid(in: Capsule(), tint: isCallToAction ? AppTheme.Accent.terracotta : nil)
+            .hudSolid(in: Capsule(), tint: isCallToAction ? AppTheme.Accent.boxRed : nil)
     }
 }
 

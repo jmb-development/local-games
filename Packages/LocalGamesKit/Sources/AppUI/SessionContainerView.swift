@@ -274,7 +274,7 @@ private struct JoiningView: View {
     private var content: some View {
         VStack(spacing: AppTheme.Spacing.l) {
             RadarView(systemImage: isOnSharePlay ? "shareplay" : "antenna.radiowaves.left.and.right",
-                      tint: isOnSharePlay ? AppTheme.Accent.sage : AppTheme.Accent.terracotta)
+                      tint: isOnSharePlay ? AppTheme.Accent.sage : AppTheme.Accent.boxRed)
             VStack(spacing: AppTheme.Spacing.xs) {
                 if isOnSharePlay {
                     Text("On your call").textRole(.eyebrow)
@@ -332,13 +332,12 @@ private struct ReconnectingOverlay: View {
         VStack(spacing: AppTheme.Spacing.m) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
             Text(title)
-                .font(.title2.weight(.bold))
-                .fontDesign(.rounded)
+                .font(.ktg(.title2, weight: .bold))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -358,7 +357,7 @@ private struct ReconnectingOverlay: View {
     }
 }
 
-/// The game curtain (`GameCurtain`): the game's saucer on its board and the serif "Starting …" line, with everyone's
+/// The game curtain (`GameCurtain`): the game's box art and the "Starting …" line, with everyone's
 /// avatar set down in a row in a lobby match ("we're all sitting down to play"). It covers the screen between the
 /// host's "start" and the game, and while the window turns to or from a landscape game, so the only thing seen
 /// turning is this card. Centred and orientation-neutral; fits a 375 pt landscape height.
@@ -373,13 +372,20 @@ struct GameCurtainCard: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.l) {
-            SaucerTile(systemImage: game?.info.symbol ?? "gamecontroller.fill",
-                       tint: game.map { AppTheme.color(for: $0.info) } ?? AppTheme.accent, size: 96)
-                .contactShadow(width: 96)
-                .frame(width: 220, height: 148)
-                .background { WoodBoard(seed: game?.info.boardSeed ?? 11, cornerRadius: AppTheme.Radius.card) }
-                .elevation(.resting)
-                .setDownEntrance(isEnabled: animatesEntrance)
+            Group {
+                if let game {
+                    BoxArt(info: game.info)
+                } else {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 44, weight: .bold))
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(AppTheme.Surface.card)
+                }
+            }
+            .frame(width: 220, height: 148)
+            .printedEdge(RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
+            .setDownEntrance(isEnabled: animatesEntrance)
             Text(title)
                 .textRole(.display)
                 .foregroundStyle(AppTheme.Ink.primary)
@@ -492,7 +498,7 @@ private struct DisconnectedView: View {
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle = ending.subtitle {
                     Text(subtitle)
-                        .font(.body)
+                        .font(.ktg(.body))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)

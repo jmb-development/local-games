@@ -119,7 +119,7 @@ struct PartyHeader: View {
                         .id(t)
                 }
                 TurnBanner(text: view.statusLine(me: me, players: players), isMyTurn: view.isMyMove(me),
-                           tint: AppTheme.Accent.terracotta, systemImage: view.statusSymbol)
+                           tint: AppTheme.Accent.boxRed, systemImage: view.statusSymbol)
             }
             .frame(maxWidth: .infinity)
             .animation(.snappy, value: view.boardTurn)
@@ -207,7 +207,7 @@ struct PartyBackdrop: View {
         let tint: Color = {
             switch phase {
             case .miniIntro, .miniPlay, .miniResults: return Color(paletteIndex: kind?.paletteIndex ?? 5)
-            case .bakeOff, .bakeResults: return AppTheme.Accent.terracotta
+            case .bakeOff, .bakeResults: return AppTheme.Accent.boxRed
             case .awards, .finished: return PartyColors.gold
             default: return KitchenPalette.wall.color
             }

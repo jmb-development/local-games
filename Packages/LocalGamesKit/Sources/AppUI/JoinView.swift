@@ -197,7 +197,7 @@ private struct JoinBrowserContent: View {
                 // Always there for play in the room (not on a call, where joining doesn't use the radio).
                 if !isInCall {
                     Label(NearbyTip.text, systemImage: "wifi")
-                        .font(.footnote)
+                        .font(.ktg(.footnote))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,7 +253,7 @@ private struct JoinBrowserContent: View {
             if !isInCall {
                 Label("Far apart? Start a phone or FaceTime call. The host can then play over the call instead.",
                       systemImage: "video.fill")
-                    .font(.footnote)
+                    .font(.ktg(.footnote))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,8 +279,7 @@ private struct JoinBrowserContent: View {
                 // A first handshake often fails with no shared Wi-Fi network; the transport retries by itself.
                 Text(browser.inviteAttempt > 1 ? "Still trying to join \(host.sessionName)\u{2026}"
                                                : "Joining \(host.sessionName)\u{2026}")
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
+                    .font(.ktg(.subheadline, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
@@ -345,7 +344,7 @@ private struct HostRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: AppTheme.Spacing.s) {
-                SaucerTile(systemImage: "person.2.fill", tint: AppTheme.Accent.terracotta, size: 48)
+                SaucerTile(systemImage: "person.2.fill", tint: AppTheme.Accent.boxRed, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(host.sessionName)
                         .textRole(.cardTitle)
@@ -361,12 +360,11 @@ private struct HostRow: View {
                         .tint(AppTheme.Ink.secondary)
                 } else {
                     Text("Join")
-                        .font(.subheadline.weight(.bold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(AppTheme.Label.onTerracotta)
+                        .font(.ktg(.subheadline, weight: .bold))
+                        .foregroundStyle(AppTheme.Label.onBoxRed)
                         .padding(.horizontal, AppTheme.Spacing.s)
                         .frame(minHeight: 32)
-                        .background(AppTheme.Accent.terracotta, in: .capsule)
+                        .background(AppTheme.Accent.boxRed, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                 }
             }
             .padding(AppTheme.Spacing.s)
@@ -385,7 +383,7 @@ private struct HostRow: View {
 /// saucer (an antenna in terracotta nearby, SharePlay in sage on a call). Still under Reduce Motion.
 struct RadarView: View {
     var systemImage = "antenna.radiowaves.left.and.right"
-    var tint: Color = AppTheme.Accent.terracotta
+    var tint: Color = AppTheme.Accent.boxRed
     @State private var expanding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

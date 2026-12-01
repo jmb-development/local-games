@@ -210,7 +210,7 @@ private struct GameHintChip: View {
             if let symbol = hint.symbol {
                 Image(systemName: symbol)
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                     .accessibilityHidden(true)
             }
             Text(hint.text)
@@ -228,7 +228,7 @@ private struct GameHintChip: View {
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
-                .strokeBorder(AppTheme.Accent.terracotta.opacity(0.55), lineWidth: AppTheme.Stroke.hairline * 2)
+                .strokeBorder(AppTheme.Accent.boxRed.opacity(0.55), lineWidth: AppTheme.Stroke.hairline * 2)
         }
         // Up to the first accessibility size: past it, one hint would cover a sideways game.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)

@@ -99,7 +99,7 @@ struct SketchWordCard: View {
         .overlay(alignment: .top) {
             // An index card's ruled header line.
             Rectangle()
-                .fill(AppTheme.Accent.terracotta.opacity(0.45))
+                .fill(AppTheme.Accent.boxRed.opacity(0.45))
                 .frame(height: 1.5)
                 .padding(.top, 10)
         }

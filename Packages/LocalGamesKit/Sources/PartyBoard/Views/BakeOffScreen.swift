@@ -70,7 +70,7 @@ struct BakeOffScreen: View {
             if max > 0 {
                 Slider(value: Binding(get: { Double(bid) }, set: { bid = Int($0.rounded()) }),
                        in: 0...Double(max), step: 1)
-                    .tint(AppTheme.Accent.terracotta)
+                    .tint(AppTheme.Accent.boxRed)
                     .accessibilityLabel(Text("Bid"))
                 HStack(spacing: AppTheme.Spacing.xs) {
                     quickChip("None", value: 0)
@@ -86,7 +86,7 @@ struct BakeOffScreen: View {
                     .font(.title3.weight(.bold))
                     .frame(minHeight: 48)
             }
-            .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta,
+            .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.boxRed, label: AppTheme.Label.onBoxRed,
                                          fullWidth: true))
         }
         .padding(AppTheme.Spacing.m)
@@ -120,11 +120,11 @@ struct BakeOffScreen: View {
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
                 .monospacedDigit()
-                .foregroundStyle(isOn ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
+                .foregroundStyle(isOn ? AppTheme.Label.onBoxRed : AppTheme.Ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(isOn ? AppTheme.Accent.terracotta : AppTheme.Surface.oat, in: .capsule)
+                .background(isOn ? AppTheme.Accent.boxRed : AppTheme.Surface.oat, in: .capsule)
                 .contentShape(.capsule)
                 .frame(minHeight: 44)
         }
@@ -176,7 +176,7 @@ private struct SealedBidCard: View {
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.m) {
-            SaucerTile(systemImage: "envelope.fill", tint: AppTheme.Accent.terracotta, size: 64)
+            SaucerTile(systemImage: "envelope.fill", tint: AppTheme.Accent.boxRed, size: 64)
                 .symbolEffect(.bounce, value: trigger)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your sealed bid").textRole(.eyebrow)
@@ -425,7 +425,7 @@ struct AwardCard: View {
         let mine = award.winners.contains(me)
         let tint = mine ? player(me).map { Color(buttonPaletteIndex: $0.colorIndex) } : nil
         HStack(spacing: AppTheme.Spacing.s) {
-            SaucerTile(systemImage: award.kind.symbol, tint: AppTheme.Accent.terracotta, size: 52)
+            SaucerTile(systemImage: award.kind.symbol, tint: AppTheme.Accent.boxRed, size: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(award.kind.title)
                     .textRole(.cardTitle)

@@ -1,6 +1,9 @@
-# KTG Art Direction: Warm Kitchen
+# KTG Art Direction: Warm Kitchen worlds, Game Box shell
 
-The working spec for how KTG looks, moves and feels. It is built on the "Warm Kitchen" proposal, with the toy-figure
+The working spec for how KTG looks, moves and feels. The 3D and 2D game worlds are "Warm Kitchen"; since v1.1 the app
+shell around them (Home, lobby, sheets, results, buttons, cards) is "Game Box": every game is a printed board-game box
+on a cardboard shelf. Game Box replaced the cream-cards, serif-and-terracotta shell, which a reviewer said looked
+like a template. The worlds section is built on the "Warm Kitchen" proposal, with the toy-figure
 and silhouette rules from "Toybox" and the restraint, scale and accessibility rules from "Clean Kitchen" folded in.
 When this file and older code or comments disagree, this file wins. `ARCHITECTURE.md`'s "bright, kid-friendly palette"
 line is superseded by it.
@@ -11,47 +14,57 @@ line is superseded by it.
    "You won"). No puns, no food verbs, no renamed games, no mascots, no faces on objects, no emoji.
 2. **Players own the saturated colour.** Shell and set dressing are cream, wood, steel and muted glaze, so a player's
    colour is always the loudest thing on screen.
-3. **Glass is the window, everything else is crockery.** Liquid Glass only for chrome floating over content. Content
-   (cards, rows, boards, pieces) is opaque.
+3. **The shell is printed card.** Cards, buttons, chips and lids are opaque paper and ink: tight corners, an ink
+   outline and a hard offset shadow, like a box on a shelf. Liquid Glass is left only to the system bars, toasts and
+   HUD capsules over dark scenes.
 4. **Set down, not thrown.** Motion has weight: short travel, soft settle, one small overshoot.
 5. **Readable first.** Every piece reads as a 32 pt silhouette, colour is never the only cue, text meets 4.5:1.
 6. **Code-built.** SwiftUI shapes, Canvas, CoreGraphics-generated textures, RealityKit primitives and lathe meshes.
    No bundled image files.
-7. **One of each per screen.** At most one pattern, one serif moment per region, one tinted primary action.
+7. **One of each per screen.** At most one pattern, two display-type moments, one box-red primary action.
 
 ## 2. Colour tokens
 
-All tokens live in `AppUI/Theme.swift` as dynamic colours: `Color(UIColor { $0.userInterfaceStyle == .dark ? d : l })`.
-Dark mode is "the same kitchen with the lamp on": warm browns, no pure black, no cool greys.
+Raw values live in `AppUI/DesignTokens.swift` (tested), the dynamic SwiftUI colours in `AppUI/Theme.swift`. The shell's
+dark mode is described in 2a; the game worlds never switch with dark mode.
 
-### 2a. Neutrals
+### 2a. Neutrals (Game Box shell)
+
+Dark mode is the same boxes on the navy board of a games cupboard, not an inverted kraft: paper cards turn navy, ink
+outlines go deeper than the board, and the cards keep their hard shadows.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `AppTheme.Surface.base` | #F6EFE3 | #1C1714 | Screen background, launch background (replaces `AppBackground` blobs) |
-| `AppTheme.Surface.card` | #FFFAF2 | #29211C | Cards, list rows, panels |
-| `AppTheme.Surface.raised` | #FFFDF8 | #342B25 | Selected card, popovers, tiles on a card |
-| `AppTheme.Surface.oat` | #EDE3D3 | #3D332C | Chips, pills, inactive segments, wells, empty seats |
-| `AppTheme.Line.hairline` | #E0D2BE | #4D4138 | 1 pt strokes, separators |
-| `AppTheme.Ink.primary` | #2B211C | #F5ECDF | Text (13.7:1 / 15.2:1) |
-| `AppTheme.Ink.secondary` | #6E6158 | #BFAF9E | Secondary text (5.2:1 / 8.3:1) |
-| `AppTheme.Ink.tertiary` | #8F8175 | #8F8175 | Captions, disabled only; never body |
-| `AppTheme.Shadow.warm` | #5A3A22 | (none, use elevation) | Base of every 2D shadow |
+| `AppTheme.Surface.base` | #D6B587 kraft | #1A2030 navy board | Screen background with a faint generated fibre (`AppBackground`), launch background |
+| `AppTheme.Surface.card` | #FFFDF7 paper | #252D40 | Cards, box lids, rows, panels, secondary buttons |
+| `AppTheme.Surface.raised` | #FFF6E6 | #2F3850 | Selected card, popovers |
+| `AppTheme.Surface.oat` | #F0E2C8 | #38425C | Pills, wells, empty seats, disabled buttons |
+| `Surface.tray` / `traySlot` | #C9A26E / #A9834F | #141927 / #0E121C | The lobby's punched seat tray and its slots |
+| `AppTheme.Line.ink` | #1D1A17 | #0B0E16 | The printed outline (2 pt cards and big buttons, 1.5 pt small things) and the hard shadow |
+| `AppTheme.Line.hairline` | #D9C8A8 | #434E68 | 1 pt separators inside a card only |
+| `AppTheme.Ink.primary` | #1D1A17 | #F3EDE1 | Text (at least 7:1 on every surface) |
+| `AppTheme.Ink.secondary` | #4A3B2C | #C3CAD9 | Secondary text (4.5:1 on kraft and every card) |
+| `AppTheme.Ink.tertiary` | #6B5A45 | #8D97AD | Captions, disabled only; never body |
+| `AppTheme.Stamp.fill` / `label` | #1D1A17 / #FFFDF7 | #F3EDE1 / #1A2030 | Knocked-out stamps: numbered steps |
+| `AppTheme.Shadow.warm` | #5A3A22 | (none) | Soft contact shadow under 2D pieces on a table only |
 
-Under Increase Contrast, `Ink.secondary` maps to `Ink.primary` and `Line.hairline` darkens to `Ink.tertiary`.
+Under Increase Contrast, `Ink.secondary` maps to `Ink.primary`, `Line.hairline` darkens and the kraft fibre is off.
 
 ### 2b. Brand accents (never player colours)
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `AppTheme.Accent.terracotta` | #B9503A | #E4805F | App accent and `AccentColor.colorset`; primary Host/Start. White label in light (4.9:1), ink label in dark |
-| `AppTheme.Accent.sage` | #4F7D5C | #8DB89A | Ready / success / "Play on FaceTime" (replaces `buttonPaletteIndex: 2`) |
-| `AppTheme.Accent.butter` | #EDC25A | #EDC25A | Current-turn glow, winner, featured badge. Fill only, ink text |
+| `AppTheme.Accent.boxRed` | #CF3A24 | #F2735C | App accent and `AccentColor.colorset`; Host, Start, the logo, the selected chip. White label in light, ink in dark |
+| `AppTheme.Accent.sage` | #2F7D4F | #7CC593 | Ready / success / "Play on the call" (baize green) |
+| `AppTheme.Accent.butter` | #F2B632 | #F2B632 | Current-turn glow, winner, featured badge. Fill only, ink text |
 | `AppTheme.Accent.duckEgg` | #7FB7BE | #7FB7BE | Info, ice/frost effects. Fill only |
-| `AppTheme.Accent.tomato` | #B83B2E | #E86A5A | Destructive, errors |
+| `AppTheme.Accent.tomato` | #B3261E | #F07A6A | Destructive, errors |
 
-Game card tints keep `GameInfo.accentIndex` into the player palette (no data change). A game's colour appears only in
-its symbol and a 4 pt rim band on its card, never as a full card fill.
+**Box art** (`BoxArt`, `BoxPalette`): each featured game has a flat printed composition drawn in Canvas (Racing's
+track and karts, Splat Pack's plate of peas, Placemat Party's trail and die, Bumper Pan's frying pan and wind-up toys,
+Spoon Ball's diamond, tomato and spoon, Table Kickabout's gingham and fry-basket goals), in fixed printing colours that
+don't change with dark mode. Other games get the plain printed field: their deep colour with a fine hatch and their
+symbol in a paper roundel, until their art is drawn. Box art is never an SF Symbol on a disc.
 
 ### 2c. Player palette
 
@@ -111,82 +124,62 @@ saturation; glazes are pastel so a mug never reads as a piece (Kickabout goals a
 
 ## 3. Typography
 
-System fonts, Dynamic Type text styles only.
+Two bundled OFL typefaces (`AppUI/Fonts`, `AppTypeface`, registered by `KTGFonts.register()` at launch, with the
+system font as fallback): **Bricolage Grotesque** for display, **Atkinson Hyperlegible** (designed for low vision) for
+everything people read. Every role is built with `Font.custom(_:size:relativeTo:)` and scales with Dynamic Type.
 
-| Role | Style | Design / weight |
+| Role (`TextRole`) | Face | Use |
 |---|---|---|
-| Display (Home greeting, game title on detail sheet, winner line, Home section headings) | `.largeTitle` / `.title` / `.title3` | `.serif` (New York) `.semibold`, ≥ 20 pt, `.minimumScaleFactor(0.8)`, 2 lines max |
-| Featured card title | `.title3` | serif `.semibold` |
-| Grid card title, player names | `.headline` | `.rounded` `.bold` |
-| Big buttons | `.title3` | `.rounded` `.bold` (keep `BigButtonBody`) |
-| Chips, pills, badges | `.subheadline` / `.caption` | `.rounded` `.semibold` / `.bold`, `.monospacedDigit()` |
-| Eyebrow ("PLAYERS", "LAP") | `.caption2` | SF Pro `.semibold`, uppercase, `.tracking(0.6)`, `Ink.secondary` |
-| Body, rules, taglines, footers | `.body` / `.subheadline` | default SF Pro regular (drop `.rounded` from body copy) |
-| HUD numerals (score, lap, place, timer) | `.title2`-`.largeTitle` | `.rounded` `.heavy`, `.monospacedDigit()`, `.contentTransition(.numericText())` |
-| Countdown | `.system(size: 88, weight: .black, design: .rounded)` | the only `.black` in the app |
-
-Rules: serif marks moments, never controls, numbers, HUD or body; max 2 serif elements per screen. Shell text never
-goes above `.bold`. No italics. Smallest HUD text `.caption` (12 pt), `.semibold` or heavier on glass.
+| `displayLarge` / `display` / `displaySmall` | Bricolage ExtraBold, `.largeTitle` / `.title` / `.title3` | Winner line, sheet titles, section headings |
+| `boxTitle` / `spineTitle` | Bricolage 12pt Condensed ExtraBold, capitals, `.title` / `.headline` | The title printed on a box lid / spine, the logo. At accessibility sizes: regular width, the title's own case, wrapping |
+| `cardTitle` | Bricolage Bold `.headline` | Card titles, player names, leaflet headings |
+| `bigButton` | Bricolage ExtraBold `.title3` | Big buttons |
+| `chip`, `badge` | Atkinson Bold, monospaced digits | Chips, pills, the facts on a box side |
+| `eyebrow` | Atkinson Bold `.footnote`, `Ink.secondary`, sentence case | Small labels ("Playing as"). No uppercase tracked eyebrows |
+| `body`, `secondary` | Atkinson Regular | Rules, taglines, footers (`Font.ktg(_:weight:)` anywhere else) |
+| HUD numerals, countdown | system rounded heavy / black | Unchanged, sized for the games |
 
 ## 4. Spacing, radii, strokes, shadows
 
-**Spacing** (`AppTheme.Spacing`): keep xs 8, s 12, m 16, l 20, xl 24, gutter 16; add `xxs` 4, `xxl` 32, `xxxl` 48.
-Home sections are 32 apart; content inside a card uses 12. Glass sits ≥ 8 pt from screen and safe-area edges.
+**Spacing** (`AppTheme.Spacing`): xxs 4, xs 8, s 12, m 16, l 20, xl 24, xxl 32, xxxl 48, gutter 16.
 
-**Radii** (`AppTheme.Radius`, always `style: .continuous`):
+**Radii** (`AppTheme.Radius`, `style: .continuous`): tight, like die-cut card. `tiny` 3 (badges, stamps), `small` 5
+(chips, pills, small buttons, chrome squares), `tile` 7 (rows, spines, big buttons), `card` 9 (lids, cards),
+`sheet` 14. Shell controls are rectangles, not capsules; HUD controls in games keep their circles and capsules.
 
-| Token | Value | Use |
-|---|---|---|
-| `tiny` (new) | 6 | Swatches, score cells, badges inside pills |
-| `small` | 12 | Pills, icon tiles, chips |
-| `tile` (new) | 18 | Lobby rows, avatar tiles, HUD panels |
-| `card` | 24 | Game cards, panels, result cards |
-| `sheet` | 32 | Sheets, goal/result pop-up cards |
+**Strokes.** `Stroke.ink` 2 pt round cards, lids and big buttons; `Stroke.inkFine` 1.5 pt round chips, pills, small
+buttons, icon tiles; `Stroke.hairline` 1 pt for separators inside a card. Selected / "you": 2 pt in the player's deep
+colour, offset 2 pt. Canvas outlines 1.5 pt, chalk lines 2.5 pt.
 
-Capsule means "you can press this": every pressable control is a capsule or circle. Nested shapes are concentric
-(`ConcentricRectangle()` in a `.containerShape`, or inner = outer - padding, min 6).
+**Shadows.** Printed and hard: `Elevation.resting` 3 × 4 pt, `.lifted` 5 × 7 pt, no blur, in `Line.ink`, in both
+modes. Draw it as the element's shape offset behind it, or flatten (`compositingGroup`) before `.shadow`, or SwiftUI
+shadows the text too. A pressed button slides onto its shadow (a dim under Reduce Motion). `Elevation.contact` stays
+the soft warm shadow for 2D pieces on a table. Shell cards are matte: no glaze.
 
-**Strokes.** Cards 1 pt `Line.hairline` (replaces the 1.5 pt tint at 0.45). Selected / "you" / your-turn: 2 pt in the
-player's deep colour, offset 2 pt. Canvas outlines 1.5 pt, dashed paths and chalk lines 2.5 pt, round caps and joins.
-
-**Shadows** (light mode only; dark mode uses `Surface.raised` for elevation):
-
-| Token | Value | Use |
-|---|---|---|
-| `AppTheme.Elevation.resting` | `Shadow.warm` 0.10 r1 y1 + 0.08 r14 y6 | Cards on `Surface.base` |
-| `AppTheme.Elevation.lifted` | `Shadow.warm` 0.16 r20 y12 | Dragged card, card in hand, pop-up card |
-| `AppTheme.Elevation.contact` | `Shadow.warm` 0.18 r3 y2 | 2D pieces sitting on a table |
-
-Never black shadows, never coloured glows except the current-turn avatar (`Accent.butter` 0.6, radius size/4).
-Glass adds no shadow of its own.
-
-**`GlazeFinish` modifier** (cards, icon tiles, 2D pieces): `LinearGradient(white 0.55 -> clear, top -> 35%)` at 0.5
-opacity (0.08 dark) plus a 0.5 pt inner top highlight. No noise or grain on shell cards.
-
-**Patterns.** Gingham (check at 8-10% on linen) and tea-towel stripe (two 3 pt terracotta bands at 0.5, 10 pt apart,
-40 pt wide header rule). Only as large, low-contrast backgrounds or rules, never behind text smaller than `.headline`.
-Turned off under Increase Contrast and Reduce Transparency.
+**Pattern.** The kraft fibre behind shell screens (off under Increase Contrast and Reduce Transparency). Gingham stays
+for game tables and box art.
 
 ## 5. Components
 
-- **Game card.** `Surface.card`, radius 24, hairline, `Elevation.resting`, `GlazeFinish`. Icon on a "saucer" tile
-  (top-leading, 56 pt grid / 72 pt featured): circular `Surface.card` disc with glaze, hairline and a small foot shadow;
-  symbol `.hierarchical` in the game colour at 0.5 of the tile. Game colour also as a 4 pt rim band on the bottom edge.
-  Title, 2-line tagline in `Ink.secondary`, meta pills in `Surface.oat`. Featured 260 pt wide.
-- **Buttons.** Capsules. Primary: deep fill or `.glassProminent` tinted terracotta / game deep, white label (ink on
-  yellow). Secondary: untinted glass or `Surface.oat`. Press scale 0.96 with `Motion.press`. Disabled reason sits as
-  `.footnote` `Ink.secondary` above the button, never inside it.
-- **Chips.** `Surface.oat` capsules with ink text; selected = terracotta fill, white text, `.bounce` on tap. Home
-  category chips may be a glass row in a `GlassEffectContainer(spacing: 8)` (selected chip is the only tinted glass).
-- **Lobby rows.** `Surface.card` tiles, radius 18, hairline, 8 pt apart, no list separators. 44 pt avatar disc in
-  bright colour with mark badge; name `.headline` rounded; host `crown.fill` in butter on an ink circle; bots `cpu`
-  beside the name; "you" row gets the 2 pt deep stroke. Empty seat: `Surface.oat` well, dashed 1 pt hairline,
-  `person.badge.plus`.
-- **Results.** Standings land last place first, winner last (150 ms gap); winner line in serif on a `Surface.card`
-  with butter accent. Celebration: 18-24 paper-cut circles and rectangles in winner colour, butter and cream that fall,
-  settle on the bottom edge and fade after 1.2 s.
-- **Toasts.** Untinted glass capsule, slides 8 pt and fades, auto-dismiss 1.6 s. Tinted with my deep colour at 0.3 only
-  when it is about me.
+- **Box lid** (`BoxLid`, Home's featured games, the lobby hero, the detail sheet and the game curtain): box art on
+  top, an ink rule, then a paper strip with the title in condensed capitals, the tagline, and the facts printed like a
+  box side (players, minutes, ages, vs Computer) in joined ink-ruled cells. Ink outline, hard shadow.
+- **Box spine** (`BoxSpine`, the shelf): a band in the game's deep colour with its art (or symbol on paper) at the
+  end, the title in condensed capitals, the whole tagline, and the player count on the side. One column on a phone,
+  two in an iPad column (`ScreenLayout.shelfColumns`).
+- **Logo** (`BoxLogo`): "Kitchen Table Games" knocked out of a box-red label, turned 1.5 degrees (square at
+  accessibility sizes).
+- **Buttons.** Printed blocks. `.bigPrimary`: box red (or a deep colour), ink outline, hard shadow. `.bigSecondary`:
+  paper. `.capsulePrimary` / `.capsuleSecondary` are the small versions. Disabled: oat, flat, tertiary outline.
+- **Chips.** Paper tabs with a fine ink outline; selected = box red with a small hard shadow, `.bounce` on tap.
+- **Chrome** (`ChromeCircleLabel`, the "?" and Players buttons): 32-36 pt printed paper squares in 44 pt targets;
+  hide the toolbar's shared glass behind them (`.sharedBackgroundVisibility(.hidden)`).
+- **Icon tiles** (`SaucerTile`): the symbol on a paper square with a fine ink outline and a 2 pt hard shadow.
+- **Lobby.** The hero is the chosen game's lid; who's here sit as tokens in the punched seat tray (`SeatPips`); the
+  how-to is a rule leaflet with numbers on ink stamps. Player rows are printed cards.
+- **Results.** Standings land last place first, winner last (150 ms gap). Celebration: paper-cut circles and
+  rectangles that fall, settle and fade.
+- **Toasts.** Untinted glass capsule, auto-dismiss 1.6 s.
 
 ### 5a. HUD overlays (landscape)
 
@@ -203,16 +196,9 @@ Turned off under Increase Contrast and Reduce Transparency.
 
 ### 5b. Liquid Glass rules
 
-| Glass | Never glass |
-|---|---|
-| Home Host/Join `safeAreaBar`, lobby Start bar, in-game Leave and menu circles, HUD capsules, toasts, reconnect pill, category chips, system bars and sheets | Game cards, lobby rows, game tile, playing cards, board spaces, dice, results podium, anything on the table |
-
-- `.regular.interactive()` for tappable, `.regular` for read-only. Never `.clear` over game scenes or tables.
-- Tint only one primary action per screen (plus a selected chip and "about me" state). Never tint with butter, duck-egg
-  or pastels.
-- `GlassEffectContainer(spacing: 12)` whenever two glass elements are within 24 pt. Never glass on glass.
-- Lobby Start bar morphs "Waiting for 1 more" -> "Start" with `glassEffectID(_:in:)`.
-- Reduce Transparency: glass falls back to `Surface.card`; verify contrast there.
+Glass is for the system's bars and sheets, toasts, and HUD capsules over dark or busy 3D scenes. Never on shell
+content or shell buttons (they are printed), never `.clear` over scenes, never glass on glass. Reduce Transparency:
+glass falls back to `Surface.card`.
 
 ## 6. Iconography
 
@@ -579,7 +565,8 @@ screen brightness and with a FaceTime PiP covering a corner; test all 8 player c
 - No clutter: one pattern per screen, max five HUD groups, one hero colour per prop, no idle decorative loops.
 - No pure #000/#FFF in worlds, no black shadows in 2D, no coloured glows (except current turn), no gradients on
   symbols, no `.multicolor`, no `.clear` glass over scenes, no glass on glass, no glass content.
-- No `.black`/`.heavy` in shell text (HUD numerals and countdown only).
+- No uppercase tracked eyebrow labels, no capsule-everything, no soft blurred card shadows, no SF Symbol on a disc as
+  a game's art in the shell.
 - No wire/protocol version bumps for any of this; colours, marks and assignment are local or host-only.
 
 ## 12. Order of work

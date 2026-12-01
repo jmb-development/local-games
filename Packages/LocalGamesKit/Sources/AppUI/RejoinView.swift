@@ -13,11 +13,10 @@ struct RejoinCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
-                SaucerTile(systemImage: "arrow.uturn.backward", tint: AppTheme.Accent.terracotta, size: 56)
+                SaucerTile(systemImage: "arrow.uturn.backward", tint: AppTheme.Accent.boxRed, size: 56)
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     Text(record.question)
-                        .font(.title2.weight(.bold))
-                        .fontDesign(.rounded)
+                        .font(.ktg(.title2, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)

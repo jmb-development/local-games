@@ -2,8 +2,8 @@
 import SwiftUI
 import GameCore
 
-/// The first-launch intro: `Onboarding.introCards` as swipeable pages, each a small drawn scene on a wooden board
-/// over a serif title and one or two plain lines, with page dots, Next / Let's play, and Skip. Opens once by itself
+/// The first-launch intro: `Onboarding.introCards` as swipeable pages, each a small drawn scene on a printed panel
+/// over a Bricolage title and one or two plain lines, with page dots, Next / Let's play, and Skip. Opens once by itself
 /// (Home, `Onboarding.launchStep`) and any time from Home's "?" button. Copy lives in `Onboarding`.
 struct IntroSheet: View {
     /// Symbols and tints of a few real games, drawn on the last card.
@@ -38,7 +38,7 @@ struct IntroSheet: View {
                             }
                         }
                     }
-                    .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta, fullWidth: true))
+                    .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.boxRed, label: AppTheme.Label.onBoxRed, fullWidth: true))
                     .contentTransition(.opacity)
                     // Both phones need the app: the share sits right under the last card's line saying so.
                     if isLast {
@@ -87,8 +87,8 @@ private struct IntroCardPage: View {
                 IntroScene(cardID: card.id, games: games, isCurrent: isCurrent)
                     .frame(maxWidth: .infinity)
                     .frame(height: min(boardHeight, 260))
-                    .background { WoodBoard(seed: position * 17, cornerRadius: AppTheme.Radius.card) }
-                    .elevation(.resting)
+                    .background { BoxPalette.introPanels[(position - 1) % BoxPalette.introPanels.count].color }
+                    .printedEdge(RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(spacing: AppTheme.Spacing.s) {
                     Text("\(position) of \(count)")
@@ -99,7 +99,7 @@ private struct IntroCardPage: View {
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
                     Text(card.text)
-                        .font(.body)
+                        .font(.ktg(.body))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -141,9 +141,8 @@ private struct IntroScene: View {
     private var hostScene: some View {
         HStack(spacing: AppTheme.Spacing.m) {
             friend(index: 0, colour: 1)
-            SaucerTile(systemImage: "antenna.radiowaves.left.and.right", tint: AppTheme.Accent.terracotta, size: 84)
+            SaucerTile(systemImage: "antenna.radiowaves.left.and.right", tint: AppTheme.Accent.boxRed, size: 84)
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: isCurrent && !reduceMotion)
-                .contactShadow(width: 84)
                 .setDownEntrance(index: 0)
             VStack(spacing: AppTheme.Spacing.s) {
                 friend(index: 2, colour: 4)
@@ -155,7 +154,6 @@ private struct IntroScene: View {
     private func friend(index: Int, colour: Int) -> some View {
         SaucerTile(systemImage: PlayerTint.markSymbol(forIndex: colour), tint: Color(adaptivePaletteIndex: colour),
                    size: 46)
-            .contactShadow(width: 46)
             .setDownEntrance(index: index, delay: 0.15)
     }
 
@@ -163,40 +161,44 @@ private struct IntroScene: View {
     private var whereScene: some View {
         HStack(spacing: AppTheme.Spacing.xl) {
             way(symbol: "person.2.fill", tint: AppTheme.Accent.sage, label: "Same room", index: 0)
-            way(symbol: "video.fill", tint: AppTheme.Accent.terracotta, label: "On a call", index: 1)
+            way(symbol: "video.fill", tint: AppTheme.Accent.boxRed, label: "On a call", index: 1)
         }
     }
 
     private func way(symbol: String, tint: Color, label: String, index: Int) -> some View {
         VStack(spacing: AppTheme.Spacing.s) {
             SaucerTile(systemImage: symbol, tint: tint, size: 72)
-                .contactShadow(width: 72)
             Text(label)
-                .font(.subheadline.weight(.bold))
-                .fontDesign(.rounded)
+                .font(.ktg(.subheadline, weight: .bold))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.vertical, AppTheme.Spacing.xxs)
-                .background(AppTheme.Surface.card, in: .capsule)
+                .background(AppTheme.Surface.card, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                        .strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine)
+                }
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
         .setDownEntrance(index: index, delay: 0.1)
     }
 
-    /// A few of the real games, set down in a row.
+    /// A few of the real games' boxes, set down in a row, the middle one biggest.
     private var playScene: some View {
         HStack(spacing: AppTheme.Spacing.m) {
             ForEach(Array(games.prefix(3).enumerated()), id: \.element.id) { index, game in
-                SaucerTile(systemImage: game.symbol, tint: AppTheme.color(for: game), size: index == 1 ? 80 : 60)
-                    .contactShadow(width: index == 1 ? 80 : 60)
+                let side: CGFloat = index == 1 ? 96 : 72
+                BoxArt(info: game)
+                    .frame(width: side, height: side)
+                    .printedEdge(RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
                     .setDownEntrance(index: index, delay: 0.1)
             }
         }
     }
 }
 
-/// Which page is showing: one dot per page, the current one a longer terracotta capsule. Reads as "Page 2 of 3".
+/// Which page is showing: one dot per page, the current one a longer box-red bar. Reads as "Page 2 of 3".
 private struct IntroPageDots: View {
     let count: Int
     let current: Int
@@ -205,8 +207,8 @@ private struct IntroPageDots: View {
     var body: some View {
         HStack(spacing: AppTheme.Spacing.xs) {
             ForEach(0..<count, id: \.self) { i in
-                Capsule()
-                    .fill(i == current ? AppTheme.Accent.terracotta : AppTheme.Ink.tertiary.opacity(0.5))
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(i == current ? AppTheme.Accent.boxRed : AppTheme.Ink.tertiary.opacity(0.5))
                     .frame(width: i == current ? 22 : 8, height: 8)
             }
         }
@@ -216,16 +218,23 @@ private struct IntroPageDots: View {
     }
 }
 
-/// Home's "?" in the top bar: opens the intro again.
+/// Home's "?" in the top bar: a printed paper square (36 pt in a 44 pt target) that opens the intro again. Put it
+/// in a toolbar item with `.sharedBackgroundVisibility(.hidden)` so the bar's glass doesn't double it.
 struct IntroHelpButton: View {
     let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 36
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "questionmark.circle")
-                .font(.body.weight(.semibold))
+            Image(systemName: "questionmark")
+                .font(.ktgDisplay(.body))
                 .foregroundStyle(AppTheme.Ink.primary)
+                .frame(width: side, height: side)
+                .printedChrome()
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
         }
+        .buttonStyle(.pressable)
         .accessibilityLabel(Text("How KTG works"))
         .accessibilityHint(Text("Shows the introduction again"))
     }

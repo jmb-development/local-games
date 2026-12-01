@@ -652,7 +652,7 @@ struct CupStandingsCard: View {
             .frame(maxWidth: 340)
             VStack(spacing: AppTheme.Spacing.m) {
                 CountdownRing(remaining: view.countdown, total: Double(Racing.standingsSteps) * Racing.dt, size: 44,
-                              tint: AppTheme.Accent.terracotta)
+                              tint: AppTheme.Accent.boxRed)
                 if let next = nextTrack {
                     let preview = RaceCups.preview(next)
                     VStack(spacing: 4) {

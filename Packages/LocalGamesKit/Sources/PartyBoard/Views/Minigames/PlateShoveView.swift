@@ -28,7 +28,7 @@ struct PlateShoveView: View {
                 // Where the plate started: a faint chalk ring on the table.
                 Circle()
                     .strokeBorder(AppTheme.Ink.tertiary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
-                CeramicPlate(rim: AppTheme.Accent.terracotta)
+                CeramicPlate(rim: AppTheme.Accent.boxRed)
                     .frame(width: r * 2, height: r * 2)
                     .animation(.linear(duration: 0.1), value: view.radius)
                 ForEach(view.bodies, id: \.id) { b in

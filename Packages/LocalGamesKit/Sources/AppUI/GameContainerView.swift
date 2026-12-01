@@ -416,7 +416,7 @@ private struct AwayPill: View {
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "wifi.exclamationmark")
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                     .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
             }
             .accessibilityElement(children: .combine)
@@ -466,7 +466,7 @@ private struct PausedForAwayCard: View {
         VStack(spacing: AppTheme.Spacing.m) {
             Image(systemName: "pause.fill")
                 .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
@@ -503,7 +503,7 @@ private struct WindowTooSmallCard: View {
         VStack(spacing: AppTheme.Spacing.s) {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .accessibilityHidden(true)
             Text("Make this window bigger to play")
                 .font(.headline)

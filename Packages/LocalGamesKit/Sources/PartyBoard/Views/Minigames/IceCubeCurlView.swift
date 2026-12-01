@@ -59,11 +59,11 @@ struct IceCubeCurlView: View {
                 WoodSurface(cornerRadius: AppTheme.Radius.tile)
                 // Target mark: a chalk-edged terracotta line with a ring in the middle.
                 Capsule()
-                    .fill(AppTheme.Accent.terracotta)
+                    .fill(AppTheme.Accent.boxRed)
                     .frame(width: w * 0.8, height: 6)
                     .overlay {
                         Circle()
-                            .strokeBorder(AppTheme.Accent.terracotta, lineWidth: 4)
+                            .strokeBorder(AppTheme.Accent.boxRed, lineWidth: 4)
                             .background(KitchenPalette.chalk.color.opacity(0.35), in: .circle)
                             .frame(width: 44, height: 44)
                     }

@@ -2,12 +2,12 @@
 import SwiftUI
 import GameCore
 
-// Small building blocks shared by the app shell's screens (Home, Host, Join, Lobby, sheets, results), in the Warm
-// Kitchen style (docs/ART_DIRECTION.md 5). Content is opaque crockery; glass stays on floating chrome.
+// Small building blocks shared by the app shell's screens (Home, Host, Join, Lobby, sheets, results), in the Game
+// Box style (docs/ART_DIRECTION.md 5): printed paper with ink outlines and hard shadows, all opaque.
 
 // MARK: - Info card
 
-/// A cream card that explains something: a small saucer icon, a bold title, a secondary line and optional
+/// A printed card that explains something: a small icon tile, a bold title, a secondary line and optional
 /// actions under it. Used for help, errors and "you're on FaceTime" notes. Opaque content, never glass.
 ///
 ///     InfoCard(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.tomato, title: "Can't see anyone?",
@@ -62,7 +62,7 @@ extension InfoCard where Actions == EmptyView {
 
 // MARK: - Numbered steps
 
-/// One step of a short how-to: a numbered oat disc, then the text (with an optional symbol for the idea).
+/// One step of a short how-to: the number on an ink stamp, then the text (with an optional symbol for the idea).
 struct StepRow: View {
     let number: Int
     let text: String
@@ -71,20 +71,20 @@ struct StepRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
             Text("\(number)")
-                .textRole(.badge)
-                .foregroundStyle(AppTheme.Ink.primary)
+                .font(.ktgDisplay(.footnote))
+                .foregroundStyle(AppTheme.Stamp.label)
                 .frame(width: 24, height: 24)
-                .background(AppTheme.Surface.oat, in: .circle)
+                .background(AppTheme.Stamp.fill, in: .rect(cornerRadius: AppTheme.Radius.tiny, style: .continuous))
                 .accessibilityHidden(true)
             Text(text)
-                .font(.subheadline)
+                .font(.ktg(.subheadline))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 2)
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.ktg(.subheadline, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .accessibilityHidden(true)
             }
@@ -112,7 +112,7 @@ struct EmptySeatWell: View {
                 .frame(width: 44, height: 44)
                 .background(AppTheme.Surface.card.opacity(0.6), in: .circle)
             Text(text)
-                .font(.subheadline.weight(.semibold))
+                .font(.ktg(.subheadline, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -130,8 +130,8 @@ struct EmptySeatWell: View {
 
 // MARK: - Waiting capsule (floating)
 
-/// The floating "waiting for the host" capsule at the bottom of the lobby and results: a spinner and a line of
-/// text on read-only glass (a cream card under Reduce Transparency).
+/// The floating "waiting for the host" bar at the bottom of the lobby and results: a spinner and a line of text on
+/// a printed paper card.
 struct WaitingCapsule: View {
     let text: String
 
@@ -140,8 +140,7 @@ struct WaitingCapsule: View {
             ProgressView()
                 .tint(AppTheme.Ink.secondary)
             Text(text)
-                .font(.subheadline.weight(.semibold))
-                .fontDesign(.rounded)
+                .font(.ktg(.subheadline, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +148,7 @@ struct WaitingCapsule: View {
         .padding(.horizontal, AppTheme.Spacing.l)
         .padding(.vertical, AppTheme.Spacing.s)
         .frame(maxWidth: .infinity, minHeight: 56)
-        .hudGlass()
+        .cardSurface(radius: AppTheme.Radius.tile)
         .accessibilityElement(children: .combine)
     }
 }

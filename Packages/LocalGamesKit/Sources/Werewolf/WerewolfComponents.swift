@@ -74,14 +74,14 @@ private struct PlaceCard: View {
         .background(fill, in: shape)
         .glazeFinish(shape)
         .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
-        .selectionOutline(isSelected ? AppTheme.Accent.terracotta : nil, radius: AppTheme.Radius.tile)
+        .selectionOutline(isSelected ? AppTheme.Accent.boxRed : nil, radius: AppTheme.Radius.tile)
         .overlay(alignment: .topTrailing) {
             if isSelected {
                 Image(systemName: "checkmark")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(AppTheme.Label.onTerracotta)
+                    .foregroundStyle(AppTheme.Label.onBoxRed)
                     .frame(width: 24, height: 24)
-                    .background(AppTheme.Accent.terracotta, in: .circle)
+                    .background(AppTheme.Accent.boxRed, in: .circle)
                     .offset(x: 6, y: -6)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
                     .accessibilityHidden(true)

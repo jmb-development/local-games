@@ -1,8 +1,9 @@
 #if os(iOS)
 import SwiftUI
 
-/// A quiet round chrome control: a small glass circle (`AppTheme.HUD.chromeButtonSize`, 32 pt) with a secondary-ink
-/// symbol, centred in a 44 pt hit target (`AppTheme.HUD.hitTarget`). Used for Leave, the game menu and How to play
+/// A quiet chrome control: a small printed paper square (`AppTheme.HUD.chromeButtonSize`, 32 pt, tight corners, a
+/// fine ink outline and a small hard shadow) with an ink symbol, centred in a 44 pt hit target
+/// (`AppTheme.HUD.hitTarget`). Solid, so it reads over a light 3D scene as well as on the shelf. Used for Leave, the game menu and How to play
 /// in portrait toolbars and in the landscape corner (`GameChrome.landscapeCorner`), so they look the same everywhere.
 /// In a toolbar, hide the bar's own glass with `.sharedBackgroundVisibility(.hidden)` so the circle is not doubled.
 ///
@@ -14,10 +15,10 @@ struct ChromeCircleLabel: View {
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 13, weight: .bold, design: .rounded))
-            .foregroundStyle(AppTheme.Ink.secondary)
+            .font(.system(size: 13, weight: .heavy))
+            .foregroundStyle(AppTheme.Ink.primary)
             .frame(width: AppTheme.HUD.chromeButtonSize, height: AppTheme.HUD.chromeButtonSize)
-            .hudGlass(in: Circle(), interactive: true)
+            .printedChrome()
             .frame(width: AppTheme.HUD.hitTarget, height: AppTheme.HUD.hitTarget)
             .contentShape(.rect)
             .accessibilityShowsLargeContentViewer()
@@ -42,10 +43,10 @@ struct ChromeMenuCircle<Items: View>: View {
             // The visible circle: the symbol sits inside the glass, as in `ChromeCircleLabel`. Glass drawn as a
             // sibling behind the menu's own label came out on top of the symbol and hid it.
             Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(AppTheme.Ink.secondary)
+                .font(.system(size: 13, weight: .heavy))
+                .foregroundStyle(AppTheme.Ink.primary)
                 .frame(width: AppTheme.HUD.chromeButtonSize, height: AppTheme.HUD.chromeButtonSize)
-                .hudGlass(in: Circle())
+                .printedChrome()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             // The menu itself: an empty 44 pt hit area over the circle.
@@ -74,6 +75,16 @@ struct ChromeMenuCircle<Items: View>: View {
 ///     } message: {
 ///         Text("The others can keep playing without you.")
 ///     }
+extension View {
+    /// The printed chrome square: paper, a fine ink outline and a 2 pt hard shadow.
+    func printedChrome() -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+        return background(AppTheme.Surface.card, in: shape)
+            .background { shape.fill(AppTheme.Shadow.print).offset(x: 2, y: 2) }
+            .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine) }
+    }
+}
+
 struct ChromeLeaveButton<Actions: View, Message: View>: View {
     let title: String
     @Binding var isPresented: Bool

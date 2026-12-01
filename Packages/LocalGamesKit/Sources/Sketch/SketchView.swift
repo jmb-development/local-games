@@ -563,7 +563,7 @@ struct SketchGuessBar: View {
                 .frame(minHeight: 50)
                 .background(AppTheme.Surface.card, in: .capsule)
                 .overlay {
-                    Capsule().strokeBorder(focused ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                    Capsule().strokeBorder(focused ? AppTheme.Accent.boxRed : AppTheme.Line.hairline,
                                            lineWidth: focused ? AppTheme.Stroke.selected : AppTheme.Stroke.hairline)
                 }
                 .elevation(.resting)
@@ -574,9 +574,9 @@ struct SketchGuessBar: View {
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(canSend ? AppTheme.Label.onTerracotta : AppTheme.Ink.tertiary)
+                    .foregroundStyle(canSend ? AppTheme.Label.onBoxRed : AppTheme.Ink.tertiary)
                     .frame(width: 50, height: 50)
-                    .background(canSend ? AppTheme.Accent.terracotta : AppTheme.Surface.oat, in: .circle)
+                    .background(canSend ? AppTheme.Accent.boxRed : AppTheme.Surface.oat, in: .circle)
                     .contentShape(.circle)
             }
             .buttonStyle(.pressable)

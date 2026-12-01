@@ -335,7 +335,7 @@ struct RevealStage: View {
             if confettiSeed != 0, let reveal = view.reveal {
                 let author = context.player(reveal.author)
                 ConfettiView(count: 48, seed: confettiSeed,
-                             colors: [author.map { Color(paletteIndex: $0.colorIndex) } ?? AppTheme.Accent.terracotta,
+                             colors: [author.map { Color(paletteIndex: $0.colorIndex) } ?? AppTheme.Accent.boxRed,
                                       AppTheme.Accent.butter, KitchenPalette.chalk.color])
                     .id(confettiSeed)
             }

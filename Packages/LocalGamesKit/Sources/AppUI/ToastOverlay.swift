@@ -113,7 +113,7 @@ private struct ToastBubble: View {
         HStack(spacing: AppTheme.Spacing.xs) {
             Image(systemName: toast.resolvedSymbol)
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(isError ? AppTheme.Accent.tomato : AppTheme.Accent.terracotta)
+                .foregroundStyle(isError ? AppTheme.Accent.tomato : AppTheme.Accent.boxRed)
             if singleLine {
                 Text(text)
                     .font(.subheadline.weight(.semibold))

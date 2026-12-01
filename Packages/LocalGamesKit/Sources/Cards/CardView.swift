@@ -19,7 +19,7 @@ enum CardPalette {
     static let edge = Color(red: 0.788, green: 0.722, blue: 0.631)
     /// `DesignTokens.shadowWarm` #5A3A22 at the contact elevation's 0.18: never a black shadow.
     static let shadow = Color(red: 0.353, green: 0.227, blue: 0.133).opacity(0.18)
-    /// `DesignTokens.Accent.terracotta` (light) #B9503A: the default card back.
+    /// `DesignTokens.Accent.boxRed` (light) #B9503A: the default card back.
     static let back = Color(red: 0.725, green: 0.314, blue: 0.227)
     /// `DesignTokens.shadowWarm` #5A3A22 at full strength, for shadows of other weights (lifted, contact).
     static let warm = Color(red: 0.353, green: 0.227, blue: 0.133)

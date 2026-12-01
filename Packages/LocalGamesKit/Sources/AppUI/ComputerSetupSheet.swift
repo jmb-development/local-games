@@ -24,7 +24,7 @@ struct ComputerSetupSheet: View {
 
     private var support: BotSupport? { game.info.botSupport }
     private var record: ComputerRecord { model.computerRecord(gameID: game.id) }
-    private var tint: Color { AppTheme.Accent.terracotta }
+    private var tint: Color { AppTheme.Accent.boxRed }
 
     var body: some View {
         NavigationStack {
@@ -39,8 +39,7 @@ struct ComputerSetupSheet: View {
                         Stepper(value: $opponents, in: support.opponents) {
                             Label {
                                 Text("\(opponents) opponent\(opponents == 1 ? "" : "s")")
-                                    .font(.headline)
-                                    .fontDesign(.rounded)
+                                    .font(.ktg(.headline))
                                     .contentTransition(.numericText())
                             } icon: {
                                 Image(systemName: "cpu")
@@ -151,7 +150,7 @@ struct ComputerSetupSheet: View {
             }
             // Tapping a game card with "Just me" chosen comes straight here, so say what the game is (issue 76).
             Text(game.info.tagline)
-                .font(.subheadline)
+                .font(.ktg(.subheadline))
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if !game.info.quickStart.isEmpty {
@@ -175,7 +174,7 @@ private struct DifficultyRow: View {
         Button(action: onSelect) {
             HStack(spacing: 14) {
                 Image(systemName: option.symbol)
-                    .font(.title3.weight(.semibold))
+                    .font(.ktg(.title3, weight: .semibold))
                     .foregroundStyle(isSelected ? tint : AppTheme.Ink.secondary)
                     .symbolEffect(.bounce, value: isSelected)
                     .frame(width: 32)
@@ -184,12 +183,12 @@ private struct DifficultyRow: View {
                         .textRole(.cardTitle)
                         .foregroundStyle(AppTheme.Ink.primary)
                     Text(subtitle)
-                        .font(.subheadline)
+                        .font(.ktg(.subheadline))
                         .foregroundStyle(AppTheme.Ink.secondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
+                    .font(.ktg(.title2))
                     .foregroundStyle(isSelected ? tint : AppTheme.Ink.tertiary)
                     .contentTransition(.symbolEffect(.replace.downUp))
                     .accessibilityHidden(true)
@@ -225,7 +224,7 @@ struct ComputerOutcomeCard: View {
                 HStack(spacing: 10) {
                     levelPill(outcome.before.displayLevel, current: false)
                     Image(systemName: arrowSymbol)
-                        .font(.title3.weight(.bold))
+                        .font(.ktg(.title3, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                     levelPill(outcome.after.displayLevel, current: true)
                 }
@@ -236,16 +235,14 @@ struct ComputerOutcomeCard: View {
                     .multilineTextAlignment(.center)
             } else {
                 Label("\(outcome.difficulty.title) computer", systemImage: outcome.difficulty.symbol)
-                    .font(.headline)
-                    .fontDesign(.rounded)
+                    .font(.ktg(.headline))
             }
             Label(outcome.after.summary, systemImage: "chart.bar.fill")
-                .font(.subheadline.weight(.semibold))
-                .fontDesign(.rounded)
+                .font(.ktg(.subheadline, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.primary)
             if let insight = outcome.learningInsight {
                 Label(insight, systemImage: "brain")
-                    .font(.footnote)
+                    .font(.ktg(.footnote))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -271,13 +268,12 @@ struct ComputerOutcomeCard: View {
 
     private func levelPill(_ level: Int, current: Bool) -> some View {
         Text("Level \(level)")
-            .font(.headline.weight(.bold))
-            .fontDesign(.rounded)
+            .font(.ktg(.headline, weight: .bold))
             .monospacedDigit()
-            .foregroundStyle(current ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
+            .foregroundStyle(current ? AppTheme.Label.onBoxRed : AppTheme.Ink.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(current ? AppTheme.Accent.terracotta : AppTheme.Surface.oat, in: .capsule)
+            .background(current ? AppTheme.Accent.boxRed : AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
     }
 }
 #endif

@@ -45,7 +45,7 @@ struct LobbySettingsCard: View {
                         .foregroundStyle(AppTheme.Ink.primary)
                         .padding(.horizontal, AppTheme.Spacing.xs)
                         .padding(.vertical, 3)
-                        .background(AppTheme.Surface.oat, in: .capsule)
+                        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                 }
                 .accessibilityElement(children: .combine)
             }

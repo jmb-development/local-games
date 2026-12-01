@@ -170,7 +170,7 @@ struct WerewolfActionBar: View {
     }
 
     private var primary: CapsuleButtonStyle {
-        CapsuleButtonStyle(fill: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta, fullWidth: true)
+        CapsuleButtonStyle(fill: AppTheme.Accent.boxRed, label: AppTheme.Label.onBoxRed, fullWidth: true)
     }
 
     private var callTheVote: some View {
@@ -178,7 +178,7 @@ struct WerewolfActionBar: View {
             send(.endDiscussion)
         } label: {
             sendingLabel("Call the vote", systemImage: "hand.raised.fill", for: .endDiscussion,
-                         spinner: AppTheme.Label.onTerracotta)
+                         spinner: AppTheme.Label.onBoxRed)
         }
         .buttonStyle(primary)
         .disabled(isSending)
@@ -210,7 +210,7 @@ struct WerewolfActionBar: View {
                 Button {
                     send(.ready)
                 } label: {
-                    sendingLabel("Got it", systemImage: "checkmark", for: .ready, spinner: AppTheme.Label.onTerracotta)
+                    sendingLabel("Got it", systemImage: "checkmark", for: .ready, spinner: AppTheme.Label.onBoxRed)
                 }
                 .buttonStyle(primary)
                 .disabled(!hasPeeked || isSending)
@@ -230,7 +230,7 @@ struct WerewolfActionBar: View {
                     let confirm = choice(selection, phase: view.phase)
                     Button { send(confirm) } label: {
                         sendingLabel(Werewolf.confirmTitle(phase: view.phase, targetName: selection.map { context.name($0) }),
-                                     for: confirm, spinner: AppTheme.Label.onTerracotta)
+                                     for: confirm, spinner: AppTheme.Label.onBoxRed)
                     }
                     .buttonStyle(primary)
                     .disabled(selection == nil || isSending)

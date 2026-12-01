@@ -294,7 +294,7 @@ struct AnswerComposer: View {
                 .background(AppTheme.Surface.raised, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
-                        .strokeBorder(focused.wrappedValue ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                        .strokeBorder(focused.wrappedValue ? AppTheme.Accent.boxRed : AppTheme.Line.hairline,
                                       lineWidth: focused.wrappedValue ? AppTheme.Stroke.selected : AppTheme.Stroke.hairline)
                 }
                 .overlay(alignment: .bottomTrailing) {

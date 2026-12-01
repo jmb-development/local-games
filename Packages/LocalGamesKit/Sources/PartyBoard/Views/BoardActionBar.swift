@@ -80,7 +80,7 @@ struct BoardActionBar: View {
                         // The same terracotta ring the option's tile wears on the board.
                         .overlay {
                             RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
-                                .strokeBorder(AppTheme.Accent.terracotta, lineWidth: AppTheme.Stroke.selected)
+                                .strokeBorder(AppTheme.Accent.boxRed, lineWidth: AppTheme.Stroke.selected)
                         }
                         .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
                     }

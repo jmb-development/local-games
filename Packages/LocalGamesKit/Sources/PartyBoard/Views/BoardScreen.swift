@@ -193,7 +193,7 @@ struct BoardStatusRow: View {
 
     var body: some View {
         let mine = view.isMyMove(me)
-        let tint: Color? = mine ? AppTheme.Accent.terracotta : nil
+        let tint: Color? = mine ? AppTheme.Accent.boxRed : nil
         let label = tint.map { Color.readableLabel(on: $0, in: environment) } ?? AppTheme.Ink.primary
         let height = CGFloat(BoardHUD.statusHeight)
         HStack(spacing: AppTheme.Spacing.xxs) {
@@ -381,11 +381,11 @@ struct BoardPathCueMarker: View {
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 14, weight: .heavy))
-            .foregroundStyle(AppTheme.Accent.terracotta)
+            .foregroundStyle(AppTheme.Accent.boxRed)
             .rotationEffect(.radians(angle))
             .frame(width: 30, height: 30)
             .background(AppTheme.Surface.card, in: .circle)
-            .overlay { Circle().strokeBorder(AppTheme.Accent.terracotta, lineWidth: 2) }
+            .overlay { Circle().strokeBorder(AppTheme.Accent.boxRed, lineWidth: 2) }
             .elevation(.contact)
     }
 }
@@ -407,7 +407,7 @@ struct EventLine: View {
             switch note.tone {
             case .good: return AppTheme.Accent.sage
             case .bad: return AppTheme.Accent.tomato
-            case .neutral, .spoon: return AppTheme.Accent.terracotta
+            case .neutral, .spoon: return AppTheme.Accent.boxRed
             }
         }()
         HStack(spacing: AppTheme.Spacing.xs) {

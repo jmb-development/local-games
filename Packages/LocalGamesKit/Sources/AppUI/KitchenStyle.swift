@@ -2,36 +2,45 @@
 import SwiftUI
 import GameCore
 
-// Shared Warm Kitchen view styles (docs/ART_DIRECTION.md 3-6, 9a): text roles, elevation, the glaze finish, card
-// surfaces, section headers, chips, HUD glass, player marks, patterns and the 2D `toyFill` piece helper.
+// Shared view styles (docs/ART_DIRECTION.md 3-6, 9a), in the Game Box look: text roles in Bricolage Grotesque and
+// Atkinson Hyperlegible, printed elevation (ink outline, hard offset shadow), card surfaces, printed icon tiles,
+// section headers, chips, HUD glass, player marks, patterns and the 2D `toyFill` piece helper.
 
 // MARK: - Typography
 
-/// The type roles of the design system. Apply with `.textRole(_:)`; Dynamic Type text styles only.
+/// The type roles of the design system. Apply with `.textRole(_:)`; every role scales with Dynamic Type.
+/// Display roles are Bricolage Grotesque, reading roles Atkinson Hyperlegible (`AppTypeface`); HUD roles stay the
+/// system's rounded face, sized and spaced for the games.
 ///
-///     Text("Good evening").textRole(.display)
-///     Text("PLAYERS").textRole(.eyebrow)
+///     Text("Games to play together").textRole(.display)
+///     Text(info.title).textRole(.boxTitle)
+///     Text("Players").textRole(.eyebrow)
 ///     Text("\(score)").textRole(.hudNumeral)
 public enum TextRole: Sendable, CaseIterable {
-    /// Serif (New York) `.largeTitle` semibold: the one big moment (winner line, goal card).
+    /// Bricolage ExtraBold `.largeTitle`: the one big moment (winner line, goal card).
     case displayLarge
-    /// Serif `.title` semibold: Home greeting, game title on its detail sheet.
+    /// Bricolage ExtraBold `.title`: Home heading, game title on its detail sheet.
     case display
-    /// Serif `.title3` semibold: Home section headings, featured card title.
+    /// Bricolage ExtraBold `.title3`: section headings, the lobby's game title.
     case displaySmall
-    /// Rounded `.headline` bold: grid card titles, player names.
+    /// Bricolage condensed ExtraBold `.title`, in capitals: the title printed on a box lid. At accessibility sizes
+    /// it switches to the regular width, in the title's own case, and wraps.
+    case boxTitle
+    /// Bricolage condensed ExtraBold `.headline`, in capitals: a box spine's title. Same accessibility fallback.
+    case spineTitle
+    /// Bricolage Bold `.headline`: card titles, player names.
     case cardTitle
-    /// Rounded `.title3` bold: big buttons.
+    /// Bricolage ExtraBold `.title3`: big buttons.
     case bigButton
-    /// Rounded `.subheadline` semibold, monospaced digits: chips and pills.
+    /// Atkinson Bold `.subheadline`, monospaced digits: chips and pills.
     case chip
-    /// Rounded `.caption` bold, monospaced digits: badges.
+    /// Atkinson Bold `.caption`, monospaced digits: badges.
     case badge
-    /// `.caption2` semibold, uppercase, tracking 0.6, `Ink.secondary`: "PLAYERS", "LAP".
+    /// Atkinson Bold `.footnote` in `Ink.secondary`, sentence case: small labels over a value ("Playing as").
     case eyebrow
-    /// Default `.body`: rules, taglines.
+    /// Atkinson `.body`: rules, taglines.
     case body
-    /// `.subheadline` in `Ink.secondary`: footers, disabled reasons, secondary lines.
+    /// Atkinson `.subheadline` in `Ink.secondary`: footers, disabled reasons, secondary lines.
     case secondary
     /// Rounded `.title2` heavy, monospaced digits, numeric transition: HUD score, lap, timer.
     case hudNumeral
@@ -42,27 +51,32 @@ public enum TextRole: Sendable, CaseIterable {
     /// 88 pt rounded black: the countdown, the only `.black` weight in the app.
     case countdown
 
-    /// True for the serif roles (max two serif elements per screen; never on controls, numbers, HUD or body).
-    public var isSerif: Bool { self == .displayLarge || self == .display || self == .displaySmall }
+    /// True for the big display roles (at most two per screen; never on controls, numbers, HUD or body).
+    public var isDisplay: Bool { self == .displayLarge || self == .display || self == .displaySmall }
+    /// True for the printed capitals of box lids and spines.
+    public var isPrintedCaps: Bool { self == .boxTitle || self == .spineTitle }
 }
 
 private struct TextRoleModifier: ViewModifier {
     let role: TextRole
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
         switch role {
-        case .displayLarge: serif(content, .largeTitle)
-        case .display: serif(content, .title)
-        case .displaySmall: serif(content, .title3)
-        case .cardTitle: content.font(.headline.weight(.bold)).fontDesign(.rounded)
-        case .bigButton: content.font(.title3.weight(.bold)).fontDesign(.rounded)
-        case .chip: content.font(.subheadline.weight(.semibold)).fontDesign(.rounded).monospacedDigit()
-        case .badge: content.font(.caption.weight(.bold)).fontDesign(.rounded).monospacedDigit()
+        case .displayLarge: display(content, .largeTitle)
+        case .display: display(content, .title)
+        case .displaySmall: display(content, .title3)
+        case .boxTitle: printedCaps(content, .title)
+        case .spineTitle: printedCaps(content, .headline)
+        case .cardTitle: content.font(.ktgDisplay(.headline, heavy: false))
+        case .bigButton: content.font(.ktgDisplay(.title3))
+        case .chip: content.font(.ktg(.subheadline, weight: .bold)).monospacedDigit()
+        case .badge: content.font(.ktg(.caption, weight: .bold)).monospacedDigit()
         case .eyebrow:
-            content.font(.caption2.weight(.semibold)).textCase(.uppercase).tracking(0.6)
+            content.font(.ktg(.footnote, weight: .bold))
                 .foregroundStyle(AppTheme.Ink.secondary)
-        case .body: content.font(.body)
-        case .secondary: content.font(.subheadline).foregroundStyle(AppTheme.Ink.secondary)
+        case .body: content.font(.ktg(.body))
+        case .secondary: content.font(.ktg(.subheadline)).foregroundStyle(AppTheme.Ink.secondary)
         case .hudNumeral:
             content.font(.title2.weight(.heavy)).fontDesign(.rounded).monospacedDigit()
                 .contentTransition(.numericText())
@@ -76,15 +90,29 @@ private struct TextRoleModifier: ViewModifier {
         }
     }
 
-    private func serif(_ content: Content, _ style: Font.TextStyle) -> some View {
-        content.font(.system(style, design: .serif).weight(.semibold))
-            .lineLimit(2)
-            .minimumScaleFactor(0.8)
+    private func display(_ content: Content, _ style: AppTypeface.TextStyle) -> some View {
+        content.font(.ktgDisplay(style))
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+            .minimumScaleFactor(0.85)
+    }
+
+    /// Condensed capitals; at accessibility sizes the regular width in the text's own case, wrapping freely, so a
+    /// long title stays readable rather than shrinking or truncating.
+    @ViewBuilder
+    private func printedCaps(_ content: Content, _ style: AppTypeface.TextStyle) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            content.font(.ktgDisplay(style))
+        } else {
+            content.font(.ktgDisplay(style, condensed: true))
+                .textCase(.uppercase)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        }
     }
 }
 
 public extension View {
-    /// Applies a design-system type role (font, design, weight, and for some roles case, tracking and colour).
+    /// Applies a design-system type role (font, and for some roles case and colour).
     func textRole(_ role: TextRole) -> some View { modifier(TextRoleModifier(role: role)) }
 }
 
@@ -95,16 +123,22 @@ private struct ElevationModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let layers = colorScheme == .dark ? [] : elevation.layers
-        let a = layers.first, b = layers.count > 1 ? layers[1] : nil
-        content
-            .shadow(color: AppTheme.Shadow.warm.opacity(a?.opacity ?? 0), radius: a?.radius ?? 0, y: a?.y ?? 0)
-            .shadow(color: AppTheme.Shadow.warm.opacity(b?.opacity ?? 0), radius: b?.radius ?? 0, y: b?.y ?? 0)
+        if let offset = elevation.printOffset {
+            // The printed shadow: a hard, unblurred copy of the shape in ink, offset down and right. Flattened
+            // first, or SwiftUI would shadow every layer (the text came out doubled).
+            content.compositingGroup()
+                .shadow(color: AppTheme.Shadow.print, radius: 0, x: offset.width, y: offset.height)
+        } else {
+            let layer = colorScheme == .dark ? nil : elevation.layers.first
+            content.shadow(color: AppTheme.Shadow.warm.opacity(layer?.opacity ?? 0), radius: layer?.radius ?? 0,
+                           y: layer?.y ?? 0)
+        }
     }
 }
 
 public extension View {
-    /// Warm drop shadow for `elevation` in light mode; nothing in dark mode (use `Surface.raised` there).
+    /// The printed hard shadow for `.resting` and `.lifted` (both modes); the soft warm contact shadow for 2D pieces
+    /// on a table (`.contact`, light mode only).
     ///
     ///     card.elevation(.resting)      dragged.elevation(.lifted)      piece.elevation(.contact)
     func elevation(_ elevation: AppTheme.Elevation) -> some View { modifier(ElevationModifier(elevation: elevation)) }
@@ -157,18 +191,28 @@ public extension View {
 // MARK: - Card surface
 
 public extension View {
-    /// The crockery card: `Surface.card` (or `Surface.raised`) fill, 1 pt hairline, glaze and a resting shadow.
-    /// Content is opaque; never glass. Pad the content yourself (12 inside a card).
+    /// The printed card: `Surface.card` paper (or `Surface.raised`), a 2 pt ink outline and a hard printed shadow.
+    /// Content is opaque; never glass. Pad the content yourself (12 inside a card). `glaze` adds the old crockery
+    /// sheen, for game pieces that want it; shell cards are matte paper.
     ///
     ///     VStack { … }.padding(AppTheme.Spacing.s).cardSurface()
     ///     row.cardSurface(radius: AppTheme.Radius.tile, raised: isSelected)
-    func cardSurface(radius: CGFloat = AppTheme.Radius.card, raised: Bool = false, glaze: Bool = true,
+    func cardSurface(radius: CGFloat = AppTheme.Radius.card, raised: Bool = false, glaze: Bool = false,
                      elevation: AppTheme.Elevation? = .resting) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return self
             .background(raised ? AppTheme.Surface.raised : AppTheme.Surface.card, in: shape)
             .modifier(OptionalGlaze(on: glaze, shape: shape))
-            .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+            .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: elevation == nil ? AppTheme.Stroke.inkFine : AppTheme.Stroke.ink) }
+            .modifier(OptionalElevation(elevation: elevation))
+    }
+
+    /// The printed outline and hard shadow on any shape that already has its own fill (box lids, spines, art).
+    func printedEdge<S: InsettableShape>(_ shape: S, lineWidth: CGFloat = AppTheme.Stroke.ink,
+                                         elevation: AppTheme.Elevation? = .resting) -> some View {
+        self
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: lineWidth) }
             .modifier(OptionalElevation(elevation: elevation))
     }
 
@@ -201,10 +245,10 @@ private struct OptionalElevation: ViewModifier {
     }
 }
 
-// MARK: - Saucer tile
+// MARK: - Icon tile
 
-/// A game's icon on a cream "saucer": a glazed `Surface.card` disc with a hairline and a small foot shadow, the
-/// symbol `.hierarchical` in the game colour at half the tile size. 56 pt on grid cards, 72 pt featured.
+/// A printed icon tile: the symbol in its colour on a paper square with tight corners, a fine ink outline and a
+/// small hard shadow, like a token punched from a game board. (Named for the saucer it replaced.)
 ///
 ///     SaucerTile(systemImage: info.symbol, tint: AppTheme.color(for: info))
 public struct SaucerTile: View {
@@ -212,7 +256,7 @@ public struct SaucerTile: View {
     public let systemImage: String
     /// The symbol colour (never a gradient).
     public let tint: Color
-    /// Diameter in points.
+    /// Side in points.
     public let size: CGFloat
 
     /// Creates a tile.
@@ -224,23 +268,23 @@ public struct SaucerTile: View {
 
     /// The view content.
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: max(AppTheme.Radius.tiny, size * 0.12), style: .continuous)
         Image(systemName: systemImage)
             .symbolRenderingMode(.hierarchical)
-            .font(.system(size: size * 0.5, weight: .semibold))
+            .font(.system(size: size * 0.5, weight: .bold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(AppTheme.Surface.card, in: .circle)
-            .glazeFinish(Circle())
-            .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
-            .elevation(.contact)
+            .background(AppTheme.Surface.card, in: shape)
+            .background { shape.fill(AppTheme.Shadow.print).offset(x: 2, y: 2) }
+            .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine) }
             .accessibilityHidden(true)
     }
 }
 
 // MARK: - Section header and eyebrow
 
-/// A Home-style section heading: optional eyebrow above a serif `.title3` title, with an optional trailing
-/// accessory (a "See all" button, a count). Counts as one of the screen's (max two) serif moments.
+/// A Home-style section heading: optional eyebrow above a Bricolage `.title3` title, with an optional trailing
+/// accessory (a "See all" button, a count). Counts as one of the screen's (max two) display moments.
 ///
 ///     SectionHeader("Play on a call", eyebrow: "Together")
 ///     SectionHeader("Card games") { Button("All") { … } }
@@ -284,8 +328,8 @@ public extension SectionHeader where Trailing == EmptyView {
 
 // MARK: - Chips
 
-/// A selectable chip: a `Surface.oat` capsule with ink text; selected is a terracotta fill with a readable label
-/// and a single `.bounce` of its symbol. At least 36 pt tall (44 pt hit area).
+/// A selectable chip: a printed tab with tight corners, ink text and a fine ink outline; selected is filled box red
+/// with a readable label and a small hard shadow, and its symbol bounces once. At least 36 pt tall (44 pt hit area).
 ///
 ///     ChipButton("Cards", systemImage: "suit.spade.fill", isSelected: filter == .cards) { filter = .cards }
 public struct ChipButton: View {
@@ -295,16 +339,16 @@ public struct ChipButton: View {
     public let systemImage: String?
     /// Selected state.
     public let isSelected: Bool
-    /// Selected fill (default terracotta). A deep colour, never a pastel.
+    /// Selected fill (default box red). A deep colour, never a pastel.
     public let tint: Color
-    /// Label on the selected fill (default reads on terracotta in both modes).
+    /// Label on the selected fill (default reads on box red in both modes).
     public let selectedLabel: Color
     /// Tap action.
     public let action: () -> Void
 
     /// Creates a chip.
-    public init(_ title: String, systemImage: String? = nil, isSelected: Bool, tint: Color = AppTheme.Accent.terracotta,
-                selectedLabel: Color = AppTheme.Label.onTerracotta, action: @escaping () -> Void) {
+    public init(_ title: String, systemImage: String? = nil, isSelected: Bool, tint: Color = AppTheme.Accent.boxRed,
+                selectedLabel: Color = AppTheme.Label.onBoxRed, action: @escaping () -> Void) {
         self.title = title
         self.systemImage = systemImage
         self.isSelected = isSelected
@@ -315,6 +359,7 @@ public struct ChipButton: View {
 
     /// The view content.
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
         Button(action: action) {
             HStack(spacing: AppTheme.Spacing.xxs + 2) {
                 if let systemImage {
@@ -326,7 +371,11 @@ public struct ChipButton: View {
             .foregroundStyle(isSelected ? selectedLabel : AppTheme.Ink.primary)
             .padding(.horizontal, AppTheme.Spacing.s)
             .frame(minHeight: 36)
-            .background(isSelected ? tint : AppTheme.Surface.oat, in: .capsule)
+            .background(isSelected ? tint : AppTheme.Surface.card, in: shape)
+            .background {
+                shape.fill(AppTheme.Shadow.print).offset(x: isSelected ? 2 : 0, y: isSelected ? 2 : 0)
+            }
+            .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine) }
             .padding(.vertical, AppTheme.Spacing.xxs)
             // The 4 pt above and below count as part of the chip, so the hit area is 44 pt tall.
             .contentShape(.rect)
@@ -558,30 +607,6 @@ public struct GinghamPattern: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// The tea-towel stripe header rule: two 3 pt terracotta bands at 0.5 opacity, 10 pt apart, 40 pt wide. Off under
-/// Increase Contrast and Reduce Transparency.
-public struct TeaTowelRule: View {
-    /// Rule width.
-    public var width: CGFloat
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    /// Creates the rule.
-    public init(width: CGFloat = 40) { self.width = width }
-
-    /// The view content.
-    public var body: some View {
-        if contrast != .increased && !reduceTransparency {
-            VStack(spacing: 7) {
-                Capsule().frame(width: width, height: 3)
-                Capsule().frame(width: width, height: 3)
-            }
-            .foregroundStyle(AppTheme.Accent.terracotta.opacity(0.5))
-            .accessibilityHidden(true)
-        }
     }
 }
 

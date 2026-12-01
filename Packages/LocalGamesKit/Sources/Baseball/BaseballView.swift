@@ -1364,7 +1364,7 @@ private struct CallSlot: View {
         // After a swing the call keeps its timing beside the count ("A bit early · 1 and 1"), so the readout
         // isn't lost when the call takes the slot.
         case .whiff: return item("Swing and a miss", swingCount(count), pitching)
-        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.terracotta.light, big: true)
+        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.boxRed.light, big: true)
         case .walk: return item("Walk", "Take your base", batting, big: true)
         case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:

@@ -2,7 +2,8 @@ import XCTest
 import GameCore
 @testable import AppUI
 
-/// The Warm Kitchen token values and their contrast / colour-vision guarantees (docs/ART_DIRECTION.md).
+/// The design tokens' contrast, scale and colour-vision guarantees (docs/ART_DIRECTION.md), the bundled Game Box
+/// fonts and the featured games' box art.
 final class DesignTokensTests: XCTestCase {
     // MARK: Chrome
 
@@ -44,9 +45,9 @@ final class DesignTokensTests: XCTestCase {
                 }
             }
         }
-        // The spec's quoted ratios.
-        XCTAssertEqual(DesignTokens.Ink.primary.light.contrast(with: DesignTokens.Surface.base.light), 13.7, accuracy: 0.1)
-        XCTAssertEqual(DesignTokens.Ink.primary.dark.contrast(with: DesignTokens.Surface.base.dark), 15.2, accuracy: 0.1)
+        // Body text is comfortably past AA on the screen background in both modes.
+        XCTAssertGreaterThanOrEqual(DesignTokens.Ink.primary.light.contrast(with: DesignTokens.Surface.base.light), 7)
+        XCTAssertGreaterThanOrEqual(DesignTokens.Ink.primary.dark.contrast(with: DesignTokens.Surface.base.dark), 7)
         // Captions only: tertiary still reaches 3:1 on the base.
         XCTAssertGreaterThanOrEqual(DesignTokens.Ink.tertiary.light.contrast(with: DesignTokens.Surface.base.light), 3)
         XCTAssertGreaterThanOrEqual(DesignTokens.Ink.tertiary.dark.contrast(with: DesignTokens.Surface.base.dark), 3)
@@ -60,7 +61,7 @@ final class DesignTokensTests: XCTestCase {
     }
 
     func testAccentLabelsReadInBothModes() {
-        let accents = [DesignTokens.Accent.terracotta, DesignTokens.Accent.sage, DesignTokens.Accent.butter,
+        let accents = [DesignTokens.Accent.boxRed, DesignTokens.Accent.sage, DesignTokens.Accent.butter,
                        DesignTokens.Accent.duckEgg, DesignTokens.Accent.tomato]
         for accent in accents {
             for fill in [accent.light, accent.dark] {
@@ -68,9 +69,9 @@ final class DesignTokensTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(label.contrast(with: fill), 4.5, "label on \(fill.hexString)")
             }
         }
-        // Terracotta: white label in light mode, ink in dark mode.
-        XCTAssertEqual(DesignTokens.label(on: DesignTokens.Accent.terracotta.light), .white)
-        XCTAssertEqual(DesignTokens.label(on: DesignTokens.Accent.terracotta.dark), DesignTokens.Ink.primary.light)
+        // Box red: white label in light mode, ink in dark mode.
+        XCTAssertEqual(DesignTokens.label(on: DesignTokens.Accent.boxRed.light), .white)
+        XCTAssertEqual(DesignTokens.label(on: DesignTokens.Accent.boxRed.dark), DesignTokens.Ink.primary.light)
         // Butter and duck-egg always take ink.
         XCTAssertTrue(DesignTokens.prefersInkLabel(on: DesignTokens.Accent.butter.light))
         XCTAssertTrue(DesignTokens.prefersInkLabel(on: DesignTokens.Accent.duckEgg.light))
@@ -78,19 +79,85 @@ final class DesignTokensTests: XCTestCase {
 
     // MARK: Scales
 
-    func testSpacingRadiusAndElevationScales() {
+    func testSpacingRadiusAndElevationScales() throws {
         XCTAssertEqual([AppTheme.Spacing.xxs, AppTheme.Spacing.xs, AppTheme.Spacing.s, AppTheme.Spacing.m,
                         AppTheme.Spacing.l, AppTheme.Spacing.xl, AppTheme.Spacing.xxl, AppTheme.Spacing.xxxl],
                        [4, 8, 12, 16, 20, 24, 32, 48])
         XCTAssertEqual(AppTheme.Spacing.gutter, 16)
-        XCTAssertEqual([AppTheme.Radius.tiny, AppTheme.Radius.small, AppTheme.Radius.tile, AppTheme.Radius.card,
-                        AppTheme.Radius.sheet], [6, 12, 18, 24, 32])
-        XCTAssertEqual(AppTheme.Elevation.resting.layers.count, 2)
-        XCTAssertEqual(AppTheme.Elevation.lifted.layers, [AppTheme.ShadowLayer(opacity: 0.16, radius: 20, y: 12)])
-        XCTAssertEqual(AppTheme.Elevation.contact.layers, [AppTheme.ShadowLayer(opacity: 0.18, radius: 3, y: 2)])
+        // Radii grow from swatch to sheet, and stay tight (die-cut card, not pills).
+        let radii = [AppTheme.Radius.tiny, AppTheme.Radius.small, AppTheme.Radius.tile, AppTheme.Radius.card,
+                     AppTheme.Radius.sheet]
+        XCTAssertEqual(radii, radii.sorted())
+        XCTAssertGreaterThan(AppTheme.Radius.tiny, 0)
+        XCTAssertLessThanOrEqual(AppTheme.Radius.card, 12)
+        // Printed elevation: cards and buttons cast a hard shadow down and right, a lifted one further; pieces on a
+        // table keep the soft contact shadow.
+        let resting = try XCTUnwrap(AppTheme.Elevation.resting.printOffset)
+        let lifted = try XCTUnwrap(AppTheme.Elevation.lifted.printOffset)
+        XCTAssertGreaterThan(resting.width, 0)
+        XCTAssertGreaterThan(resting.height, 0)
+        XCTAssertGreaterThan(lifted.height, resting.height)
+        XCTAssertNil(AppTheme.Elevation.contact.printOffset)
+        XCTAssertFalse(AppTheme.Elevation.contact.layers.isEmpty)
+        XCTAssertGreaterThan(AppTheme.Stroke.ink, AppTheme.Stroke.hairline)
         XCTAssertEqual(AppTheme.Motion.pressScale, 0.96)
         XCTAssertLessThanOrEqual(AppTheme.Motion.reducedDuration, 0.2)
         XCTAssertGreaterThanOrEqual(AppTheme.TabletopCamera.elevation.lowerBound, AppTheme.TabletopCamera.minimumElevation)
+    }
+
+    // MARK: Game Box
+
+    func testPrintedOutlinesAndStampsRead() {
+        for dark in [false, true] {
+            // The stamp's knocked-out number reads at AA.
+            let stamp = DesignTokens.Stamp.fill.resolved(dark: dark)
+            XCTAssertGreaterThanOrEqual(DesignTokens.Stamp.label.resolved(dark: dark).contrast(with: stamp), 4.5)
+            // The stamp stands out from the paper it sits on.
+            XCTAssertGreaterThanOrEqual(stamp.contrast(with: DesignTokens.Surface.card.resolved(dark: dark)), 3)
+            // In light mode the ink outline is the darkest thing on the shelf; in dark mode it sits below the board,
+            // so cards read as raised above it.
+            let ink = DesignTokens.Line.ink.resolved(dark: dark)
+            for s in [DesignTokens.Surface.base, DesignTokens.Surface.card, DesignTokens.Surface.tray] {
+                XCTAssertLessThan(ink.luminance, s.resolved(dark: dark).luminance, "ink vs \(s.light.hexString)")
+            }
+            // The tray's slots are pressed in: darker than the tray.
+            XCTAssertLessThan(DesignTokens.Surface.traySlot.resolved(dark: dark).luminance,
+                              DesignTokens.Surface.tray.resolved(dark: dark).luminance)
+        }
+        // On the light kraft shelf the outline is strong (a printed line, not a hairline).
+        XCTAssertGreaterThanOrEqual(DesignTokens.Line.ink.light.contrast(with: DesignTokens.Surface.base.light), 7)
+    }
+
+    func testAccentTextReadsOnPaper() {
+        // "Hide", links and focus rings use the accent as text on cards.
+        for dark in [false, true] {
+            let accent = DesignTokens.Accent.boxRed.resolved(dark: dark)
+            XCTAssertGreaterThanOrEqual(accent.contrast(with: DesignTokens.Surface.card.resolved(dark: dark)), 4.5)
+        }
+    }
+
+    func testBundledFontsAndLicencesShip() throws {
+        let directory = try XCTUnwrap(AppTypeface.directory, "AppUI/Fonts is bundled")
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        for face in AppTypeface.allCases {
+            XCTAssertTrue(files.contains(face.fileName), face.fileName)
+        }
+        for licence in AppTypeface.licenceFiles {
+            XCTAssertTrue(files.contains(licence), licence)
+            let text = try String(contentsOf: directory.appendingPathComponent(licence), encoding: .utf8)
+            XCTAssertTrue(text.contains("SIL Open Font License"), licence)
+        }
+        // Every text style has a size, growing from caption to large title.
+        let sizes = [AppTypeface.TextStyle.caption2, .caption, .footnote, .subheadline, .body, .title3, .title2, .title,
+                     .largeTitle].map(AppTypeface.baseSize)
+        XCTAssertEqual(sizes, sizes.sorted())
+    }
+
+    func testEveryFeaturedGameHasBoxArt() {
+        for id in HomeSection.featured.gameIDs {
+            XCTAssertNotNil(BoxArtKind.forGame(id: id), "\(id) needs its box art")
+        }
+        XCTAssertNil(BoxArtKind.forGame(id: "chess"), "other games use the plain printed field until drawn")
     }
 
     // MARK: Kitchen palette
