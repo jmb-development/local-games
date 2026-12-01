@@ -552,6 +552,10 @@ public enum Baseball: GameDefinition {
         public var difficulty: SpoonBallDifficulty = .easy
         /// Test builds' practice: a scripted ball the next pitch is put in play as (`SpoonBallPractice`). Host only.
         public var practiceBall: BallLaunch?
+        /// A Learn match (`GameSetting.isLesson`; `SpoonBallLesson`): true, else nil. Host only.
+        public var lesson: Bool?
+        /// The lesson drill the host last saw (`SpoonBallLesson.drill`); nil outside a lesson and once it is over.
+        public var lessonDrill: SpoonBallLesson.Drill?
         /// A home run's runs wait for the ball to clear the wall: the play-clock second they go on the board
         /// (`homeRunClears`). Nil once they are on it, and on every other play.
         public var homeRunScoresAt: Double?
@@ -1484,14 +1488,16 @@ public enum Baseball: GameDefinition {
     static func afterPlay(_ state: inout State) -> [GameEffect] {
         _ = stepHomeRun(&state, at: .infinity, force: true)
         clearRun(&state)
-        let walkOff = state.half == 1 && state.inning >= innings && state.runs[1] > state.runs[0]
+        // A lesson in progress never ends the game (`SpoonBallLesson`).
+        let holds = lessonHolds(state)
+        let walkOff = !holds && state.half == 1 && state.inning >= innings && state.runs[1] > state.runs[0]
         if walkOff {
             closeHalf(&state)
             finish(&state, .walkOff)
             return [.announce("Walk-off. The \(teamNames[1]) win")]
         }
         // The home team goes `mercyRuns` ahead in the bottom half: the visitors have batted, so it is over now.
-        if state.half == 1, state.runs[1] - state.runs[0] >= mercyRuns {
+        if !holds, state.half == 1, state.runs[1] - state.runs[0] >= mercyRuns {
             closeHalf(&state)
             finish(&state, .mercy)
             return [mercyAnnouncement(state)]
@@ -1517,7 +1523,8 @@ public enum Baseball: GameDefinition {
 
     static func endHalf(_ state: inout State) -> [GameEffect] {
         closeHalf(&state)
-        let lateGame = state.inning >= innings
+        // A lesson in progress never ends the game (`SpoonBallLesson`).
+        let lateGame = state.inning >= innings && !lessonHolds(state)
         if state.half == 0, lateGame, state.runs[1] > state.runs[0] {
             finish(&state)
             return []
@@ -1529,7 +1536,7 @@ public enum Baseball: GameDefinition {
         // The mercy rule: after the top half with the home team that far ahead (it need not bat), or after a whole
         // inning with either team that far ahead.
         let lead = state.runs[1] - state.runs[0]
-        if state.half == 0 ? lead >= mercyRuns : abs(lead) >= mercyRuns {
+        if !lessonHolds(state), state.half == 0 ? lead >= mercyRuns : abs(lead) >= mercyRuns {
             finish(&state, .mercy)
             return [mercyAnnouncement(state)]
         }

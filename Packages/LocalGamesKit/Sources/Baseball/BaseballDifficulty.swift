@@ -90,6 +90,8 @@ extension Baseball {
     public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
         var state = initialState(players: players, seed: seed)
         state.difficulty = SpoonBallDifficulty(settings: settings)
+        // A Learn match: the host keeps it in each lesson step's situation (`SpoonBallLesson`).
+        if GameSetting.isLesson(settings), !state.finished { state.lesson = true }
         return state
     }
 }

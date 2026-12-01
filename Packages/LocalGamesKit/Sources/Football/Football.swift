@@ -387,6 +387,11 @@ public enum Football: GameDefinition {
         /// Simulated seconds the current carrier has had the ball (the computer gives a fresh carrier a moment
         /// before it tackles).
         public var carried: Double = 0
+        /// A Learn match (`GameSetting.isLesson`), until the first computer player moves: its computer players,
+        /// who hold still until the lesson brings them in. Meanwhile the computer-run figurines stand still too,
+        /// the clock stands and no goal decides the match, so each step can be done at the player's own pace.
+        /// Nil in every other match (and once a computer has moved). Host only.
+        public var lessonComputers: Set<PlayerID>?
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -605,6 +610,22 @@ public enum Football: GameDefinition {
         return state
     }
 
+    /// A new match; a Learn match (`GameSetting.isLesson`) starts calm (`State.lessonComputers`) with the
+    /// learner's team kicking off.
+    public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        var state = initialState(players: players, seed: seed)
+        let computers = Set(players.filter(\.isBot).map(\.id))
+        guard GameSetting.isLesson(settings), state.phase != .finished, !computers.isEmpty else { return state }
+        state.lessonComputers = computers
+        if let learner = state.controllers.first(where: { c in !players.contains { $0.id == c.id && $0.isBot } }) {
+            FootballSimulation.setUpKickoff(&state, team: learner.team)
+        }
+        return state
+    }
+
+    /// True while a Learn match is calm (`State.lessonComputers`).
+    static func isCalm(_ state: State) -> Bool { state.lessonComputers != nil }
+
     // MARK: Reduce
 
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
@@ -614,6 +635,8 @@ public enum Football: GameDefinition {
             guard let c = state.controllers.firstIndex(where: { $0.id == player && $0.isPresent }) else {
                 throw GameError("You're not playing in this match")
             }
+            // A Learn match's computers have joined in: the calm is over.
+            if state.lessonComputers?.contains(player) == true { state.lessonComputers = nil }
             return try FootballSimulation.apply(action, controller: c, to: &state)
 
         case let .tick(elapsed):

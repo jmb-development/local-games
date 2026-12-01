@@ -16,6 +16,8 @@ struct FootballControls: View, Equatable {
     let canSwitch: Bool
     let isEnabled: Bool
     let team: Int
+    /// A Learn lesson is running: the aim pad hangs below its coach card (`FootballAimPadPlace`).
+    var isLesson = false
     /// The shared slow motion is ready for me (Shoot shows a small badge when it is).
     let slowReady: Bool
     /// Tackle works now (otherwise it shows a ring running down to ready).
@@ -41,6 +43,7 @@ struct FootballControls: View, Equatable {
     /// with the same buttons doesn't redraw the controls.
     static func == (a: FootballControls, b: FootballControls) -> Bool {
         a.hasBall == b.hasBall && a.canSwitch == b.canSwitch && a.isEnabled == b.isEnabled && a.team == b.team
+            && a.isLesson == b.isLesson
             && a.slowReady == b.slowReady && a.tackleReady == b.tackleReady && a.charge == b.charge
             && a.diveReady == b.diveReady
     }
@@ -62,11 +65,11 @@ struct FootballControls: View, Equatable {
                 }
                 if let charge {
                     // Centred over the board, clear of the stick (left) and the buttons (right) on every phone.
-                    let side = min(170, geo.size.height - AppChromeClearance.top - 24)
+                    let place = FootballAimPadPlace(height: Double(geo.size.height), clearance: Double(AppChromeClearance.top),
+                                        isLesson: isLesson)
                     AimPad(team: team, u: charge.u, v: charge.v, charge: chargeFraction)
-                        .frame(width: side, height: side + 26)
-                        .position(x: geo.size.width * 0.5,
-                                  y: AppChromeClearance.top + 4 + (side + 26) / 2)
+                        .frame(width: CGFloat(place.side), height: CGFloat(place.side) + 26)
+                        .position(x: geo.size.width * 0.5, y: CGFloat(place.top + (place.side + 26) / 2))
                         .transition(.scale(scale: 0.7).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
@@ -723,5 +726,26 @@ enum FootballStickHint {
     /// phone), where the left thumb rests while the hands hold the iPad by its sides.
     static func center(zoneHeight: Double, reachSide: Double = 0, reachBottom: Double = 0) -> (x: Double, y: Double) {
         (margin + size / 2 + reachSide, max(size / 2 + margin, zoneHeight - margin - size / 2 - reachBottom))
+    }
+}
+
+/// Where the shot's aim pad goes (points from the top of the controls): centred over the board under the top
+/// chrome, 170 pt across at most. In a Learn lesson the coach card hangs under the scoreboard there
+/// (`FootballHUD`'s hint slot), so the pad goes below it (`lessonCardRoom`) and is smaller where it must be.
+struct FootballAimPadPlace: Equatable {
+    /// The pad's width (its picture is square; the power bar under it adds `captionHeight`).
+    var side: Double
+    var top: Double
+
+    static let largest: Double = 170
+    static let captionHeight: Double = 26
+    /// Room kept for the coach card (its three or four lines and the gaps round it) during a lesson.
+    static let lessonCardRoom: Double = 124
+
+    init(height: Double, clearance: Double, isLesson: Bool) {
+        top = clearance + 4 + (isLesson ? Self.lessonCardRoom : 0)
+        // Ordinarily as it always was (`height - clearance - 24`); in a lesson it ends 6 pt above the bottom.
+        let room = isLesson ? height - top - Self.captionHeight - 6 : height - clearance - 24
+        side = max(min(Self.largest, room), 60)
     }
 }

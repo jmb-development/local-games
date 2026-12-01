@@ -14,6 +14,8 @@ extension Baseball {
         let recorder = SpoonBallRecorder.active
         let before: State? = recorder == nil ? nil : state
         var practice: (practice: SpoonBallPractice, player: PlayerID)?
+        // A Learn match: the lesson step's situation, between pitches (`SpoonBallLesson`).
+        if case .tick = input, state.lesson == true { stepLesson(&state, drill: SpoonBallLesson.drill) }
         if case .tick = input, let request = SpoonBallPractice.takeRequest() {
             applyPractice(&state, request.practice, for: request.player)
             practice = request
