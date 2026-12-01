@@ -237,9 +237,11 @@ struct RulesParagraphs: View {
     }
 }
 
-/// "How to play" sheet shown from inside a game.
+/// "How to play" sheet shown from inside a game. With `onShowHints` (the game has first-time hints), a "Show hints
+/// again" button under the rules starts them over and closes the sheet.
 struct RulesSheet: View {
     let info: GameInfo
+    var onShowHints: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -248,6 +250,18 @@ struct RulesSheet: View {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
                     GameSummaryRow(info: info, saucerSize: 48, showsPills: false)
                     RulesContent(info: info)
+                    if let onShowHints {
+                        Button {
+                            onShowHints()
+                            dismiss()
+                        } label: {
+                            Label("Show hints again", systemImage: "lightbulb")
+                        }
+                        .buttonStyle(.capsuleSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, AppTheme.Spacing.xs)
+                        .accessibilityHint(Text("Shows the short tips about the controls again during this game"))
+                    }
                 }
                 .padding(AppTheme.Spacing.l)
                 // A sheet can be wide on an iPad (or full screen in a big Stage Manager window): keep the rules in a

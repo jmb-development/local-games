@@ -9,6 +9,8 @@ struct BoardActionBar: View {
     let context: GameViewContext<PartyBoard>
     @State private var rolled = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// First-time hints (Roll), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -27,11 +29,15 @@ struct BoardActionBar: View {
         .frame(maxWidth: 560)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: view.phase)
         .sensoryFeedback(.impact(weight: .heavy), trigger: rolled)
+        .onChange(of: mine && view.phase == .roll, initial: true) { _, myRoll in
+            hints?.cue(GameHintCatalog.ID.roll, myRoll)
+        }
     }
 
     private var rollButton: some View {
         Button {
             rolled += 1
+            hints?.complete(GameHintCatalog.ID.roll)
             context.send(.roll)
         } label: {
             Label("Roll the die", systemImage: "dice.fill")

@@ -112,6 +112,12 @@ struct BumperHUD: View, Equatable {
                 bottomTip
             }
             .frame(maxWidth: max(size.width - 2 * rail, 280))
+            // First-time hints stand at the bottom edge between the thumbs, in the tips' place when it is free.
+            .overlay(alignment: .bottom) {
+                Color.clear
+                    .frame(height: 0)
+                    .gameHintSlot(.above, busy: (state.phase == .countdown && state.round == 1) || state.iAmOut)
+            }
             .padding(.bottom, 8)
         }
         .overlay { center(compact: true) }

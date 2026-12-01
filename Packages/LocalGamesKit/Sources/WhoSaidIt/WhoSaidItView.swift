@@ -33,6 +33,8 @@ struct WhoSaidItView: View {
     /// while typing (`compactsWhileTyping`).
     @State private var space: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// First-time hints (answers are anonymous, how to guess), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -84,6 +86,14 @@ struct WhoSaidItView: View {
             for pick in picks where pendingPicks[pick.answer] == pick.writer { pendingPicks[pick.answer] = nil }
         }
         .onChange(of: context.lastError) { _, error in if error != nil { pendingPicks = [:] } }
+        // First-time hints: while I write my first answer, and when the guessing first comes.
+        .onChange(of: view.phase == .writing && me.isPlaying && me.myAnswer == nil && !me.passed, initial: true) { _, writing in
+            hints?.cue(GameHintCatalog.ID.answer, writing)
+        }
+        .onChange(of: me.myAnswer != nil) { _, sent in hints?.complete(GameHintCatalog.ID.answer, when: sent) }
+        .onChange(of: view.phase == .guessing && me.isPlaying, initial: true) { _, guessing in
+            hints?.cue(GameHintCatalog.ID.guess, guessing)
+        }
         .releasesPending($pending, error: context.lastError)
         .sensoryFeedback(.selection, trigger: pendingPicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: me.myAnswer) { old, new in old == nil && new != nil }
@@ -130,6 +140,7 @@ struct WhoSaidItView: View {
                 // Picks on different answers go straight out (each one only sets that answer's pick), so quick taps
                 // down the list are never swallowed while an earlier one is on its way.
                 pendingPicks[answer] = writer
+                hints?.complete(GameHintCatalog.ID.guess)
                 context.send(.guess(answer: answer, writer: writer))
             }
             .transition(.opacity)

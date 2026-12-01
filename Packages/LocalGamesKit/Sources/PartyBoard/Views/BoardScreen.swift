@@ -57,6 +57,8 @@ struct BoardStage: View {
                 WholeBoardButton(control: scene.control)
             }
             .frame(maxWidth: BoardHUD.maxWidth)
+            // First-time hints stand on top of the bar, over the board's lower edge, not over the top strips.
+            .gameHintSlot(.above)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.bottom, AppTheme.Spacing.xs)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }

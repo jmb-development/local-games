@@ -30,6 +30,8 @@ struct MemoryMatchView: View {
     @State private var nudges = 0
     @State private var bestMoves: Int?
     @State private var isNewBest = false
+    /// First-time hints (flip two cards), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -63,6 +65,10 @@ struct MemoryMatchView: View {
             inFlight = []
         }
         .onAppear { loadBest() }
+        .onChange(of: MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo).isMyTurn,
+                  initial: true) { _, mine in
+            hints?.cue(GameHintCatalog.ID.flip, mine)
+        }
     }
 
     // MARK: - Pieces
@@ -162,6 +168,7 @@ struct MemoryMatchView: View {
         }
         inFlight.append(index)
         tapCount += 1
+        hints?.complete(GameHintCatalog.ID.flip)
         context.send(.flip(index))
     }
 

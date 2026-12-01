@@ -38,6 +38,8 @@ struct RacingView: View {
     /// This phone's kart, remembered between races and matches (`KartBuild.code`).
     @AppStorage(RaceGarage.storageKey) private var savedBuild = 0
     private let clock = SystemClock()
+    /// First-time hints (drift, items), on this phone's first match only. Steering is taught in the countdown.
+    @Environment(\.gameHints) private var hints
 
     init(context: GameViewContext<Racing>) {
         self.context = context
@@ -138,7 +140,23 @@ struct RacingView: View {
         .onChange(of: leftHeld) { _, _ in pushInput() }
         .onChange(of: rightHeld) { _, _ in pushInput() }
         .onChange(of: brakeHeld) { _, _ in pushInput() }
-        .onChange(of: driftHeld) { _, _ in pushInput() }
+        .onChange(of: driftHeld) { _, held in
+            pushInput()
+            if held { hints?.complete(GameHintCatalog.ID.drift) }
+        }
+        // First-time hints: the drift hint for this phone's scheme once the race is on, the item hint with an
+        // item in hand.
+        .onChange(of: scheme, initial: true) { _, scheme in
+            hints?.complete(scheme == .halves ? GameHintCatalog.ID.drift : GameHintCatalog.ID.driftHalves)
+        }
+        .onChange(of: view.phase == .racing && canDrive, initial: true) { _, racing in
+            hints?.cue(GameHintCatalog.ID.drift, racing)
+            hints?.cue(GameHintCatalog.ID.driftHalves, racing)
+        }
+        .onChange(of: view.phase == .racing && canDrive && view.noItems != true && myCar?.item != nil,
+                  initial: true) { _, holding in
+            hints?.cue(GameHintCatalog.ID.item, holding)
+        }
         .onChange(of: tiltOn) { _, on in
             if on && scheme == .buttons { tilt.start() } else { tilt.stop() }
             pushInput()
@@ -182,7 +200,10 @@ struct RacingView: View {
         if scheme == .halves {
             let out = halves.machine.update(left: leftHeld, right: rightHeld, at: now,
                                            starting: context.publicView.phase == .countdown)
-            if out != halvesOut { halvesOut = out }
+            if out != halvesOut {
+                halvesOut = out
+                if out.drift { hints?.complete(GameHintCatalog.ID.driftHalves) }
+            }
             let ramped = client.rampedSteer(target: Double(out.steer), at: now)
             return (CarInput(steer: ramped, throttle: out.brake ? -1 : 1), out.drift)
         }
@@ -194,6 +215,7 @@ struct RacingView: View {
 
     /// The item button: count the tap (it rides on every input from now on, so it can't get lost) and send at once.
     private func useItem() {
+        hints?.complete(GameHintCatalog.ID.item)
         client.useItem()
         pushInput()
     }

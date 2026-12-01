@@ -146,6 +146,17 @@ else { MinigameView().gameOrientation(.landscape) }              // ...landscape
 - If iOS has not rotated 1.5 s after a request (it normally does at once), a "Turn your phone sideways" pill shows.
 - Pure rules (`GameOrientation.resolved/combine/matches`) are tested in `AppUITests/GameOrientationTests`.
 
+### First-time hints (AppUI `GameHints.swift`, `GameHintView.swift`)
+
+- On this phone's first match of a game, short hints teach its controls one at a time. All the copy is in
+  `GameHintCatalog` (by game id). `SessionContainerView` makes one `GameHints` per match (active only when
+  `AppModel.hasPlayed` was false before the match was recorded) and passes it down as `\.gameHints`.
+- A game reports with `hints?.complete(GameHintCatalog.ID.x)` (the player did it) and `hints?.cue(id, ready)` (its
+  moment: my turn, play on, an item in hand). A hint ends when done or after its time on screen; never on the wire.
+- Placement: the game's `.gameHintSlot(.below/.above/.center, busy:)`, else its toast slot (treated as a toast),
+  else the top. "Show hints again" in the How to play sheet restarts them. Tests: `AppUITests/GameHintsTests`,
+  `GameCatalogTests/GameHintCoverageTests` (every 1.0 game has hints).
+
 ## Design system (AppUI, "Warm Kitchen")
 
 The spec is `docs/ART_DIRECTION.md` (it wins over older code and comments). Warm linen / walnut screens, cream

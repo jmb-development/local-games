@@ -51,6 +51,8 @@ struct FootballMatchView: View {
     /// This match's game time: it stands still while the match is paused (a charge held through a pause shows
     /// the power the host counted, and the Tackle wait carries on) and skips the paused time after.
     private let clock: SystemClock
+    /// First-time hints (run, shoot, tackle), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     struct ChargeState: Equatable {
         var started: Double
@@ -116,7 +118,19 @@ struct FootballMatchView: View {
             client.receive(context.publicView, context.privateView, at: clock.now())
             dropStaleCharge()
         }
-        .onChange(of: stick) { _, _ in pushInput() }
+        .onChange(of: stick) { _, stick in
+            pushInput()
+            if stick != .zero && context.publicView.phase == .play { hints?.complete(GameHintCatalog.ID.move) }
+        }
+        // First-time hints, each at its moment in open play: running at once, Shoot with the ball at my feet,
+        // Tackle while the other team has it.
+        .onChange(of: view.phase == .play, initial: true) { _, playing in hints?.cue(GameHintCatalog.ID.move, playing) }
+        .onChange(of: view.phase == .play && haveTheBall(view), initial: true) { _, mine in
+            hints?.cue(GameHintCatalog.ID.shoot, mine)
+        }
+        .onChange(of: view.phase == .play && theyHaveTheBall(view, myTeam: myTeam), initial: true) { _, theirs in
+            hints?.cue(GameHintCatalog.ID.tackle, theirs)
+        }
         .onChange(of: view.phase) { _, phase in
             // The controls hide behind the goal and full-time cards; a thumb that was down must not keep running.
             if phase != .play && phase != .countdown && stick != .zero { stick = .zero }
@@ -139,6 +153,12 @@ struct FootballMatchView: View {
     private func haveTheBall(_ view: Football.PublicView) -> Bool {
         guard let mine = view.figure(controlledBy: context.me) else { return false }
         return view.ball.owner == mine
+    }
+
+    /// True while a figurine of the other team has the ball.
+    private func theyHaveTheBall(_ view: Football.PublicView, myTeam: Int?) -> Bool {
+        guard let myTeam, let owner = view.ball.owner else { return false }
+        return Football.team(ofFigure: owner) != myTeam
     }
 
     /// Goals so far while a goal card is up (0 otherwise), so each goal triggers its haptic once.
@@ -169,6 +189,7 @@ struct FootballMatchView: View {
         if let legacy = client.press(kind, at: clock.now()) { context.send(legacy) }
         pushInput()
         presses += 1
+        if kind == .tackle || kind == .slide { hints?.complete(GameHintCatalog.ID.tackle) }
     }
 
     private func shootBegan() {
@@ -177,6 +198,7 @@ struct FootballMatchView: View {
               charge == nil else { return }
         let start = FootballAimPad.aim(translation: .zero)
         charge = ChargeState(started: clock.now(), u: start.u, v: start.v)
+        hints?.complete(GameHintCatalog.ID.shoot)   // the aim pad takes it from here
         for action in client.shootBegan(u: start.u, v: start.v) { context.send(action) }
         pushInput()
         presses += 1

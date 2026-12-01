@@ -57,7 +57,12 @@ struct SpoonBallView: View {
     @State private var throwMeter = SpoonBallThrowMeter()
     /// "Drag to run" by the fielding stick for my first chances this game.
     @State private var stickCue = SpoonBallStickCue()
+    /// I have swung at least once this match: the first-time Power hint waits for that (the call slot teaches the
+    /// swing itself).
+    @State private var hasSwung = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// First-time hints (Power), on this phone's first match only. Shown in the top slot as a toast would be.
+    @Environment(\.gameHints) private var hints
     #if DEBUG
     @State private var demo = SpoonBallDemoDriver()
     #endif
@@ -183,6 +188,10 @@ struct SpoonBallView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
         .sensoryFeedback(.success, trigger: perfectPitches)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
+        // The Power hint: between pitches while I bat, once I have swung (never while a pitch is coming).
+        .onChange(of: hasSwung && client.isBatting && view.phase == .aim && !client.isSquared, initial: true) { _, due in
+            hints?.cue(GameHintCatalog.ID.power, due)
+        }
     }
 
     @ViewBuilder
@@ -244,6 +253,8 @@ struct SpoonBallView: View {
         }
         let age = touched.map { SpoonBallSwingTiming.touchAge($0, now: Date()) } ?? 0
         sendSwing(client.swing(kind: kind, at: clock.now(offsetBy: -age), lead: Baseball.swingLead))
+        if !hasSwung { hasSwung = true }
+        if kind == .power { hints?.complete(GameHintCatalog.ID.power) }
     }
 
     private func tapSwing(_ kind: Baseball.SwingKind) {

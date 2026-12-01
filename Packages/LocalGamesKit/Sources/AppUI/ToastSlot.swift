@@ -29,6 +29,10 @@ public extension View {
     /// the top as ever.
     func sessionToastSlot(holding: Bool = false) -> some View {
         anchorPreference(key: ToastSlotPreferenceKey.self, value: .bounds) { ToastSlot(bounds: $0, holding: holding) }
+            // A game without a hint slot of its own gets its first-time hints here, treated as a toast.
+            .transformAnchorPreference(key: GameHintPlacesKey.self, value: .bounds) { places, anchor in
+                places.toast = GameHintPlacesKey.ToastPlace(bounds: anchor, holding: holding)
+            }
     }
 }
 

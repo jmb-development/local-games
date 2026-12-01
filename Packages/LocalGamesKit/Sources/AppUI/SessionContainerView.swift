@@ -17,6 +17,12 @@ struct SessionContainerView: View {
     /// The session opened straight into a match (vs Computer, solo): Home's curtain was already showing the card,
     /// so this one appears without its entrance and without avatars, exactly like it.
     @State private var openedInMatch: Bool
+    /// This match's first-time hints (`GameHints`), made as each match starts: active only when this phone had
+    /// not played the game before.
+    @State private var hints: GameHints?
+    @State private var firstMatchOfGame = false
+    /// A hint is in the game's toast slot now: the game steps its banners there aside, as for a toast.
+    @State private var hintInToastSlot = false
 
     init(model: AppModel, active: ActiveSession) {
         self.model = model
@@ -40,7 +46,23 @@ struct SessionContainerView: View {
     var body: some View {
         NavigationStack {
             content
-                .environment(\.sessionToastShowing, !session.toasts.isEmpty)
+                .environment(\.sessionToastShowing, !session.toasts.isEmpty || hintInToastSlot)
+                .environment(\.gameHints, hints)
+                .environment(\.firstMatchOfGame, firstMatchOfGame)
+                // First-time hints: in the game's hint slot, else its toast slot, else at the top. They wait while a
+                // toast is up, while the curtain covers the game, and while the game's own line has the place.
+                .overlayPreferenceValue(GameHintPlacesKey.self) { places in
+                    if let hints, session.phase.kind == .playing {
+                        GeometryReader { proxy in
+                            let place = hintPlace(places, in: proxy)
+                            GameHintOverlay(hints: hints, place: place,
+                                            blocked: !session.toasts.isEmpty || curtainReason != nil
+                                                || places.slot?.busy == true
+                                                || (places.slot == nil && places.toast?.holding == true),
+                                            inToastSlot: $hintInToastSlot)
+                        }
+                    }
+                }
                 // A game that declares a top banner slot (`sessionToastSlot()`) gets its toasts there, one at a
                 // time; otherwise they stack at the top of the screen.
                 .overlayPreferenceValue(ToastSlotPreferenceKey.self, alignment: .top) { slot in
@@ -109,8 +131,17 @@ struct SessionContainerView: View {
         }
         // Played once (vs Computer and solo open straight into the match, hence `initial`): the lobby's how-to
         // card starts closed for this game from now on.
+        //
+        // First-time hints read whether it was played before here, before it is recorded.
         .onChange(of: session.phase.kind, initial: true) { _, kind in
-            if kind == .playing, let game = session.phase.game { model.markPlayed(gameID: game.id) }
+            guard kind == .playing, let game = session.phase.game else {
+                hintInToastSlot = false
+                return
+            }
+            let firstMatch = !model.hasPlayed(gameID: game.id)
+            firstMatchOfGame = firstMatch
+            hints = GameHints(gameID: game.id, firstMatch: firstMatch)
+            model.markPlayed(gameID: game.id)
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: session.phase.kind)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isJoining)
@@ -126,6 +157,13 @@ struct SessionContainerView: View {
                            returningToPortrait: returningToPortrait,
                            landscapeApplied: DeviceKind.current == .phone
                                && OrientationController.shared.current.isLandscape)
+    }
+
+    /// Where the hint goes, in `proxy`'s coordinates (`GameHintOverlay.Place`).
+    private func hintPlace(_ places: GameHintPlacesKey.Places, in proxy: GeometryProxy) -> GameHintOverlay.Place {
+        if let slot = places.slot { return .slot(proxy[slot.bounds], slot.placement) }
+        if let toast = places.toast { return .toastSlot(proxy[toast.bounds]) }
+        return .top
     }
 
     /// Leave, End for everyone, or Leave on the reconnecting card. From a landscape match the curtain comes up and

@@ -38,6 +38,8 @@ struct GameContainerView: View {
     @State private var menuItems: [GameMenuItem] = []
     private let device = DeviceKind.current
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// This match's first-time hints: "Show hints again" in How to play restarts them.
+    @Environment(\.gameHints) private var hints
 
     private var host: HostSession? { session as? HostSession }
     private var isSolo: Bool { session.isOffline }
@@ -156,7 +158,9 @@ struct GameContainerView: View {
                     .sharedBackgroundVisibility(.hidden)
                 }
             }
-            .sheet(isPresented: $showingRules) { RulesSheet(info: game.info) }
+            .sheet(isPresented: $showingRules) {
+                RulesSheet(info: game.info, onShowHints: hints?.hasHints == true ? { [hints] in hints?.restart() } : nil)
+            }
             .confirmationDialog("End this round?", isPresented: $confirmingEndRound, titleVisibility: .visible) {
                 Button("End round", role: .destructive) { host?.returnToLobby() }
                 Button("Keep playing", role: .cancel) {}

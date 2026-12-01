@@ -31,6 +31,8 @@ struct BumperView: View {
     @State private var stick: Vec2 = .zero
     @State private var bonks = 0
     private let clock = SystemClock()
+    /// First-time hints (roll, Bonk), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     init(context: GameViewContext<Bumper>) {
         self.context = context
@@ -65,7 +67,15 @@ struct BumperView: View {
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
         }
-        .onChange(of: stick) { _, _ in pushInput() }
+        .onChange(of: stick) { _, stick in
+            pushInput()
+            if stick != .zero && context.publicView.phase == .fight { hints?.complete(GameHintCatalog.ID.move) }
+        }
+        // First-time hints once the fight is on (the opening tip says both in the countdown).
+        .onChange(of: canPlay, initial: true) { _, can in
+            hints?.cue(GameHintCatalog.ID.move, can)
+            hints?.cue(GameHintCatalog.ID.bonk, can)
+        }
         .task {
             // Controls go out on every change (above) and at least every 100 ms (the host drops silent inputs).
             while !Task.isCancelled {
@@ -104,6 +114,7 @@ struct BumperView: View {
         guard view.phase == .fight, view.puck(context.me)?.isActive == true else { return }
         context.send(client.dash(stick: stick, at: clock.now()))
         bonks += 1
+        hints?.complete(GameHintCatalog.ID.bonk)
     }
 
     private func countdownNumber(_ view: Bumper.PublicView) -> Int {

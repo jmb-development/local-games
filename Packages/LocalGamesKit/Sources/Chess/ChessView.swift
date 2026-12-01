@@ -30,6 +30,8 @@ struct ChessView: View {
     @State private var promotion: PromotionRequest?
     @State private var confirmingResign = false
     @State private var confirmingDraw = false
+    /// First-time hints (how to move), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     struct PromotionRequest: Equatable {
         var from: Square
@@ -108,6 +110,7 @@ struct ChessView: View {
             }
         }
         .animation(AppTheme.Motion.setDown, value: promotion)
+        .onChange(of: canMove, initial: true) { _, mine in hints?.cue(GameHintCatalog.ID.chessMove, mine) }
         .animation(AppTheme.Motion.state, value: view.drawOfferBy)
         .animation(AppTheme.Motion.screen, value: view.outcome)
         .confirmationDialog("Resign this game?", isPresented: $confirmingResign, titleVisibility: .visible) {
@@ -163,7 +166,9 @@ struct ChessView: View {
     /// "Tap a piece to see where it can go" for the first few moves, swapped in place as the step changes.
     @ViewBuilder
     private var moveHint: some View {
-        if let hint = ChessPresentation.moveHint(movesPlayed: view.sanMoves.count, canMove: canMove,
+        // Not while the first-time hint says it (one instruction at a time).
+        if hints?.current?.id != GameHintCatalog.ID.chessMove,
+           let hint = ChessPresentation.moveHint(movesPlayed: view.sanMoves.count, canMove: canMove,
                                                  hasSelection: selected != nil) {
             Label(hint, systemImage: selected == nil ? "hand.tap.fill" : "circle.fill")
                 .font(.subheadline.weight(.semibold))
@@ -294,6 +299,7 @@ struct ChessView: View {
         guard canMove, pending.begin(at: view.moveNumber) else { return }
         pendingMove = move
         selected = nil
+        hints?.complete(GameHintCatalog.ID.chessMove)
         context.send(.move(move))
     }
 }

@@ -4,10 +4,9 @@ import Foundation
 // The copy and the rules live here, away from the views, so they can be tweaked in one place and tested on Linux.
 // Views: `IntroView.swift` (the cards, Home's "?" button) and `LobbyHowToCard` in `LobbyHowTo.swift`.
 //
-// Per-game first-time hints inside a match are not built yet. They would hook in the same way: the played-games
-// record below already says whether this phone has played a game (`AppModel.hasPlayed(gameID:)`), so a game view
-// could read it from the environment (an `@Entry var firstMatchOfGame: Bool` set by `SessionContainerView` from
-// `hasPlayed` captured before the match starts) and show its one-line hint, one at a time, only then.
+// Per-game first-time hints inside a match hook in the same way (`GameHints.swift`): `SessionContainerView` reads
+// the played-games record below (`AppModel.hasPlayed(gameID:)`) as each match starts, before recording it, and
+// passes the match's hints down as `\.gameHints` (and `\.firstMatchOfGame`).
 
 /// One card of the first-launch intro: an SF Symbol, a short title and one or two plain sentences.
 public struct IntroCard: Hashable, Sendable, Identifiable {

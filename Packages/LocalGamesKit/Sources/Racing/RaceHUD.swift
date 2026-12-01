@@ -180,6 +180,15 @@ struct RaceHUD: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // First-time hints hang at the head of this column, under the top row and over the road ahead, waiting
+        // while the column has something of its own (the countdown and Go, a coaching hint, a hit toast).
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(maxWidth: 420)
+                .frame(height: 0)
+                .gameHintSlot(.below, busy: view.phase != .racing || view.raceTime < 1.5 || hint != nil
+                                              || hitToast != nil)
+        }
     }
 
     /// The small track label over the "3" (an empty slot of the same height when the circuit is not known yet).

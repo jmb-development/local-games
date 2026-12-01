@@ -75,6 +75,8 @@ struct FootballHUD: View, Equatable {
         VStack(spacing: AppTheme.Spacing.xs) {
             Scoreboard(state: state, me: me, myTeam: myTeam, players: players)
                 .padding(.top, 6)
+                // First-time hints hang under the scoreboard, in the opening tip's place once it has gone.
+                .gameHintSlot(.below, busy: state.phase == .countdown && state.isFirstKickoff)
             if state.phase == .countdown, state.isFirstKickoff, let myTeam {
                 HowToTip(team: myTeam)
                     .transition(.opacity)

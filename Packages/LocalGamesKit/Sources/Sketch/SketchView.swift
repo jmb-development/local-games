@@ -40,6 +40,8 @@ struct SketchView: View {
     /// The table area's size, for the reveal's drawing on a big screen (`SketchLayout.revealPaperSide`).
     @State private var tableSize: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// First-time hints (drawing, Said it), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     private var view: Sketch.PublicView { context.publicView }
     private var me: Sketch.PrivateView { context.privateView }
@@ -81,6 +83,11 @@ struct SketchView: View {
             revision += 1
         }
         .releasesPending($pendingChoice, error: context.lastError)
+        // First-time hints on my first turn to draw: draw, then who said it (in that order).
+        .onChange(of: isDrawing, initial: true) { _, drawing in
+            hints?.cue(GameHintCatalog.ID.draw, drawing)
+            hints?.cue(GameHintCatalog.ID.award, drawing)
+        }
         .confirmationDialog("Clear the whole page?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Clear", role: .destructive) {
                 if box.pad.clear(page: sheet) {
@@ -171,6 +178,8 @@ struct SketchView: View {
                 }
                 .padding(10)
                 .cardSurface(radius: AppTheme.Radius.card)
+                // First-time hints stand on top of the drawer's tray (the word is up top: never cover it).
+                .gameHintSlot(.above)
                 .padding(.horizontal, AppTheme.Spacing.xs)
                 .padding(.top, AppTheme.Spacing.xs)
                 .padding(.bottom, AppTheme.Spacing.xxs)
@@ -195,6 +204,7 @@ struct SketchView: View {
         box.pad.brush = brush
         box.pad.erasing = erasing
         context.send(.ink(box.pad.begin(at: point, page: sheet, now: .now)))
+        hints?.complete(GameHintCatalog.ID.draw)
         return true
     }
 
@@ -439,6 +449,7 @@ struct SketchNextBar: View {
 struct SketchAwardRow: View {
     let context: GameViewContext<Sketch>
     @State private var revoking: PlayerID?
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -453,7 +464,12 @@ struct SketchAwardRow: View {
                     ForEach(guessers, id: \.self) { id in
                         let solved = view.solved.contains(id)
                         Button {
-                            if solved { revoking = id } else { context.send(.award(id)) }
+                            if solved {
+                                revoking = id
+                            } else {
+                                hints?.complete(GameHintCatalog.ID.award)
+                                context.send(.award(id))
+                            }
                         } label: {
                             HStack(spacing: 6) {
                                 if let player = context.player(id) {

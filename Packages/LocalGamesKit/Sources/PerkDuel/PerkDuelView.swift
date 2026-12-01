@@ -133,6 +133,8 @@ struct PerkDuelView: View {
     private let clock = SystemClock()
     /// How much the arena draws on this phone, from the app's graphics tier (read once).
     private let detail: DuelDetail
+    /// First-time hints (run, flick, Roll), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     init(context: GameViewContext<PerkDuel>) {
         self.context = context
@@ -182,6 +184,12 @@ struct PerkDuelView: View {
         .onChange(of: hud.canAct) { _, now in if !now { releaseThumbs() } }
         .onChange(of: hud.canAim) { _, now in if !now { releaseThumbs() } }
         .onChange(of: hud.isOut) { _, now in outNotice = now }
+        // First-time hints while I can act (a round on and me standing).
+        .onChange(of: hud.canAct, initial: true) { _, can in
+            hints?.cue(GameHintCatalog.ID.move, can)
+            hints?.cue(GameHintCatalog.ID.flick, can)
+            hints?.cue(GameHintCatalog.ID.dodge, can)
+        }
         .task(id: knocksSeen) {
             guard knockText != nil else { return }
             try? await Task.sleep(for: .seconds(2.5))
@@ -266,6 +274,8 @@ struct PerkDuelView: View {
             }
             .frame(width: CGFloat(noticeBox.max.x - noticeBox.min.x),
                    height: CGFloat(noticeBox.max.y - noticeBox.min.y))
+            // First-time hints go in the notice's place, one line at a time: they wait while a notice is up.
+            .gameHintSlot(.center, busy: notice != nil)
             .position(center(noticeBox))
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: notice?.text)
@@ -330,6 +340,7 @@ struct PerkDuelView: View {
 
     private func moveChanged(_ old: DuelMoveTouch?, _ touch: DuelMoveTouch?) {
         thumbs.move = touch.map { DuelStick.move(origin: $0.origin, touch: $0.location) } ?? .zero
+        if old == nil && touch != nil && hud.canAct { hints?.complete(GameHintCatalog.ID.move) }
         pushInput()
     }
 
@@ -369,6 +380,7 @@ struct PerkDuelView: View {
     private func roll() {
         guard hud.canAct else { return }
         rolls += 1
+        hints?.complete(GameHintCatalog.ID.dodge)
         client.pressRoll()
         pushInput()
     }
@@ -416,7 +428,10 @@ struct PerkDuelView: View {
         client.aiming = combat && (touch?.isAiming ?? false)
 
         if let action = client.action(at: now) { context.send(action) }
-        if client.myFlicks != myFlicks { myFlicks = client.myFlicks }
+        if client.myFlicks != myFlicks {
+            myFlicks = client.myFlicks
+            hints?.complete(GameHintCatalog.ID.flick)
+        }
     }
 }
 #endif
