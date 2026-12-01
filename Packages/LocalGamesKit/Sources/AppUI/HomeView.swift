@@ -133,7 +133,7 @@ struct HomeView: View {
                             onLearn: model.hasLesson(game) ? { learn(game) } : nil)
         }
         // A game without computer players learns in a walk-through of its own.
-        .fullScreenCover(item: $lessonDemoGame) { game in LessonDemoScreen(game: game) }
+        .fullScreenCover(item: $lessonDemoGame) { game in LessonDemoScreen(game: game, me: model.me) }
         .sheet(item: $computerGame, onDismiss: runAfterDetail) { game in
             ComputerSetupSheet(model: model, game: game) { opponents, difficulty in
                 launch(game) { _ = model.playVsComputer(game, opponents: opponents, difficulty: difficulty) }

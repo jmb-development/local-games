@@ -187,10 +187,12 @@ struct SketchView: View {
             } else if me.hasSolved {
                 SketchSolvedBar()
                     .readableColumn()
+                    .lessonHintSlot(.above)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
                 SketchGuessBar(context: context)
                     .readableColumn()
+                    .lessonHintSlot(.above)
                     .transition(.opacity)
             }
         }
