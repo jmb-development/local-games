@@ -38,7 +38,7 @@ final class SpoonBallRecorderTests: XCTestCase {
     /// A computer match recorded through the real host path: every line is JSON with a time, and the play's story
     /// is there (pitches, swings, the ball off the spoon, chances, inputs, the board, snapshots, play ends, the end).
     @MainActor
-    func testRecordsAComputerMatch() throws {
+    func testRecordsAComputerMatch() async throws {
         let recorder = SpoonBallRecorder(directory: folder)
         SpoonBallRecorder.active = recorder
         let arena = BotArena<Baseball>(skills: [.medium, .hard], seed: 3)

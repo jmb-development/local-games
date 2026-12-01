@@ -1,7 +1,9 @@
 import XCTest
 import GameCore
 import RealtimeKit
+#if canImport(simd)
 import simd
+#endif
 @testable import Baseball
 
 /// How a fielder's body meets the table and the ball: a pick-up bends and scoops from just over the table, a dive is

@@ -51,7 +51,7 @@ final class LaggedTransportTests: XCTestCase {
 
     // MARK: The link model
 
-    func testPeerToPeerLinkStallsThenDeliversInABurst() {
+    func testPeerToPeerLinkStallsThenDeliversInABurst() async {
         let dt = 1.0 / 30
         XCTAssertEqual(SimulatedLag.peerToPeer.settings, .peerToPeer)
         var model = LinkModel(settings: .peerToPeer, seed: 3)
@@ -71,7 +71,7 @@ final class LaggedTransportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(gaps.filter { $0 > 0.09 }.count, 6)
     }
 
-    func testLossesComeInRuns() {
+    func testLossesComeInRuns() async {
         var model = LinkModel(settings: .init(latency: 0, jitter: 0, unreliableDrop: 0.05, dropRun: 0.5), seed: 5)
         let lost = (0..<20_000).map { model.deliveryTime(sentAt: Double($0) * 0.01, reliable: false) == nil }
         let share = Double(lost.filter { $0 }.count) / Double(lost.count)
@@ -80,7 +80,7 @@ final class LaggedTransportTests: XCTestCase {
         XCTAssertGreaterThan(runOn, share * 4, "a loss makes the next one more likely")
     }
 
-    func testTheSameSeedReplaysTheSameLink() {
+    func testTheSameSeedReplaysTheSameLink() async {
         var a = LinkModel(settings: .peerToPeer, seed: 11), b = LinkModel(settings: .peerToPeer, seed: 11)
         for k in 0..<200 {
             let t = Double(k) * 0.02

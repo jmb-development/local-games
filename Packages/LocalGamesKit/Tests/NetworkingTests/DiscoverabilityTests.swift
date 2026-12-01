@@ -24,7 +24,7 @@ final class DiscoverabilityTests: XCTestCase {
         XCTAssertEqual(radio(t).isDiscoverable, expected, "radio: \(why)", file: file, line: line)
     }
 
-    func testLobbyAdvertisesAndAMatchWithEveryoneHereGoesQuiet() {
+    func testLobbyAdvertisesAndAMatchWithEveryoneHereGoesQuiet() async {
         let (t, _) = table()
         assertAdvertising(t, true, "the lobby is where friends join")
         t.host.selectGame("tally")
@@ -34,7 +34,7 @@ final class DiscoverabilityTests: XCTestCase {
         assertAdvertising(t, true, "back in the lobby")
     }
 
-    func testGameOverAdvertises() {
+    func testGameOverAdvertises() async {
         let (t, _) = table(clients: 1)
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -44,7 +44,7 @@ final class DiscoverabilityTests: XCTestCase {
         assertAdvertising(t, true, "between rounds friends can join")
     }
 
-    func testADropAdvertisesAtOnceAndTheRejoinGoesQuietAgain() {
+    func testADropAdvertisesAtOnceAndTheRejoinGoesQuietAgain() async {
         let (t, _) = table()
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -60,7 +60,7 @@ final class DiscoverabilityTests: XCTestCase {
         assertAdvertising(t, false, "everyone is back")
     }
 
-    func testRealtimeMatchDropAndRejoin() {
+    func testRealtimeMatchDropAndRejoin() async {
         let (t, _) = table()
         t.host.selectGame("fast-tally")
         t.host.startGame(seed: 1)
@@ -74,7 +74,7 @@ final class DiscoverabilityTests: XCTestCase {
         t.host.leave()
     }
 
-    func testKeepPlayingWithoutThemGoesQuietAgain() {
+    func testKeepPlayingWithoutThemGoesQuietAgain() async {
         let (t, _) = table(clients: 3)
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -87,7 +87,7 @@ final class DiscoverabilityTests: XCTestCase {
         assertAdvertising(t, false, "the seat was given up: nobody left to wait for")
     }
 
-    func testHoldRunningOutGoesQuietAgain() {
+    func testHoldRunningOutGoesQuietAgain() async {
         let (t, clock) = table(clients: 3)
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -99,7 +99,7 @@ final class DiscoverabilityTests: XCTestCase {
         assertAdvertising(t, false, "the hold ran out and play goes on with everyone here")
     }
 
-    func testAnswersKeepItQuietForAWholeMatch() {
+    func testAnswersKeepItQuietForAWholeMatch() async {
         let (t, clock) = table()
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -111,7 +111,7 @@ final class DiscoverabilityTests: XCTestCase {
         XCTAssertEqual(Set(t.host.roundTripTimes.keys), Set(t.clients.map(\.me.id)), "the pings are measured")
     }
 
-    func testALinkThatGoesSilentAdvertisesAgain() {
+    func testALinkThatGoesSilentAdvertisesAgain() async {
         let (t, clock) = table()
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -155,7 +155,7 @@ final class DiscoverabilityTests: XCTestCase {
         t.host.leave()
     }
 
-    func testBackgroundAdvertisesAndForegroundDecidesAgain() {
+    func testBackgroundAdvertisesAndForegroundDecidesAgain() async {
         let (t, clock) = table()
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -169,7 +169,7 @@ final class DiscoverabilityTests: XCTestCase {
 
     /// The host comes back after its players' links died unnoticed: it advertises from the moment it is back until
     /// the silence is seen, never a gap in between, so the phones looking for it find it.
-    func testAHostBackFromTheBackgroundStaysFindableUntilSilentLinksAreSeen() {
+    func testAHostBackFromTheBackgroundStaysFindableUntilSilentLinksAreSeen() async {
         let (t, clock) = table()
         t.host.selectGame("tally")
         t.host.startGame(seed: 1)
@@ -182,7 +182,7 @@ final class DiscoverabilityTests: XCTestCase {
         }
     }
 
-    func testAMatchWithNoOtherPhoneHasNobodyToWaitFor() {
+    func testAMatchWithNoOtherPhoneHasNobodyToWaitFor() async {
         let (t, _) = table(clients: 0)
         t.host.selectGame("tally")
         XCTAssertTrue(t.host.startGame(seed: 1))

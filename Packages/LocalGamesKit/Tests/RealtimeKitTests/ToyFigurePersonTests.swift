@@ -387,7 +387,7 @@ extension ToyFigurePersonTests {
                                 }
                                 // Inside the torso box (in the chest's frame), less its rounded corners.
                                 let q = pose.chest.rotation.conjugate.act(p - pose.chest.position) - torso.centre
-                                let inside = torso.half - abs(q) - SIMD3(repeating: 0.12)
+                                let inside = torso.half - SIMD3(abs(q.x), abs(q.y), abs(q.z)) - SIMD3(repeating: 0.12)
                                 if inside.x > 0, inside.y > 0, inside.z > 0 { worst = min(worst, -min(inside.x, inside.y, inside.z)) }
                             }
                             XCTAssertGreaterThan(worst, -0.03,
