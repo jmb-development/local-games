@@ -55,6 +55,22 @@ final class LessonTests: XCTestCase {
         XCTAssertFalse(notTicked.currentDone, "before the step showing was done, a later report still doesn't count")
     }
 
+    func testStepsLeftOutDontShowOrCount() async {
+        var lesson = LessonSequence(steps: steps)
+        lesson.leaveOut(["about"])
+        XCTAssertEqual(lesson.steps.count, 3, "the count only counts what this player will see")
+        lesson.complete("steer")
+        lesson.advance()
+        XCTAssertEqual(lesson.current?.id, "race")
+
+        var showing = LessonSequence(steps: steps)
+        showing.leaveOut(["steer"])
+        XCTAssertEqual(showing.current?.id, "about", "a step showing that doesn't apply gives way to the next")
+        showing.advance()
+        showing.leaveOut(["about"])
+        XCTAssertEqual(showing.steps.map(\.id), ["about", "race", "finish"], "a step already behind stays counted")
+    }
+
     func testAStepThatExplainsMovesOnWithNext() async {
         var lesson = LessonSequence(steps: steps)
         lesson.complete("steer")

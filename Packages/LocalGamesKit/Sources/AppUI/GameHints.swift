@@ -184,6 +184,11 @@ public final class GameHints {
         updateLesson { $0.advance() }
     }
 
+    /// Leaves out the lesson's steps `ids`, which don't apply on this phone (`LessonSequence.leaveOut`).
+    public func leaveOutLessonSteps(_ ids: Set<String>) {
+        updateLesson { $0.leaveOut(ids) }
+    }
+
     /// Skips the rest of the lesson.
     public func skipLesson() {
         updateLesson { $0.skip() }

@@ -262,12 +262,10 @@ struct RacingView: View {
     }
 
     /// Learn: a step for the other steering scheme goes by unseen (done and on to the next at once).
+    /// The lesson leaves out the other steering scheme's brake and drift steps.
     private func skipLessonStepForOtherScheme() {
-        guard let hints, let id = hints.lessonStep?.id else { return }
         let other = scheme == .halves ? LessonCatalog.RacingStep.buttonsOnly : LessonCatalog.RacingStep.halvesOnly
-        guard other.contains(id) else { return }
-        hints.complete(id)
-        hints.advanceLesson()
+        hints?.leaveOutLessonSteps(other)
     }
 
     private func countdownNumber(_ view: Racing.PublicView) -> Int {

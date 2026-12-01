@@ -47,7 +47,7 @@ public struct LessonStep: Hashable, Sendable, Identifiable {
 /// Where a lesson is: the step showing, and whether it has just been done (the card says so for a beat, then the
 /// view calls `advance()`). A value type, so the rules are tested on Linux.
 public struct LessonSequence: Equatable, Sendable {
-    public let steps: [LessonStep]
+    public private(set) var steps: [LessonStep]
     /// The step showing; `steps.count` once the lesson is over.
     public private(set) var index = 0
     /// The step showing has been done; the next comes after a beat.
@@ -87,6 +87,19 @@ public struct LessonSequence: Equatable, Sendable {
         index += 1
         currentDone = nextDoneEarly
         nextDoneEarly = false
+    }
+
+    /// Takes out steps that don't apply on this phone (another steering scheme's brake), so they never show and the
+    /// count ("Step 3 of 6") only counts what this player will see. Steps already behind are left alone.
+    public mutating func leaveOut(_ ids: Set<String>) {
+        let kept = steps.enumerated().filter { $0.offset < index || !ids.contains($0.element.id) }
+        guard kept.count != steps.count else { return }
+        let showingLeftOut = current.map { ids.contains($0.id) } ?? false
+        steps = kept.map(\.element)
+        if showingLeftOut {
+            currentDone = false
+            nextDoneEarly = false
+        }
     }
 
     /// Ends the lesson now (Skip).
