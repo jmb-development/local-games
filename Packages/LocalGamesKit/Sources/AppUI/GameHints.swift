@@ -242,7 +242,7 @@ public enum GameHintCatalog {
         // hint for this phone's steering scheme shows (the game skips the other).
         "racing": [
             GameHint(ID.drift, "Hold Drift as you turn. Let go for a boost.", symbol: "flame.fill", trigger: .onCue),
-            GameHint(ID.driftHalves, "Steering into a bend, add your other thumb to drift.", symbol: "flame.fill",
+            GameHint(ID.driftHalves, "Turning? Add your other thumb to drift. Both at once brakes.", symbol: "flame.fill",
                      trigger: .onCue),
             GameHint(ID.item, "You have an item. Tap it to use it.", symbol: "gift.fill", trigger: .onCue),
         ],
