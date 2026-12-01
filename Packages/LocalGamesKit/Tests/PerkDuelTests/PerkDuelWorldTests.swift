@@ -845,10 +845,12 @@ final class PerkDuelWorldTests: XCTestCase {
     }
 
     func testInputCodableUsesShortKeys() throws {
-        let input = DuelInput(mx: 0.5, my: -1, jumpHeld: true, jumps: 3, dodges: 2, aim: Vec2(0.6, -0.8), fire: true, tap: 4)
+        let input = DuelInput(mx: 0.5, my: -1, jumpHeld: true, jumps: 3, dodges: 2, aim: Vec2(0.6, -0.8), fire: true, tap: 4,
+                              aiming: true, shots: 2, shotAim: Vec2(-0.3, 0.4))
         let data = try JSONEncoder().encode(input)
         let keys = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
-        XCTAssertEqual(Set(keys), ["x", "y", "j", "J", "d", "u", "v", "f", "t"])
+        XCTAssertEqual(Set(keys), ["x", "y", "j", "J", "d", "u", "v", "f", "t", "a", "s", "p", "q"])
+        XCTAssertTrue(keys.allSatisfy { $0.count == 1 }, "inputs go 30 times a second: keys stay one letter")
         XCTAssertEqual(try JSONDecoder().decode(DuelInput.self, from: data), input)
         XCTAssertEqual(DuelInput.idle.aim, .zero)
     }

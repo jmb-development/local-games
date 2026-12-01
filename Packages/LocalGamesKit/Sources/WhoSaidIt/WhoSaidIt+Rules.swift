@@ -191,6 +191,8 @@ extension WhoSaidIt {
         let duration = Timing.guessing(answers: state.answers.count)
         state.phaseDuration = duration
         state.phaseRemaining = duration
+        // Every card is shared by everyone still playing (one big jinx): nothing to guess, straight to the reveals.
+        if state.active.allSatisfy({ finishedGuessing($0, state) }) { return advance(&state) }
         return [.scheduleTick(after: duration), .haptic(.light, players: state.active)]
     }
 
@@ -274,10 +276,10 @@ extension WhoSaidIt {
         state.passed.remove(player)
         state.ready.remove(player)
         state.guesses[player] = nil
-        // Guesses for someone who is gone are handed back, so those players can pick again.
-        state.guesses = state.guesses.mapValues { $0.filter { $0.value != player } }
 
-        if state.phase == .guessing || state.phase == .reveal {
+        if state.phase == .guessing {
+            // Picks of someone who is gone are handed back, so those players can pick again.
+            state.guesses = state.guesses.mapValues { $0.filter { $0.value != player } }
             // A shared (jinx) answer stays: the other writers can still tell the story.
             for i in state.answers.indices where state.answers[i].authors.contains(player) && state.answers[i].authors.count > 1 {
                 if state.answers[i].author == player {
@@ -286,10 +288,15 @@ extension WhoSaidIt {
                     state.answers[i].coAuthors.removeAll { $0 == player }
                 }
             }
-            // Their answers not revealed yet are dropped: nobody could ask them about it. While guessing that is all
-            // of them (picks are by answer id, so nobody else's picks move).
+        }
+        if state.phase == .guessing || state.phase == .reveal {
+            // Answers not revealed yet with no writer left are dropped: nobody could ask about them. During the
+            // reveals guessing is over, so picks and writers stay as they were: a pick of the leaver on a card still
+            // to come is scored as made (`revealAnswer` credits only writers still playing).
             let current = state.phase == .reveal ? state.answerIndex : -1
-            let kept = state.answers.enumerated().filter { $0.offset <= current || $0.element.author != player }
+            let kept = state.answers.enumerated().filter { entry in
+                entry.offset <= current || entry.element.authors.contains(where: state.active.contains)
+            }
             state.answers = kept.map(\.element)
             if state.phase == .guessing && state.answers.isEmpty {
                 return effects + endRound(&state)

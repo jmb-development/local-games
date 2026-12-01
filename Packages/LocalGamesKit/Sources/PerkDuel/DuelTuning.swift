@@ -152,6 +152,8 @@ extension PerkDuel {
         public static let damage: Double = 18
         /// Seconds between peas: 0.65 is about one and a half a second.
         public static let fireInterval: Double = 0.65
+        /// Releases that can wait out the fire interval; more than this and the oldest are dropped.
+        public static let maxQueuedReleases = 2
         public static let magazine = 5
         public static let reloadTime: Double = 1.3
         /// Not firing for this long with a part-full bowl starts a reload by itself.

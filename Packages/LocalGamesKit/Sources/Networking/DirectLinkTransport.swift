@@ -440,11 +440,12 @@ public final class DirectLinkTransport: NearbyTransport {
     private func linkChanged(_ link: Link, _ state: NWConnection.State) {
         switch state {
         case let .waiting(error):
-            // No route right now. A join attempt doesn't sit and wait for one: it is retried on a new connection.
+            // No route right now. A join attempt keeps waiting: peer-to-peer Wi-Fi can take a few seconds to come up
+            // with no shared network (issue 75), and failing at once would spend every retry in about three seconds.
+            // `attemptTimeout` (and TCP's own connect timeout) end the attempt if no route appears.
             NetworkLog.log("direct: link to \(link.peer?.rawValue ?? "a new phone") waiting: \(error)")
-            if let join = joining, join.link === link {
-                attemptFailed(join.host, reason: Self.joinFailedMessage(join.host))
-            } else if link.peer != nil {
+            if joining?.link === link { return }
+            if link.peer != nil {
                 close(link)
             }
         case let .failed(error):

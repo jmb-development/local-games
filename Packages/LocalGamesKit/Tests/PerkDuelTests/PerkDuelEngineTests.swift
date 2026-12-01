@@ -67,6 +67,31 @@ final class PerkDuelEngineTests: XCTestCase {
         XCTAssertEqual(s.fighters[0].shotsSeen, 4)
     }
 
+    func testMashingReleasesQueuesAtMostTheCapThenStops() {
+        var s = combatState()
+        stand(&s, 0, x: 100, y: practiceFloor)
+        stand(&s, 1, x: 330, y: practiceFloor)
+        XCTAssertLessThan(T.maxQueuedReleases, T.magazine, "the backlog fits in one bowl, so ammo doesn't cap it here")
+        let interval = Int((T.fireInterval / T.dt).rounded(.up))
+        // A release every step for a whole fire interval: far more than the cap.
+        var shots = 0
+        simulate(&s, steps: interval) { st, _ in
+            shots += 1
+            st.fighters[0].input = DuelInput(shots: shots, shotAim: Vec2(1, 0))
+        }
+        XCTAssertGreaterThan(shots, 1 + T.maxQueuedReleases)
+        let afterMash = s.fighters[0].flickCount
+        XCTAssertGreaterThanOrEqual(afterMash, 1, "the first release leaves at once")
+        // Hands off: the backlog drains at the fire interval, then nothing more.
+        simulate(&s, steps: interval * (T.maxQueuedReleases + 3)) { st, _ in
+            st.fighters[0].input = DuelInput(shots: shots, shotAim: Vec2(1, 0))
+        }
+        let flicks = s.fighters[0].flickCount
+        XCTAssertGreaterThan(flicks, 1, "a quick second release isn't lost")
+        XCTAssertLessThanOrEqual(flicks - 1, T.maxQueuedReleases, "mashing never fires on past the queue")
+        XCTAssertEqual(s.fighters[0].shotsSeen, shots, "every release is accounted for, flicked or dropped")
+    }
+
     func testAWireVersion2InputStillDecodes() throws {
         let old = #"{"x":0.5,"y":0,"j":false,"J":1,"d":0,"u":1,"v":0,"f":true,"t":2}"#
         let input = try JSONDecoder().decode(DuelInput.self, from: Data(old.utf8))

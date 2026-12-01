@@ -418,6 +418,8 @@ extension PerkDuel {
         // re-aim), but a release on an empty bowl is spent too.
         let released = input.shots > f.shotsSeen
         if released && f.ammo <= 0 { f.shotsSeen = input.shots }
+        // Releases waiting out the interval queue up to `maxQueuedReleases`, so mashing doesn't fire on for seconds.
+        if input.shots - f.shotsSeen > Tuning.maxQueuedReleases { f.shotsSeen = input.shots - Tuning.maxQueuedReleases }
         state.fighters[i] = f
         guard tapped || released || input.fire, f.ammo > 0, f.cooldown <= 1e-9, !f.status.frozen else { return }
         for p in perkPackages where !p.canFire(state, i) { return }
@@ -431,7 +433,8 @@ extension PerkDuel {
                 state.fighters[i].power = 1
             }
         } else if released {
-            state.fighters[i].shotsSeen = input.shots
+            // One release per flick: a second release in the fire interval leaves next, along the latest aim.
+            state.fighters[i].shotsSeen += 1
             let s = input.shotAim
             if s.lengthSquared > 1e-6 {
                 aim = s.normalized
