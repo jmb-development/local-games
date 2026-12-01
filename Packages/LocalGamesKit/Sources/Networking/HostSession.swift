@@ -382,7 +382,8 @@ public final class HostSession: PlaySession {
     /// the radio drops every phone. Stops the match's clocks (ticks and timers) and every seat-hold countdown, so
     /// nothing runs out and no game hears a huge `elapsed` while the host is away, and tells every phone a
     /// real-time match is paused (`LobbyState.isMatchPaused`) before the radio goes, so none keeps playing and
-    /// sending inputs to a host that has stopped.
+    /// sending inputs to a host that has stopped. Stops advertising while the app can still say so
+    /// (`wantsDiscoverable`), so no game is left showing on other phones after iOS ends this app.
     public func enterBackground() {
         guard !hasLeft else { return }
         pump.perform { [weak self] in
