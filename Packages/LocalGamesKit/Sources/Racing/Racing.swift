@@ -192,6 +192,10 @@ public enum Racing: GameDefinition {
         public var waitSteps: Int = 0
         /// The cup race being run, 0-based.
         public var race: Int = 0
+        /// A Learn match (`GameSetting.isLesson`): the computer players it is still holding back, until the first
+        /// input from any of them (the lesson lets them race). Meanwhile nobody can finish: the last lap goes round
+        /// again. Nil in an ordinary match and once they race.
+        public var lessonHeld: [PlayerID]?
 
         /// The circuit's id. Setting it switches to this phone's build of that circuit.
         public var trackID: RaceTrackID {
@@ -589,6 +593,18 @@ public enum Racing: GameDefinition {
         return state
     }
 
+    /// A Learn match skips the vote and goes straight to a single race on `randomTrack`, which nobody can finish
+    /// until its computer players race too (`State.lessonHeld`).
+    public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        var state = initialState(players: players, seed: seed)
+        guard GameSetting.isLesson(settings), state.phase == .setup else { return state }
+        let bots = players.filter(\.isBot).map(\.id)
+        if !bots.isEmpty { state.lessonHeld = bots }
+        state.mode = .single
+        startRace(&state, on: state.randomTrack)
+        return state
+    }
+
     // MARK: Reduce
 
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
@@ -611,6 +627,7 @@ public enum Racing: GameDefinition {
             guard seq >= 0, (uses ?? 0) >= 0 else { throw GameError("Those controls arrived scrambled") }
             // Between races there is nothing to drive: a stray input (a phone still on the race screen) is ignored.
             guard state.phase == .countdown || state.phase == .racing else { return [] }
+            if state.lessonHeld?.contains(player) == true { state.lessonHeld = nil }   // the lesson let them race
             let last = state.racers[i].lastSeq
             // A late, out-of-order input is simply stale: ignore it quietly (no toast).
             if seq != 0 && seq < last && last - seq <= staleInputWindow { return [] }

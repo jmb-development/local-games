@@ -66,10 +66,13 @@ struct BumperView: View {
         .animation(.smooth, value: view.phase)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
+            if hints?.isLesson == true { reportBonkedSomeone() }
         }
         .onChange(of: stick) { _, stick in
             pushInput()
-            if stick != .zero && context.publicView.phase == .fight { hints?.complete(GameHintCatalog.ID.move) }
+            guard context.publicView.phase == .fight else { return }
+            if stick != .zero { hints?.complete(GameHintCatalog.ID.move) }
+            if stick.length >= 0.5 { hints?.complete(LessonCatalog.BumperStep.roll) }
         }
         // First-time hints once the fight is on (the opening tip says both in the countdown).
         .onChange(of: canPlay, initial: true) { _, can in
@@ -115,6 +118,18 @@ struct BumperView: View {
         context.send(client.dash(stick: stick, at: clock.now()))
         bonks += 1
         hints?.complete(GameHintCatalog.ID.bonk)
+        hints?.complete(LessonCatalog.BumperStep.bonk)
+    }
+
+    /// Learn: my toy, mid-Bonk, has run into another one.
+    private func reportBonkedSomeone() {
+        let view = context.publicView
+        guard view.phase == .fight, let mine = view.puck(context.me), mine.isActive, mine.isDashing else { return }
+        let reach = 2 * Bumper.puckRadius + 8
+        let touching = view.pucks.contains { other in
+            other.id != context.me && other.isActive && other.position.distance(to: mine.position) <= reach
+        }
+        if touching { hints?.complete(LessonCatalog.BumperStep.bonkSomeone) }
     }
 
     private func countdownNumber(_ view: Bumper.PublicView) -> Int {

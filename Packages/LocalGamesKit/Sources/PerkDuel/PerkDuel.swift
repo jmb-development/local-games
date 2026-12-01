@@ -257,6 +257,12 @@ public enum PerkDuel: GameDefinition {
         public var endedByDepartures = false
         /// The silent-seat check (spec 8.6) has run.
         public var silentChecked = false
+        /// A Learn match (`GameSetting.isLesson`): the computer players it is still holding back, until the first
+        /// input from any of them (the lesson lets them play). Meanwhile the round holds still: its clock goes round
+        /// the first `lessonClockLoop` steps again and again (the hazards keep their rhythm, the kettle never boils,
+        /// no time limit) and nobody is knocked out (health stops at 1, a fall sets you back). Nil in an ordinary
+        /// match and once they play.
+        public var lessonHeld: [PlayerID]?
         // Package scratch
         public var pea = PeaStateData()
         public var bodyData = BodyStateData()
@@ -345,6 +351,28 @@ public enum PerkDuel: GameDefinition {
         return state
     }
 
+    /// A Learn match starts straight on round 1 with no starter perk, and holds still until its computer players
+    /// join in (`State.lessonHeld`). They never send an input before that, so the silent-seat check is off.
+    public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        var state = initialState(players: players, seed: seed)
+        let bots = players.filter(\.isBot).map(\.id)
+        guard GameSetting.isLesson(settings), !bots.isEmpty, state.phase != .finished else { return state }
+        state.lessonHeld = bots
+        state.silentChecked = true
+        if state.phase == .picking {
+            for i in state.fighters.indices {
+                state.fighters[i].offer = []
+                state.fighters[i].picksLeft = 0
+            }
+            startRound(&state)
+        }
+        return state
+    }
+
+    /// While a Learn match holds its computer players back, the round's clock runs round this many steps (12 s, a
+    /// whole number of every hazard's cycle, and well short of the kettle).
+    public static let lessonClockLoop = 360
+
     // MARK: Reduce
 
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
@@ -356,6 +384,7 @@ public enum PerkDuel: GameDefinition {
             guard seq >= 0, controls.jumps >= 0, controls.dodges >= 0, controls.tap >= 0 else {
                 throw GameError("Those controls arrived scrambled")
             }
+            if state.lessonHeld?.contains(player) == true { state.lessonHeld = nil }   // the lesson let them play
             let last = state.fighters[i].lastSeq
             if Tuning.isStale(seq: seq, last: last) { return [] }   // late copy
             // The phone rebuilt its screen: its press counters started again too, so take them as already seen

@@ -275,10 +275,21 @@ struct PerkDuelView: View {
             .frame(width: CGFloat(noticeBox.max.x - noticeBox.min.x),
                    height: CGFloat(noticeBox.max.y - noticeBox.min.y))
             // First-time hints go in the notice's place, one line at a time: they wait while a notice is up.
-            .gameHintSlot(.center, busy: notice != nil)
+            .modifier(HintSlotUnlessLesson(isLesson: isLessonMatch, busy: notice != nil))
             .position(center(noticeBox))
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: notice?.text)
+            if isLessonMatch {
+                // Learn: the coach card is taller than a line, so it hangs under the notice's top place (never over
+                // the score capsule), clear of the thumbs, and stays there when the notice goes low.
+                Color.clear
+                    .frame(width: CGFloat(layout.notice.max.x - layout.notice.min.x),
+                           height: CGFloat(layout.notice.max.y - layout.notice.min.y))
+                    .gameHintSlot(.below)
+                    .position(center(layout.notice))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .opacity(dimmed ? 0.35 : 1)
         .animation(AppTheme.Motion.state, value: hud.phase)
@@ -307,6 +318,9 @@ struct PerkDuelView: View {
         if hud.phase == .combat, let knockText { return DuelNotice(text: knockText, symbol: "arrow.down.right") }
         return nil
     }
+
+    /// This match is a Learn lesson (its coach card has a place of its own).
+    private var isLessonMatch: Bool { hints?.lesson != nil }
 
     private var myColorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
     /// My deep colour, for painted controls.
@@ -341,6 +355,10 @@ struct PerkDuelView: View {
     private func moveChanged(_ old: DuelMoveTouch?, _ touch: DuelMoveTouch?) {
         thumbs.move = touch.map { DuelStick.move(origin: $0.origin, touch: $0.location) } ?? .zero
         if old == nil && touch != nil && hud.canAct { hints?.complete(GameHintCatalog.ID.move) }
+        if hud.canAct, let hints, hints.isLesson {
+            if abs(thumbs.move.x) > 0.3 { hints.complete(LessonCatalog.SplatPackStep.run) }
+            if thumbs.move.y > PerkDuel.Tuning.stickDown { hints.complete(LessonCatalog.SplatPackStep.drop) }
+        }
         pushInput()
     }
 
@@ -381,12 +399,14 @@ struct PerkDuelView: View {
         guard hud.canAct else { return }
         rolls += 1
         hints?.complete(GameHintCatalog.ID.dodge)
+        hints?.complete(LessonCatalog.SplatPackStep.roll)
         client.pressRoll()
         pushInput()
     }
 
     private func jump() {
         guard hud.canAct else { return }
+        hints?.complete(LessonCatalog.SplatPackStep.jump)
         client.pressJump()
         pushInput()
     }
@@ -431,6 +451,20 @@ struct PerkDuelView: View {
         if client.myFlicks != myFlicks {
             myFlicks = client.myFlicks
             hints?.complete(GameHintCatalog.ID.flick)
+            hints?.complete(LessonCatalog.SplatPackStep.flick)
+        }
+    }
+}
+/// The first-time hints' slot on the notice line, left off in a Learn match (its coach card has its own place).
+private struct HintSlotUnlessLesson: ViewModifier {
+    let isLesson: Bool
+    let busy: Bool
+
+    func body(content: Content) -> some View {
+        if isLesson {
+            content
+        } else {
+            content.gameHintSlot(.center, busy: busy)
         }
     }
 }

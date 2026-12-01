@@ -246,6 +246,11 @@ public enum Bumper: GameDefinition {
         public var startedWith: Int
         /// True when the match ended because too few players were left.
         public var endedByDepartures = false
+        /// A Learn match (`GameSetting.isLesson`): the computer players it is still holding back, until the first
+        /// input from any of them (the lesson lets them play). Meanwhile the round stands still: the clock doesn't
+        /// run (no shrinking, no pickups, no time limit) and nobody slides off (a toy at the rim stays on it).
+        /// Nil in an ordinary match and once they play.
+        public var lessonHeld: [PlayerID]?
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -398,6 +403,14 @@ public enum Bumper: GameDefinition {
         return state
     }
 
+    /// A Learn match holds still until its computer players join in (`State.lessonHeld`).
+    public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        var state = initialState(players: players, seed: seed)
+        let bots = players.filter(\.isBot).map(\.id)
+        if GameSetting.isLesson(settings), !bots.isEmpty { state.lessonHeld = bots }
+        return state
+    }
+
     /// Round wins to take the match: 4 at a small table, 3 with four or more players (so a big match stays short).
     public static func winsNeeded(players: Int) -> Int { players >= 4 ? 3 : 4 }
 
@@ -412,6 +425,7 @@ public enum Bumper: GameDefinition {
             }
             guard x.isFinite, y.isFinite else { throw GameError("Those controls didn't make sense") }
             guard seq >= 0, dash >= 0 else { throw GameError("Those controls arrived scrambled") }
+            if state.lessonHeld?.contains(player) == true { state.lessonHeld = nil }   // the lesson let them play
             var p = state.pucks[i]
             let last = p.lastSeq
             // A late, out-of-order copy: ignore it quietly (the newer input already carries its dash count).

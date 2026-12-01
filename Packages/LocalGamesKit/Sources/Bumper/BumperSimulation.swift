@@ -117,24 +117,20 @@ enum BumperSimulation {
                 effects.append(.haptic(.medium, players: []))
             }
         case .fight:
-            s.fightSteps += 1
+            // A Learn match holding its computer players back stands still: no clock, and nobody falls off.
+            let held = s.lessonHeld != nil
+            if !held { s.fightSteps += 1 }
             s.radius = BumperPhysics.radius(atFightStep: s.fightSteps)
             move(&s, steer: true, effects: &effects)
             collide(&s, effects: &effects)
             pickups(&s, effects: &effects)
-            edges(&s, effects: &effects)
+            if held { keepOnPan(&s) } else { edges(&s, effects: &effects) }
             checkRoundEnd(&s, effects: &effects)
         case .roundOver:
             s.phaseSteps -= 1
             move(&s, steer: false, effects: &effects)
             // Survivors coast to a stop on the pan: nobody loses after the round is decided.
-            for i in s.pucks.indices where s.pucks[i].isActive {
-                let p = s.pucks[i].position, limit = s.radius - 1
-                if p.length > limit {
-                    s.pucks[i].position = p.normalized * limit
-                    s.pucks[i].velocity = .zero
-                }
-            }
+            keepOnPan(&s)
             if s.phaseSteps <= 0 {
                 if s.matchDecided {
                     s.phase = .finished
@@ -142,6 +138,17 @@ enum BumperSimulation {
                     s.round += 1
                     setUpRound(&s)
                 }
+            }
+        }
+    }
+
+    /// Stops every toy on the pan at its rim instead of letting it slide off.
+    static func keepOnPan(_ s: inout Bumper.State) {
+        for i in s.pucks.indices where s.pucks[i].isActive {
+            let p = s.pucks[i].position, limit = s.radius - 1
+            if p.length > limit {
+                s.pucks[i].position = p.normalized * limit
+                s.pucks[i].velocity = .zero
             }
         }
     }
