@@ -10,7 +10,7 @@ final class GameHintsTests: XCTestCase {
 
     // MARK: One at a time, in order, then done
 
-    func testShowsOneHintAtATimeAndAdvancesOnCompletion() {
+    func testShowsOneHintAtATimeAndAdvancesOnCompletion() async {
         var seq = HintSequence(steps: steps(["a", "b", "c"]), isActive: true)
         var seen: [String] = []
         while let hint = seq.current {
@@ -22,7 +22,7 @@ final class GameHintsTests: XCTestCase {
         XCTAssertNil(seq.current)
     }
 
-    func testTimingOutEndsTheHintAndTheNextComes() {
+    func testTimingOutEndsTheHintAndTheNextComes() async {
         var seq = HintSequence(steps: steps(["a", "b"]), isActive: true)
         seq.timeOut("a")
         XCTAssertEqual(seq.current?.id, "b")
@@ -31,14 +31,14 @@ final class GameHintsTests: XCTestCase {
         XCTAssertTrue(seq.isFinished)
     }
 
-    func testALateTimeOutCannotEndTheNextHint() {
+    func testALateTimeOutCannotEndTheNextHint() async {
         var seq = HintSequence(steps: steps(["a", "b"]), isActive: true)
         seq.complete("a")
         seq.timeOut("a")   // the timer for "a" fires after the player did it
         XCTAssertEqual(seq.current?.id, "b")
     }
 
-    func testTimeOnScreenAddsUpAcrossInterruptions() {
+    func testTimeOnScreenAddsUpAcrossInterruptions() async {
         let hint = GameHint("a", "Do a.", timeout: 4)
         var seq = HintSequence(steps: [hint, GameHint("b", "Do b.")], isActive: true)
         seq.noteShown("a", seconds: hint.timeout / 2)
@@ -48,7 +48,7 @@ final class GameHintsTests: XCTestCase {
         XCTAssertEqual(seq.current?.id, "b", "its time used up: done with")
     }
 
-    func testSomethingDoneAheadOfItsHintIsNeverShown() {
+    func testSomethingDoneAheadOfItsHintIsNeverShown() async {
         var seq = HintSequence(steps: steps(["steer", "boost"]), isActive: true)
         seq.complete("boost")
         seq.complete("steer")
@@ -56,7 +56,7 @@ final class GameHintsTests: XCTestCase {
         XCTAssertTrue(seq.isFinished)
     }
 
-    func testUnknownIdsChangeNothing() {
+    func testUnknownIdsChangeNothing() async {
         var seq = HintSequence(steps: steps(["a"]), isActive: true)
         let before = seq
         seq.complete("nope")
@@ -67,20 +67,20 @@ final class GameHintsTests: XCTestCase {
 
     // MARK: Cues
 
-    func testACuedHintWaitsForItsMoment() {
+    func testACuedHintWaitsForItsMoment() async {
         var seq = HintSequence(steps: steps(["flip"], trigger: .onCue), isActive: true)
         XCTAssertNil(seq.current, "not my turn yet")
         seq.cue("flip")
         XCTAssertEqual(seq.current?.id, "flip")
     }
 
-    func testAHintWaitingForItsCueDoesNotHoldUpALaterOne() {
+    func testAHintWaitingForItsCueDoesNotHoldUpALaterOne() async {
         var seq = HintSequence(steps: steps(["draw", "guess"], trigger: .onCue), isActive: true)
         seq.cue("guess")
         XCTAssertEqual(seq.current?.id, "guess", "a guesser isn't stuck behind the drawer's hint")
     }
 
-    func testTheHintShowingStaysWhenAnEarlierOneIsCued() {
+    func testTheHintShowingStaysWhenAnEarlierOneIsCued() async {
         var seq = HintSequence(steps: steps(["draw", "guess"], trigger: .onCue), isActive: true)
         seq.cue("guess")
         seq.cue("draw")
@@ -89,7 +89,7 @@ final class GameHintsTests: XCTestCase {
         XCTAssertEqual(seq.current?.id, "draw")
     }
 
-    func testAHintWhoseMomentPassesStepsDownAndComesBack() {
+    func testAHintWhoseMomentPassesStepsDownAndComesBack() async {
         var seq = HintSequence(steps: steps(["move"], trigger: .onCue), isActive: true)
         seq.cue("move")
         seq.cue("move", false)   // the turn passed before they moved
@@ -101,7 +101,7 @@ final class GameHintsTests: XCTestCase {
 
     // MARK: Played before, and showing again
 
-    func testNothingShowsWhenTheGameWasPlayedBefore() {
+    func testNothingShowsWhenTheGameWasPlayedBefore() async {
         let hints = GameHints(steps: steps(["a", "b"]), firstMatch: false)
         hints.cue("a")
         XCTAssertNil(hints.current)
@@ -109,12 +109,12 @@ final class GameHintsTests: XCTestCase {
         XCTAssertTrue(hints.hasHints, "they can still be asked for again")
     }
 
-    func testFirstMatchShowsTheFirstHint() {
+    func testFirstMatchShowsTheFirstHint() async {
         let hints = GameHints(steps: steps(["a", "b"]), firstMatch: true)
         XCTAssertEqual(hints.current?.id, "a")
     }
 
-    func testShowHintsAgainStartsOverEvenAfterPlayingBefore() {
+    func testShowHintsAgainStartsOverEvenAfterPlayingBefore() async {
         let hints = GameHints(steps: steps(["a", "b"]), firstMatch: false)
         hints.restart()
         XCTAssertEqual(hints.current?.id, "a")
@@ -125,7 +125,7 @@ final class GameHintsTests: XCTestCase {
         XCTAssertEqual(hints.current?.id, "a", "and again")
     }
 
-    func testAGameWithoutHintsHasNothingToShowAgain() {
+    func testAGameWithoutHintsHasNothingToShowAgain() async {
         let hints = GameHints(gameID: "no-such-game", firstMatch: true)
         XCTAssertFalse(hints.hasHints)
         hints.restart()
@@ -134,7 +134,7 @@ final class GameHintsTests: XCTestCase {
 
     // MARK: The catalog's copy
 
-    func testCatalogCopyIsShortPlainAndWellFormed() {
+    func testCatalogCopyIsShortPlainAndWellFormed() async {
         XCTAssertFalse(GameHintCatalog.gameIDs.isEmpty)
         for game in GameHintCatalog.gameIDs {
             let hints = GameHintCatalog.steps(for: game)

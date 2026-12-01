@@ -14,6 +14,7 @@ on:
     paths:
       - "Packages/**"
       - "scripts/test.sh"
+      - "scripts/ci-test.sh"
       - ".github/workflows/tests.yml"
   workflow_dispatch:
     inputs:
@@ -45,7 +46,13 @@ jobs:
           swift-version: "6.0"
       - name: Build
         working-directory: Packages/LocalGamesKit
-        run: swift build --build-tests --scratch-path "$HOME/.cache/local-games/build" 2>&1 | tail -40
+        # The whole log goes to a file; on failure only the compile errors are shown (the tail used to hide them).
+        run: |
+          if ! swift build --build-tests -c release -Xswiftc -enable-testing --scratch-path "$HOME/.cache/local-games/build" > "$RUNNER_TEMP/build.log" 2>&1; then
+            grep -E "error:" -A3 "$RUNNER_TEMP/build.log" | head -150
+            exit 1
+          fi
       - name: Run the ${{ inputs.tier || 'pr' }} tier
         timeout-minutes: ${{ (inputs.tier == 'slow' || inputs.tier == 'all') && 55 || 5 }}
-        run: SWIFT_TEST_SCRATCH="$HOME/.cache/local-games/build" scripts/test.sh ${{ inputs.tier || 'pr' }}
+        # One class per process under a time limit, retried once if it runs out (scripts/ci-test.sh).
+        run: SWIFT_TEST_SCRATCH="$HOME/.cache/local-games/build" scripts/ci-test.sh ${{ inputs.tier || 'pr' }}

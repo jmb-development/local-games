@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# CI's test runner (Linux). Runs a tier from TESTING.md one test class per process, a few at a time, each under a
+# time limit, so one stuck test can't hold the runner for hours: a class that runs out of time is run once more,
+# and fails the job only if it runs out again (or fails outright).
+#
+#   scripts/ci-test.sh [pr|slow|all]      default pr; build first (`swift build --build-tests`)
+#
+# Why: on Linux, Swift 6.0's XCTest now and then never finishes a test that waits on the main actor, even though
+# the same class passes when run again. `swift test --parallel` has no time limit, so such a run never ended.
+# On a Mac use scripts/test.sh, which runs the same tiers through `swift test`.
+#
+# Build optimized, as CI does: Spoon Ball's figure posing is many times slower in a debug build, enough to run a
+# class past its time limit on a small runner:
+#   swift build --build-tests -c release -Xswiftc -enable-testing
+# Set SWIFT_TEST_SCRATCH to the build's scratch path (CI keeps it between runs), CI_CONFIG to the configuration built
+# (release or debug, default release). CI_CLASS_TIMEOUT sets the time limit per class in seconds (default 120);
+# CI_JOBS how many classes run at once (default: the number of cores).
+set -uo pipefail
+cd "$(dirname "$0")/../Packages/LocalGamesKit"
+
+tier=${1:-pr}
+scratch=${SWIFT_TEST_SCRATCH:-.build}
+config=${CI_CONFIG:-release}
+limit=${CI_CLASS_TIMEOUT:-120}
+jobs=${CI_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
+
+# Keep these in step with scripts/test.sh.
+labs='^(HoldEm|Cheat|CrazyEights|Werewolf|Reflex|TicTacToe|Minefield|Cards|MentalPoker)Tests\.'
+sims='^(?!GameCoreTests\.)[A-Za-z]+Tests\.[A-Za-z]*(Bot|Learning|Fuzz|Soak|Benchmark|Arena|Competitive)Tests/'
+sweeps='\.(BaseballFollowCamera[A-Za-z]*|BaseballFlightBalance|BaseballFlight|BaseballFoulPop|BaseballChase|PartyBoardCameraComposition|PartyBoardIPadCamera|TrackGenerator|SteeringFeel|RaceScatter)Tests/'
+
+list=$(swift test list --skip-build -c "$config" --scratch-path "$scratch" 2>/dev/null) || {
+    echo "Couldn't list the tests: build them first (see the top of this script)" >&2
+    exit 1
+}
+case "$tier" in
+  pr)   tests=$(grep -Pv "$labs|$sims|$sweeps" <<<"$list") ;;
+  slow) tests=$(grep -P "$labs|$sims|$sweeps" <<<"$list") ;;
+  all)  tests=$list ;;
+  *)    echo "Unknown tier '$tier' (pr, slow or all)" >&2; exit 2 ;;
+esac
+# Whole classes (Module.Class), each run as one process.
+classes=$(cut -d/ -f1 <<<"$tests" | sort -u)
+count=$(grep -c . <<<"$classes")
+binary="$scratch/$config/LocalGamesKitPackageTests.xctest"
+[ -x "$binary" ] || { echo "No test binary at $binary" >&2; exit 1; }
+
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+echo "Running the $tier tier: $count classes, $jobs at a time, ${limit}s each" >&2
+
+run_class() {
+    local class=$1 log="$logs/$1.log" rc
+    for try in 1 2; do
+        timeout --kill-after=5 "$limit" "$binary" "$class" >"$log" 2>&1
+        rc=$?
+        [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && break
+        echo "$class: ran out of time (try $try)" >&2
+    done
+    if [ "$rc" -ne 0 ]; then
+        echo "FAILED $class (exit $rc)"
+        grep -E "error:|failed|started at" "$log" | grep -v "Test Suite" | tail -20
+        touch "$logs/$class.failed"
+    fi
+    grep -E "^\s+Executed [0-9]+ tests?" "$log" | tail -1 >"$logs/$class.count"
+    return 0
+}
+export -f run_class
+export binary limit logs
+
+start=$(date +%s)
+xargs -P "$jobs" -I{} bash -c 'run_class "$@"' _ {} <<<"$classes"
+failed=$(find "$logs" -name '*.failed' | wc -l | tr -d ' ')
+ran=$(cat "$logs"/*.count 2>/dev/null | awk '{n += $2} END {print n + 0}')
+echo "$ran tests in $count classes, $((($(date +%s) - start)))s" >&2
+if [ "$failed" -eq 0 ]; then echo "The $tier tests passed" >&2; exit 0; fi
+echo "The $tier tests failed: $failed class(es)" >&2
+exit 1

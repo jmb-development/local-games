@@ -135,6 +135,8 @@ private struct JoinBrowserContent: View {
     /// Nothing found for a while: likely Local Network access was denied, which can show up
     /// as silence rather than an error.
     @State private var searchIsSlow = false
+    /// The Wi-Fi radio as the interface list shows it (`WiFiOffCard`).
+    @State private var wifi = WiFiRadio.unknown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How long to look before suggesting the Local Network setting.
@@ -151,7 +153,12 @@ private struct JoinBrowserContent: View {
         let hosts = JoinFlow.sorted(browser.discoveredHosts)
         ScrollView {
             VStack(spacing: AppTheme.Spacing.m) {
-                if isInCall { faceTimeCard }
+                if isInCall {
+                    faceTimeCard
+                } else if wifi == .off {
+                    WiFiOffCard()
+                        .transition(.opacity)
+                }
                 // A discovery error (`browser.lastError`) reaches this only through the probe's verdict, which
                 // waits out the permission prompt.
                 if help == .denied {
@@ -205,9 +212,11 @@ private struct JoinBrowserContent: View {
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: help)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: olderGames)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: wifi)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: flow.failureMessage)
         }
         .safeAreaBar(edge: .bottom) { joiningBar }
+        .watchingWiFi($wifi)
         // A light tap when a game shows up, so you can look up from the phone and back.
         .sensoryFeedback(trigger: hosts.count) { old, new in new > old ? SensoryFeedback.impact(weight: .light) : nil }
         .task(id: hosts.isEmpty) {

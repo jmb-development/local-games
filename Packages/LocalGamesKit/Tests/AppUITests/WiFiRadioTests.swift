@@ -43,4 +43,15 @@ final class WiFiRadioTests: XCTestCase {
         XCTAssertTrue(NearbyTip.text.contains("Wi-Fi"))
         XCTAssertTrue(NearbyTip.text.contains("don't need to join a network"))
     }
+
+    /// The Wi-Fi-off card is a hint, worded as one: plain, says how to fix it, and that no network is needed.
+    func testWiFiOffCardIsAPlainHint() {
+        for text in [NearbyTip.wifiOffTitle, NearbyTip.wifiOffMessage] {
+            XCTAssertFalse(text.unicodeScalars.contains { $0.properties.isEmojiPresentation })
+            XCTAssertFalse(text.contains("!"))
+        }
+        XCTAssertTrue(NearbyTip.wifiOffTitle.contains("looks"), "the reading isn't guaranteed")
+        XCTAssertTrue(NearbyTip.wifiOffMessage.contains("Turn Wi-Fi on"))
+        XCTAssertTrue(NearbyTip.wifiOffMessage.contains("don't need to join a network"))
+    }
 }

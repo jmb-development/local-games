@@ -9,12 +9,13 @@ import Foundation
 /// a nearby link only says which interface it uses once it is up. What can be seen is the interface list
 /// (`getifaddrs`): with the radio on, the Wi-Fi interface (`en0`) and the peer-to-peer one (`awdl0`) carry at least
 /// an IPv6 link-local address; switched off in Settings (or by Airplane Mode), neither has an address.
-/// This is a long-standing observation, not a documented contract, so the app decides nothing from it: debug builds
-/// only log it (`debugLog`) so device logs can show whether it is reliable. Pure, so the rules are tested on Linux.
+/// This is a long-standing observation, not a documented contract, so the app never blocks anything on it: it only
+/// shows a gentle "Wi-Fi looks off" card (`WiFiOffCard`) on the nearby Host and Join screens when the reading is
+/// `.off`, and debug builds log the raw entries (`debugLog`). Pure, so the rules are tested on Linux.
 public enum WiFiRadio: Equatable, Sendable {
     /// The radio is on (joined to a network or not).
     case on
-    /// The radio looks switched off: same-room play would go over Bluetooth.
+    /// The radio looks switched off: same-room play can't connect.
     case off
     /// Can't tell (no Wi-Fi interfaces seen: the simulator, a Mac, an unexpected interface list).
     case unknown
@@ -61,28 +62,36 @@ public enum WiFiRadio: Equatable, Sendable {
     }
 }
 
-/// The plain tip the nearby Host and Join screens always show. The app doesn't try to tell whether Wi-Fi is on
-/// (iOS has no API for it, see `WiFiRadio`); it says what works best.
+/// The plain tip the nearby Host and Join screens always show, and the card shown when Wi-Fi looks off.
 public enum NearbyTip {
     /// The tip.
-    public static let text = "Nearby play works best with Wi-Fi turned on. You don't need to join a network."
+    public static let text = "Nearby play needs Wi-Fi turned on. You don't need to join a network."
+    /// The card when `WiFiRadio.current()` reads `.off`. Worded as a hint: the reading is not guaranteed.
+    public static let wifiOffTitle = "Wi-Fi looks off"
+    public static let wifiOffMessage = "Turn Wi-Fi on in Control Center or Settings to play with phones nearby. You don't need to join a network."
 }
 
-#if DEBUG && os(iOS) && !targetEnvironment(simulator)
+#if os(iOS) && !targetEnvironment(simulator)
 import Darwin
 import os
 
 extension WiFiRadio {
-    private static let logger = Logger(subsystem: "KTG", category: "wifi")
+    /// The radio as this device's interface list shows it now (`from`).
+    public static func current() -> WiFiRadio { from(interfaces()) }
 
+    #if DEBUG
     /// Debug builds only: logs what the interface list says about the radio (`from`), with the raw entries, so
     /// device logs show whether the reading matches the real switch (off, on but not joined, joined). Read it with
-    /// Console.app filtered on category "wifi". Nothing is shown to the player and nothing is decided from it.
+    /// Console.app filtered on category "wifi".
     static func debugLog(_ screen: String) {
         let entries = interfaces()
         let raw = entries.map { "\($0.name):\($0.family)\($0.isUp ? "" : "(down)")" }.joined(separator: " ")
-        logger.notice("wifi radio on \(screen, privacy: .public): \(String(describing: from(entries)), privacy: .public) [\(raw, privacy: .public)]")
+        Logger(subsystem: "KTG", category: "wifi")
+            .notice("wifi radio on \(screen, privacy: .public): \(String(describing: from(entries)), privacy: .public) [\(raw, privacy: .public)]")
     }
+    #else
+    static func debugLog(_ screen: String) {}
+    #endif
 
     private static func interfaces() -> [InterfaceAddress] {
         var head: UnsafeMutablePointer<ifaddrs>?
@@ -106,7 +115,8 @@ extension WiFiRadio {
 }
 #else
 extension WiFiRadio {
-    /// Release builds, the simulator and other platforms: nothing.
+    /// The simulator and other platforms: no Wi-Fi interfaces to read.
+    public static func current() -> WiFiRadio { .unknown }
     static func debugLog(_ screen: String) {}
 }
 #endif

@@ -101,6 +101,14 @@ number moved, rewrite the test to check the invariant. Don't re-record the numbe
    whole suite in CI to check one test.
 4. **Never add macOS jobs, Xcode builds or archives to CI.** John builds and archives the app in Xcode himself.
 
+**How CI runs the tests.** On Linux, `scripts/ci-test.sh` runs the tier one test class per process, a few at a time,
+from an optimized build (`-c release -Xswiftc -enable-testing`; Spoon Ball's figure posing is far slower in a
+debug build). Each class gets a time limit and one more try if it runs out, because Swift 6.0's Linux XCTest now
+and then never finishes a main-actor test that passes when run again. A class that fails twice fails the job, and
+its log lines are printed. On a Mac keep using `scripts/test.sh`. Two Linux-only rules for tests: a synchronous
+test on a `@MainActor` class doesn't compile into Linux's test list, so make main-actor tests `async`; and guard
+`import simd` with `#if canImport(simd)`.
+
 ## Playtesting Spoon Ball on a phone
 
 Test builds (Xcode and Labs/TestFlight builds, never the App Store build) record every Spoon Ball match on the phone,
