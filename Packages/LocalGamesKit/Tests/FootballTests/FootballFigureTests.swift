@@ -1,4 +1,5 @@
 import XCTest
+import GameCore
 import RealtimeKit
 @testable import Football
 
@@ -200,6 +201,29 @@ final class FootballFigureTests: XCTestCase {
         for _ in 0..<60 { _ = m.update(input(), animated: pose, ball: Vec2(0, 100), dt: 1 / 60) }
         XCTAssertLessThan(m.look, -0.4, "a turn toward +Z is a negative turn about +Y")
         XCTAssertGreaterThanOrEqual(m.look, -ToyFigure.maxLook)
+    }
+
+    /// Everyone starts the match as their own character, whoever has joined; the other figurines are people of their
+    /// own, the same on every phone.
+    func testEveryPlayerIsTheirOwnCharacterOnTheFigurineTheyStartOn() throws {
+        for count in 1...4 {
+            var players: [PlayerInfo] = []
+            for i in 0..<count {
+                var look = AvatarLook()
+                look[.skin] = i
+                look[.hair] = i + 1
+                players.append(PlayerInfo(id: PlayerID("p\(i)"), name: "P\(i)", colorIndex: i, look: look))
+            }
+            let people = K.people(players)
+            XCTAssertEqual(people.count, 4)
+            let start = Football.initialState(players: players, seed: 3)
+            for player in players {
+                let f = try XCTUnwrap(start.controllers.first { $0.id == player.id }?.figure)
+                XCTAssertEqual(people[f], player.displayLook, "\(count) players, \(player.id)")
+            }
+            XCTAssertEqual(Set(people).count, 4, "nobody plays twice")
+            XCTAssertEqual(people, K.people(players))
+        }
     }
 
     func testTeamsReadApartBesidesColour() {

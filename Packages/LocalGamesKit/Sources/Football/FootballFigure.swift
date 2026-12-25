@@ -1,4 +1,5 @@
 import Foundation
+import GameCore
 import RealtimeKit
 import AppUI
 #if canImport(simd)
@@ -47,6 +48,22 @@ public enum KickaboutFigure {
     public static func palette(team: Int) -> ToyFigurePalette {
         let t = min(max(team, 0), 1)
         return ToyFigurePalette(key: "kickabout-figure-" + String(t), team: TeamColor.kickabout[t])
+    }
+
+    /// Who the four figurines are: a player's own character on the figurine they start on (seat order: alternate
+    /// teams, two a team, as `Football.initialState` hands them out), and on the rest teammates generated from the
+    /// team and who is on it (`AvatarLook.lineup`), the same on every phone.
+    public static func people(_ players: [PlayerInfo]) -> [AvatarLook] {
+        var own: [[AvatarLook]] = [[], []]
+        var ids: [[String]] = [[], []]
+        for (seat, player) in players.enumerated() {
+            ids[seat % 2].append(player.id.rawValue)
+            if own[seat % 2].count < 2 { own[seat % 2].append(player.displayLook) }
+        }
+        return (0...1).flatMap { team in
+            let seed = "kickabout-\(team)-" + ids[team].sorted().joined(separator: ",")
+            return (own[team] + AvatarLook.lineup(seed: seed, count: 2, avoiding: own[team])).prefix(2)
+        }
     }
 
     // MARK: Tuning (figure units, radians, seconds)
