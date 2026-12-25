@@ -86,10 +86,15 @@ public final class DebugPilot {
         player.start()
         let interval = 1 / (runtime.info.tickRate ?? 30)
         loop = Task { [weak self] in
+            let wall = LiveBotClock()
+            var last = wall.now
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
                 guard let self else { return }
-                self.step(elapsed: interval)
+                // Time as the host counts it: a long stall is one ordinary step (`HostSession.clampedTickElapsed`).
+                let gap = wall.now - last
+                last += gap
+                self.step(elapsed: gap > 0.5 ? interval : gap)
             }
         }
     }

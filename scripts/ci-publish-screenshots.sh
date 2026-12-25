@@ -15,7 +15,8 @@ repo=$(git rev-parse --absolute-git-dir)
 [[ "$label" =~ ^(main|pr-[0-9]+)$ ]] || { echo "Not a label: $label" >&2; exit 2; }
 shopt -s nullglob
 all=("$pictures"/*.jpg)
-[ "${#all[@]}" -gt 0 ] || { echo "No pictures to publish"; exit 0; }
+[ "${#all[@]}" -gt 0 ] || [ -s "$pictures/iphone-problems.txt" ] || [ -s "$pictures/ipad-problems.txt" ] ||
+  { echo "Nothing to publish"; exit 0; }
 source="commit ${SHOT_COMMIT:-?}, $(date -u +'%Y-%m-%d %H:%M') UTC, https://github.com/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}"
 
 is_open() { [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$1" --jq .state)" != closed ]; }
@@ -39,10 +40,14 @@ for try in 1 2 3 4 5 6; do
     if [ "${#theirs[@]}" -gt 0 ] && { [ "${#ours[@]}" -eq 0 ] || [ "$which" = some ]; }; then
       cp "${theirs[@]}" "$after/$label/"
     fi
-    [ "${#ours[@]}" -gt 0 ] || continue
-    cp "${ours[@]}" "$after/$label/"
-    if [ "$which" = all ]; then echo "$source" > "$info"; else echo "Only ${ours[*]##*/}: $source" >> "$info"; fi
+    if [ "${#ours[@]}" -eq 0 ]; then
+      if [ -s "$pictures/$device-problems.txt" ]; then echo "No new pictures: $source" >> "$info"; fi
+    else
+      cp "${ours[@]}" "$after/$label/"
+      if [ "$which" = all ]; then echo "$source" > "$info"; else echo "Only ${ours[*]##*/}: $source" >> "$info"; fi
+    fi
     if [ -s "$pictures/$device-problems.txt" ]; then sed 's/^/PROBLEM /' "$pictures/$device-problems.txt" >> "$info"; fi
+    if [ -s "$pictures/$device-notes.txt" ]; then sed 's/^/NOTE /' "$pictures/$device-notes.txt" >> "$info"; fi
   done
   echo "The latest simulator pictures of main and of each open pull request, replaced by CI. How to use them: docs/SCREENSHOTS.md on main." \
     > "$after/README.md"

@@ -25,7 +25,7 @@ and one for each open pull request from this repository (`pr-82`), unless it onl
 
    `iphone-info.txt` and `ipad-info.txt` say which commit each device's pictures show (your commit merged with main).
    Check that it is yours: a device GitHub had no Mac for keeps its older pictures. A `PROBLEM` line is a screen that
-   crashed or didn't open.
+   crashed, didn't open or got no picture, and fails the run. A `NOTE` doesn't: most often a picture taken late.
 4. **Say in the pull request what you looked at** and what still looks wrong.
 
 To take only a few screens again, start the workflow by hand on your branch with a pattern. The rest of the folder's
@@ -51,7 +51,8 @@ can land on a countdown or a pause. That is not a bug.
 
 ## Adding a screen
 
-The list is in `scripts/ci-screenshots.sh`: a name, what to open, and how many seconds after it has opened to take each picture.
+The list is in `scripts/ci-screenshots.sh`: a name, what to open, and when to take each picture: seconds after it has opened, or for
+`watch:` seconds of the match played.
 What it opens is the app's debug launch argument, which works in Xcode's scheme arguments too (test builds only, never
 the App Store build):
 

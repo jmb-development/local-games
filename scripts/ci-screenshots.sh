@@ -87,16 +87,19 @@ fi
 turn() {   # Left or Right
   osascript -e 'tell application "Simulator" to activate' -e 'delay 1' -e "tell application \"System Events\"
     tell process \"Simulator\" to click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1
-  end tell" 2>&1 | tail -1
+  end tell" > "$work/turn.log" 2>&1 || note "The iPad didn't turn $1, so games played sideways are held upright: $(tail -1 "$work/turn.log")"
   sleep 3
 }
 xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit 1; }
 
-taken=0 turned=no
+turned=no
 landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games played sideways
-problems="$out/$device-problems.txt"   # published with the pictures
-problem() { echo "$1" | tee -a "$problems" >&2; }
+late_after=8   # seconds a match may have moved on by the time its picture is saved
 work=$(mktemp -d)
+problems="$out/$device-problems.txt" notes="$out/$device-notes.txt"   # published with the pictures
+: > "$problems"; : > "$notes"
+problem() { echo "$1" | tee -a "$problems" >&2; }   # fails the run
+note() { echo "$1" | tee -a "$notes" >&2; }         # doesn't
 
 # A simulator's apps are ordinary processes on the Mac.
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
@@ -116,25 +119,17 @@ snap() {   # $1 the picture's name, $2 the app's process
   running "$2" || problem "$1: the app crashed"
   # Sharp enough to read, small enough that a set of them is a few megabytes.
   if sips -Z 1300 -s format jpeg -s formatOptions 65 "$work/$1.png" --out "$picture" >/dev/null 2>&1; then
-    taken=$((taken + 1))
     echo "   $1, $(clock) s in ($((SECONDS - launch)) s after launch), $(stat -f %z "$picture") bytes"
   else
     problem "$1: no picture"
   fi
 }
 
-for entry in "${screens[@]}"; do
-  screen=${entry%%=*}
-  [[ "$screen" =~ $only ]] || continue
-  read -r target shots <<<"${entry#*=}"
-  if [ "$device" = ipad ] && { [[ "$target" =~ $landscape ]] || [ "$turned" = yes ]; }; then
-    if [[ "$target" =~ $landscape ]]; then
-      if [ "$turned" = no ]; then turn Left; turned=yes; fi
-    else
-      turn Right; turned=no
-    fi
-  fi
-  ready="$work/$screen.ready"   # the app writes it once the screen is open
+# Opens the screen named $1, $target, and takes its pictures, $shots. Sets $late to the ones whose match had moved on.
+visit() {
+  local screen=$1 launched pid waiting shot at name
+  late=
+  ready=$(mktemp "$work/ready.XXXXXX")   # the app writes to it once the screen is open
   # The intro and the name sheet count as seen, so each launch goes straight to its screen.
   launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
     -LocalGames.profileConfirmed YES -LocalGames.introSeenVersion 99 -LGDebugRaceTrack 0 -LGDebugScreen "$target" 2>&1)
@@ -146,24 +141,45 @@ for entry in "${screens[@]}"; do
     else
       problem "$screen: crashed while opening ($launched)"
     fi
-    continue
+    return
   fi
   opened=$SECONDS
   for shot in $shots; do
-    # The match's own clock, but never more than a few minutes for a picture.
-    waiting=$SECONDS
-    while [ "$(clock)" -lt "${shot%%=*}" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$opens_within" ]; do
+    at=${shot%%=*} name=$screen
+    case "$shot" in *=*) name="$screen-${shot#*=}" ;; esac
+    waiting=$SECONDS   # never more than a few minutes for a picture
+    while [ "$(clock)" -lt "$at" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$opens_within" ]; do
       sleep 0.5
     done
-    [ "$(clock)" -ge "${shot%%=*}" ] || problem "$screen: never got ${shot%%=*} seconds in"
-    case "$shot" in
-      *=*) snap "$screen-${shot#*=}" "$pid" ;;
-      *) snap "$screen" "$pid" ;;
+    [ "$(clock)" -ge "$at" ] || problem "$name: never got $at seconds in"
+    snap "$name" "$pid"
+    case "$target" in
+      watch:*) [ "$(clock)" -le $((at + late_after)) ] || late="$late $name ($(clock) seconds in, not $at)" ;;
     esac
   done
+}
+
+for entry in "${screens[@]}"; do
+  screen=${entry%%=*}
+  [[ "$screen" =~ $only ]] || continue
+  read -r target shots <<<"${entry#*=}"
+  if [ "$device" = ipad ]; then
+    if [[ "$target" =~ $landscape ]]; then
+      if [ "$turned" = no ]; then turn Left; turned=yes; fi
+    elif [ "$turned" = yes ]; then
+      turn Right; turned=no
+    fi
+  fi
+  visit "$screen"
+  if [ -n "$late" ]; then
+    echo "   again, too late:$late"
+    visit "$screen"
+    [ -z "$late" ] || note "Taken late, so maybe not the moment its name says:$late"
+  fi
 done
 xcrun simctl shutdown "$udid"
 
+taken=$(find "$out" -name "$device-*.jpg" | wc -l | tr -d ' ')
 [ "$taken" -gt 0 ] || problem "No pictures taken: does '$only' match a screen?"
 if [ -s "$problems" ]; then
   # What the crash reports say, if there are any.
