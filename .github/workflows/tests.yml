@@ -68,7 +68,8 @@ jobs:
 
   mac:
     name: ${{ matrix.tier == 'pr' && 'PR tier (Mac)' || 'Slow tier (Mac)' }}
-    runs-on: xcode-27
+    # The tests don't need Xcode 27, and GitHub has more of these Macs free.
+    runs-on: macos-26
     timeout-minutes: 60
     strategy:
       fail-fast: false
