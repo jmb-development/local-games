@@ -86,7 +86,10 @@ struct GameOverView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ChromeLeaveToolbarItem(title: leaveTitle, isPresented: $confirmingLeave) {
-                Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
+                if let standIn = model.standIn {
+                    Button(LeaveCopy.leaveButton(standIn: standIn.name)) { model.leaveToStandIn() }
+                }
+                Button(host != nil && !isSolo ? LeaveCopy.endForEveryone : "Leave", role: .destructive) { model.leaveSession() }
                 Button("Stay", role: .cancel) {}
             } message: {
                 Text(leaveMessage)
@@ -179,11 +182,15 @@ struct GameOverView: View {
     /// Same wording as leaving mid-game, so the two dialogs match.
     private var leaveTitle: String {
         if isSolo { return "Stop playing?" }
-        return host != nil ? "End the game for everyone?" : "Leave the game?"
+        return host != nil && model.standIn == nil ? "End the game for everyone?" : LeaveCopy.title
     }
 
     private var leaveMessage: String {
         if isSolo { return "You'll go back to the games." }
+        if let standIn = model.standIn {
+            return LeaveCopy.message(standIn: standIn.name, isPlaying: false,
+                                     playersLeft: session.lobby.players.count - 1)
+        }
         if host != nil { return "You're the host, so everyone goes back home." }
         return "The others can keep playing without you."
     }

@@ -104,8 +104,9 @@ On a Mac `swift test` compiles only the logic; the SwiftUI views are compiled by
 - All game logic, networking, crypto and real-time code is tested with `swift test` (about 2,500 tests), and the
   app builds for iOS with Xcode and runs on iPhones.
 - Reconnecting: the screen stays awake during a session. If a phone still drops off mid-match (app switched, out of
-  range), the host holds its seat for 25 seconds and the phone shows "Reconnecting…" and rejoins the running match
-  by itself. Leaving on purpose frees the seat at once.
+  range), the host holds its seat for a minute and a half and the phone shows "Getting back to…" and rejoins the
+  running match by itself. If it was the host's phone, another one hosts after about ten seconds and the match goes on;
+  the old host comes back to their own seat. Leaving on purpose frees the seat at once.
 - Hold'em: shuffle and lock rounds run in the background, spread over every core, so the buttons and the host's
   session stay responsive. Verification of each hand also runs in the background. Publishing keys after every hand
   means folded cards become knowable afterwards — inherent to verify-every-hand, and stated in the rules sheet.

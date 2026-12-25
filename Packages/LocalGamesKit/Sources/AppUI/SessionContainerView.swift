@@ -7,11 +7,18 @@ import Networking
 /// and layers toasts and game haptics over every phase.
 struct SessionContainerView: View {
     let model: AppModel
-    let active: ActiveSession
+    /// What was presented. The session on screen can be swapped for another one under the same id
+    /// (`AppModel.swapSession`), which `active` follows whether or not the presentation passes it on.
+    private let presented: ActiveSession
+    private var active: ActiveSession {
+        guard let current = model.activeSession, current.id == presented.id else { return presented }
+        return current
+    }
     @Environment(\.scenePhase) private var scenePhase
     /// The running game has its orientation and has settled (set by `GameContainerView`); until then the curtain
-    /// covers it.
-    @State private var gameRevealed = false
+    /// covers it. Kept per running game: when this phone's session is swapped mid-match (`HostTakeover`), or the
+    /// match is joined again, the new game settles under the curtain too.
+    @State private var revealedGame: RevealedGame?
     /// A leave or end of match is waiting for the window to turn back to portrait under the curtain.
     @State private var returningToPortrait = false
     /// The session opened straight into a match (vs Computer, solo): Home's curtain was already showing the card,
@@ -26,21 +33,41 @@ struct SessionContainerView: View {
 
     init(model: AppModel, active: ActiveSession) {
         self.model = model
-        self.active = active
+        presented = active
         _openedInMatch = State(initialValue: active.session.phase.kind == .playing)
     }
 
     private var session: any PlaySession { active.session }
 
+    private struct RevealedGame: Equatable {
+        let gameID: String
+        let runtime: ObjectIdentifier
+    }
+
+    private var gameRevealed: Bool {
+        guard let revealedGame, let runtime = session.phase.runtime else { return false }
+        return revealedGame.runtime == ObjectIdentifier(runtime)
+    }
+
     /// The host's name as players know it: the lobby's host first, else the name its phone advertised.
     private var hostName: String? {
-        session.lobby.host?.name ?? active.client?.hostPeer?.displayName
+        if isFollowing { return nil }
+        return session.lobby.host?.name ?? active.client?.hostPeer?.displayName
     }
 
     /// What the game does while this phone is away: a real-time one waits, a turn-based one waits on my turn.
     private var reconnectingMatch: ReconnectingCopy.Match {
         guard session.phase.kind == .playing, let game = session.phase.game else { return .none }
         return game.info.tickRate != nil ? .realtime : .turnBased
+    }
+
+    /// This phone hosted until another one took over, and is on its way there: the lobby it has still names itself.
+    private var isFollowing: Bool { active.client != nil && session.lobby.hostID == session.me.id }
+
+    /// Who hosts if the host stays away (`LobbyState.standIn`).
+    private var takeover: ReconnectingCopy.StandIn? {
+        guard !isFollowing, let standIn = session.lobby.standIn else { return nil }
+        return standIn.id == session.me.id ? .me : .other(standIn.name)
     }
 
     var body: some View {
@@ -84,7 +111,8 @@ struct SessionContainerView: View {
                                                                           hostName: hostName),
                                             message: ReconnectingCopy.message(hostName: hostName,
                                                                               isOnSharePlay: model.isOnSharePlay,
-                                                                              match: reconnectingMatch)) {
+                                                                              match: reconnectingMatch,
+                                                                              standIn: takeover)) {
                             leaveGame()
                         }
                         .transition(.opacity)
@@ -101,7 +129,6 @@ struct SessionContainerView: View {
             }
         }
         .onChange(of: session.phase.kind) { old, new in
-            if new == .playing { gameRevealed = false }
             // A match ended (results, or the host ended the round): turn back to portrait under the curtain.
             if old == .playing && new != .playing { returnToPortrait(then: nil) }
         }
@@ -190,6 +217,11 @@ struct SessionContainerView: View {
         returnToPortrait { [model] in model.leaveSession() }
     }
 
+    /// Leave, letting the stand-in host the game from here.
+    private func leaveToStandIn() {
+        returnToPortrait { [model] in model.leaveToStandIn() }
+    }
+
     /// Brings the curtain up over a landscape match, turns the window to portrait under it, then either runs
     /// `finish` (leaving: the session slides away with the curtain) or lifts the curtain off the portrait screen
     /// now showing (results, lobby). Straight to `finish` when the window is not landscape.
@@ -248,6 +280,7 @@ struct SessionContainerView: View {
                     .transition(.opacity)
             } else {
                 LobbyView(model: model, session: session)
+                    .id(ObjectIdentifier(session))   // a new one when this phone starts or stops hosting
                     .transition(screenTransition)
             }
         case .starting:
@@ -256,7 +289,15 @@ struct SessionContainerView: View {
                 .transition(.opacity)
         case let .playing(game, runtime):
             GameContainerView(model: model, session: session, game: game, runtime: runtime,
-                              revealed: $gameRevealed, leave: leaveGame)
+                              revealed: Binding(get: { gameRevealed }, set: { shown in
+                                  revealedGame = shown ? RevealedGame(gameID: game.id, runtime: ObjectIdentifier(runtime))
+                                      : nil
+                              }),
+                              leave: leaveGame, leaveToStandIn: leaveToStandIn,
+                              staysLandscape: revealedGame?.gameID == game.id
+                                  && OrientationController.shared.current.isLandscape)
+                // The game's view keeps its runtime from when it appeared, so a new runtime gets a new view.
+                .id(ObjectIdentifier(runtime))
                 .transition(.opacity)
         case let .gameOver(game, result):
             GameOverView(model: model, session: session, game: game, result: result)
@@ -466,7 +507,7 @@ struct SessionEnding: Equatable {
             self.init(title: "Lost connection to \(host)", symbol: "wifi.exclamationmark",
                       subtitle: isOnSharePlay
                         ? "Make sure you both stay on the call, then join again."
-                        : "If \(host) closed KTG, that game is over. If not, stay close with Wi-Fi on and join again.")
+                        : "Stay close with Wi-Fi on and join again. If you can't find the game, it has ended.")
         case .hostLeft:
             self.init(title: "\(host) left the game", symbol: "door.left.hand.open",
                       subtitle: "The game can't go on without them. You can start a new one from home.")

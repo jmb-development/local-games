@@ -68,10 +68,12 @@ public struct JoinFlow: Equatable, Sendable {
         status = .failed(h, message: message)
     }
 
-    /// Tries the failed host again; returns it so the caller can re-invite, or `nil` if nothing failed.
+    /// Tries the failed host again; returns it so the caller can re-invite, or `nil` if nothing failed. If `listed`
+    /// has another phone for the same game now (`HostTakeover`), that one.
     @discardableResult
-    public mutating func retry() -> DiscoveredHost? {
-        guard case let .failed(h, _) = status else { return nil }
+    public mutating func retry(listed: [DiscoveredHost] = []) -> DiscoveredHost? {
+        guard case let .failed(failed, _) = status else { return nil }
+        let h = listed.first { $0.rejoinToken != nil && $0.rejoinToken == failed.rejoinToken } ?? failed
         status = .connecting(h)
         return h
     }

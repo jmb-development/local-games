@@ -76,6 +76,7 @@ public protocol SharePlayChannel: AnyObject {
 ///     kind 2 unreliable:   [payload]
 ///     kind 3 hostAnnounce: [token 16 bytes][link u32]
 ///     kind 4 hostQuery:    [token 16 bytes]
+///     kind 5 hostClaim:    [token 16 bytes][link u32][term u32][firm u8]
 enum SharePlayFrame: Hashable, Sendable {
     /// Part (or all) of a reliable message. `seq` counts frames per sender and destination; `epoch` is new for
     /// every link (each connect, and every app launch), so a reconnect starts a fresh sequence and stale frames
@@ -89,6 +90,9 @@ enum SharePlayFrame: Hashable, Sendable {
     case hostAnnounce(token: UUID, link: UInt32)
     /// Participant to everyone: "Who hosts the game with this token?"
     case hostQuery(token: UUID)
+    /// `hostAnnounce` with the host's claim to the game (`HostClaim`), so everyone agrees when the game moves to
+    /// another phone. A game's first host sends both; 1.0 knows only `hostAnnounce` and ignores this.
+    case hostClaim(token: UUID, link: UInt32, term: UInt32, firm: Bool)
 
     static let format: UInt8 = 0xA1
     /// Bytes `encode` adds in front of a reliable payload.
@@ -117,6 +121,12 @@ enum SharePlayFrame: Hashable, Sendable {
         case let .hostQuery(token):
             out.append(4)
             out.append(token.data)
+        case let .hostClaim(token, link, term, firm):
+            out.append(5)
+            out.append(token.data)
+            out.appendBigEndian(link)
+            out.appendBigEndian(term)
+            out.append(firm ? 1 : 0)
         }
         return out
     }
@@ -144,6 +154,11 @@ enum SharePlayFrame: Hashable, Sendable {
         case 4:
             guard data.count == 18 else { return nil }
             return .hostQuery(token: UUID(data: Data(data[(start + 2)...])))
+        case 5:
+            guard data.count == 27 else { return nil }
+            let tail = [UInt8](data[(start + 18)...])
+            return .hostClaim(token: UUID(data: Data(data[(start + 2)..<(start + 18)])),
+                              link: UInt32(bigEndian: tail, at: 0), term: UInt32(bigEndian: tail, at: 4), firm: tail[8] != 0)
         default:
             return nil
         }
@@ -265,8 +280,10 @@ struct SharePlayInbox {
 /// - Host election: the activity carries a random `hostToken` made by the phone that started it. That phone
 ///   runs the `.host` role; it answers every `hostQuery` for its token with `hostAnnounce`, and announces itself
 ///   to each participant that joins. Every other phone runs `.client`: it asks who hosts, and the participant
-///   that announces the matching token becomes its one connected peer. Only the host's announcement counts, so
-///   two phones can never both claim the game.
+///   that announces the matching token becomes its one connected peer.
+/// - Host takeover (`HostTakeover`): the stand-in's transport turns into the host's (`becomeHost()`) and announces a
+///   higher claim; everyone else switches to it once their old host is gone or its claim is beaten. A host that hears a
+///   higher claim is told (`onRival`) and turns into a client (`becomeClient()`). The group session itself goes on.
 /// - Peers: a participant maps to `PeerID("<name>#<participant UUID>")`. The host's name comes from the activity,
 ///   so its `PeerID` is identical on every phone; other phones are `Player#<uuid>` until their `hello` names them.
 ///   The host sees every other participant as connected; a client sees only the host.
@@ -295,8 +312,16 @@ public final class SharePlayTransport: Transport {
 
     /// This device's peer: `"<displayName>#<participant uuid>"`.
     public let localPeer: PeerID
-    /// Host or client.
-    public let role: Role
+    /// Host or client. Changes only when the game moves to another host (`becomeHost()`, `becomeClient()`).
+    public private(set) var role: Role
+    /// Host role: this phone's claim, announced to everyone.
+    @ObservationIgnored public var claim: HostClaim? {
+        didSet { if claim != oldValue, isRunning, role == .host { announceToEveryone() } }
+    }
+    @ObservationIgnored public var onRival: ((HostClaim) -> Void)?
+    /// Host role: the game goes on under another host, so `stop()` leaves the group session instead of ending it, and
+    /// until then this phone no longer says it hosts.
+    @ObservationIgnored private var gameGoesOn = false
     /// The activity's host token.
     public let hostToken: UUID
     /// The host's name, from the activity.
@@ -332,6 +357,8 @@ public final class SharePlayTransport: Transport {
     @ObservationIgnored private var nextSeq: [UUID: UInt32] = [:]
     @ObservationIgnored private var inboxes: [UUID: SharePlayInbox] = [:]
     @ObservationIgnored private var hostParticipant: UUID?
+    /// Client role: the host's last claim. Not firm while the host is known to be away (`giveUp(on:)`).
+    @ObservationIgnored private var hostClaim: HostClaim?
     /// Client role: the link epoch in the host's last announcement.
     @ObservationIgnored private var announcedLink: UInt32?
     @ObservationIgnored private var queried: Set<UUID> = []
@@ -388,10 +415,54 @@ public final class SharePlayTransport: Transport {
         flushTask = nil
         channel.onEvent = nil
         switch role {
-        case .host: channel.end()
-        case .client: channel.leave()
+        case .host where !gameGoesOn: channel.end()
+        case .host, .client: channel.leave()
         }
         disconnectAll()
+    }
+
+    // MARK: Passing the host on
+
+    public var followsGame: Bool { role == .client }
+    public func keepGameGoing() { gameGoesOn = true }
+
+    /// Tells everyone this phone's claim (again): a host with a higher one answers with its own.
+    public func watchForRivals(_ watch: Bool) {
+        if watch, isRunning, role == .host { announceToEveryone() }
+    }
+
+    /// The stand-in goes on as the host, in the same group session. Give the transport to a `HostSession` next, whose
+    /// `start()` connects everyone.
+    public func becomeHost() { change(to: .host) }
+
+    /// Another phone hosts the game now: this one goes on as a client. Give the transport to a `ClientSession` next.
+    public func becomeClient() { change(to: .client) }
+
+    private func change(to newRole: Role) {
+        guard isRunning, role != newRole else { return }
+        role = newRole
+        gameGoesOn = false
+        isRunning = false   // until `start()`, which leaves the group session as it is
+        flushTask?.cancel()
+        flushTask = nil
+        connectedPeers = []
+        nextSeq = [:]
+        // The inboxes stay: a phone that saw nothing of this change goes on sending on the same link.
+        peerOf = [:]
+        participantOf = [:]
+        hostParticipant = nil
+        hostClaim = nil
+        hostPeer = nil
+        announcedLink = nil
+        queried = []
+    }
+
+    /// The link to `host` is dropped, and a phone that claims the game may take its place even though the old host is
+    /// still on the call.
+    public func giveUp(on host: PeerID) {
+        guard role == .client, let participant = participantOf[host], participant == hostParticipant else { return }
+        hostClaim?.isFirm = false
+        disconnect(participant)
     }
 
     /// Gives queued messages (e.g. the host's "session ended") time to relay before stopping.
@@ -501,6 +572,7 @@ public final class SharePlayTransport: Transport {
             let fresh = others.filter { peerOf[$0].map { !connectedPeers.contains($0) } ?? true }
             for p in fresh.sorted(by: { $0.uuidString < $1.uuidString }) { connect(p) }
             for p in fresh { announce(to: p) }
+            queryHost(among: fresh)   // this phone may be back in a game that has moved on
         case .client:
             if let host = hostParticipant {
                 if others.contains(host), let peer = peerOf[host], !connectedPeers.contains(peer) { connect(host) }
@@ -512,8 +584,15 @@ public final class SharePlayTransport: Transport {
 
     /// Host: tells `participant` who hosts, with the link epoch this host sends to it on.
     private func announce(to participant: UUID) {
-        guard let link = epochOf[participant] else { return }
-        sendControl(.hostAnnounce(token: hostToken, link: link), to: [participant])
+        guard !gameGoesOn, let link = epochOf[participant] else { return }
+        let term = claim?.term ?? 0
+        if term == 0 { sendControl(.hostAnnounce(token: hostToken, link: link), to: [participant]) }
+        sendControl(.hostClaim(token: hostToken, link: link, term: UInt32(clamping: term), firm: claim?.isFirm ?? false),
+                    to: [participant])
+    }
+
+    private func announceToEveryone() {
+        for peer in connectedPeers { if let p = participantOf[peer] { announce(to: p) } }
     }
 
     private func queryHost(among participants: Set<UUID>) {
@@ -534,17 +613,28 @@ public final class SharePlayTransport: Transport {
             if !isConnected(source) { connect(source) }
             announce(to: source)
         case let .hostAnnounce(token, link):
+            // The claim that follows says the rest; from 1.0 there is none, and this is all there is.
             guard role == .client, token == hostToken else { return }
             if let current = hostParticipant, current != source, channel.activeParticipants.contains(current) { return }
-            if let current = hostParticipant, current != source { disconnect(current) }
-            hostParticipant = source
-            if isConnected(source), let known = announcedLink, known != link {
-                // The host saw this phone drop and come back, though this phone didn't: relink so the session
-                // says hello again (the host forgot this peer when it dropped).
-                disconnect(source)
+            followHost(source, link: link)
+        case let .hostClaim(token, link, term, firm):
+            guard token == hostToken else { return }
+            let theirs = HostClaim(isFirm: firm, term: Int(term), peer: peerID(for: source))
+            guard role == .client else {
+                guard let claim, !gameGoesOn else { return }
+                if theirs.outranks(claim) {
+                    onRival?(theirs)
+                } else {
+                    if !isConnected(source) { connect(source) }
+                    announce(to: source)   // so it gives way; the higher claim never answers back
+                }
+                return
             }
-            announcedLink = link
-            if !isConnected(source) { connect(source) }
+            if let current = hostParticipant, current != source, channel.activeParticipants.contains(current) {
+                guard let known = hostClaim, theirs.outranks(known) else { return }
+            }
+            hostClaim = theirs
+            followHost(source, link: link)
         case let .reliable(e, seq, first, last, payload):
             guard accepts(source) else { return }
             var inbox = inboxes[source] ?? SharePlayInbox()
@@ -556,6 +646,19 @@ public final class SharePlayTransport: Transport {
             guard accepts(source) else { return }
             deliver([payload], from: source)
         }
+    }
+
+    /// Client: `source` hosts the game, and sends to this phone on `link`.
+    private func followHost(_ source: UUID, link: UInt32) {
+        if let current = hostParticipant, current != source { disconnect(current) }
+        hostParticipant = source
+        if isConnected(source), let known = announcedLink, known != link {
+            // The host saw this phone drop and come back, though this phone didn't: relink so the session says hello
+            // again (the host forgot this peer when it dropped).
+            disconnect(source)
+        }
+        announcedLink = link
+        if !isConnected(source) { connect(source) }
     }
 
     /// Host: anyone in the session (connecting them if their message beat the participant update).

@@ -43,6 +43,8 @@ public enum ToastSymbol {
     public static let back = "person.fill.checkmark"
     /// Someone's phone lost connection.
     public static let lostConnection = "wifi.exclamationmark"
+    /// Another phone hosts now.
+    public static let host = "crown.fill"
 }
 
 /// A haptic request addressed to this device. Each event has a fresh `id`, so it can drive

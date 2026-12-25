@@ -29,12 +29,17 @@ final class WireMessageTests: XCTestCase {
             .ping(42),
             .pong(UInt64.max),
             .goodbye,
+            .standIn(HostSnapshot(term: 2, viewSeq: 9, match: .init(gameID: "chess", seed: 4, players: [ava, ben],
+                                                                    active: [ben.id], state: Data("{}".utf8),
+                                                                    tickDelay: 1.5, tickWaited: 0.5))),
+            .takeOver,
+            .hostMoved,
         ]
     }
 
     func testEveryCaseRoundTrips() throws {
         let cases = allCases
-        XCTAssertEqual(Set(cases.map(\.kind)).count, 16, "every WireMessage case is covered")
+        XCTAssertEqual(Set(cases.map(\.kind)).count, 19, "every WireMessage case is covered")
         for message in cases {
             let data = try WireCodec.encode(message)
             XCTAssertEqual(try WireCodec.decode(data), message, "\(message.kind)")

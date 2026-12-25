@@ -40,6 +40,13 @@ public enum WireMessage: Codable, Hashable, Sendable {
     /// C→H: "I'm leaving on purpose": free my seat now instead of holding it for a reconnect. Older hosts
     /// can't decode it and ignore it (they drop the player on disconnect anyway), so no version bump.
     case goodbye
+    /// H→C, only to the stand-in (`LobbyState.standInID`): what it needs to go on hosting if the host drops
+    /// (`HostTakeover`). This and the next two go only to phones that said they know them (`HostTakeover.versionKey`).
+    case standIn(HostSnapshot)
+    /// H→C, only to the stand-in: "I'm leaving on purpose, you host now."
+    case takeOver
+    /// H→C: "Someone else hosts this game now; look for them."
+    case hostMoved
 }
 
 /// The versioned envelope every message travels in: `{"v": 2, "body": …}`.
@@ -117,6 +124,9 @@ extension WireMessage {
         case .ping: return "ping"
         case .pong: return "pong"
         case .goodbye: return "goodbye"
+        case .standIn: return "standIn"
+        case .takeOver: return "takeOver"
+        case .hostMoved: return "hostMoved"
         }
     }
 }

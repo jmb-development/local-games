@@ -81,8 +81,12 @@ public final class AppModel {
     public static let simulatedLagKey = "LocalGames.simulatedLag"
     /// A client transport for the Join and Rejoin screens (nil where no radio exists).
     public func makeNearbyClient() -> (any NearbyTransport)? {
-        NearbyRadio.make(displayName: profile.name, role: .client)
+        if let nearbyClientForTests { return nearbyClientForTests() }
+        return NearbyRadio.make(displayName: profile.name, role: .client)
     }
+    /// Stand in for the radio, and for the clock sessions time their waits on, in tests.
+    @ObservationIgnored var nearbyClientForTests: (@MainActor () -> (any NearbyTransport)?)?
+    @ObservationIgnored var sessionClockForTests: (any SessionClock)?
     /// True in a debug build, or a Release build made with the `KTG_LABS` flag (`scripts/testflight.sh --labs`):
     /// these get Labs and testing aids like `simulatedLag`. A plain Release build (the one for the App Store) is
     /// false. A compile-time flag, not a runtime check, because App Review runs builds in the same sandbox as
@@ -232,6 +236,7 @@ public final class AppModel {
                                   rejoinToken: rejoinToken)
         if let gameID { session.selectGame(gameID) }
         learnHabits(in: session)
+        followIfReplaced(session)
         present(session)
         return session
     }
@@ -433,10 +438,79 @@ public final class AppModel {
     public func join(transport: any Transport, host: PeerID, rejoining: RejoinRecord? = nil) -> ClientSession {
         let session = ClientSession(transport: withSimulatedLag(transport), me: me, games: games, host: host,
                                     rejoiningMatchID: rejoining?.matchID)
+        takeOverIfNeeded(session)
         present(session)
         session.onProgress = { [weak self] client in self?.recordProgress(of: client) }
         recordProgress(of: session)   // an in-memory host may have answered already
         return session
+    }
+
+    // MARK: - Passing the host on (`HostTakeover`)
+
+    /// If `client`'s host drops while this phone is the stand-in, this phone goes on hosting the game, on the same
+    /// screen.
+    private func takeOverIfNeeded(_ client: ClientSession) {
+        client.onTakeOver = { [weak self, weak client] game in
+            guard let self, let client, self.activeSession?.session === client else { return }
+            let transport: any Transport
+            if let call = client.transport as? SharePlayTransport {
+                client.retire()
+                call.becomeHost()
+                transport = call
+            } else {
+                client.retire()
+                client.transport.stop()
+                let radio = self.makeHostTransport(self.profile.name, game.lobby.sessionName)
+                if let nearby = radio as? any NearbyTransport { nearby.rejoinToken = game.lobby.rejoinToken }
+                transport = self.withSimulatedLag(radio)
+            }
+            let host = HostSession(takingOver: game, transport: transport, me: self.me, games: self.games,
+                                   clock: self.sessionClockForTests)
+            self.learnHabits(in: host)
+            if client.isInBackground { host.enterBackground() }
+            self.followIfReplaced(host)
+            self.swapSession(host)
+        }
+    }
+
+    /// If another phone took over from `host` while it was away, this phone joins that one, on the same screen.
+    private func followIfReplaced(_ host: HostSession) {
+        host.onYield = { [weak self, weak host] game in
+            guard let self, let host, self.activeSession?.session === host else { return }
+            let transport: any Transport
+            if let call = host.transport as? SharePlayTransport {
+                call.becomeClient()
+                transport = call
+            } else {
+                host.transport.stop()
+                guard let radio = self.makeNearbyClient() else { return self.closeSession() }
+                transport = self.withSimulatedLag(radio)
+            }
+            let client = ClientSession(following: game, transport: transport, me: self.me, games: self.games,
+                                       clock: self.sessionClockForTests)
+            if host.isInBackground { client.enterBackground() }
+            self.takeOverIfNeeded(client)
+            self.swapSession(client)
+            client.onProgress = { [weak self] client in self?.recordProgress(of: client) }
+        }
+    }
+
+    /// Puts `session` in the place of the one on screen, which has already ended quietly. The screen stays up.
+    private func swapSession(_ session: any PlaySession) {
+        guard let current = activeSession else { return }
+        remember(session.lobby.players)
+        activeSession = ActiveSession(id: current.id, session: session)
+    }
+
+    /// Who would host if this phone's player left now; `nil` when leaving would end the game (or this isn't the host).
+    public var standIn: PlayerInfo? { activeSession?.host?.standIn }
+
+    /// Leaves a game this phone hosts and lets the stand-in go on with it. Ends it for everyone if nobody can.
+    public func leaveToStandIn() {
+        saveHostedHabitsOnLeave()
+        rejoinStore.clear()
+        activeSession?.host?.leaveToStandIn()
+        closeSession()
     }
 
     // MARK: - Rejoining
@@ -464,8 +538,17 @@ public final class AppModel {
 
     /// The app is going to the background, which is where every kill comes from: re-save the rejoin record with
     /// the time now, so a phone closed deep into a long match (Chess can take half an hour) still gets "Rejoin" for
-    /// the next ten minutes.
+    /// the next ten minutes. A host whose game can go on without it (`standIn`) keeps one too: closed and reopened,
+    /// it finds its seat with the new host.
     public func sceneDidEnterBackground() {
+        if let host = activeSession?.host {
+            if host.standIn != nil, let token = host.lobby.rejoinToken {
+                rejoinStore.save(RejoinRecord(rejoinToken: token, sessionName: host.lobby.sessionName,
+                                              matchID: host.currentMatchID, savedAt: now()))
+            } else {
+                rejoinStore.clear()   // closed now, the game is over
+            }
+        }
         guard let client = activeSession?.client else { return }
         recordProgress(of: client)
     }
@@ -516,6 +599,7 @@ public final class AppModel {
         let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
         if let gameID, game(id: gameID)?.info.supportsMultiplayer == true { session.selectGame(gameID) }
         learnHabits(in: session)
+        followIfReplaced(session)
         present(session)
         return session
     }
@@ -526,6 +610,7 @@ public final class AppModel {
     public func joinOverSharePlay(_ transport: SharePlayTransport) -> ClientSession {
         watchSharePlayEnd(transport)
         let session = ClientSession(transport: transport, me: me, games: games)
+        takeOverIfNeeded(session)
         present(session)
         return session
     }
@@ -547,7 +632,7 @@ public final class AppModel {
     public func leaveSession() {
         recordComputerForfeit()
         saveHostedHabitsOnLeave()
-        if activeSession?.client != nil { rejoinStore.clear() }
+        rejoinStore.clear()
         closeSession()   // leaves first, then clears
     }
 
@@ -592,6 +677,10 @@ public final class AppModel {
         lastComputerOutcome = nil
         computerMatch = nil
         remember(session.lobby.players)
+        if let clock = sessionClockForTests {
+            (session as? HostSession)?.clock = clock
+            (session as? ClientSession)?.clock = clock
+        }
         activeSession = ActiveSession(id: nextSessionID, session: session)
         nextSessionID += 1
         path = []

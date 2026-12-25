@@ -176,14 +176,8 @@ extension HostSession {
             publishLobby()   // the selection may have changed above
             return
         }
-        local.sendAction = { [weak self, weak m] data in
-            guard let self, let m else { return }
-            self.pump.perform { [weak self] in
-                guard let self, self.match === m else { return }
-                self.apply(.action(data, from: self.me.id), source: .host)
-            }
-        }
         m.localRuntime = local
+        connectLocalRuntime(m)
         match = m
         phase = .playing(game: game, runtime: local)
         markAllHeard()            // time idle in the lobby isn't a quiet link
@@ -199,6 +193,18 @@ extension HostSession {
         startTickLoop(m)
         for effect in runtime.initialEffects() { deliver(effect, match: m) }   // e.g. a first-phase timer
         syncClocks()
+        noteMatchChanged(beganOrEnded: true)
+    }
+
+    /// This phone's own player acts through the same path as everyone else.
+    func connectLocalRuntime(_ m: HostMatch) {
+        m.localRuntime?.sendAction = { [weak self, weak m] data in
+            guard let self, let m else { return }
+            self.pump.perform { [weak self] in
+                guard let self, self.match === m else { return }
+                self.apply(.action(data, from: self.me.id), source: .host)
+            }
+        }
     }
 
     // MARK: - Pausing the clocks
@@ -211,7 +217,7 @@ extension HostSession {
     /// Turn-based matches go on.
     var isHoldingForAway: Bool {
         guard let m = match, !m.isFinished, m.game.info.tickRate != nil else { return false }
-        return !awayPlayers.isEmpty
+        return !awayPlayers.isDisjoint(with: m.active)
     }
 
     /// True while a running real-time match is stopped for any reason: someone's seat is held, or the host's app
@@ -249,6 +255,20 @@ extension HostSession {
         }
     }
 
+    /// How long the pending scheduled tick has waited so far, paused time excluded.
+    func scheduledTickWaited(_ m: HostMatch) -> TimeInterval {
+        guard m.scheduledTick != nil else { return m.scheduledTickWaited }
+        return m.scheduledTickWaited + (ContinuousClock.now - m.scheduledTickStart).timeInterval
+    }
+
+    /// Starts the clocks of a match picked up from another host: the tick loop, and what is left of a scheduled tick.
+    func startClocks(_ m: HostMatch) {
+        startTickLoop(m)
+        if let delay = m.scheduledTickDelay, m.scheduledTick == nil {
+            armScheduledTick(m, wait: max(0, delay - m.scheduledTickWaited), generation: m.scheduledTickGeneration)
+        }
+    }
+
     /// Restarts the tick loop (its first tick reports one ordinary interval, never the pause) and the held
     /// scheduled tick, which waits only for what was left of its delay.
     private func resumeClocks(_ m: HostMatch) {
@@ -256,10 +276,7 @@ extension HostSession {
         m.clockPaused = false
         m.localRuntime?.matchResumed()
         m.botClock?.resume()
-        startTickLoop(m)
-        if let delay = m.scheduledTickDelay, m.scheduledTick == nil {
-            armScheduledTick(m, wait: max(0, delay - m.scheduledTickWaited), generation: m.scheduledTickGeneration)
-        }
+        startClocks(m)
     }
 
     /// Stops and forgets the running match without announcing anything.
@@ -283,12 +300,13 @@ extension HostSession {
         phase = .gameOver(game: m.game, result: result)
         lobby.isGameInProgress = false
         publishLobby()
+        noteMatchChanged(beganOrEnded: true)
     }
 
     // MARK: - Computer players
 
     /// Creates a runtime for every computer player in the match, fed from the views just computed.
-    private func seatBots(_ m: HostMatch, seed: UInt64) {
+    func seatBots(_ m: HostMatch, seed: UInt64) {
         guard let pub = m.lastPublic else { return }
         // Paused with the match (`pauseClocks`): a bot times its plays on `now`, which must skip a pause.
         let clock = PausableBotClock(base: makeBotClock(), rate: m.game.info.clockRate)
@@ -408,7 +426,7 @@ extension HostSession {
         let result = m.runtime.result
         if !coalescesIntoTick(input, source: source, match: m, effects: effects, result: result) { broadcastViews(m) }
         for effect in effects { deliver(effect, match: m) }
-        if let result { finish(m, result: result) }
+        if let result { finish(m, result: result) } else { noteMatchChanged() }
     }
 
     /// Real-time games: a peer's plain input (e.g. Racing steering, ~30 per second per player) does not trigger

@@ -15,6 +15,12 @@ enum ReconnectingCopy {
         case turnBased
     }
 
+    /// Who goes on hosting if the host is really gone (`LobbyState.standIn`).
+    enum StandIn: Equatable {
+        case me
+        case other(String)
+    }
+
     /// "Getting back to Ava's game…": the game's own name (which defaults to "<host>'s game"), else the host's.
     static func title(sessionName: String?, hostName: String?) -> String {
         if let sessionName, !sessionName.isEmpty { return "Getting back to \(sessionName)\u{2026}" }
@@ -22,8 +28,18 @@ enum ReconnectingCopy {
         return "Getting back to \(hostName)'s game\u{2026}"
     }
 
-    /// "Stay close to Ava. The game waits for you."
-    static func message(hostName: String?, isOnSharePlay: Bool, match: Match) -> String {
+    /// "Stay close to Ava. The game waits for you. If Ava is gone, Ben hosts instead."
+    static func message(hostName: String?, isOnSharePlay: Bool, match: Match, standIn: StandIn? = nil) -> String {
+        let text = message(hostName: hostName, isOnSharePlay: isOnSharePlay, match: match)
+        let host = hostName.flatMap { $0.isEmpty ? nil : $0 } ?? "the host"
+        switch standIn {
+        case nil: return text
+        case .me: return "\(text) If \(host) is gone, you'll host instead."
+        case let .other(name): return "\(text) If \(host) is gone, \(name) hosts instead."
+        }
+    }
+
+    private static func message(hostName: String?, isOnSharePlay: Bool, match: Match) -> String {
         let stay: String
         if isOnSharePlay {
             stay = "Keep KTG open and stay on the call."

@@ -90,7 +90,7 @@ struct RejoinView: View {
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text("Stay close to the host's device.")
+                Text("Stay close to the other players.")
                     .textRole(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
