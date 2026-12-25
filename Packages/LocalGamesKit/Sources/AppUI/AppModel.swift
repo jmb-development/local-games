@@ -316,9 +316,10 @@ public final class AppModel {
     /// player's record is updated (and, for `.adaptive`, their level, which also applies to the rematch).
     /// Leaving mid-match counts as a loss (see `leaveSession`). `.adaptive` becomes
     /// `BotDifficulty.fixedFallback` for games that don't adapt (`BotSupport.adaptsLevel`).
-    /// Returns `nil` if the game has no computer players.
+    /// Returns `nil` if the game has no computer players. `seed`: a fixed match, for tests and screenshots.
     @discardableResult
-    public func playVsComputer(_ game: AnyGame, opponents: Int? = nil, difficulty requested: BotDifficulty = .adaptive) -> HostSession? {
+    public func playVsComputer(_ game: AnyGame, opponents: Int? = nil, difficulty requested: BotDifficulty = .adaptive,
+                               seed: UInt64? = nil) -> HostSession? {
         guard let support = game.info.botSupport else { return nil }
         let difficulty = requested.offered(by: game.info)
         let count = min(max(opponents ?? suggestedOpponents(for: game), support.opponents.lowerBound),
@@ -347,7 +348,7 @@ public final class AppModel {
                 learningInsight: insight)
             if difficulty == .adaptive { session?.setAllBotSkills(BotSkill(level: after.level)) }
         }
-        guard session.startGame() else {
+        guard session.startGame(seed: seed) else {
             session.leave()
             return nil
         }

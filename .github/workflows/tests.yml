@@ -2,10 +2,9 @@
 #
 #   linux      every LocalGamesKit test (all tiers in TESTING.md), from an optimized build
 #   mac        the same tests on a Mac, also from an optimized build
-#   ios        the iPhone and iPad app compiled in Xcode 27: Debug for the simulator, Release for devices. The Debug
-#              app then opens the 1.0 games on an iPhone and an iPad simulator (Sketch and Who Said It? only as far as
-#              their lobby), and the pictures are kept with the run for three days (Artifacts, at the bottom of the
-#              run's page)
+#   ios        the iPhone and iPad app compiled in Xcode 27 for devices, as a Release build
+#
+# screens.yml compiles the Debug app too, and takes pictures of it.
 #
 # Nothing here signs, archives or uploads the app: that happens by hand in Xcode.
 #
@@ -78,43 +77,10 @@ jobs:
         run: scripts/test.sh all $OPTIMIZED
 
   ios:
-    name: iOS app (${{ matrix.configuration }})
+    name: iOS app (Release)
     runs-on: xcode-27
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - configuration: Debug
-            destination: generic/platform=iOS Simulator
-          - configuration: Release
-            destination: generic/platform=iOS
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - name: Build
-        run: |
-          xcodebuild -version
-          if ! xcodebuild build -project App/LocalGames.xcodeproj -scheme LocalGames \
-              -configuration ${{ matrix.configuration }} -destination '${{ matrix.destination }}' \
-              -derivedDataPath "$RUNNER_TEMP/derived" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
-              > "$RUNNER_TEMP/xcodebuild.log" 2>&1; then
-            grep -E "error:" -A3 "$RUNNER_TEMP/xcodebuild.log" | head -150 || true
-            tail -20 "$RUNNER_TEMP/xcodebuild.log"
-            exit 1
-          fi
-          tail -3 "$RUNNER_TEMP/xcodebuild.log"
-      # In this job, because handing the app to another one would store a large artifact on every run.
-      - name: Open the games on the simulators
-        if: matrix.configuration == 'Debug'
-        timeout-minutes: 40
-        run: |
-          scripts/ci-screenshots.sh "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LocalGames.app" \
-            "$RUNNER_TEMP/screenshots"
-      - name: Keep the pictures
-        if: matrix.configuration == 'Debug' && !cancelled()
-        uses: actions/upload-artifact@v7
-        with:
-          name: screenshots
-          path: ${{ runner.temp }}/screenshots
-          if-no-files-found: ignore
-          retention-days: 3
+        run: scripts/ci-build-app.sh Release "$RUNNER_TEMP/derived"

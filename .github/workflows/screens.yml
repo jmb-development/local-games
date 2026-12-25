@@ -1,0 +1,99 @@
+# Opens the app on an iPhone and an iPad simulator on every pull request and on main, takes a picture of the main screens
+# and of each 1.0 game (starting, being played, and its results), and puts them on the ui-screenshots branch, where
+# anyone can look: docs/SCREENSHOTS.md. A crash fails the run.
+#
+# To take only some screens of a branch with an open pull request, or of main, run it by hand (Actions > Screens > Run
+# workflow, or the API) with a pattern.
+#
+# This repository is public. Everything that runs a pull request's code has a read-only token. Only the publish job can
+# write: it builds and opens nothing, runs only for branches of this repository (never a fork), and writes only the
+# ui-screenshots branch. Keep it that way, and never use pull_request_target, secrets or a self-hosted, -large or
+# -xlarge runner here.
+name: Screens
+
+on:
+  pull_request:
+    paths-ignore: &docs
+      - "**/*.md"
+      - "docs/**"
+      - "app-store-screenshots/**"
+      - ".claude/**"
+  push:
+    branches: [main]
+    paths-ignore: *docs
+  workflow_dispatch:
+    inputs:
+      screens:
+        description: "Only screens whose name matches, e.g. racing|home (empty: all of them)"
+        default: ""
+
+permissions:
+  contents: read
+
+# A new push stops the run it replaces.
+concurrency:
+  group: screens-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pictures:
+    name: Screens (${{ matrix.device }})
+    runs-on: xcode-27
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iphone, ipad]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: scripts/ci-build-app.sh Debug "$RUNNER_TEMP/derived"
+      - name: Open the screens
+        timeout-minutes: 45
+        env:
+          SCREENS: ${{ inputs.screens }}
+        run: |
+          scripts/ci-screenshots.sh "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LocalGames.app" \
+            "$RUNNER_TEMP/screenshots" ${{ matrix.device }} "${SCREENS:-.}"
+      # For the publish job, and for crash reports. A few megabytes, for a day.
+      - name: Hand over the pictures
+        if: "!cancelled()"
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+          retention-days: 1
+
+  publish:
+    name: Publish the pictures
+    needs: pictures
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # pushes the ui-screenshots branch
+      pull-requests: read    # which pull requests are closed
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: screenshots-*
+          path: ${{ runner.temp }}/screenshots
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          SHOT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          SCREENS: ${{ inputs.screens }}
+        run: |
+          if [ -z "$PULL" ] && [ "$GITHUB_REF_NAME" != main ]; then
+            PULL=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[0].number // empty')
+            [ -n "$PULL" ] || { echo "$GITHUB_REF_NAME has no open pull request, so there is nowhere to put its pictures"; exit 1; }
+          fi
+          scripts/ci-publish-screenshots.sh "$RUNNER_TEMP/screenshots" "${PULL:+pr-}${PULL:-main}" "$([ -z "$SCREENS" ] && echo all || echo some)"

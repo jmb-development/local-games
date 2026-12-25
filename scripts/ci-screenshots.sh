@@ -1,36 +1,57 @@
 #!/usr/bin/env bash
-# Opens the app on an iPhone and an iPad simulator, goes to each screen and each 1.0 game, and saves a picture of
-# each. Fails if the app isn't running any more once the picture is taken (it crashed). CI runs this on every pull
-# request (.github/workflows/tests.yml) and keeps the pictures with the run for a few days; it works on any Mac.
+# Opens the app on an iPhone or iPad simulator, goes to each screen in the list below, and saves its pictures. Fails if
+# the app isn't running any more once a picture is taken (it crashed). CI runs this (.github/workflows/screens.yml) and
+# puts the pictures on the ui-screenshots branch; it works on any Mac. docs/SCREENSHOTS.md is the how-to.
 #
-#   scripts/ci-screenshots.sh <LocalGames.app, a Debug build for the simulator> <output folder> [iphone|ipad]
+#   scripts/ci-screenshots.sh <LocalGames.app, a Debug build for the simulator> <output folder> <iphone|ipad> [pattern]
 #
-# Each screen is opened with the DEBUG launch argument -LGDebugScreen (HomeView.openDebugScreen): play:<id> starts a
-# match against the computer. Sketch and Who Said It? have no computer players, so they show only their lobby.
+# With a pattern (an extended regular expression), only the screens whose name matches it: 'racing|home'.
 set -uo pipefail
-app=$1 out=$2 only=${3:-}
+app=$1 out=$2 device=$3 only=${4:-.}
 bundle=com.jmb.ktg
-settle=10   # seconds a screen gets to load before its picture, unless the list below gives it its own
 mkdir -p "$out"
 
-# <name>=<screen> [seconds]
+# <name>=<-LGDebugScreen value> <picture>...
+# A picture is the seconds after launch to take it at, then "=<what it shows>" when a screen gets more than one.
+# watch: plays the whole table, this phone's seat too, always from the same start. over: is the results of a match.
 screens=(
-  "intro=intro"
-  "home="
-  "profile=profile"
-  "join=join"
-  "lobby=lobby:party-board"
-  "racing=play:racing 50"           # 30 s of picking a track and a kart, then the countdown
-  "splat-pack=play:splat-pack 20"   # 12 s of picking a perk; much later is the next pick
-  "party-board=play:party-board"
-  "bumper=play:bumper"
-  "baseball=play:baseball"
-  "football=play:football"
-  "chess=play:chess"
-  "memory-match=play:memory-match"
-  "sketch=lobby:sketch"
-  "who-said-it=lobby:who-said-it"
+  "intro=intro 10"
+  "home=- 10"
+  "profile=profile 10"
+  "host=host 10"
+  "join=join 10"
+  "game-page=detail:racing 10"
+  "computer-setup=computer:racing 10"
+  "lobby=friends:party-board 10"
+
+  "racing=watch:racing 9=vote 48=race"
+  "splat-pack=watch:splat-pack 14"
+  "party-board=watch:party-board 8=board 28=minigame"
+  "bumper=watch:bumper 9"
+  "baseball=watch:baseball 10=early 24=later"
+  "football=watch:football 15"
+  "chess=watch:chess 28"
+  "memory-match=watch:memory-match 24"
+  "sketch=watch:sketch 16=drawing 46=guessing"
+  "who-said-it=watch:who-said-it 8=writing 18=guessing 29=reveal"
+
+  "racing-over=over:racing 22"
+  "splat-pack-over=over:splat-pack 22"
+  "party-board-over=over:party-board 22"
+  "bumper-over=over:bumper 22"
+  "baseball-over=over:baseball 22"
+  "football-over=over:football 22"
+  "chess-over=over:chess 30"
+  "memory-match-over=over:memory-match 15"
+  "sketch-over=over:sketch 15"
+  "who-said-it-over=over:who-said-it 15"
 )
+
+case "$device" in
+  iphone) model='iPhone \d+ Pro$' ;;
+  ipad) model='iPad Pro 13-inch' ;;
+  *) echo "iphone or ipad, not '$device'" >&2; exit 2 ;;
+esac
 
 # The newest available simulator whose name matches the pattern $1: its UDID, then its name.
 device_for() {
@@ -46,54 +67,63 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
 if found: print(*max(found)[2:])' "$1"
 }
 
-failed=0
-shoot() {   # $1 which simulator (a pattern for its name), $2 label for the files
-  local udid name entry screen target wait pid launched picture
-  read -r udid name <<<"$(device_for "$1")"
-  if [ -z "$udid" ]; then
-    echo "No simulator matches '$1'. This Mac has:" >&2; xcrun simctl list devices available >&2
-    failed=1; return
+read -r udid name <<<"$(device_for "$model")"
+if [ -z "$udid" ]; then
+  echo "No simulator matches '$model'. This Mac has:" >&2; xcrun simctl list devices available >&2
+  exit 1
+fi
+echo "== $name"
+xcrun simctl boot "$udid" 2>/dev/null
+xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; exit 1; }
+xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
+  --wifiBars 3 --cellularBars 4 2>/dev/null
+xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit 1; }
+
+failed=0 taken=0
+snap() {   # $1 the picture's name, $2 the app's process
+  local picture="$out/$device-$1"
+  xcrun simctl io "$udid" screenshot --type=png "$picture.png" >/dev/null 2>&1
+  # A simulator's apps are ordinary processes on the Mac. Checked after the picture, so it is a picture of the app.
+  if ! [[ "$2" =~ ^[0-9]+$ ]] || ! kill -0 "$2" 2>/dev/null; then
+    echo "CRASHED $1"; failed=1
   fi
-  echo "== $name"
-  xcrun simctl boot "$udid" 2>/dev/null
-  xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; failed=1; return; }
-  xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
-    --wifiBars 3 --cellularBars 4 2>/dev/null
-  xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; failed=1; return; }
-  for entry in "${screens[@]}"; do
-    screen=${entry%%=*} picture="$out/$2-${entry%%=*}"
-    read -r target wait <<<"${entry#*=}"
-    # The intro and the name sheet count as seen, so each launch goes straight to its screen.
-    # Racing is always on the first track, so its pictures can be compared.
-    launched=$(xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
-      -LocalGames.profileConfirmed YES -LocalGames.introSeenVersion 99 -LGDebugRaceTrack 0 \
-      ${target:+-LGDebugScreen "$target"} 2>&1)
-    pid=${launched##*: }
-    sleep "${wait:-$settle}"
-    xcrun simctl io "$udid" screenshot --type=png "$picture.png" >/dev/null 2>&1
-    # A simulator's apps are ordinary processes on the Mac. Checked after the picture, so it is a picture of the app.
-    if ! [[ "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid" 2>/dev/null; then
-      echo "CRASHED $2 $screen: $launched"; failed=1
-    fi
-    # Small enough that a few days of runs take little storage.
-    if sips -Z 1100 -s format jpeg -s formatOptions 60 "$picture.png" --out "$picture.jpg" >/dev/null 2>&1; then
-      rm -f "$picture.png"
-      # Width, height and bytes: a blank screen's picture is far smaller than the rest.
-      echo "   $2 $screen $(sips -g pixelWidth -g pixelHeight "$picture.jpg" | awk '/pixel/ {printf "%s ", $2}')$(stat -f %z "$picture.jpg")"
-    else
-      echo "No picture of $2 $screen" >&2; failed=1
-    fi
-  done
-  xcrun simctl shutdown "$udid"
+  # Sharp enough to read, small enough that a set of them is a few megabytes.
+  if sips -Z 1300 -s format jpeg -s formatOptions 65 "$picture.png" --out "$picture.jpg" >/dev/null 2>&1; then
+    rm -f "$picture.png"
+    taken=$((taken + 1))
+    echo "   $1 $(stat -f %z "$picture.jpg") bytes"
+  else
+    echo "No picture of $1" >&2; failed=1
+  fi
 }
 
-[ "$only" = ipad ] || shoot 'iPhone \d+ Pro$' iphone
-[ "$only" = iphone ] || shoot 'iPad Pro 13-inch' ipad
+for entry in "${screens[@]}"; do
+  screen=${entry%%=*}
+  [[ "$screen" =~ $only ]] || continue
+  read -r target shots <<<"${entry#*=}"
+  [ "$target" = - ] && target=   # Home, where the app opens anyway
+  # The intro and the name sheet count as seen, so each launch goes straight to its screen.
+  launched=$(xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
+    -LocalGames.profileConfirmed YES -LocalGames.introSeenVersion 99 -LGDebugRaceTrack 0 \
+    ${target:+-LGDebugScreen "$target"} 2>&1)
+  started=$SECONDS
+  for shot in $shots; do
+    wait=$((started + ${shot%%=*} - SECONDS))
+    [ "$wait" -gt 0 ] && sleep "$wait"
+    case "$shot" in
+      *=*) snap "$screen-${shot#*=}" "${launched##*: }" ;;
+      *) snap "$screen" "${launched##*: }" ;;
+    esac
+  done
+done
+xcrun simctl shutdown "$udid"
+
+if [ "$taken" -eq 0 ]; then echo "No pictures taken: does '$only' match a screen?" >&2; failed=1; fi
 if [ "$failed" -ne 0 ]; then
   # What the crash reports say, if there are any.
   for report in "$HOME"/Library/Logs/DiagnosticReports/LocalGames*.ips; do
     [ -e "$report" ] && cp "$report" "$out/"
   done
 fi
-du -sh "$out"
+echo "$taken pictures, $(du -sh "$out" | cut -f1)"
 exit "$failed"

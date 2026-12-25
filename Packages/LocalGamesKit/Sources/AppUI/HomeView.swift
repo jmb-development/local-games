@@ -193,33 +193,25 @@ struct HomeView: View {
     }
 
     #if DEBUG
-    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|intro|lobby|lineup` opens that screen
-    /// at launch (detail and computer use the first game that offers it). A screen or game it can't open is a crash,
-    /// so CI's pictures (`scripts/ci-screenshots.sh`) fail instead of showing Home.
+    /// DEBUG only, for screenshots: `-LGDebugScreen <screen>` opens that screen at launch (docs/SCREENSHOTS.md). Home's
+    /// own are `host`, `join`, `detail`, `computer` (both with `:<game>`, or the first game that offers it), `profile`,
+    /// `welcome`, `intro` and `lineup`; `DebugScreens` has the ones that start a session. A screen or game it can't
+    /// open is a crash, so CI's pictures fail instead of showing Home.
     private func openDebugScreen() {
-        let args = ProcessInfo.processInfo.arguments
-        guard let i = args.firstIndex(of: "-LGDebugScreen"), i + 1 < args.count else { return }
-        switch args[i + 1] {
+        guard let screen = DebugScreens.requested else { return }
+        let game = screen.split(separator: ":", maxSplits: 1).dropFirst().first
+            .flatMap { id in model.games.first { $0.id == id } }
+        switch screen.split(separator: ":").first ?? "" {
         case "host": model.path = [.hostSetup(gameID: nil)]
         case "join": model.path = [.join]
-        case "detail": detailGame = model.games.first { $0.info.supportsMultiplayer && $0.supportsBots }
-        case "computer": computerGame = model.botGames.first
+        case "detail": detailGame = game ?? model.games.first { $0.info.supportsMultiplayer && $0.supportsBots }
+        case "computer": computerGame = game ?? model.botGames.first
         case "profile": editingProfile = true
         case "welcome": welcoming = true
         case "intro": showingIntro = true
         case "lineup": debugLineup = true
-        case let screen where screen == "lobby" || screen.hasPrefix("lobby:"):
-            // `lobby` or `lobby:<gameID>` starts hosting and shows the lobby (alone, with that game picked).
-            let id = screen.hasPrefix("lobby:") ? String(screen.dropFirst("lobby:".count)) : nil
-            if let id, !model.games.contains(where: { $0.id == id }) { fatalError("-LGDebugScreen: no game \(id)") }
-            _ = model.host(sessionName: "", gameID: id)
-        case let screen where screen.hasPrefix("play:"):
-            // `play:<gameID>` starts a vs-computer match of that game straight away.
-            let id = String(screen.dropFirst("play:".count))
-            guard let game = model.games.first(where: { $0.id == id }),
-                  model.playVsComputer(game, difficulty: .medium) != nil
-            else { fatalError("-LGDebugScreen: can't play \(id) against the computer") }
-        case let screen: fatalError("-LGDebugScreen: no screen \(screen)")
+        default:
+            if !DebugScreens.open(screen, in: model) { fatalError("-LGDebugScreen can't open \(screen)") }
         }
     }
     #endif

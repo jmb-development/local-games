@@ -15,9 +15,14 @@ public struct RootView: View {
         KTGFonts.register()
         let store = UserDefaultsProfileStore()
         ProfileConfirmation.adoptExistingProfile(hasStoredProfile: store.load() != nil)
+        #if DEBUG
+        let hostTransport = DebugScreens.hostTransport(for: DebugScreens.requested)
+        #else
+        let hostTransport: AppModel.HostTransportFactory? = nil
+        #endif
         _model = State(initialValue: AppModel(games: games, store: store,
                                               computerRecords: UserDefaultsComputerRecordStore(),
-                                              preferences: .standard))
+                                              hostTransport: hostTransport, preferences: .standard))
     }
 
     /// Creates the app UI around an existing model (previews, UI tests).
