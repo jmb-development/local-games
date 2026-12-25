@@ -19,6 +19,11 @@ struct GameContainerView: View {
     @Binding var revealed: Bool
     /// Leave / End for everyone (the session turns the window back to portrait under the curtain first).
     let leave: () -> Void
+    /// Leave, and let the stand-in host (`AppModel.leaveToStandIn`), turning the window back the same way.
+    let leaveToStandIn: () -> Void
+    /// This game was already on screen in landscape: another phone's session took over from the one that showed it
+    /// (`HostTakeover`). The window stays as it is until the game's own declaration arrives.
+    var staysLandscape = false
     /// The window had to turn for this game, so the reveal waits for iOS's rotation to finish.
     @State private var awaitedRotation = false
     @State private var showingRules = false
@@ -44,7 +49,7 @@ struct GameContainerView: View {
     private var host: HostSession? { session as? HostSession }
     private var isSolo: Bool { session.isOffline }
     private var orientation: GameOrientation {
-        GameOrientation.resolved(declared: declaredOrientation, isPlaying: true)
+        GameOrientation.resolved(declared: declaredOrientation ?? (staysLandscape ? .landscape : nil), isPlaying: true)
     }
     private var isLandscape: Bool { orientation.isLandscape }
     /// iPhone only: the window has not rotated to the game's orientation yet. An iPad is never rotated for the
@@ -281,13 +286,16 @@ struct GameContainerView: View {
     }
 
     @ViewBuilder private var leaveActions: some View {
-        Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { leave() }
+        if let standIn = model.standIn {
+            Button(LeaveCopy.leaveButton(standIn: standIn.name)) { leaveToStandIn() }
+        }
+        Button(host != nil && !isSolo ? LeaveCopy.endForEveryone : "Leave", role: .destructive) { leave() }
         Button("Keep playing", role: .cancel) {}
     }
 
     private var leaveTitle: String {
         if isSolo { return "Stop playing?" }
-        return host != nil ? "End the game for everyone?" : "Leave the game?"
+        return host != nil && model.standIn == nil ? "End the game for everyone?" : LeaveCopy.title
     }
 
     /// Who the table waits for, except this phone's player.
@@ -337,6 +345,9 @@ struct GameContainerView: View {
     private var leaveMessage: String {
         if model.isMidComputerMatch { return "Leaving now counts as a loss against the computer." }
         if isSolo { return "This game won't be saved." }
+        if let standIn = model.standIn {
+            return LeaveCopy.message(standIn: standIn.name, isPlaying: true, playersLeft: runtime.players.count - 1)
+        }
         if host != nil { return "You're the host, so the game ends for everyone." }
         // A match needs two players, so leaving a two-player game ends it for the one left behind.
         if session.lobby.players.count <= 2 { return "This ends the game for the other player." }

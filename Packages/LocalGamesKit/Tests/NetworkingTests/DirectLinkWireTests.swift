@@ -71,6 +71,12 @@ final class DirectLinkWireTests: XCTestCase {
                        DiscoveredHost(peer: ava, sessionName: "Ava's game", rejoinToken: "abc"))
         XCTAssertNil(DirectAdvert.host(txt: txt, local: ava), "a phone never lists its own game")
         XCTAssertNil(DirectAdvert.host(txt: ["name": "A printer"]), "another app")
+        for claim in [HostClaim(isFirm: true, term: 12, peer: ava), HostClaim(isFirm: false, term: 0, peer: ava)] {
+            let txt = DirectAdvert.txt(peer: ava, sessionName: "g", rejoinToken: "abc", claim: claim)
+            XCTAssertEqual(DirectAdvert.host(txt: txt)?.claim, claim)
+        }
+        XCTAssertEqual(DirectAdvert.host(txt: txt.merging(["claim": "x+"]) { $1 })?.claim,
+                       HostClaim(isFirm: false, term: 0, peer: ava), "an unreadable claim is the lowest one")
     }
 
     // MARK: Retries

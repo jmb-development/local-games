@@ -135,7 +135,10 @@ struct LobbyView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ChromeLeaveToolbarItem(title: leaveTitle, isPresented: $confirmingLeave) {
-                Button(host == nil ? "Leave" : humanCount == 1 ? "Close" : "End for everyone", role: .destructive) {
+                if let standIn = model.standIn {
+                    Button(LeaveCopy.leaveButton(standIn: standIn.name)) { model.leaveToStandIn() }
+                }
+                Button(host == nil ? "Leave" : humanCount == 1 ? "Close" : LeaveCopy.endForEveryone, role: .destructive) {
                     model.leaveSession()
                 }
                 Button("Stay", role: .cancel) {}
@@ -188,12 +191,15 @@ struct LobbyView: View {
 
     /// The host alone has nobody to end it for, so it is just closing.
     private var leaveTitle: String {
-        guard host != nil else { return "Leave the game?" }
+        guard host != nil, model.standIn == nil else { return LeaveCopy.title }
         return humanCount == 1 ? "Close this game?" : "End the game for everyone?"
     }
 
     private var leaveMessage: String {
         guard host != nil else { return "You can join again while \(hostName) is still playing." }
+        if let standIn = model.standIn {
+            return LeaveCopy.message(standIn: standIn.name, isPlaying: false, playersLeft: humanCount - 1)
+        }
         return humanCount == 1 ? "You'll go back to the games." : "Everyone goes back home."
     }
 

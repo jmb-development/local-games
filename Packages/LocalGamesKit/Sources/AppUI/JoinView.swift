@@ -188,8 +188,8 @@ private struct JoinBrowserContent: View {
                             .accessibilityAddTraits(.isHeader)
                             .padding(.leading, AppTheme.Spacing.xxs)
                         ForEach(hosts) { host in
-                            HostRow(host: host, isConnecting: flow.isConnecting && flow.host == host,
-                                    isDisabled: flow.isConnecting && flow.host != host) { onJoin(host) }
+                            HostRow(host: host, isConnecting: flow.isConnecting && flow.host?.peer == host.peer,
+                                    isDisabled: flow.isConnecting && flow.host?.peer != host.peer) { onJoin(host) }
                                 .transition(.opacity.combined(with: .offset(y: 12)))
                         }
                     }

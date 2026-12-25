@@ -83,6 +83,29 @@ public protocol Transport: AnyObject {
     var lastError: String? { get }
     /// What kind of problem `lastError` is, so only a real denial is ever shown as one. Default: `nil`.
     var discoveryProblem: DiscoveryProblem? { get }
+
+    // Passing the host on (`HostTakeover`). A transport that can't leaves all of this at its defaults.
+
+    /// Client role: true when `reconnect(to:game:)` can find the game under a new host. A peer that connects while a
+    /// client is reconnecting is then the game's host. Default: false.
+    var followsGame: Bool { get }
+    /// Like `reconnect(to:)`, but any phone hosting the game with rejoin token `game` will do, the highest claim first
+    /// (`game` is `nil` where the transport knows the game itself: FaceTime). Default: `reconnect(to:)`.
+    func reconnect(to peer: PeerID, game: String?)
+    /// Client role: whether some phone is seen hosting the game right now. Default: false.
+    func sees(game: String?) -> Bool
+    /// Client role: the host is away and someone else is taking over: drops the link to it, so its
+    /// `.peerDisconnected` follows. Default: nothing.
+    func giveUp(on host: PeerID)
+    /// Host role: this phone's claim to the game, advertised with it. Set before `start()` and whenever it changes.
+    var claim: HostClaim? { get set }
+    /// Host role: called when another phone is found hosting the same game.
+    var onRival: ((HostClaim) -> Void)? { get set }
+    /// Host role: actively looks for such phones, or stops looking. Default: nothing.
+    func watchForRivals(_ watch: Bool)
+    /// Host role: this phone is about to stop hosting, but the game goes on: `stop()` must not end it for the others.
+    /// Default: nothing.
+    func keepGameGoing()
 }
 
 /// Why a radio can't advertise or look for games right now.
@@ -113,6 +136,14 @@ public extension Transport {
     var lastError: String? { nil }
     /// Default: never reports a problem.
     var discoveryProblem: DiscoveryProblem? { nil }
+    var followsGame: Bool { false }
+    func reconnect(to peer: PeerID, game: String?) { reconnect(to: peer) }
+    func sees(game: String?) -> Bool { false }
+    func giveUp(on host: PeerID) {}
+    var claim: HostClaim? { get { nil } set {} }
+    var onRival: ((HostClaim) -> Void)? { get { nil } set {} }
+    func watchForRivals(_ watch: Bool) {}
+    func keepGameGoing() {}
 
     /// Default broadcast: `send` to `connectedPeers`, logging failures.
     func broadcast(_ data: Data, mode: SendMode) {

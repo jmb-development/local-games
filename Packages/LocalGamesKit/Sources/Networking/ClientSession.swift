@@ -19,6 +19,10 @@ import Observation
 /// When the host's app goes to the background the lobby says so (`LobbyState.isHostAway`), often while the radio
 /// still shows the host connected. This phone then waits `reconnectGrace` for the host to come back, linked or not,
 /// and if it doesn't the session ends with `EndReason.hostLeft` ("Ava left the game"), never waiting forever.
+///
+/// When the lobby names a stand-in (`LobbyState.standInID`), a missing host doesn't have to come back: after
+/// `HostTakeover.delay` the stand-in's phone goes on hosting (`onTakeOver`), and this one finds the game there, by its
+/// rejoin token, and says hello to its new host. The seat and the match are the same.
 @MainActor
 @Observable
 public final class ClientSession: PlaySession {
@@ -123,6 +127,17 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored public var onProgress: ((ClientSession) -> Void)?
     /// The match this phone was in before it lost the host, checked once it is back.
     @ObservationIgnored private var matchBeforeLosingHost: String?
+    /// The host is gone and this phone is the stand-in: go on hosting from this (`HostSession.init(takingOver:...)`).
+    /// Whoever takes it replaces this session, calling `retire()` first.
+    @ObservationIgnored public var onTakeOver: ((TakenOverGame) -> Void)?
+    /// What the host last sent this phone as its stand-in.
+    @ObservationIgnored public private(set) var standInSnapshot: HostSnapshot?
+    /// Runs while the host is missing and somebody can take over.
+    @ObservationIgnored private var takeoverTimer: BotTimer?
+    /// How long the stand-in has put off taking over because it still saw the host's game.
+    @ObservationIgnored private var takeoverPutOff: TimeInterval = 0
+    /// This phone was the host until another one's claim beat it.
+    @ObservationIgnored private var didYield = false
 
     /// The id of a match: its game and seed, the same on every phone.
     nonisolated public static func matchID(gameID: String, seed: UInt64) -> String { "\(gameID)#\(seed)" }
@@ -137,6 +152,10 @@ public final class ClientSession: PlaySession {
     private var feedback = FeedbackState()
     @ObservationIgnored private let pump = SerialPump()
     @ObservationIgnored private var helloSent: Set<PeerID> = []
+    /// Says hello again if the host doesn't answer.
+    @ObservationIgnored private var helloTimer: BotTimer?
+    /// Hellos in a row without an answer.
+    @ObservationIgnored private var helloTries = 0
     @ObservationIgnored private var actionSeq = 0
     @ObservationIgnored private var lastPublicSeq = 0
     @ObservationIgnored private var lastPrivateSeq = 0
@@ -175,6 +194,53 @@ public final class ClientSession: PlaySession {
         }
     }
 
+    /// Follows a game this phone hosted to the phone that hosts it now (`HostSession.onYield`): starts out
+    /// reconnecting, and is an ordinary joined phone from the new host's welcome on. If that phone can't be found
+    /// after all, this one hosts again (`onTakeOver`).
+    public init(following game: FollowedGame, transport: any Transport, me: PlayerInfo, games: [AnyGame],
+                reconnectGrace: TimeInterval = ClientSession.defaultReconnectGrace,
+                clock: (any SessionClock)? = nil) {
+        self.me = game.lobby.player(me.id) ?? me
+        self.reconnectGrace = reconnectGrace
+        self.games = games
+        self.transport = transport
+        if let clock { self.clock = clock }
+        lobby = game.lobby
+        standInSnapshot = game.snapshot
+        didYield = true
+        hasJoined = true
+        isReconnecting = true
+        matchBeforeLosingHost = game.matchID
+        currentMatchID = game.matchID
+        transport.onEvent = { [weak self] event in self?.handle(event) }
+        transport.start()
+        transport.reconnect(to: PeerID(""), game: lobby.rejoinToken)
+        armReconnectTimer()
+        syncTakeoverTimer()
+    }
+
+    /// Ends this session without a word and leaves its transport as it is: something else takes its place on screen.
+    public func retire() {
+        guard !hasLeft else { return }
+        teardownMatch()
+        hasLeft = true
+        cancelTimers()
+        onProgress = nil
+        onTakeOver = nil
+        transport.onEvent = nil
+    }
+
+    private func cancelTimers() {
+        reconnectTimer?.cancel()
+        reconnectTimer = nil
+        hostAwayTimer?.cancel()
+        hostAwayTimer = nil
+        helloTimer?.cancel()
+        helloTimer = nil
+        takeoverTimer?.cancel()
+        takeoverTimer = nil
+    }
+
     /// Leaves the session and stops the transport. Tells the host first, so it frees the seat at once instead
     /// of holding it for a reconnect.
     public func leave() {
@@ -195,10 +261,7 @@ public final class ClientSession: PlaySession {
         pump.perform { [weak self] in
             guard let self, !self.hasLeft, !self.isInBackground else { return }
             self.isInBackground = true
-            self.reconnectTimer?.cancel()
-            self.reconnectTimer = nil
-            self.hostAwayTimer?.cancel()
-            self.hostAwayTimer = nil
+            self.cancelTimers()
         }
     }
 
@@ -210,9 +273,16 @@ public final class ClientSession: PlaySession {
             guard let self, !self.hasLeft, self.isInBackground else { return }
             self.isInBackground = false
             self.syncHostAwayTimer()
+            self.syncTakeoverTimer()
+            // Still linked, but what either side sent meanwhile may be lost: the welcome says where the lobby is now.
+            self.helloTries = 0
+            for peer in self.helloSent {
+                self.helloSent.remove(peer)
+                self.sayHello(to: peer)
+            }
             guard self.isReconnecting else { return }
             self.transport.restartDiscovery()
-            if let host = self.hostPeer { self.transport.reconnect(to: host) }
+            self.transport.reconnect(to: self.hostPeer ?? PeerID(""), game: self.lobby.rejoinToken)
             self.armReconnectTimer()
         }
     }
@@ -244,6 +314,11 @@ public final class ClientSession: PlaySession {
             guard let self, !self.hasLeft else { return }
             switch event {
             case let .peerConnected(peer):
+                if self.isReconnecting, self.transport.followsGame, peer != self.hostPeer {
+                    NetworkLog.log("client: the game is hosted by \(peer) now")
+                    self.hostPeer = peer
+                    self.helloSent = []
+                }
                 self.sayHello(to: peer)
             case let .peerDisconnected(peer):
                 self.helloSent.remove(peer)
@@ -262,8 +337,31 @@ public final class ClientSession: PlaySession {
     private func sayHello(to peer: PeerID) {
         guard hostPeer == nil || hostPeer == peer, !helloSent.contains(peer) else { return }
         helloSent.insert(peer)
-        send(.hello(me, games: GameVersions.of(games)), to: peer)
+        var versions = GameVersions.of(games)
+        if transport.followsGame { versions[HostTakeover.versionKey] = 1 }
+        send(.hello(me, games: versions), to: peer)
+        helloTries += 1
+        helloTimer?.cancel()
+        helloTimer = clock.schedule(after: Self.helloRetry) { [weak self] in
+            self?.pump.perform { [weak self] in self?.helloUnanswered(by: peer) }
+        }
     }
+
+    /// A host whose app was asleep may never have seen the hello: say it again until there is an answer. One that
+    /// had let this phone in and says nothing now may not host the game any more: look for it again.
+    private func helloUnanswered(by peer: PeerID) {
+        guard !hasLeft, helloTimer != nil, helloSent.contains(peer) else { return }
+        if hasJoined, !isReconnecting, helloTries > 1 {
+            helloTimer = nil
+            helloTries = 0
+            return transport.giveUp(on: peer)
+        }
+        helloSent.remove(peer)
+        sayHello(to: peer)
+    }
+
+    /// How long an unanswered hello waits before it is sent again.
+    nonisolated static let helloRetry: TimeInterval = 4
 
     private func receive(_ data: Data, from peer: PeerID) {
         let message: WireMessage
@@ -291,6 +389,9 @@ public final class ClientSession: PlaySession {
             hostPeer = peer
             hasJoined = true
             applyLobby(state)
+            helloTimer?.cancel()
+            helloTimer = nil
+            helloTries = 0
             if isReconnecting { finishReconnecting() }
             noteReturn()
             onProgress?(self)
@@ -339,6 +440,12 @@ public final class ClientSession: PlaySession {
             send(.pong(nonce), to: peer)
         case let .pong(nonce):
             if let sent = pingsSent.removeValue(forKey: nonce) { hostRoundTrip = (ContinuousClock.now - sent).timeInterval }
+        case let .standIn(snapshot):
+            standInSnapshot = snapshot
+        case .takeOver:
+            takeOver(hostLeft: true)
+        case .hostMoved:
+            transport.giveUp(on: peer)
         case .hello, .action, .goodbye:
             break
         }
@@ -362,6 +469,10 @@ public final class ClientSession: PlaySession {
                 }
             }
         }
+        if hasJoined, !lobby.players.isEmpty, state.hostID != lobby.hostID, let host = state.host {
+            feedback.toast("\(host.name) is hosting now", symbol: ToastSymbol.host)
+        }
+        if state.standInID != me.id.rawValue { standInSnapshot = nil }
         let wasPaused = lobby.isMatchPaused
         lobby = state
         if let mine = state.player(me.id), mine != me { me = mine }
@@ -373,6 +484,7 @@ public final class ClientSession: PlaySession {
             runtime?.matchResumed()
         }
         syncHostAwayTimer()
+        syncTakeoverTimer()
     }
 
     private func startMatch(gameID: String, players: [PlayerInfo]) {
@@ -433,8 +545,55 @@ public final class ClientSession: PlaySession {
         guard !isReconnecting else { return }
         isReconnecting = true
         matchBeforeLosingHost = phase.kind == .playing || phase.kind == .starting ? currentMatchID : nil
-        transport.reconnect(to: host)
+        transport.reconnect(to: host, game: lobby.rejoinToken)
         armReconnectTimer()
+        syncTakeoverTimer()
+    }
+
+    // MARK: - Taking over
+
+    /// Starts the count to a takeover while the host is missing and somebody can take over, and stops it once the host
+    /// is back. The stand-in then hosts; any other phone still linked to the silent host lets go of it, to look for
+    /// the new one. It doesn't count while this phone is in the background.
+    private func syncTakeoverTimer() {
+        guard isReconnecting || lobby.isHostAway, lobby.standInID != nil, transport.followsGame,
+              hasJoined, !isInBackground, !hasLeft else {
+            takeoverTimer?.cancel()
+            takeoverTimer = nil
+            takeoverPutOff = 0
+            return
+        }
+        guard takeoverTimer == nil else { return }
+        armTakeoverTimer(after: HostTakeover.delay + (didYield ? HostTakeover.extraDelayAfterYielding : 0))
+    }
+
+    private func armTakeoverTimer(after delay: TimeInterval) {
+        takeoverTimer = clock.schedule(after: delay) { [weak self] in
+            self?.pump.perform { [weak self] in self?.hostStillMissing() }
+        }
+    }
+
+    private func hostStillMissing() {
+        guard takeoverTimer != nil, !hasLeft else { return }
+        takeoverTimer = nil
+        guard lobby.standInID == me.id.rawValue else {
+            // The host's phone may keep the link open while its app sleeps. The game is moving on without it.
+            if !isReconnecting, let host = hostPeer { transport.giveUp(on: host) }
+            return
+        }
+        if isReconnecting, takeoverPutOff < HostTakeover.extraDelayWhileVisible, transport.sees(game: lobby.rejoinToken) {
+            takeoverPutOff += HostTakeover.recheck
+            return armTakeoverTimer(after: HostTakeover.recheck)
+        }
+        takeOver(hostLeft: false)
+    }
+
+    private func takeOver(hostLeft: Bool) {
+        guard let onTakeOver, let snapshot = standInSnapshot else { return }
+        var finished: (game: AnyGame, result: GameResult)?
+        if case let .gameOver(game, result) = phase { finished = (game, result) }
+        NetworkLog.log("client: taking over as host")
+        onTakeOver(TakenOverGame(snapshot: snapshot, lobby: lobby, finished: finished, hostLeft: hostLeft))
     }
 
     /// (Re)starts the wait for the host. Nothing counts down while this phone is in the background.
@@ -473,8 +632,10 @@ public final class ClientSession: PlaySession {
     /// (`startGame` + `initialViews`) if it still held our seat, otherwise the result or the lobby.
     private func finishReconnecting() {
         isReconnecting = false
+        didYield = false
         reconnectTimer?.cancel()
         reconnectTimer = nil
+        syncTakeoverTimer()
     }
 
     /// Back with the host (a welcome after reconnecting or rejoining): the host re-sent where the session is just
@@ -510,10 +671,7 @@ public final class ClientSession: PlaySession {
         teardownMatch()
         hasLeft = true
         isReconnecting = false
-        reconnectTimer?.cancel()
-        reconnectTimer = nil
-        hostAwayTimer?.cancel()
-        hostAwayTimer = nil
+        cancelTimers()
         endReason = reason
         phase = .disconnected
         transport.onEvent = nil

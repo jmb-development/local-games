@@ -26,6 +26,9 @@ import Observation
 /// each connection. The hellos carry the keys, so it costs no extra round trip and changes nothing about how phones
 /// connect.
 ///
+/// When the game moves to another phone (`HostTakeover`), clients find it by its rejoin token (`reconnect(to:game:)`);
+/// a host that may have been replaced browses for another one with its token (`watchForRivals`).
+///
 /// iOS can shut the listener or the browser of an app it suspended. Either one failing is replaced by a new one for
 /// as long as the transport runs (`discoveryFailed`), and coming back to the foreground always starts a new listener.
 ///
@@ -46,6 +49,15 @@ public final class DirectLinkTransport: NearbyTransport {
     public private(set) var isDiscoverable = true
     @ObservationIgnored public var onEvent: ((TransportEvent) -> Void)?
     @ObservationIgnored public var rejoinToken: String?
+    @ObservationIgnored public var claim: HostClaim? {
+        didSet {
+            guard claim != oldValue, isRunning, isDiscoverable, hasUsableListener else { return }
+            listener?.service = advertisedService()
+        }
+    }
+    @ObservationIgnored public var onRival: ((HostClaim) -> Void)?
+    /// Host role: browsing for another host of this game.
+    @ObservationIgnored private var isWatchingForRivals = false
     @ObservationIgnored public var retryPolicy = InviteRetryPolicy.standard
 
     /// One TCP connection, from the first byte to its close.
@@ -76,7 +88,8 @@ public final class DirectLinkTransport: NearbyTransport {
     @ObservationIgnored private var joining: (host: DiscoveredHost, link: Link)?
     @ObservationIgnored private var attemptTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
-    @ObservationIgnored private var reconnectTarget: PeerID?
+    /// The lost host, and its game's rejoin token.
+    @ObservationIgnored private var reconnectTarget: (peer: PeerID, game: String?)?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     /// The wait before a failed listener or browser is replaced, and how many failed in a row.
@@ -120,7 +133,9 @@ public final class DirectLinkTransport: NearbyTransport {
         isRunning = true
         clearProblem()
         switch role {
-        case .host: startListener()
+        case .host:
+            startListener()
+            if isWatchingForRivals { startBrowser() }
         case .client: startBrowser()
         }
     }
@@ -128,6 +143,7 @@ public final class DirectLinkTransport: NearbyTransport {
     public func stop() {
         guard isRunning else { return }
         isRunning = false
+        isWatchingForRivals = false
         listener?.cancel()
         listener = nil
         browser?.cancel()
@@ -200,6 +216,7 @@ public final class DirectLinkTransport: NearbyTransport {
             // Phones already connected keep their links.
             clearProblem()
             startListener()
+            if isWatchingForRivals { startBrowser() }
         case .client:
             guard isLookingForHost else { return }
             clearProblem()
@@ -266,7 +283,8 @@ public final class DirectLinkTransport: NearbyTransport {
     private func advertisedService() -> NWListener.Service? {
         guard case let .host(sessionName) = role else { return nil }
         var txt = NWTXTRecord()
-        for (key, value) in DirectAdvert.txt(peer: localPeer, sessionName: sessionName, rejoinToken: rejoinToken) {
+        for (key, value) in DirectAdvert.txt(peer: localPeer, sessionName: sessionName, rejoinToken: rejoinToken,
+                                              claim: claim) {
             txt[key] = value
         }
         return NWListener.Service(name: DirectAdvert.instanceName(for: localPeer), type: DirectLinkService.bonjourType,
@@ -334,8 +352,20 @@ public final class DirectLinkTransport: NearbyTransport {
 
     // MARK: - Client: browsing and joining
 
+    public func watchForRivals(_ watch: Bool) {
+        guard case .host = role, watch != isWatchingForRivals else { return }
+        isWatchingForRivals = watch
+        guard isRunning else { return }
+        if watch {
+            startBrowser()
+        } else {
+            browser?.cancel()
+            browser = nil
+        }
+    }
+
     private func startBrowser() {
-        restartTask?.cancel()
+        if case .client = role { restartTask?.cancel() }
         browser?.cancel()
         let made = NWBrowser(for: .bonjourWithTXTRecord(type: DirectLinkService.bonjourType, domain: nil),
                              using: Self.parameters())
@@ -343,6 +373,8 @@ public final class DirectLinkTransport: NearbyTransport {
             MainActor.assumeIsolated {
                 guard let self, let made, self.browser === made else { return }
                 switch state {
+                case _ where self.role != .client:
+                    break   // a host's look for rivals: its listener is what matters to people
                 case let .waiting(error):
                     NetworkLog.log("direct: browser waiting: \(error)")
                     self.report(error)
@@ -376,12 +408,17 @@ public final class DirectLinkTransport: NearbyTransport {
             if places[host.peer] == nil { hosts.append(host) }
             places[host.peer, default: []].append(result.endpoint)
         }
+        if case .host = role {
+            for host in hosts where rejoinToken != nil && host.rejoinToken == rejoinToken { onRival?(host.claim) }
+            return
+        }
+        hosts = DiscoveredHost.oncePerGame(hosts)
         // Keep the order hosts were first seen in, so the list doesn't shuffle.
         let old = discoveredHosts.map(\.peer)
         hosts.sort { (old.firstIndex(of: $0.peer) ?? .max, $0.peer) < (old.firstIndex(of: $1.peer) ?? .max, $1.peer) }
         endpoints = places
         if hosts != discoveredHosts { discoveredHosts = hosts }
-        if let target = reconnectTarget, places[target] != nil { retryReconnect() }
+        if reconnectTarget != nil { retryReconnect() }
     }
 
     public func invite(_ host: DiscoveredHost) {
@@ -450,9 +487,23 @@ public final class DirectLinkTransport: NearbyTransport {
         "Couldn't join \(host.sessionName). Keep the phones close with Wi-Fi on. They don't need to be on the same Wi-Fi network."
     }
 
-    public func reconnect(to peer: PeerID) {
+    public func reconnect(to peer: PeerID) { reconnect(to: peer, game: nil) }
+
+    public var followsGame: Bool { role == .client }
+
+    public func sees(game: String?) -> Bool {
+        guard let game else { return false }
+        return discoveredHosts.contains { $0.rejoinToken == game }
+    }
+
+    public func giveUp(on host: PeerID) {
+        guard case .client = role, let link = linkByPeer[host] else { return }
+        close(link)
+    }
+
+    public func reconnect(to peer: PeerID, game: String?) {
         guard case .client = role, isRunning, !connectedPeers.contains(peer) else { return }
-        reconnectTarget = peer
+        reconnectTarget = (peer, game)
         if case .failed = joinState { joinState = .idle }
         if browser == nil { startBrowser() }
         reconnectTask?.cancel()
@@ -466,10 +517,11 @@ public final class DirectLinkTransport: NearbyTransport {
     }
 
     private func retryReconnect() {
-        guard let target = reconnectTarget, isRunning, !connectedPeers.contains(target) else { return }
-        if case .inviting = joinState { return }
-        guard let host = discoveredHosts.first(where: { $0.peer == target }) else { return }
-        invite(host)
+        guard let target = reconnectTarget, isRunning, connectedPeers.isEmpty else { return }
+        // The same game first, whoever hosts it now (`oncePerGame` left only its best host).
+        guard let host = discoveredHosts.first(where: { target.game != nil && $0.rejoinToken == target.game })
+                ?? discoveredHosts.first(where: { $0.peer == target.peer }) else { return }
+        invite(host)   // drops an attempt at the old host's phone if the game has moved on meanwhile
     }
 
     // MARK: - Sending
@@ -606,10 +658,8 @@ public final class DirectLinkTransport: NearbyTransport {
                 inviteAttempt = 0
                 connected(link, as: hello.peerID)
                 joinState = .connected(hello.peerID)
-                if reconnectTarget == hello.peerID {
-                    reconnectTarget = nil
-                    reconnectTask?.cancel()
-                }
+                reconnectTarget = nil
+                reconnectTask?.cancel()
                 // Joined: stop browsing to spare the radio. `reconnect(to:)` starts it again if the link drops.
                 restartTask?.cancel()
                 browser?.cancel()

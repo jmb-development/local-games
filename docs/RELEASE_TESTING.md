@@ -35,11 +35,27 @@ round against the computer, leave.
 - [ ] Host and join nearby; join over FaceTime with one tap from the SharePlay prompt.
 - [ ] Each lineup game: start it from the lobby, play a full round, **Play again**, then back to the lobby.
 - [ ] Leave mid-game on purpose from each side (host and guest): the other phone gets a clear message, not a hang.
-- [ ] Background the app for 10 seconds mid-game and come back: "Reconnecting…" then back in the same match.
+- [ ] Background the app on a guest for 10 seconds mid-game and come back: "Getting back to…" then back in the same match.
+- [ ] Host takeover, below.
 - [ ] One game against the computer in airplane mode (every lineup game has computer players except Sketch and
       Who Said It?).
 - [ ] VoiceOver on Home and one lobby: every button reads a sensible label.
 - [ ] Largest Dynamic Type size on Home, a lobby and one game's results: nothing clipped or overlapping.
+
+### Host takeover (three phones: A hosts, B and C join)
+
+The simulated phones in the tests cover the rules; only real ones show how iOS treats a sleeping radio. Do it once
+nearby and once on a FaceTime call.
+
+- [ ] A looks at another app for 5 seconds and comes back: nothing changes, A still hosts.
+- [ ] Swipe KTG closed on A mid-match. B and C show "Getting back to..." with who hosts next; within about 15 seconds that
+      phone says "You're hosting now", C is back in, and the match goes on from where it was, landscape games included.
+- [ ] Open KTG on A within a minute and a half and tap Rejoin: A is back in the same seat, now as a guest.
+- [ ] Lock A for 30 seconds mid-match instead, then unlock: A finds its seat by itself, with no second game in the Join
+      list on another phone.
+- [ ] Walk B (the next host) out of range for 30 seconds and back while A hosts: B ends up back in A's game.
+- [ ] A taps the X mid-match and picks "Leave, B hosts": B and C go straight on. Then "End for everyone" ends it.
+- [ ] Two phones only: close KTG on the host mid-match; the other phone hosts and waits, and Rejoin works.
 
 ## 2. Real-time games under lag
 
