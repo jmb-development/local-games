@@ -49,6 +49,8 @@ public struct Follower: Sendable, Hashable {
     public private(set) var spotSpeed = Vec2.zero
     /// How far it leans into a wait (0...1), easing in and out.
     public private(set) var lean = 0.0
+    /// When it was seen to get home (`homeFade(from:at:)`); nil while it is on the bases.
+    private var homeAt: Double?
 
     public init(at position: Vec2) {
         self.position = position
@@ -94,6 +96,29 @@ public struct Follower: Sendable, Hashable {
         lean = min(max(lean + (waiting ? 1 : -1) * max(dt, 0) / 0.2, 0), 1)
     }
 
+    /// Whether a runner heading home has still to get there, or is still fading off the plate.
+    func isStillScoring(at now: Double) -> Bool {
+        position.x < Self.home || homeAt.map { Baseball.homeFade(now - $0) > 0 } == true
+    }
+
+    /// A runner on the base path (in bases) who is as good as on the plate: the follower's last step onto it.
+    static let home = 4 - 1e-3
+
+    /// Whether this runner is drawn on the plate, on their way off the field.
+    var isHome: Bool { position.x >= Self.home && spot.x >= Self.home }
+
+    /// How much of a runner to draw once they have scored (`Baseball.homeFade`), after a step from `before`: all of
+    /// them until they are home, then fading from the moment they were seen to get there. Somebody already home when
+    /// first seen, or put there by a jump, is not drawn at all.
+    mutating func homeFade(from before: Double, at now: Double) -> Double {
+        guard isHome else {
+            homeAt = nil
+            return 1
+        }
+        if homeAt == nil, before < Self.home, before > Self.home - 0.5 { homeAt = now }
+        return homeAt.map { Baseball.homeFade(now - $0) } ?? 0
+    }
+
     private mutating func jump(to target: Vec2) {
         position = target
         spot = target
@@ -109,8 +134,8 @@ struct SceneFollow {
     var runnersAt: Double?
     /// The play the runners' keys (their starting bases) belong to (`followedRunners`).
     var runnersPitch: Int?
-    /// Runners from the play before still running in to score once the next pitch's view took them off the
-    /// diamond, keyed below zero.
+    /// Runners from the play before still running in to score (or fading off the plate) once the next pitch's view
+    /// took them off the diamond, keyed below zero.
     var ghosts: [Int: Follower] = [:]
     /// The next runner figure's `Follower.id`.
     var nextID = 1
@@ -144,8 +169,8 @@ extension BaseballClient {
                     before[near.key] = nil
                 }
             }
-            // Anyone left who was still on the way home finishes the run in (off the field once there).
-            for (key, f) in before where f.spot.x >= 4 - 1e-6 && f.position.x < 4 - 1e-3 {
+            // Anyone left who was still on the way home finishes the run in, and fades off the field once there.
+            for (key, f) in before where f.spot.x >= 4 - 1e-6 && f.isStillScoring(at: now) {
                 follow.ghosts[-1 - key - 4 * (follow.ghosts.count + 1)] = f
             }
             before = keyed
@@ -162,7 +187,10 @@ extension BaseballClient {
                 follow.nextID += 1
             }
             let target = Vec2(runner.s, 0)
+            let from = f.position.x
             f.step(to: target, dt: dt, limits: limits)
+            // Scored: faded off the plate, not gone the frame they touch it (a home run's batter waits there).
+            if !runner.staysHome { drawn[i].homeFade = f.homeFade(from: from, at: now) }
             // Stopped by the play off the bag (and off their lead-off), not out: waiting, leaning toward where
             // they are headed.
             let base = Int(runner.s.rounded(.down))
@@ -183,13 +211,16 @@ extension BaseballClient {
         }
         follow.runners = next
         for (key, var f) in follow.ghosts {
+            let from = f.position.x
             f.step(to: Vec2(4, 0), dt: dt, limits: Follower.runner)
-            if f.position.x >= 4 - 1e-3 || view?.phase == .switchSides || view?.phase == .over {
+            let fade = f.homeFade(from: from, at: now)
+            if fade <= 0 || view?.phase == .switchSides || view?.phase == .over {
                 follow.ghosts[key] = nil
             } else {
                 follow.ghosts[key] = f
                 var ghost = DrawnRunner(start: key, s: f.position.x, visible: true)
                 ghost.id = f.id
+                ghost.homeFade = fade
                 drawn.append(ghost)
             }
         }

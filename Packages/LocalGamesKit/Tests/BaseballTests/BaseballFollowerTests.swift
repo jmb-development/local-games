@@ -101,6 +101,38 @@ final class BaseballFollowerTests: XCTestCase {
         XCTAssertEqual(f.position.x, spot + 3.9, accuracy: 1e-9)
     }
 
+    /// A runner who scores is seen on the plate for a moment, fading (never brighter again, never moving off it), and
+    /// is then gone for good, whether the play is still on or the next pitch has come up meanwhile.
+    func testAScorerFadesOffThePlate() throws {
+        var scorers = 0
+        for seed in UInt64(1)...12 {
+            // Each runner figure drawn on the plate: when they got there, and how much of them was last drawn.
+            var home: [Int: (at: Double, fade: Double, last: Double)] = [:]
+            var ran = Set<Int>()
+            _ = try MotionProbe.play(seed: seed, bases: 7, computerRuns: true, watch: { phone, now in
+                for runner in phone.followedRunners(at: now) where runner.visible && !runner.out && !runner.staysHome {
+                    if runner.s < 3.99 {
+                        XCTAssertEqual(runner.homeFade, 1, "all there until home, seed \(seed)")
+                        XCTAssertNil(home[runner.id], "back on the bases after scoring, seed \(seed)")
+                        ran.insert(runner.id)
+                    } else if runner.homeFade > 0, runner.homeFade < 1 {
+                        XCTAssertTrue(ran.contains(runner.id), "faded in from nowhere, seed \(seed)")
+                        let was = home[runner.id] ?? (now, 1, now)
+                        XCTAssertLessThanOrEqual(runner.homeFade, was.fade, "seed \(seed)")
+                        XCTAssertLessThan(now - was.last, 0.05, "gone and back, seed \(seed)")
+                        home[runner.id] = (was.at, runner.homeFade, now)
+                    }
+                }
+            })
+            for (_, seen) in home where seen.fade < 0.1 {
+                scorers += 1
+                XCTAssertGreaterThan(seen.last - seen.at, 0.2, "long enough to see, seed \(seed)")
+                XCTAssertLessThan(seen.last - seen.at, 1, "seed \(seed)")
+            }
+        }
+        XCTAssertGreaterThan(scorers, 3)
+    }
+
     /// Runner on second, a fly someone can catch: the pad says to wait at second (no way "back"), the runner is
     /// drawn on or by the bag waiting, then after the catch says where to go; dropped, it says they're running.
     func testThePadOnAFlyWithARunnerOnSecond() throws {

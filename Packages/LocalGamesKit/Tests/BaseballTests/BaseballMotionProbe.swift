@@ -299,8 +299,8 @@ enum MotionProbe {
         // `SPOONBALL_RAW=1`: the spots as they were drawn before smooth running (`Follower`), for comparison.
         let raw = ProcessInfo.processInfo.environment["SPOONBALL_RAW"] == "1"
         for runner in raw ? client.drawnRunners(at: now) : client.followedRunners(at: now) {
-            // The scene shows a runner who has scored only if they stay on the plate (a home run's batter).
-            let shown = runner.visible && (runner.s < 4 || runner.staysHome)
+            // The scene shows a runner who has scored only while they fade off the plate (a home run's batter stays).
+            let shown = runner.visible && runner.homeFade > 0
             // A runner put out stands and fades (`DrawnRunner.fade`): not a stall.
             runners[runner.id] = (B.basePath(runner.s), runner.s, shown, runner.holding || runner.out)
         }
