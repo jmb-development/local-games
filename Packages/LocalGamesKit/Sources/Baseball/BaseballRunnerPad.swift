@@ -211,24 +211,31 @@ struct RunnerEdgeArrows: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
+    /// An arrow is up: redrawn at the display's rate so it moves with the camera. With every runner in the picture
+    /// there is nothing to draw, and it only looks for one to point at.
+    @State private var pointing = false
+
+    /// One arrow this frame: whose (by the base they started from), where, which way and the base they are going for.
+    private struct Arrow: Identifiable {
+        var id: Int
+        var point: CGPoint
+        var angle: Double
+        var base: Int
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: clock.isPaused)) { _ in
-            GeometryReader { geo in
-                Canvas { context, size in
-                    guard let shot = client.cameraShot else { return }
-                    let w = Float(size.width), h = Float(size.height)
-                    for dot in client.runnerDots(at: clock.now()) where !dot.standing {
-                        let field = Baseball.basePath(dot.s)
-                        // A runner behind the camera (by home, the camera out with an outfield ball) gets an arrow
-                        // too: `project` alone drops them (John's playtest: no arrows on outfield hits).
-                        let p = shot.projectForEdge(SpoonBallFraming.world(field, height: 1.2), width: w, height: h)
-                        guard let edge = SpoonBallRunnerEdge.place(p, width: w, height: h) else { continue }
-                        Self.draw(&context, at: CGPoint(x: CGFloat(edge.point.x), y: CGFloat(edge.point.y)),
-                                  angle: CGFloat(edge.angle), base: dot.target, tint: tint.color)
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: pointing ? 1.0 / 60 : 1.0 / 30, paused: clock.isPaused)) { _ in
+                // Worked out here each frame and laid out as plain views, as the picker's dots are.
+                let shown = arrows(on: geo.size)
+                ZStack {
+                    ForEach(shown) { arrow in
+                        RunnerEdgeArrow(angle: arrow.angle, base: arrow.base, tint: tint.color)
+                            .position(arrow.point)
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
+                .onChange(of: shown.isEmpty, initial: true) { _, none in pointing = !none }
             }
         }
         .ignoresSafeArea()
@@ -236,27 +243,64 @@ struct RunnerEdgeArrows: View {
         .accessibilityHidden(true)
     }
 
-    /// A team-colour disc with a chalk ring and the base's short name, and a chevron on its rim pointing at the
-    /// runner.
-    private static func draw(_ context: inout GraphicsContext, at c: CGPoint, angle: CGFloat, base: Int, tint: Color) {
-        let r: CGFloat = 17
-        let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-        context.fill(disc, with: .color(tint))
-        context.stroke(disc, with: .color(SpoonBallKit.Palette.chalk), lineWidth: 2.5)
-        let ux = cos(angle), uy = sin(angle)
-        let nx = -uy, ny = ux
-        let tip = CGPoint(x: c.x + ux * (r + 9), y: c.y + uy * (r + 9))
-        var nose = Path()
-        nose.move(to: CGPoint(x: c.x + ux * (r + 1) + nx * 7, y: c.y + uy * (r + 1) + ny * 7))
-        nose.addLine(to: tip)
-        nose.addLine(to: CGPoint(x: c.x + ux * (r + 1) - nx * 7, y: c.y + uy * (r + 1) - ny * 7))
-        nose.closeSubpath()
-        context.fill(nose, with: .color(tint))
-        context.stroke(nose, with: .color(SpoonBallKit.Palette.chalk), lineWidth: 2)
-        let label = base >= 4 ? "Home" : SpoonBallKit.BasePicker.Spot.allCases[base - 1].shortTitle
-        let text = Text(label).font(.system(size: base >= 4 ? 10 : 12, weight: .heavy, design: .rounded))
-            .foregroundStyle(ReadableLabel(on: tint))
-        context.draw(text, at: c)
+    private func arrows(on size: CGSize) -> [Arrow] {
+        guard let shot = client.cameraShot else { return [] }
+        let w = Float(size.width), h = Float(size.height)
+        return client.runnerDots(at: clock.now()).compactMap { dot -> Arrow? in
+            guard !dot.standing else { return nil }
+            let field = Baseball.basePath(dot.s)
+            // A runner behind the camera (by home, the camera out with an outfield ball) gets an arrow too: `project`
+            // alone drops them (a playtest: no arrows on outfield hits).
+            let p = shot.projectForEdge(SpoonBallFraming.world(field, height: 1.2), width: w, height: h)
+            guard let edge = SpoonBallRunnerEdge.place(p, width: w, height: h) else { return nil }
+            return Arrow(id: dot.start, point: CGPoint(x: CGFloat(edge.point.x), y: CGFloat(edge.point.y)),
+                         angle: Double(edge.angle), base: dot.target)
+        }
+    }
+}
+
+/// One edge arrow: a team-colour disc with a chalk ring and the base's short name, and a chevron on its rim pointing
+/// at the runner.
+private struct RunnerEdgeArrow: View {
+    /// The way it points (radians, 0 right, screen axes).
+    let angle: Double
+    let base: Int
+    let tint: Color
+
+    private static let radius: CGFloat = 17
+    private static let chalk = SpoonBallKit.Palette.chalk
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(tint)
+                .overlay { Circle().stroke(Self.chalk, lineWidth: 2.5) }
+                .frame(width: 2 * Self.radius, height: 2 * Self.radius)
+            Nose(radius: Self.radius)
+                .fill(tint)
+                .overlay { Nose(radius: Self.radius).stroke(Self.chalk, lineWidth: 2) }
+                .rotationEffect(.radians(angle))
+            Text(base >= 4 ? "Home" : SpoonBallKit.BasePicker.Spot.allCases[max(base, 1) - 1].shortTitle)
+                .font(.system(size: base >= 4 ? 10 : 12, weight: .heavy, design: .rounded))
+                .foregroundStyle(ReadableLabel(on: tint))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .frame(width: 60, height: 60)
+    }
+
+    /// The chevron on the rim of a disc of `radius` in the frame's middle, pointing right.
+    private struct Nose: Shape {
+        let radius: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: rect.midX + radius + 1, y: rect.midY + 7))
+            path.addLine(to: CGPoint(x: rect.midX + radius + 9, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.midX + radius + 1, y: rect.midY - 7))
+            path.closeSubpath()
+            return path
+        }
     }
 }
 

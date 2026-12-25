@@ -20,7 +20,8 @@ struct SpoonBallFeelTap: Equatable {
 
 /// The Out and Safe calls over the field (`SpoonBallFeel.Call`): a small cream chip with the word and its symbol
 /// (a cross for Out, a tick for Safe, so the colour is never the only cue), floating over the bag, the runner or
-/// the glove, projected through this frame's camera like the throw markers. Set down with a small pop (a fade
+/// the glove, projected through this frame's camera like the throw markers, at the display's rate so it stays on
+/// its spot while the camera moves. Set down with a small pop (a fade
 /// only under Reduce Motion) and gone in under a second. Only drawn while there is a call (`callIDs`), so it costs
 /// nothing between plays. Never touchable; VoiceOver hears the call in the HUD's call slot.
 struct SpoonBallFieldCalls: View {
@@ -34,12 +35,14 @@ struct SpoonBallFieldCalls: View {
     var body: some View {
         Group {
             if !feel.callIDs.isEmpty {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
-                    GeometryReader { geo in
-                        if let shot = client.cameraShot {
+                GeometryReader { geo in
+                    TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
+                        // Read here, once a frame (not in a closure SwiftUI may run later, or not again).
+                        let shot = client.cameraShot
+                        ZStack {
                             ForEach(feel.calls) { call in
-                                if let p = shot.project(call.at + SIMD3<Float>(0, Self.lift, 0),
-                                                        width: Float(geo.size.width), height: Float(geo.size.height)) {
+                                if let p = shot?.project(call.at + SIMD3<Float>(0, Self.lift, 0),
+                                                         width: Float(geo.size.width), height: Float(geo.size.height)) {
                                     SpoonBallFieldCall(out: call.out)
                                         .scaleEffect(call.scale(still: reduceMotion))
                                         .opacity(call.opacity)
@@ -47,6 +50,7 @@ struct SpoonBallFieldCalls: View {
                                 }
                             }
                         }
+                        .frame(width: geo.size.width, height: geo.size.height)
                     }
                 }
             }
