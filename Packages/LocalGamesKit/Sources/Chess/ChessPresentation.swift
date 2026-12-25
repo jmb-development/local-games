@@ -143,6 +143,19 @@ public enum ChessPresentation {
         }
     }
 
+    /// The square of the king whose side lost, for the mark on the final position; nil while the game goes on, and
+    /// for a draw.
+    public static func lostKing(_ view: Chess.PublicView, in position: Position) -> Square? {
+        view.outcome?.winner.flatMap { position.kingSquare(of: $0.opponent) }
+    }
+
+    /// A piece dragged from `from` and let go over `to` (nil: off the board) stays there: it is one legal move. False
+    /// means the piece goes back to its square: not a legal move, or a promotion still waiting for a choice.
+    public static func dropStays(from: Square, to: Square?, in position: Position) -> Bool {
+        guard let to else { return false }
+        return moves(from: from, to: to, in: position).count == 1
+    }
+
     // MARK: Move motion
 
     /// One piece travelling across the board.

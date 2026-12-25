@@ -57,6 +57,26 @@ final class ChessPresentationTests: XCTestCase {
         XCTAssertEqual(ChessPresentation.position(view(fen: "nonsense")).fen, Position.startFEN)
     }
 
+    func testTheLosingKingIsMarkedOnlyWhenSomeoneLost() throws {
+        let p = Position()
+        XCTAssertNil(ChessPresentation.lostKing(view(), in: p))
+        XCTAssertNil(ChessPresentation.lostKing(view(outcome: .stalemate), in: p))
+        XCTAssertEqual(ChessPresentation.lostKing(view(outcome: .resignation(winner: .white)), in: p)?.name, "e8")
+        XCTAssertEqual(ChessPresentation.lostKing(view(outcome: .checkmate(winner: .black)), in: p)?.name, "e1")
+    }
+
+    func testADroppedPieceStaysOnlyWhereItMayMove() throws {
+        let p = Position()
+        let e2 = Square("e2")!
+        XCTAssertTrue(ChessPresentation.dropStays(from: e2, to: Square("e4"), in: p))
+        XCTAssertFalse(ChessPresentation.dropStays(from: e2, to: Square("e5"), in: p))
+        XCTAssertFalse(ChessPresentation.dropStays(from: e2, to: e2, in: p), "put back down where it was")
+        XCTAssertFalse(ChessPresentation.dropStays(from: e2, to: nil, in: p), "let go off the board")
+        // A pawn on the last rank waits on its own square until a piece is chosen.
+        let promoting = try Position(fen: "4k3/P7/8/8/8/8/8/4K3 w - - 0 1")
+        XCTAssertFalse(ChessPresentation.dropStays(from: Square("a7")!, to: Square("a8"), in: promoting))
+    }
+
     func testPromotionMovesAreGroupedBySquare() throws {
         let p = try Position(fen: "8/P6k/8/8/8/8/8/4K3 w - - 0 1")
         XCTAssertEqual(ChessPresentation.moves(from: Square("a7")!, to: Square("a8")!, in: p).count, 4)

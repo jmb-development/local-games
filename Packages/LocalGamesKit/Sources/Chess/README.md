@@ -35,6 +35,9 @@ Two-player chess under full FIDE rules, plus a pure-Swift engine and a computer 
 - Game end: checkmate, stalemate, insufficient material (bare kings, a single minor piece, or only bishops all on one
   square colour), threefold repetition and the fifty-move rule (both automatic, no claim), resignation, draw by
   agreement, and forfeit when a player leaves.
+- When the game ends on the board, the final position stays up for `Chess.finalPositionDelay` (2 s) before the result:
+  the outcome is in the view at once, no action is accepted, and a player leaving then changes nothing. A forfeit has
+  its result at once.
 - Draw offers: one per player per move. Your offer stands through your own move; the opponent's next move declines it.
 - No chess clock: the game contract has no per-match settings yet. If one is added, a clock fits in `State`
   (remaining time per side + `.scheduleTick`).

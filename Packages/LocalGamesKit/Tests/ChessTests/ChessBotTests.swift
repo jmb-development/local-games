@@ -316,6 +316,26 @@ final class ChessBotTests: XCTestCase {
         }
     }
 
+    /// The person resigns while the computer is thinking: it does nothing more, and the results still come.
+    @MainActor
+    func testBotKeepsStillOverTheFinalPosition() async throws {
+        let players = [PlayerInfo].sample(2)
+        var seed: UInt64 = 1
+        while Chess.initialState(players: players, seed: seed).seats[0] != players[0].id { seed += 1 }
+        let human = players[0].id, botID = players[1].id
+        let arena = BotArena<Chess>(players: players,
+                                    seats: [human: .idle, botID: .custom(Self.bot(1, botID, seed: 1))], seed: seed)
+        try arena.send(.move(Move(uci: "e2e4")!), as: human)
+        try arena.send(.resign, as: human)
+        arena.advance(by: Chess.finalPositionDelay - 0.1)
+        XCTAssertFalse(arena.isOver)
+        XCTAssertEqual(arena.publicView().moveNumber, 1)
+        arena.advance(by: 0.2)
+        XCTAssertEqual(arena.result?.winners, [botID])
+        XCTAssertEqual(arena.acceptedActions[botID] ?? 0, 0)
+        XCTAssertTrue(arena.rejections.isEmpty, "\(arena.rejections)")
+    }
+
     @MainActor
     func testBotAnswersAnOfferMadeDuringItsOwnThinking() async throws {
         // Human is White; after 1. e4 the bot (Black) is thinking when White offers a draw: it declines and moves.
