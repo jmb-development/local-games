@@ -210,7 +210,7 @@ struct SharePlayCard: View {
 
     private var inviteText: some View {
         Text("Someone on the call doesn't have KTG?")
-            .font(.footnote)
+            .font(.ktg(.footnote))
             .foregroundStyle(AppTheme.Ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -237,8 +237,7 @@ struct SharePlayCard: View {
                 .frame(width: 18, height: 18)
                 .background(AppTheme.Accent.sage, in: .circle)
             Text(text)
-                .font(.caption.weight(.semibold))
-                .fontDesign(.rounded)
+                .font(.ktg(.caption, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -247,7 +246,7 @@ struct SharePlayCard: View {
         .padding(.trailing, AppTheme.Spacing.xs)
         .padding(.vertical, AppTheme.Spacing.xxs)
         .frame(maxWidth: dynamicTypeSize > .xxLarge ? nil : .infinity, alignment: .leading)
-        .background(AppTheme.Surface.oat, in: .capsule)
+        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
     }
 }
 
@@ -259,7 +258,7 @@ struct SharePlayBadge: View {
             .foregroundStyle(AppTheme.Label.onSage)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.vertical, 6)
-            .background(AppTheme.Accent.sage, in: .capsule)
+            .background(AppTheme.Accent.sage, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
             .accessibilityLabel(Text("Playing over the call with SharePlay"))
     }
 }

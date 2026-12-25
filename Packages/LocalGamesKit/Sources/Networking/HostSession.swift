@@ -117,6 +117,12 @@ public final class HostSession: PlaySession {
     }
     /// True for a session made by `vsComputer`: offline, the human against bots.
     public internal(set) var isVsComputer = false
+    /// A Learn session (`lesson(...)`): the next match starts with the Learn flag in its settings
+    /// (`GameSetting.isLesson`). Turned off once the lesson is over, so a rematch is an ordinary game.
+    public var isLesson = false
+    /// While true, real-time computer players don't act (a Learn session holds them back until the step that
+    /// needs them). Turn-based computer players always take their turns.
+    public var botsHeld = false
     /// People whose habits computer players learn (games whose bots learn, `HabitLearningGame`), in every match
     /// with at least one computer player. Usually just this phone's player. See `learnedHabits(for:)`.
     @ObservationIgnored public var learnsHabitsOf: Set<PlayerID> = []
@@ -382,7 +388,8 @@ public final class HostSession: PlaySession {
     /// the radio drops every phone. Stops the match's clocks (ticks and timers) and every seat-hold countdown, so
     /// nothing runs out and no game hears a huge `elapsed` while the host is away, and tells every phone a
     /// real-time match is paused (`LobbyState.isMatchPaused`) before the radio goes, so none keeps playing and
-    /// sending inputs to a host that has stopped.
+    /// sending inputs to a host that has stopped. Stops advertising while the app can still say so
+    /// (`wantsDiscoverable`), so no game is left showing on other phones after iOS ends this app.
     public func enterBackground() {
         guard !hasLeft else { return }
         pump.perform { [weak self] in

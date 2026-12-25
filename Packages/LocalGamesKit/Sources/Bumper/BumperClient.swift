@@ -109,6 +109,10 @@ public enum BumperInterpolation {
             p.vy = Easing.lerp(pa.vy, pb.vy, t)
             p.heading = AngleMath.lerpAngle(pa.heading, pb.heading, t)
             if let fb = pb.fall { p.fall = Easing.lerp(pa.fall ?? 0, fb, t) }
+            // The effect ring runs down smoothly (a fresh pickup, a share that went up, starts full at once).
+            if let eb = pb.effectShare, let ea = pa.effectShare, ea >= eb, pa.effect == pb.effect {
+                p.effectShare = Easing.lerp(ea, eb, t)
+            }
             return p
         }
         return out
@@ -159,6 +163,8 @@ public struct PuckPredictor {
     private var lastDecay: Double?
     private var butter: Vec2 = Vec2(1e6, 1e6)
     private var heavy = false
+    /// The live pan radius from the latest snapshot (for rim grip).
+    private var radius: Double = .infinity
 
     public init() {}
 
@@ -219,7 +225,7 @@ public struct PuckPredictor {
                 dashingUntil = max(t, first.time) + Double(Bumper.dashSteps) * Bumper.dt
             }
             let c = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(p, butter: butter), heavy: heavy,
-                                             dashing: t < dashingUntil)
+                                             dashing: t < dashingUntil, radius: radius)
             BumperPhysics.move(position: &p, velocity: &v, stick: s, conditions: c, dt: h)
             t += h
         }
@@ -229,9 +235,10 @@ public struct PuckPredictor {
 
     /// A snapshot of my puck arrived at `time`: re-predict from it.
     public mutating func reconcile(position server: Vec2, velocity serverVelocity: Vec2, dashAck: Int, butter: Vec2,
-                                   heavy: Bool, at time: Double) {
+                                   heavy: Bool, radius: Double = .infinity, at time: Double) {
         self.butter = butter
         self.heavy = heavy
+        self.radius = radius
         let start = time - rtt
         var p = server, v = serverVelocity
         // Presses the host has not processed yet, fired where they happened (or at the window start if older).
@@ -334,7 +341,8 @@ public final class BumperClient {
         guard buffer.insert(view, tick: view.tick, receivedAt: time) else { return }
         if view.phase == .fight, let mine = view.puck(me), mine.isActive {
             predictor.reconcile(position: mine.position, velocity: mine.velocity, dashAck: priv.dashAck,
-                                butter: view.butter, heavy: mine.effect == .iron, at: time)
+                                butter: view.butter, heavy: mine.effect == .iron, radius: view.radius,
+                                at: time)
         } else {
             predictor.reset()
         }

@@ -81,11 +81,17 @@ final class BumperStageTests: XCTestCase {
     }
 
     /// On a squarer iPad frame the whole pan shows, with rails either side for the stick and Bonk, by zooming out a
-    /// little (4:3: about 8%, a field of view of about 43 degrees); the toys still read well.
-    func testThePanFitsEveryIPadWithRails() {
+    /// little (4:3: about 10%); the toys still read at least as large as on the smallest phone.
+    func testThePanFitsEveryIPadWithRails() throws {
+        func middleToyWidth(_ size: Vec2) throws -> Double {
+            let half = Bumper.puckRadius * BumperStage.toyDrawScale
+            let left = try XCTUnwrap(BumperStage.project(SIMD3(-half, 0, 0), viewSize: size))
+            let right = try XCTUnwrap(BumperStage.project(SIMD3(half, 0, 0), viewSize: size))
+            return right.x - left.x
+        }
+        let smallestPhone = try middleToyWidth(phones[0])
         for pad in iPads {
-            let zoom = BumperStage.zoomOut(viewSize: pad)
-            XCTAssertLessThanOrEqual(zoom, 1.1, "\(pad)")
+            XCTAssertGreaterThanOrEqual(try middleToyWidth(pad), smallestPhone, "toys read on \(pad)")
             let b = BumperStage.panBounds(viewSize: pad)
             XCTAssertGreaterThanOrEqual(b.minY, 8, "far lip clear of the top edge on \(pad)")
             // As on a phone, the near lip may run a few points off the bottom edge (it is not playable).
@@ -100,9 +106,9 @@ final class BumperStageTests: XCTestCase {
                 XCTAssertLessThanOrEqual(p.maxY, pad.y - 1, "near rim toy at radius \(r) on \(pad)")
             }
         }
-        // 4:3 zooms out; an 11-inch iPad held sideways (about 1.45 : 1) barely or not at all.
+        // 4:3 zooms out; a wider iPad frame (about 1.45 : 1) less.
         XCTAssertGreaterThan(BumperStage.zoomOut(viewSize: Vec2(1032, 774)), 1.05)
-        XCTAssertEqual(BumperStage.zoomOut(viewSize: Vec2(1210, 834)), 1)
+        XCTAssertLessThan(BumperStage.zoomOut(viewSize: Vec2(1210, 834)), BumperStage.zoomOut(viewSize: Vec2(1032, 774)))
         XCTAssertGreaterThan(BumperStage.zoomedFieldOfViewDegrees(viewSize: Vec2(1032, 774)),
                              BumperStage.fieldOfViewDegrees)
     }

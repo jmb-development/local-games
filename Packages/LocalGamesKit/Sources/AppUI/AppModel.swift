@@ -29,7 +29,7 @@ public struct ActiveSession: Identifiable {
 /// App-wide state behind `RootView`: the profile, the game list, navigation, and the session in progress.
 ///
 /// Pure Swift (no SwiftUI), so hosting, solo play, joining and leaving are unit-tested on Linux with
-/// `InMemoryNetwork`. On device `makeHostTransport` returns a `MultipeerTransport` in the host role.
+/// `InMemoryNetwork`. On device `makeHostTransport` returns a `DirectLinkTransport` in the host role.
 @MainActor
 @Observable
 public final class AppModel {
@@ -79,6 +79,10 @@ public final class AppModel {
     }
     /// The `UserDefaults` key for `simulatedLag`.
     public static let simulatedLagKey = "LocalGames.simulatedLag"
+    /// A client transport for the Join and Rejoin screens (nil where no radio exists).
+    public func makeNearbyClient() -> (any NearbyTransport)? {
+        NearbyRadio.make(displayName: profile.name, role: .client)
+    }
     /// True in a debug build, or a Release build made with the `KTG_LABS` flag (`scripts/testflight.sh --labs`):
     /// these get Labs and testing aids like `simulatedLag`. A plain Release build (the one for the App Store) is
     /// false. A compile-time flag, not a runtime check, because App Review runs builds in the same sandbox as
@@ -100,6 +104,9 @@ public final class AppModel {
     /// `RejoinRecord` while it is fresh and no session is on screen. Refreshed at launch, when a session closes and by
     /// `refreshRejoinOffer()` (Home, coming back to the foreground).
     public private(set) var rejoinOffer: RejoinRecord?
+    /// The games this phone has played a match of (the lobby's how-to card starts closed for them). Saved in
+    /// `preferences` when the model has one.
+    public private(set) var playedGames: PlayedGames
 
     @ObservationIgnored private let store: any ProfileStore
     @ObservationIgnored private let preferences: UserDefaults?
@@ -113,8 +120,8 @@ public final class AppModel {
     @ObservationIgnored private let now: () -> Date
 
     /// Creates the model, loading (or creating and saving) the profile from `store`.
-    /// - Parameter hostTransport: how hosted sessions get their transport; defaults to `MultipeerTransport` where
-    ///   MultipeerConnectivity exists, otherwise a private in-memory transport.
+    /// - Parameter hostTransport: how hosted sessions get their transport; defaults to `DirectLinkTransport` where
+    ///   Network.framework exists, otherwise a private in-memory transport.
     /// - Parameter computerRecords: where vs-computer levels and records live; in memory unless given (the app
     ///   passes a `UserDefaultsComputerRecordStore`).
     /// - Parameter labsAvailable: whether Labs exists in this build (`isTestBuild` unless given).
@@ -146,6 +153,7 @@ public final class AppModel {
         self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
         self.rejoinStore = rejoin ?? preferences.map { UserDefaultsRejoinStore(defaults: $0) } ?? InMemoryRejoinStore()
         self.now = now
+        self.playedGames = PlayedGames.load(from: preferences)
         refreshRejoinOffer()
     }
 
@@ -192,6 +200,17 @@ public final class AppModel {
         store.save(updated)
     }
 
+    // MARK: - Played games
+
+    /// True when this phone has played a match of `gameID`.
+    public func hasPlayed(gameID: String) -> Bool { playedGames.contains(gameID) }
+
+    /// Records that a match of `gameID` started on this phone (call when a match begins).
+    public func markPlayed(gameID: String) {
+        guard playedGames.insert(gameID) else { return }
+        playedGames.save(to: preferences)
+    }
+
     // MARK: - Sessions
 
     /// Longest session name kept (player names are shorter, so "<name>'s game" always fits).
@@ -207,9 +226,7 @@ public final class AppModel {
         // Fresh for this game and advertised, so a friend's phone that was closed mid-game finds this host again
         // (`RejoinRecord`) without the host's lasting player id going out to everyone nearby.
         let rejoinToken = HostSession.makeRejoinToken()
-        #if canImport(MultipeerConnectivity)
-        (radio as? MultipeerTransport)?.rejoinToken = rejoinToken
-        #endif
+        if let nearby = radio as? any NearbyTransport { nearby.rejoinToken = rejoinToken }
         let transport = withSimulatedLag(radio)
         let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames,
                                   rejoinToken: rejoinToken)
@@ -225,6 +242,36 @@ public final class AppModel {
         guard game.info.supportsSolo else { return nil }
         let session = HostSession.solo(me: me, games: [game], sessionName: "\(game.info.title) solo")
         session.selectGame(game.id)
+        guard session.startGame() else {
+            session.leave()
+            return nil
+        }
+        present(session)
+        return session
+    }
+
+    // MARK: - Learn
+
+    /// The game has a Learn lesson: steps in `LessonCatalog`, and a way to play them (computer players to learn
+    /// against, or a walk-through of its own, `AnyGame.hasLessonDemo`).
+    public func hasLesson(_ game: AnyGame) -> Bool {
+        guard !LessonCatalog.steps(for: game.id).isEmpty else { return false }
+        #if os(iOS)
+        if game.hasLessonDemo { return true }
+        #endif
+        return game.supportsBots
+    }
+
+    /// Starts `game`'s Learn lesson: a match on this phone against the fewest easy computer players, who wait
+    /// (real-time games) until the lesson brings them in. The session container shows the steps
+    /// (`LessonCoachOverlay`). Nothing is recorded against the computer. `nil` for a game without computer players
+    /// (its lesson is a walk-through, `AnyGame.makeLessonDemo`).
+    @discardableResult
+    public func playLesson(_ game: AnyGame) -> HostSession? {
+        guard let support = game.info.botSupport,
+              let session = HostSession.lesson(me: me, game: game, opponents: support.opponents.lowerBound) else {
+            return nil
+        }
         guard session.startGame() else {
             session.leave()
             return nil
@@ -312,7 +359,7 @@ public final class AppModel {
     /// True while a vs-computer match is being played: leaving now counts as a loss.
     public var isMidComputerMatch: Bool {
         guard let host = activeSession?.session as? HostSession, host.isVsComputer,
-              case .playing = host.phase else { return false }
+              computerMatch?.session === host, case .playing = host.phase else { return false }
         return true
     }
 
@@ -550,11 +597,8 @@ public final class AppModel {
     }
 
     private static func defaultHostTransport(displayName: String, sessionName: String) -> any Transport {
-        #if canImport(MultipeerConnectivity)
-        return MultipeerTransport(displayName: displayName, role: .host(sessionName: sessionName))
-        #else
-        return InMemoryNetwork().addPeer(named: displayName)
-        #endif
+        NearbyRadio.make(displayName: displayName, role: .host(sessionName: sessionName))
+            ?? InMemoryNetwork().addPeer(named: displayName)
     }
 }
 

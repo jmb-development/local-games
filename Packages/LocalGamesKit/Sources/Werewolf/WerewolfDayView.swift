@@ -219,7 +219,7 @@ struct GameOverStage: View {
         let won = me.team != nil && me.team == view.winner
         VStack(spacing: AppTheme.Spacing.s) {
             VStack(spacing: AppTheme.Spacing.s) {
-                SaucerTile(systemImage: view.winner?.symbolName ?? "flag.checkered", tint: AppTheme.Accent.terracotta, size: 72)
+                SaucerTile(systemImage: view.winner?.symbolName ?? "flag.checkered", tint: AppTheme.Accent.boxRed, size: 72)
                 Text(view.winner?.victoryLine ?? "Game over")
                     .textRole(.displayLarge)
                     .foregroundStyle(AppTheme.Ink.primary)
@@ -246,7 +246,7 @@ struct GameOverStage: View {
         .overlay(alignment: .top) {
             if won {
                 ConfettiView(count: 24, seed: 9,
-                             colors: [AppTheme.Accent.butter, AppTheme.Accent.terracotta, KitchenPalette.chalk.color])
+                             colors: [AppTheme.Accent.butter, AppTheme.Accent.boxRed, KitchenPalette.chalk.color])
                     .frame(height: 360)
             }
         }

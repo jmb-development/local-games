@@ -22,6 +22,8 @@ struct BoardStage: View {
     @State private var sceneFrame: CGRect = .zero
     @State private var topFrame: CGRect = .zero
     @State private var barFrame: CGRect = .zero
+    /// Learn: the coach card stands on the bottom bar, so the camera frames the action above it.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -57,6 +59,9 @@ struct BoardStage: View {
                 WholeBoardButton(control: scene.control)
             }
             .frame(maxWidth: BoardHUD.maxWidth)
+            // First-time hints and Learn's coach card stand on top of the bar, over the board's lower edge, not
+            // over the top strips.
+            .gameHintSlot(.above)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.bottom, AppTheme.Spacing.xs)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
@@ -71,7 +76,8 @@ struct BoardStage: View {
     private var viewport: BoardViewport {
         guard sceneFrame.width > 0, sceneFrame.height > 0 else { return BoardViewport(width: 375, height: 667) }
         let top = topFrame.height > 0 ? topFrame.maxY - sceneFrame.minY : 0
-        let bottom = barFrame.height > 0 ? sceneFrame.maxY - barFrame.minY : 0
+        var bottom = barFrame.height > 0 ? sceneFrame.maxY - barFrame.minY : 0
+        if hints?.isLesson == true { bottom += BoardHUD.lessonCard }
         // Rounded to whole points, so a sub-point layout wobble doesn't re-frame the camera.
         return BoardViewport(width: sceneFrame.width.rounded(), height: sceneFrame.height.rounded(),
                              top: (top + BoardHUD.air).rounded(), bottom: (bottom + BoardHUD.air).rounded())
@@ -191,7 +197,7 @@ struct BoardStatusRow: View {
 
     var body: some View {
         let mine = view.isMyMove(me)
-        let tint: Color? = mine ? AppTheme.Accent.terracotta : nil
+        let tint: Color? = mine ? AppTheme.Accent.boxRed : nil
         let label = tint.map { Color.readableLabel(on: $0, in: environment) } ?? AppTheme.Ink.primary
         let height = CGFloat(BoardHUD.statusHeight)
         HStack(spacing: AppTheme.Spacing.xxs) {
@@ -379,11 +385,11 @@ struct BoardPathCueMarker: View {
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 14, weight: .heavy))
-            .foregroundStyle(AppTheme.Accent.terracotta)
+            .foregroundStyle(AppTheme.Accent.boxRed)
             .rotationEffect(.radians(angle))
             .frame(width: 30, height: 30)
             .background(AppTheme.Surface.card, in: .circle)
-            .overlay { Circle().strokeBorder(AppTheme.Accent.terracotta, lineWidth: 2) }
+            .overlay { Circle().strokeBorder(AppTheme.Accent.boxRed, lineWidth: 2) }
             .elevation(.contact)
     }
 }
@@ -405,7 +411,7 @@ struct EventLine: View {
             switch note.tone {
             case .good: return AppTheme.Accent.sage
             case .bad: return AppTheme.Accent.tomato
-            case .neutral, .spoon: return AppTheme.Accent.terracotta
+            case .neutral, .spoon: return AppTheme.Accent.boxRed
             }
         }()
         HStack(spacing: AppTheme.Spacing.xs) {

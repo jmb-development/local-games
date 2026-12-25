@@ -444,7 +444,7 @@ struct HoldEmActionBar: View {
                 Button { context.send(.sitIn) } label: {
                     Label("Sit back in", systemImage: "arrow.uturn.backward.circle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.hudCapsule(fill: AppTheme.Accent.terracotta, minHeight: Self.rowHeight))
+                .buttonStyle(.hudCapsule(fill: AppTheme.Accent.boxRed, minHeight: Self.rowHeight))
             } else if let legal = myLegal {
                 myTurn(legal)
                     .allowsHitTesting(!turnJustArrived)
@@ -538,7 +538,7 @@ struct HoldEmActionBar: View {
 
     /// Button colours: tokens, never player colours (the player's own colour is their seat outline).
     private static let callFill = AppTheme.Accent.sage
-    private static let raiseFill = AppTheme.Accent.terracotta
+    private static let raiseFill = AppTheme.Accent.boxRed
     private static let allInFill = AppTheme.Accent.tomato
 
     // MARK: My turn

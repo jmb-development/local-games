@@ -1,4 +1,5 @@
 import XCTest
+import AppUI
 import GameCore
 @testable import MemoryMatch
 
@@ -266,5 +267,40 @@ final class MemoryMatchPresentationTests: XCTestCase {
         XCTAssertEqual(MemoryMatchPresentation.bestMovesKey(cellCount: 16), "MemoryMatch.bestMoves.16")
         XCTAssertEqual(MemoryMatch.listText(["Ava", "Ben", "Cleo"]), "Ava, Ben and Cleo")
         XCTAssertEqual(MemoryMatch.movesText(1), "1 move")
+    }
+}
+
+/// Learn's Memory Match lesson: the steps that wait are the ones the game reports, and each report fires at its
+/// moment (the second card of a turn, a pair of my own).
+final class MemoryMatchLessonTests: XCTestCase {
+    private typealias Step = LessonCatalog.MemoryMatchStep
+
+    func testEveryStepThatWaitsIsOneTheGameReports() {
+        let waiting = Set(LessonCatalog.memoryMatch.filter { $0.advance == .whenDone }.map(\.id))
+        XCTAssertEqual(waiting, [Step.flipTwo, Step.pair])
+    }
+
+    func testTheSecondCardOfATurnIsTheSecondFlip() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 12)
+        let p = try XCTUnwrap(sim.current)
+        XCTAssertFalse(MemoryMatchPresentation.isSecondFlip(sim.view, inFlight: []))
+        XCTAssertTrue(MemoryMatchPresentation.isSecondFlip(sim.view, inFlight: [0]), "first card still on its way")
+        try sim.send(.flip(0), as: p)
+        XCTAssertTrue(MemoryMatchPresentation.isSecondFlip(sim.view, inFlight: []))
+        let other = (1..<sim.state.tiles.count).first { sim.state.tiles[$0].symbol != sim.state.tiles[0].symbol }!
+        try sim.send(.flip(other), as: p)
+        XCTAssertFalse(MemoryMatchPresentation.isSecondFlip(sim.view, inFlight: []), "a mismatch is showing")
+    }
+
+    func testAPairIsReportedOnlyForItsFinder() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 12)
+        let p = try XCTUnwrap(sim.current)
+        let q = try XCTUnwrap(sim.ids.first { $0 != p })
+        let partner = (1..<sim.state.tiles.count).first { sim.state.tiles[$0].symbol == sim.state.tiles[0].symbol }!
+        XCTAssertFalse(MemoryMatchPresentation.isPair(sim.view.lastEvent, by: p))
+        try sim.send(.flip(0), as: p)
+        try sim.send(.flip(partner), as: p)
+        XCTAssertTrue(MemoryMatchPresentation.isPair(sim.view.lastEvent, by: p))
+        XCTAssertFalse(MemoryMatchPresentation.isPair(sim.view.lastEvent, by: q))
     }
 }

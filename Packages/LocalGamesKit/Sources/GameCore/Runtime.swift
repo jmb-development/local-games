@@ -217,6 +217,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     private let _phoneSettings: (GameSettingValues) -> [PhoneSetting]
     #if os(iOS)
     private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
+    private let _makeLessonDemo: (@MainActor () -> AnyView)?
     #endif
 
     /// The choices each player makes for their own phone (`GameDefinition.phoneSettings(lobby:)`) under the
@@ -251,8 +252,24 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
             }
             return AnyView(G.makeView(ctx))
         }
+        _makeLessonDemo = Self.lessonDemoFactory(G.self)
         #endif
     }
+
+    #if os(iOS)
+    private static func lessonDemoFactory<G: GameUI>(_ game: G.Type) -> (@MainActor () -> AnyView)? {
+        guard let demo = G.self as? any LessonDemoGame.Type else { return nil }
+        return { lessonDemo(demo) }
+    }
+
+    @MainActor private static func lessonDemo<D: LessonDemoGame>(_ game: D.Type) -> AnyView {
+        AnyView(D.makeLessonDemo())
+    }
+
+    /// The game's Learn walk-through (`LessonDemoGame`), `nil` for a game that learns in a match.
+    @MainActor public func makeLessonDemo() -> AnyView? { _makeLessonDemo?() }
+    public var hasLessonDemo: Bool { _makeLessonDemo != nil }
+    #endif
 
     /// `settings`: the host's lobby picks for this game (`GameSetting`); validated before the game sees them.
     @MainActor public func makeHostRuntime(players: [PlayerInfo], seed: UInt64,

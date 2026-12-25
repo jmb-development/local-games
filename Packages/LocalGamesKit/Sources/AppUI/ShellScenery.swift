@@ -19,7 +19,7 @@ struct WoodBoard: View {
     /// Varies the grain.
     var seed: Int = 0
     /// Corner radius (inner shapes are concentric: outer radius minus padding).
-    var cornerRadius: CGFloat = AppTheme.Radius.card - AppTheme.Spacing.s
+    var cornerRadius: CGFloat = AppTheme.Radius.small
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -187,34 +187,57 @@ struct InviteShareButton: View {
 
 // MARK: - Seat pips
 
-/// The lobby at a glance: one small avatar per player in the room and a dashed empty circle per seat the chosen game
-/// still needs, so "who's here" and "how many more" read without words.
+/// The seat tray's colours: the punched cardboard insert of a game box (a darker kraft in light mode, a deeper navy
+/// in dark), with the slots pressed into it.
+enum SeatTray {
+    /// The tray.
+    static let fill = DesignTokens.Surface.tray.color
+    /// A punched slot, darker than the tray.
+    static let slot = DesignTokens.Surface.traySlot.color
+}
+
+/// Who's here as tokens sitting in the tray's punched slots, then the empty slots still needed (dashed). Tokens
+/// overlap a little when there are many.
 struct SeatPips: View {
     let players: [PlayerInfo]
     /// Empty seats to draw after the players.
     let openSeats: Int
-    var size: CGFloat = 28
+    var size: CGFloat = 32
 
     var body: some View {
-        HStack(spacing: -size * 0.18) {
+        HStack(spacing: players.count + openSeats > 5 ? -size * 0.12 : AppTheme.Spacing.xxs) {
             ForEach(players) { player in
-                PlayerAvatarView(player: player, size: size)
-                    .padding(2)
-                    .background(AppTheme.Surface.card, in: .circle)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                slot {
+                    PlayerAvatarView(player: player, size: size)
+                        .overlay { Circle().strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine) }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
             }
             ForEach(0..<max(0, openSeats), id: \.self) { _ in
-                Circle()
-                    .strokeBorder(AppTheme.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                    .frame(width: size, height: size)
-                    .padding(2)
-                    .background(AppTheme.Surface.oat, in: .circle)
-                    .padding(.leading, size * 0.3)
+                slot {
+                    Circle()
+                        .strokeBorder(AppTheme.Ink.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                        .frame(width: size * 0.8, height: size * 0.8)
+                }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(openSeats > 0 ? "\(players.count) here, \(openSeats) more needed"
                                                : "\(players.count) here"))
+    }
+
+    /// A punched slot: a darker circle with its top edge in shadow, the token sitting in it.
+    private func slot<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(width: size + 6, height: size + 6)
+            .background {
+                Circle()
+                    .fill(SeatTray.slot)
+                    .overlay {
+                        Circle().stroke(Color.black.opacity(0.25), lineWidth: 2).blur(radius: 1).offset(y: 1)
+                            .clipShape(Circle())
+                    }
+            }
     }
 }
 #endif

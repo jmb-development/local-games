@@ -127,6 +127,14 @@ public protocol GameUI: GameDefinition {
 
 #if os(iOS)
 import SwiftUI
+
+/// A game without computer players whose Learn mode is a walk-through on this phone alone: a small pretend round
+/// (Sketch's canvas, Who Said It?'s cards) that teaches each step and reports it done through `\.gameHints`, the
+/// way a match does. Games with computer players learn in a real match against held-back bots instead.
+public protocol LessonDemoGame: GameUI {
+    associatedtype LessonBody: View
+    @MainActor static func makeLessonDemo() -> LessonBody
+}
 #endif
 
 /// JSON coding shared by every layer so wire formats stay consistent.

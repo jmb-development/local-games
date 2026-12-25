@@ -196,7 +196,7 @@ struct SketchToolbar: View {
                     .frame(width: 34, height: 6)
                     .overlay(alignment: .leading) {
                         Capsule()
-                            .fill(inkLeft < 15 ? AppTheme.Accent.tomato : AppTheme.Accent.terracotta)
+                            .fill(inkLeft < 15 ? AppTheme.Accent.tomato : AppTheme.Accent.boxRed)
                             .frame(width: 34 * CGFloat(inkLeft) / 100, height: 6)
                     }
                 Text(inkLeft == 0 ? "No ink" : "Ink")

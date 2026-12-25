@@ -1,8 +1,8 @@
 # KTG — Architecture
 
 A native iOS app where nearby phones connect directly to each other (no server, no internet) and play
-party games together. One phone **hosts** a session; the others **join** over MultipeerConnectivity
-(Wi‑Fi + Bluetooth). Every phone shows the shared table plus that player's private hand.
+party games together. One phone **hosts** a session; the others **join** over peer-to-peer Wi‑Fi
+(Network.framework). Every phone shows the shared table plus that player's private hand.
 
 ## Repository layout
 
@@ -15,7 +15,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     Cards/                     playing-card model, deck, hand evaluators, CardView
     MentalPoker/               BigUInt + SRA commutative encryption + verifiable shuffle/deal protocol
     RealtimeKit/               fixed-step simulation helpers, interpolation, vector math for real-time games; the shared toy figure (ToyFigure)
-    Networking/                Transport protocol, InMemoryTransport (tests), MultipeerTransport (iOS), lobby + game sessions
+    Networking/                Transport protocol, InMemoryTransport (tests), DirectLinkTransport (iOS), lobby + game sessions
     AppUI/                     app shell: home, lobby, join, game container, game-over; shared screen template components
     TicTacToe/                 reference game (copy its shape)
     CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/   one module per game
@@ -55,13 +55,13 @@ swift test  --scratch-path /tmp/lg-build-$NAME --filter <YourModule>Tests
 ```
 
 Swift 6.0.3 toolchain, Swift **5 language mode** (tools-version 5.9). No external package dependencies — ever.
-SwiftUI, Combine, UIKit, MultipeerConnectivity, CoreHaptics, AVFoundation, OSLog do **not** exist on Linux.
+SwiftUI, Combine, UIKit, Network, CoreHaptics, AVFoundation, OSLog do **not** exist on Linux.
 
 **UI guard convention: every SwiftUI/UIKit file or block is wrapped in `#if os(iOS)`.** (If a task brief says
 `#if canImport(SwiftUI)`, use `#if os(iOS)` instead — the brief predates this rule.) Reason: the package also declares
 macOS so `swift test` works on a Mac, and that build must compile only logic, never views that use iOS-only APIs such
-as `fullScreenCover` or navigation-bar modifiers. Xcode builds the iOS app and compiles all views. MultipeerConnectivity
-code uses `#if canImport(MultipeerConnectivity)` (it exists on macOS too). Everything else — all game logic — must
+as `fullScreenCover` or navigation-bar modifiers. Xcode builds the iOS app and compiles all views. Network.framework
+code uses `#if canImport(Network)` (it exists on macOS too). Everything else — all game logic — must
 compile and be tested on Linux. `Observation` (`@Observable`) **is** available on Linux and is used by `GameViewContext`.
 
 XCTest on Linux: a `@MainActor` test method must be `async` (`func testX() async throws`). Synchronous
@@ -146,32 +146,49 @@ else { MinigameView().gameOrientation(.landscape) }              // ...landscape
 - If iOS has not rotated 1.5 s after a request (it normally does at once), a "Turn your phone sideways" pill shows.
 - Pure rules (`GameOrientation.resolved/combine/matches`) are tested in `AppUITests/GameOrientationTests`.
 
-## Design system (AppUI, "Warm Kitchen")
+### First-time hints (AppUI `GameHints.swift`, `GameHintView.swift`)
 
-The spec is `docs/ART_DIRECTION.md` (it wins over older code and comments). Warm linen / walnut screens, cream
-crockery cards, terracotta accent, a serif only for big moments, glass only on floating controls, player colours chosen
-for colour-blind separation plus a shape mark per player, and 3D tables lit by a warm window key and a cool fill.
-No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
+- On this phone's first match of a game, short hints teach its controls one at a time. All the copy is in
+  `GameHintCatalog` (by game id). `SessionContainerView` makes one `GameHints` per match (active only when
+  `AppModel.hasPlayed` was false before the match was recorded) and passes it down as `\.gameHints`.
+- A game reports with `hints?.complete(GameHintCatalog.ID.x)` (the player did it) and `hints?.cue(id, ready)` (its
+  moment: my turn, play on, an item in hand). A hint ends when done or after its time on screen; never on the wire.
+- Placement: the game's `.gameHintSlot(.below/.above/.center, busy:)`, else its toast slot (treated as a toast),
+  else the top. "Show hints again" in the How to play sheet restarts them. Tests: `AppUITests/GameHintsTests`,
+  `GameCatalogTests/GameHintCoverageTests` (every 1.0 game has hints).
+
+## Design system (AppUI: "Game Box" shell, "Warm Kitchen" worlds)
+
+The spec is `docs/ART_DIRECTION.md` (it wins over older code and comments). The shell is "Game Box": every game is a
+printed board-game box on a kraft cardboard shelf (a navy cupboard board in dark mode), with paper cards, 2 pt ink
+outlines, hard offset shadows, tight corners and a box-red accent; Bricolage Grotesque for display and Atkinson
+Hyperlegible for reading, both bundled. The game worlds stay "Warm Kitchen": toys on a real kitchen table, player
+colours chosen for colour-blind separation plus a shape mark per player. No puns, no emoji, no mascots, no bundled
+images: everything is drawn in code (the fonts are the only bundled files).
 
 - **Tokens, platform independent** (`AppUI/DesignTokens.swift`, unit-tested in `AppUITests/DesignTokensTests`):
   `HexColor` (0xRRGGBB, `luminance`, `contrast(with:)`, `mixed(with:amount:)`, `tinted(towardHorizon:)`),
-  `ThemeColor` (light / dark / Increase Contrast), `DesignTokens.Surface/Line/Ink/Accent` raw values,
-  `DesignTokens.label(on:)`, `KitchenPalette` (world colours: linen, gingham, woods, ceramic, glazes, steel, wall,
-  chalk, contact, foods, rubber...), `TeamColor` / `TeamStyle` (Kickabout Mint / Mustard, Spoon Ball Tomatoes / Basils,
-  with the required cream band), `AppTheme.Spacing` (xxs 4 ... xxxl 48, gutter 16), `AppTheme.Radius` (tiny 6, small 12,
-  tile 18, card 24, sheet 32), `AppTheme.Stroke`, `AppTheme.Elevation` (.resting / .lifted / .contact),
-  `AppTheme.Motion` numbers, `AppTheme.TabletopCamera`, `AppTheme.HUD`.
-- **SwiftUI** (`Theme.swift`, `KitchenStyle.swift`, `ButtonStyles.swift`): `AppTheme.Surface.base/card/raised/oat`,
-  `AppTheme.Line.hairline`, `AppTheme.Ink.primary/secondary/tertiary/onFill`, `AppTheme.Shadow.warm`,
-  `AppTheme.Accent.terracotta/sage/butter/duckEgg/tomato`, `AppTheme.Label.onTerracotta/...`, `AppTheme.accent`
-  (terracotta), `AppTheme.Motion.press/state/setDown/hop/screen/land` + `resolved(_:reduceMotion:)`,
-  `HexColor.color/uiColor`, `ThemeColor.color`; `.textRole(_:)` (display serif, cardTitle, eyebrow, hudNumeral,
-  countdown...), `.elevation(_:)`, `GlazeFinish` / `.glazeFinish(_:)`, `.cardSurface(...)`, `.selectionOutline(_:)`,
-  `SaucerTile`, `SectionHeader`, `ChipButton`, `InfoPill`, `.hudGlass(...)` (Reduce Transparency fallback), `HUDPill`,
-  `CountdownNumeral`, `PlayerMarkBadge` / `PlayerMarkSymbol` / `.playerMark(colorIndex:avatarSize:)`, `GinghamPattern`,
-  `TeaTowelRule`, `GraphicsContext.toyFill(_:colour:deep:lift:)`; button styles `.bigPrimary` / `.bigSecondary`
-  (floating glass), `.capsulePrimary` / `.capsuleSecondary` (opaque, inside content), `.pressable`, `.hudControl(...)`.
-  `AppBackground` is now plain `Surface.base`.
+  `ThemeColor` (light / dark / Increase Contrast), `DesignTokens.Surface/Line/Ink/Stamp/Accent` raw values (`Line.ink`
+  is the printed outline and hard shadow; `Surface.tray/traySlot` the lobby's seat tray), `DesignTokens.label(on:)`,
+  `BoxPalette` (the box art's fixed printing colours), `KitchenPalette` (world colours), `TeamColor` / `TeamStyle`,
+  `AppTheme.Spacing` (xxs 4 ... xxxl 48, gutter 16), `AppTheme.Radius` (tiny 3, small 5, tile 7, card 9, sheet 14),
+  `AppTheme.Stroke` (`ink` 2, `inkFine` 1.5, hairline 1), `AppTheme.Elevation` (.resting / .lifted with a hard
+  `printOffset`, .contact soft), `AppTheme.Motion` numbers, `AppTheme.TabletopCamera`, `AppTheme.HUD`.
+- **Fonts** (`AppUI/Fonts`, a package resource, with their OFL licences): `AppTypeface` (names, files, the Dynamic Type
+  base sizes; tested), `KTGFonts.register()` (called by `RootView`; registers them and the navigation bar title font;
+  the system font is the fallback if one fails), `Font.ktg(_:weight:)` (Atkinson) and `Font.ktgDisplay(_:condensed:heavy:)`
+  (Bricolage), both `relativeTo:` their text style.
+- **SwiftUI** (`Theme.swift`, `KitchenStyle.swift`, `ButtonStyles.swift`, `BoxArt.swift`): `AppTheme.Surface/Line/Ink/
+  Stamp/Shadow/Accent/Label`, `AppTheme.accent` (box red), `AppTheme.Motion.*` + `resolved(_:reduceMotion:)`;
+  `.textRole(_:)` (display roles, `boxTitle` / `spineTitle` printed capitals that fall back to regular width at
+  accessibility sizes, cardTitle, eyebrow in sentence case, HUD roles), `.elevation(_:)`, `.cardSurface(...)` (paper,
+  ink outline, hard shadow), `.printedEdge(_:)`, `SaucerTile` (a printed icon tile), `SectionHeader`, `ChipButton`,
+  `InfoPill`, `AppBackground` (kraft with generated fibre), `BoxArt` / `BoxArtKind` (drawn art for the featured
+  games, the plain printed field for the rest), `BoxLid`, `BoxSpine`, `BoxSideFacts`, `BoxLogo`, `SeatPips` (tokens in
+  the seat tray), `.hudGlass(...)`, `HUDPill`, `CountdownNumeral`, player marks, `GinghamPattern`,
+  `GraphicsContext.toyFill`; button styles `.bigPrimary` / `.bigSecondary` and `.capsulePrimary` /
+  `.capsuleSecondary` (printed blocks that press onto their shadow), `.pressable`, `.hudControl(...)`;
+  `ChromeCircleLabel` / `.printedChrome()` (the small printed chrome squares).
 - **Player colours** (`PlayerTint.swift`, values in GameCore `PlayerPalette`): same 8 indices and names;
   `PlayerTint(index:shade:)` with `.bright` / `.brightDark` / `.deep`, `PlayerTint(buttonIndex:)` = deep,
   `PlayerTint.markSymbol(forIndex:)` (circle, square, triangle, diamond, star, hexagon, seal, heart),
@@ -199,9 +216,18 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
   messages). The app uses it for the test-build **Fake FaceTime lag** setting (`SimulatedLag`, under Show
   experimental games), so FaceTime-like play can be felt with phones in one room. Nearby play only.
 - `SharePlayTransport` — play over FaceTime / Messages via GroupActivities; see "Playing over FaceTime (SharePlay)".
-- `MultipeerTransport` (iOS only) — service type `local-games`; host advertises, clients browse and invite.
-  MultipeerConnectivity remains the transport for v1 (it discovers over Wi‑Fi and Bluetooth with no setup); the
-  `Transport` protocol keeps the door open for a Network.framework / Wi‑Fi Aware transport later.
+- `NearbyTransport` (protocol on top of `Transport`: role, discovered hosts, join state, invite, rejoin token) is
+  what the Join and Rejoin screens and `AppModel` use; `NearbyRadio.make(displayName:role:)` builds the phone's one.
+  Shared limits and keys (`DiscoveredHost`, `InviteRetryPolicy`, name clamping) are in `NearbyService.swift`.
+- `DirectLinkTransport` (`#if canImport(Network)`), the only nearby radio since 1.1 — Network.framework over peer-to-peer
+  Wi-Fi, never cellular: Bonjour `_ktg-direct._tcp` (the TXT record carries the host's `PeerID`, session name and
+  rejoin token), one TCP connection per phone with fast keep-alive, frames of `DirectFrame` (kind byte + 4-byte
+  length) starting with a `DirectHello` each way. `.unreliable` rides the same connection but is skipped while
+  `maxUnreliableInFlight` sends to that phone are still queued. The pure half (`DirectLinkWire.swift`) is
+  testable on Linux. Wi-Fi only (no Bluetooth). It replaced MultipeerConnectivity (1.0, service `local-games`) after
+  issue 75: phones next to each other with no Wi-Fi network could see each other's games but never join. 1.0 phones
+  and 1.1 phones can't play together; the Join screen listens for 1.0's `_local-games._tcp` advertisements
+  (`OlderVersionScout`, never connects) and shows "ask them to update" when one is nearby.
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.

@@ -31,6 +31,8 @@ struct BumperView: View {
     @State private var stick: Vec2 = .zero
     @State private var bonks = 0
     private let clock = SystemClock()
+    /// First-time hints (roll, Bonk), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     init(context: GameViewContext<Bumper>) {
         self.context = context
@@ -64,8 +66,19 @@ struct BumperView: View {
         .animation(.smooth, value: view.phase)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
+            if hints?.isLesson == true { reportBonkedSomeone() }
         }
-        .onChange(of: stick) { _, _ in pushInput() }
+        .onChange(of: stick) { _, stick in
+            pushInput()
+            guard context.publicView.phase == .fight else { return }
+            if stick != .zero { hints?.complete(GameHintCatalog.ID.move) }
+            if stick.length >= 0.5 { hints?.complete(LessonCatalog.BumperStep.roll) }
+        }
+        // First-time hints once the fight is on (the opening tip says both in the countdown).
+        .onChange(of: canPlay, initial: true) { _, can in
+            hints?.cue(GameHintCatalog.ID.move, can)
+            hints?.cue(GameHintCatalog.ID.bonk, can)
+        }
         .task {
             // Controls go out on every change (above) and at least every 100 ms (the host drops silent inputs).
             while !Task.isCancelled {
@@ -104,6 +117,19 @@ struct BumperView: View {
         guard view.phase == .fight, view.puck(context.me)?.isActive == true else { return }
         context.send(client.dash(stick: stick, at: clock.now()))
         bonks += 1
+        hints?.complete(GameHintCatalog.ID.bonk)
+        hints?.complete(LessonCatalog.BumperStep.bonk)
+    }
+
+    /// Learn: my toy, mid-Bonk, has run into another one.
+    private func reportBonkedSomeone() {
+        let view = context.publicView
+        guard view.phase == .fight, let mine = view.puck(context.me), mine.isActive, mine.isDashing else { return }
+        let reach = 2 * Bumper.puckRadius + 8
+        let touching = view.pucks.contains { other in
+            other.id != context.me && other.isActive && other.position.distance(to: mine.position) <= reach
+        }
+        if touching { hints?.complete(LessonCatalog.BumperStep.bonkSomeone) }
     }
 
     private func countdownNumber(_ view: Bumper.PublicView) -> Int {

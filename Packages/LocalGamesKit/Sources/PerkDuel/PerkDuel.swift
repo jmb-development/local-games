@@ -27,7 +27,8 @@ public enum PerkDuel: GameDefinition {
     }
 
     /// Latest-state controls (spec 8.2). Presses are counters, so a late copy is harmless: each increase of
-    /// `jumps` is one jump press, of `dodges` one roll press, of `tap` one auto-aimed flick.
+    /// `jumps` is one jump press, of `dodges` one roll press, of `tap` one auto-aimed flick, of `shots` one flick
+    /// along `shotAim` (the aim thumb let go: aim and release).
     public struct DuelInput: Codable, Sendable, Hashable {
         /// Run, -1...1.
         public var mx: Double
@@ -39,16 +40,25 @@ public enum PerkDuel: GameDefinition {
         /// Aim vector; its length is the power 0.55...1. (0, 0) keeps the last aim.
         public var ax: Double
         public var ay: Double
-        /// The aim thumb is down.
+        /// Keep flicking at the fire interval while true (hold to fire). Computer players use it; a person's phone
+        /// aims with `aiming` and flicks on release (`shots`).
         public var fire: Bool
         public var tap: Int
+        /// The aim thumb is down and aiming (draws the arc, air-aim hover) without flicking.
+        public var aiming: Bool
+        /// Release flicks: each increase is one flick along `sx, sy` (direction times power, as `aim`).
+        public var shots: Int
+        public var sx: Double
+        public var sy: Double
 
         enum CodingKeys: String, CodingKey {
             case mx = "x", my = "y", jumpHeld = "j", jumps = "J", dodges = "d", ax = "u", ay = "v", fire = "f", tap = "t"
+            case aiming = "a", shots = "s", sx = "p", sy = "q"
         }
 
         public init(mx: Double = 0, my: Double = 0, jumpHeld: Bool = false, jumps: Int = 0, dodges: Int = 0,
-                    aim: Vec2 = .zero, fire: Bool = false, tap: Int = 0) {
+                    aim: Vec2 = .zero, fire: Bool = false, tap: Int = 0, aiming: Bool = false, shots: Int = 0,
+                    shotAim: Vec2 = .zero) {
             self.mx = mx
             self.my = my
             self.jumpHeld = jumpHeld
@@ -58,12 +68,38 @@ public enum PerkDuel: GameDefinition {
             ay = aim.y
             self.fire = fire
             self.tap = tap
+            self.aiming = aiming
+            self.shots = shots
+            sx = shotAim.x
+            sy = shotAim.y
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            mx = try c.decode(Double.self, forKey: .mx)
+            my = try c.decode(Double.self, forKey: .my)
+            jumpHeld = try c.decode(Bool.self, forKey: .jumpHeld)
+            jumps = try c.decode(Int.self, forKey: .jumps)
+            dodges = try c.decode(Int.self, forKey: .dodges)
+            ax = try c.decode(Double.self, forKey: .ax)
+            ay = try c.decode(Double.self, forKey: .ay)
+            fire = try c.decode(Bool.self, forKey: .fire)
+            tap = try c.decode(Int.self, forKey: .tap)
+            // Absent from wire version 2 inputs.
+            aiming = try c.decodeIfPresent(Bool.self, forKey: .aiming) ?? false
+            shots = try c.decodeIfPresent(Int.self, forKey: .shots) ?? 0
+            sx = try c.decodeIfPresent(Double.self, forKey: .sx) ?? 0
+            sy = try c.decodeIfPresent(Double.self, forKey: .sy) ?? 0
         }
 
         public var aim: Vec2 { Vec2(ax, ay) }
+        /// The aim of the newest release flick.
+        public var shotAim: Vec2 { Vec2(sx, sy) }
+        /// Aiming in any way: holding fire or aiming to release.
+        public var aimHeld: Bool { fire || aiming }
         public static let idle = DuelInput()
 
-        var isFinite: Bool { mx.isFinite && my.isFinite && ax.isFinite && ay.isFinite }
+        var isFinite: Bool { mx.isFinite && my.isFinite && ax.isFinite && ay.isFinite && sx.isFinite && sy.isFinite }
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -119,6 +155,8 @@ public enum PerkDuel: GameDefinition {
         public var lastSeq = 0
         /// The last `DuelInput.tap` value acted on.
         public var tapsSeen = 0
+        /// The last `DuelInput.shots` value acted on.
+        public var shotsSeen = 0
         /// Seat of the rival who last hurt or shoved this fighter this round, and when (`roundSteps`).
         public var lastHitBy: Int?
         public var lastHitAt = 0
@@ -219,6 +257,12 @@ public enum PerkDuel: GameDefinition {
         public var endedByDepartures = false
         /// The silent-seat check (spec 8.6) has run.
         public var silentChecked = false
+        /// A Learn match (`GameSetting.isLesson`): the computer players it is still holding back, until the first
+        /// input from any of them (the lesson lets them play). Meanwhile the round holds still: its clock goes round
+        /// the first `lessonClockLoop` steps again and again (the hazards keep their rhythm, the kettle never boils,
+        /// no time limit) and nobody is knocked out (health stops at 1, a fall sets you back). Nil in an ordinary
+        /// match and once they play.
+        public var lessonHeld: [PlayerID]?
         // Package scratch
         public var pea = PeaStateData()
         public var bodyData = BodyStateData()
@@ -258,7 +302,7 @@ public enum PerkDuel: GameDefinition {
         rules: """
         Everyone is a small toy figure in the kitchen with a pea flicker. Be the last one standing to win the round. The first player to win 5 rounds takes the match (4 rounds with three or four players). With three or four players the kitchen is wider, so there is room to spread out.
 
-        The left thumb moves: slide to run, push down to drop through a ledge. The right thumb aims: push toward where the pea should go and hold to keep flicking. Jump and Roll are the big buttons beside it. Press Jump to jump, press it again in the air for a second jump, and keep your thumb down to jump higher. Roll slips you through peas. After pressing either one, slide your thumb on to keep aiming without letting go. Holding aim while falling slows your fall for a moment, so you can line up a shot in the air.
+        The left thumb moves: slide to run, push down to drop through a ledge. The right thumb aims: drag toward where the pea should go, then let go to flick. Slide back to the middle before letting go to cancel, or just tap to flick at the nearest player. Jump and Roll are the big buttons beside it. Press Jump to jump, press it again in the air for a second jump, and keep your thumb down to jump higher. Roll slips you through peas. After pressing either one, slide your thumb on to aim, and let go to flick. Holding aim while falling slows your fall for a moment, so you can line up a shot in the air.
 
         Every hit shoves, and shoves harder the lower your health. Peas leave splats that change the footing. Plates tip, crackers break and loose things roll when they are hit or landed on.
 
@@ -270,7 +314,7 @@ public enum PerkDuel: GameDefinition {
         """,
         quickStart: [
             QuickStep(symbol: "target", text: "Flick peas to splat the others off the table"),
-            QuickStep(symbol: "hand.draw.fill", text: "Left thumb runs. Right thumb aims, jumps and rolls"),
+            QuickStep(symbol: "hand.draw.fill", text: "Left thumb runs. Right thumb drags to aim, lets go to flick"),
             QuickStep(symbol: "trophy.fill", text: "Last one standing, or most health at the end, wins"),
         ],
         symbol: "circle.hexagongrid.fill",
@@ -279,7 +323,8 @@ public enum PerkDuel: GameDefinition {
         tickRate: Tuning.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: false,
         // 2: wider maps for three or four players (`PublicView.wide`), which version 1 would draw and predict on
         // the two-player map; and the movement retune (run, roll, hover, ledge assist) its prediction lacks.
-        wireVersion: 2)
+        // 3: aim and release (`DuelInput.shots`, `aiming`), which a version 2 host would ignore: no flicks at all.
+        wireVersion: 3)
 
     // MARK: Setup
 
@@ -306,6 +351,28 @@ public enum PerkDuel: GameDefinition {
         return state
     }
 
+    /// A Learn match starts straight on round 1 with no starter perk, and holds still until its computer players
+    /// join in (`State.lessonHeld`). They never send an input before that, so the silent-seat check is off.
+    public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        var state = initialState(players: players, seed: seed)
+        let bots = players.filter(\.isBot).map(\.id)
+        guard GameSetting.isLesson(settings), !bots.isEmpty, state.phase != .finished else { return state }
+        state.lessonHeld = bots
+        state.silentChecked = true
+        if state.phase == .picking {
+            for i in state.fighters.indices {
+                state.fighters[i].offer = []
+                state.fighters[i].picksLeft = 0
+            }
+            startRound(&state)
+        }
+        return state
+    }
+
+    /// While a Learn match holds its computer players back, the round's clock runs round this many steps (12 s, a
+    /// whole number of every hazard's cycle, and well short of the kettle).
+    public static let lessonClockLoop = 360
+
     // MARK: Reduce
 
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
@@ -317,6 +384,7 @@ public enum PerkDuel: GameDefinition {
             guard seq >= 0, controls.jumps >= 0, controls.dodges >= 0, controls.tap >= 0 else {
                 throw GameError("Those controls arrived scrambled")
             }
+            if state.lessonHeld?.contains(player) == true { state.lessonHeld = nil }   // the lesson let them play
             let last = state.fighters[i].lastSeq
             if Tuning.isStale(seq: seq, last: last) { return [] }   // late copy
             // The phone rebuilt its screen: its press counters started again too, so take them as already seen

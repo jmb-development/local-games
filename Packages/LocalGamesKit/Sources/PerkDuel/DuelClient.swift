@@ -27,6 +27,7 @@ public struct DuelInputSender: Sendable {
             let wasStill = last.mx == 0 && last.my == 0, isStill = input.mx == 0 && input.my == 0
             changed = last.fire != input.fire || last.jumpHeld != input.jumpHeld || last.jumps != input.jumps
                 || last.dodges != input.dodges || last.tap != input.tap || wasStill != isStill
+                || last.aiming != input.aiming || last.shots != input.shots
                 || abs(last.mx - input.mx) > Self.moveStep || abs(last.my - input.my) > Self.moveStep
                 || abs(last.ax - input.ax) > 0.02 || abs(last.ay - input.ay) > 0.02
         } else {
@@ -124,6 +125,8 @@ public final class DuelClient {
     private var lastFlickAt = -Double.infinity
     private var tapsNoted = 0, tapsFlicked = 0
     private var tapAt = -Double.infinity
+    private var shotsNoted = 0, shotsFlicked = 0
+    private var shotAt = -Double.infinity
     private var lastAim: Vec2?
     private var arc: (key: [Int], points: [Vec2]?)?
 
@@ -148,7 +151,13 @@ public final class DuelClient {
     public var jumpHeld = false
     /// Direction times power; nil keeps the last aim.
     public var aim: Vec2?
+    /// Hold to fire (kept for tests and tools; the screen aims and releases).
     public var fire = false
+    /// The aim thumb is down and aiming: the arc shows and the figure hovers, nothing flicks until release.
+    public var aiming = false
+    /// Release flicks made, and the aim of the newest one.
+    public private(set) var shots = 0
+    public private(set) var shotAim: Vec2 = .zero
 
     public init(me: PlayerID, seatPlayers: [PlayerID]) {
         self.me = me
@@ -158,6 +167,12 @@ public final class DuelClient {
     public func pressJump() { jumps += 1 }
     public func pressRoll() { dodges += 1 }
     public func pressTap() { taps += 1 }
+    /// The aim thumb let go with `aim` (direction times power): one flick that way.
+    public func release(aim: Vec2) {
+        guard aim.isFinite, aim.lengthSquared > 1e-6 else { return }
+        shotAim = aim
+        shots += 1
+    }
 
     public var latest: PerkDuel.PublicView? { newest }
     public var rtt: Double { predictor.rtt }
@@ -270,7 +285,7 @@ public final class DuelClient {
 
     private var currentInput: PerkDuel.DuelInput {
         PerkDuel.DuelInput(mx: stick.x, my: stick.y, jumpHeld: jumpHeld, jumps: jumps, dodges: dodges,
-                           aim: aim ?? .zero, fire: fire, tap: taps)
+                           aim: aim ?? .zero, fire: fire, tap: taps, aiming: aiming, shots: shots, shotAim: shotAim)
     }
 
     public func action(at time: Double) -> PerkDuel.Action? {
@@ -329,7 +344,7 @@ public final class DuelClient {
             }
             if let aim, aim.lengthSquared > 1e-6 {
                 view.fighters[k].aim = aim.angle
-            } else if !fire {
+            } else if !fire && !aiming {
                 // The host turns a resting spoon with the figure; do it now rather than a round trip later.
                 view.fighters[k].aim = PerkDuel.restingAim(Vec2(angle: view.fighters[k].aim), facing: myBody?.facing ?? view.fighters[k].facing).angle
             }
@@ -704,20 +719,30 @@ public final class DuelClient {
         }
         if tapsFlicked > taps { tapsFlicked = taps }
         let tapPending = taps > tapsFlicked
-        guard fire || tapPending else { return }
+        if shots > shotsNoted {
+            shotsNoted = shots
+            shotAt = time
+        }
+        if shotsFlicked > shots { shotsFlicked = shots }
+        let shotPending = shots > shotsFlicked
+        guard fire || tapPending || shotPending else { return }
         guard let latest = newest, latest.phase == .combat, let seat = mySeat, let f = latest.fighter(seat: seat), f.alive,
               let world = room else {
-            tapsFlicked = taps   // as on the host: a tap outside the fight is not saved up
+            tapsFlicked = taps   // as on the host: a tap or release outside the fight is not saved up
+            shotsFlicked = shots
             return
         }
         guard !f.isFrozen else { return }   // the host keeps a tap until the ice is gone
         let stats = stats(seat: seat)
         let interval = max(stats.fireInterval, PerkDuel.Tuning.minFireInterval)
         var tapping = tapPending
+        var releasing = shotPending
         for _ in 0..<3 {
             var at = lastFlickAt + interval
             if tapping {
                 at = max(at, tapAt)
+            } else if releasing {
+                at = max(at, shotAt)
             } else if fire {
                 at = max(at, fireDownAt + PerkDuel.Tuning.firstFlickDelay)
             } else {
@@ -725,7 +750,8 @@ public final class DuelClient {
             }
             guard at <= time + 1e-9 else { break }
             if f.ammo - pendingVolleys <= 0 {
-                if tapping { tapsFlicked = taps }   // a tap on an empty bowl is spent
+                if tapping { tapsFlicked = taps }   // a tap or release on an empty bowl is spent
+                if releasing { shotsFlicked = shots }
                 break
             }
             let born = max(at, time - PerkDuel.Tuning.dt)
@@ -735,6 +761,9 @@ public final class DuelClient {
             if tapping, let auto = autoAim(from: from, seat: seat, stats: stats, view: latest, world: world) {
                 dir = auto
                 power = 1
+            } else if !tapping && releasing {
+                dir = shotAim.normalized
+                power = min(max(shotAim.length, PerkDuel.Tuning.minPower), 1)
             } else {
                 let a = lastAim ?? Vec2(angle: f.aim)
                 dir = a.normalized
@@ -747,6 +776,9 @@ public final class DuelClient {
             if tapping {
                 tapsFlicked = taps
                 tapping = false
+            } else if releasing {
+                shotsFlicked = shots
+                releasing = false
             }
         }
     }
@@ -827,7 +859,7 @@ public final class DuelClient {
     /// 0.05 s apart for the first 0.7 s, stopping at the first thing hit and running on through the first bounce
     /// when the pea has one. None inside a rival's pepper cloud.
     private func aimArc(_ view: PerkDuel.PublicView, world: World) -> [Vec2]? {
-        guard fire, view.phase == .combat || view.phase == .countdown, let seat = mySeat,
+        guard fire || aiming, view.phase == .combat || view.phase == .countdown, let seat = mySeat,
               let f = view.fighter(seat: seat), f.alive, let a = aim ?? lastAim, a.lengthSquared > 1e-6 else { return nil }
         let pos = f.position
         if view.objects.contains(where: { $0.kind == .pepperCloud && $0.owner != seat && $0.position.distance(to: pos) <= 64 }) {

@@ -341,6 +341,28 @@ final class PerkDuelClientTests: XCTestCase {
         }
     }
 
+    /// Aim and release: aiming shows the arc and flicks nothing; letting go makes one ghost along the release aim,
+    /// and the host flicks once too.
+    func testAReleaseMakesOneGhostAndOneHostFlick() {
+        for rtt in [0.0, 0.12] {
+            let link = Link(rtt: rtt)
+            var aimedFrames = 0, ghostsWhileAiming = 0
+            link.run(until: 2.0, script: { t, c in
+                c.aiming = t >= 0.5 && t < 0.9
+                c.aim = c.aiming ? Vec2(1, -1).normalized * 0.9 : nil
+                if t >= 0.9 && c.shots == 0 { c.release(aim: Vec2(1, -1).normalized * 0.9) }
+            }, each: { t, frame in
+                guard let frame, t > 0.5, t < 0.88 else { return }
+                if frame.aimArc != nil { aimedFrames += 1 }
+                ghostsWhileAiming += frame.shots.filter { $0.owner == 0 }.count
+            })
+            XCTAssertGreaterThan(aimedFrames, 0, "rtt \(rtt): the arc shows while aiming")
+            XCTAssertEqual(ghostsWhileAiming, 0, "rtt \(rtt): aiming alone flicks nothing")
+            XCTAssertEqual(link.client.myFlicks, 1, "rtt \(rtt)")
+            XCTAssertEqual(link.state.fighters[0].flickCount, 1, "rtt \(rtt): one host flick per release")
+        }
+    }
+
     /// A ghost the host never matches (a dud) is gone after `rtt + ghostGrace`.
     func testUnmatchedGhostFades() {
         let s = combatState(players: 2)

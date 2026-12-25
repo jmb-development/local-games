@@ -10,7 +10,6 @@ struct LobbyView: View {
     let model: AppModel
     let session: any PlaySession
     @State private var pickingGame = false
-    @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var kickTarget: PlayerInfo?
     /// The host has been alone for a while: offer Local Network help (a denied permission is silent).
@@ -33,9 +32,20 @@ struct LobbyView: View {
                 LobbyHeroCard(game: session.selectedGame?.info, isHost: host != nil, hostName: hostName,
                               isOnSharePlay: model.isOnSharePlay, players: lobby.players,
                               openSeats: openSeats, readiness: readiness,
-                              onRules: { showingRules = true },
                               onChange: host != nil ? { pickingGame = true } : nil)
                     .shellListRow(horizontal: AppTheme.Spacing.xxs)
+            }
+            // How to play the chosen game, for everyone while they wait: open the first time, one line after.
+            if let game = session.selectedGame {
+                Section {
+                    LobbyHowToCard(game: game.info,
+                                   startsExpanded: LobbyHowTo.startsExpanded(
+                                       hasQuickStart: !game.info.quickStart.isEmpty,
+                                       hasPlayed: model.hasPlayed(gameID: game.id),
+                                       accessibilityText: dynamicTypeSize.isAccessibilitySize))
+                        .id(game.id)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                }
             }
             // The selected game's lobby settings (Spoon Ball's difficulty): the host picks, everyone sees the pick.
             if let game = session.selectedGame, !game.settings.isEmpty {
@@ -132,9 +142,6 @@ struct LobbyView: View {
                 GamePickerSheet(games: host.games, selectedID: lobby.selectedGameID,
                                 playerCount: lobby.players.count) { id in host.selectGame(id) }
             }
-        }
-        .sheet(isPresented: $showingRules) {
-            if let game = session.selectedGame { RulesSheet(info: game.info) }
         }
         .confirmationDialog(kickTitle, isPresented: kickBinding, titleVisibility: .visible,
                             presenting: kickTarget) { (player: PlayerInfo) in
@@ -298,10 +305,10 @@ struct LobbyView: View {
                     .frame(width: 44, height: 44)
                     .background(AppTheme.Surface.card.opacity(0.6), in: .circle)
                 Text("Add computer player")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.ktg(.subheadline, weight: .semibold))
                 Spacer(minLength: 0)
                 Image(systemName: "plus")
-                    .font(.subheadline.weight(.bold))
+                    .font(.ktg(.subheadline, weight: .bold))
             }
             .foregroundStyle(AppTheme.Ink.primary)
             .padding(AppTheme.Spacing.s)
@@ -343,12 +350,12 @@ struct LobbyView: View {
                     // The reason sits above the button, never inside it.
                     if let reason = host.startBlockedReason {
                         Text(reason)
-                            .font(.footnote.weight(.semibold))
+                            .font(.ktg(.footnote, weight: .semibold))
                             .foregroundStyle(AppTheme.Ink.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, AppTheme.Spacing.s)
                             .padding(.vertical, AppTheme.Spacing.xxs)
-                            .background(AppTheme.Surface.base.opacity(0.9), in: .capsule)
+                            .background(AppTheme.Surface.base.opacity(0.9), in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                             .id(reason)
                             .transition(.opacity)
                     }
@@ -390,7 +397,7 @@ private struct InviteHint: View {
             Text("How friends join").textRole(.eyebrow)
             if steps.count == 1 {
                 Text(steps[0])
-                    .font(.footnote)
+                    .font(.ktg(.footnote))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -416,10 +423,11 @@ enum LobbyReadiness: Equatable {
     case inProgress
 }
 
-/// The top of the lobby: the chosen game's saucer set down on its wooden board (the "On FaceTime" badge in the
-/// board's corner on a call), the serif game title, its tagline and three-line quick start, who's here as seat pips with the empty seats still needed, and
-/// a status chip that turns sage with a check when the game can start. Someone who just joined sees "You joined
-/// Ava" above the title, so the first thing they read is that it worked. The host also gets How to play and Change.
+/// The top of the lobby, as the chosen game's box lid: its box art (the "On FaceTime" badge in the corner on a
+/// call), the title in printed capitals, its tagline, who's here as tokens in a punched seat tray with the empty
+/// seats still needed, and a status tag that turns green with a check when the game can start. Someone who just joined sees
+/// "You joined Ava" above the title, so the first thing they read is that it worked. The host also gets Change.
+/// How to play is the card under it (`LobbyHowToCard`).
 private struct LobbyHeroCard: View {
     let game: GameInfo?
     let isHost: Bool
@@ -428,69 +436,15 @@ private struct LobbyHeroCard: View {
     let players: [PlayerInfo]
     let openSeats: Int
     let readiness: LobbyReadiness
-    let onRules: () -> Void
     let onChange: (() -> Void)?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+        VStack(alignment: .leading, spacing: 0) {
             board
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                eyebrow
-                Text(title)
-                    .textRole(.displaySmall)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if let game {
-                    Text(game.tagline)
-                        .textRole(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    // How to play in three lines, so everyone waiting reads it before the host starts. At accessibility
-                    // text sizes the lines would push the players off screen, so they stay in the How to play sheet.
-                    if !game.quickStart.isEmpty, !dynamicTypeSize.isAccessibilitySize {
-                        QuickStartList(steps: game.quickStart, tint: AppTheme.color(for: game), compact: true)
-                            .padding(.top, AppTheme.Spacing.xs)
-                            .id(game.id)
-                    }
-                }
-            }
-            .padding(.horizontal, AppTheme.Spacing.xxs)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AppTheme.Spacing.s) {
-                    SeatPips(players: players, openSeats: openSeats)
-                    Spacer(minLength: 0)
-                    statusChip
-                }
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                    SeatPips(players: players, openSeats: openSeats)
-                    statusChip
-                }
-            }
-            .padding(.horizontal, AppTheme.Spacing.xxs)
-            if game != nil {
-                // One line normally; stacked at accessibility text sizes so labels never break.
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
-                    : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
-                layout {
-                    Button("How to play", systemImage: "questionmark.circle", action: onRules)
-                        .buttonStyle(.capsuleSecondary)
-                        .fixedSize(horizontal: true, vertical: false)
-                    if let onChange {
-                        Button("Change", systemImage: "arrow.left.arrow.right", action: onChange)
-                            .buttonStyle(.capsuleSecondary)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel(Text("Change game"))
-                    }
-                }
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
-            }
+            details
+                .padding(AppTheme.Spacing.s)
         }
-        .padding(AppTheme.Spacing.s)
         .cardSurface()
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: game?.id)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: readiness)
@@ -498,14 +452,59 @@ private struct LobbyHeroCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The board with the game's saucer set down on it (dropping in when the game changes), or an empty dashed
-    /// saucer while no game is chosen.
+    /// Under the art: the title and tagline, the seat tray and the host's Change.
+    private var details: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                eyebrow
+                Text(title)
+                    .textRole(game == nil ? .displaySmall : .boxTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if let game {
+                    Text(game.tagline)
+                        .textRole(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.xxs)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    SeatPips(players: players, openSeats: openSeats)
+                    statusChip
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    SeatPips(players: players, openSeats: openSeats)
+                    statusChip
+                }
+            }
+            .padding(AppTheme.Spacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(SeatTray.fill, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                    .strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine)
+            }
+            if game != nil, let onChange {
+                Button("Change", systemImage: "arrow.left.arrow.right", action: onChange)
+                    .buttonStyle(.capsuleSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel(Text("Change game"))
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    /// The lid's art, running edge to edge across the top of the card (a new game's art slides in when it
+    /// changes), or an empty dashed panel while no game is chosen.
     private var board: some View {
         ZStack(alignment: .topLeading) {
             Group {
                 if let game {
-                    SaucerTile(systemImage: game.symbol, tint: AppTheme.color(for: game), size: 76)
-                        .contactShadow(width: 76)
+                    BoxArt(info: game)
                         .id(game.id)
                         .transition(reduceMotion ? .opacity
                                     : .asymmetric(insertion: .offset(y: -18).combined(with: .opacity),
@@ -513,12 +512,13 @@ private struct LobbyHeroCard: View {
                 } else {
                     Image(systemName: isHost ? "square.grid.2x2" : "hourglass")
                         .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(AppTheme.Ink.tertiary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                         .symbolEffect(.pulse, options: .repeating, isActive: !isHost && !reduceMotion)
-                        .frame(width: 76, height: 76)
-                        .background(AppTheme.Surface.card.opacity(0.85), in: .circle)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(AppTheme.Surface.oat)
                         .overlay {
-                            Circle().strokeBorder(AppTheme.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                            Rectangle().strokeBorder(AppTheme.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                                .padding(AppTheme.Spacing.s)
                         }
                         .transition(.opacity)
                         .accessibilityHidden(true)
@@ -530,8 +530,12 @@ private struct LobbyHeroCard: View {
                     .padding(AppTheme.Spacing.xs)
             }
         }
-        .frame(height: 120)
-        .background { WoodBoard(seed: game?.boardSeed ?? 11) }
+        .frame(height: 132)
+        .clipped()
+        .overlay(alignment: .bottom) { Rectangle().fill(AppTheme.Line.ink).frame(height: AppTheme.Stroke.ink) }
+        // Edge to edge across the card's top, the card's outline drawn over its rim.
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: AppTheme.Radius.card, topTrailingRadius: AppTheme.Radius.card,
+                                          style: .continuous))
     }
 
     @ViewBuilder
@@ -543,7 +547,7 @@ private struct LobbyHeroCard: View {
                 Text("You joined \(hostName)").textRole(.eyebrow)
             } icon: {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.caption2.weight(.bold))
+                    .font(.ktg(.caption2, weight: .bold))
                     .foregroundStyle(AppTheme.Accent.sage)
             }
             .labelStyle(.titleAndIcon)
@@ -571,7 +575,12 @@ private struct LobbyHeroCard: View {
         .foregroundStyle(isReady ? AppTheme.Label.onSage : AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
         .frame(minHeight: 32)
-        .background(isReady ? AppTheme.Accent.sage : AppTheme.Surface.oat, in: .capsule)
+        .background(isReady ? AppTheme.Accent.sage : AppTheme.Surface.card,
+                    in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                .strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.inkFine)
+        }
         .accessibilityElement(children: .combine)
     }
 
@@ -653,7 +662,7 @@ private struct LobbyPlayerRow: View {
                 }
                 if let caption {
                     Text(caption)
-                        .font(.caption.weight(.semibold))
+                        .font(.ktg(.caption, weight: .semibold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
@@ -667,7 +676,7 @@ private struct LobbyPlayerRow: View {
                     .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
                     .padding(.horizontal, AppTheme.Spacing.xs)
                     .padding(.vertical, 3)
-                    .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
+                    .background(Color(buttonPaletteIndex: player.colorIndex), in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
             }
         }
         .padding(AppTheme.Spacing.s)
@@ -702,7 +711,7 @@ private struct LobbyPlayerRow: View {
             HStack(spacing: 4) {
                 Text(skillLabel ?? "Medium")
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption.weight(.bold))
+                    .font(.ktg(.caption, weight: .bold))
                     .imageScale(.small)
             }
             .textRole(.chip)
@@ -710,7 +719,7 @@ private struct LobbyPlayerRow: View {
             .lineLimit(1)
             .padding(.horizontal, AppTheme.Spacing.s)
             .frame(minHeight: 36)
-            .background(AppTheme.Surface.oat, in: .capsule)
+            .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
             // 36 pt capsule, 44 pt hit area.
             .padding(.vertical, AppTheme.Spacing.xxs)
             .contentShape(.rect)
@@ -751,20 +760,20 @@ struct GamePickerSheet: View {
                             } icon: {
                                 Image(systemName: problem == nil ? "person.2.fill" : "person.badge.clock")
                             }
-                            .font(.subheadline)
-                            .foregroundStyle(problem == nil ? AppTheme.Ink.secondary : AppTheme.Accent.terracotta)
+                            .font(.ktg(.subheadline))
+                            .foregroundStyle(problem == nil ? AppTheme.Ink.secondary : AppTheme.Accent.boxRed)
                         }
                         Spacer(minLength: 0)
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(AppTheme.Accent.terracotta)
+                                .font(.ktg(.title2))
+                                .foregroundStyle(AppTheme.Accent.boxRed)
                                 .accessibilityHidden(true)
                         }
                     }
                     .padding(AppTheme.Spacing.s)
                     .cardSurface(radius: AppTheme.Radius.tile, raised: selected, elevation: nil)
-                    .selectionOutline(selected ? AppTheme.Accent.terracotta : nil, radius: AppTheme.Radius.tile)
+                    .selectionOutline(selected ? AppTheme.Accent.boxRed : nil, radius: AppTheme.Radius.tile)
                     .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
                 }
                 .buttonStyle(.pressable)

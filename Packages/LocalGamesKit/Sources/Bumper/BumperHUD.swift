@@ -112,6 +112,12 @@ struct BumperHUD: View, Equatable {
                 bottomTip
             }
             .frame(maxWidth: max(size.width - 2 * rail, 280))
+            // First-time hints stand at the bottom edge between the thumbs, in the tips' place when it is free.
+            .overlay(alignment: .bottom) {
+                Color.clear
+                    .frame(height: 0)
+                    .gameHintSlot(.above, busy: (state.phase == .countdown && state.round == 1) || state.iAmOut)
+            }
             .padding(.bottom, 8)
         }
         .overlay { center(compact: true) }
@@ -151,7 +157,7 @@ struct BumperHUD: View, Equatable {
         } else if state.iAmOut {
             HUDPill(surface: .solid) {
                 Image(systemName: "flame.fill")
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                 Text("You're out this round")
                     .textRole(.cardTitle)
                     .lineLimit(1)
@@ -330,7 +336,7 @@ private struct RoundOverCard: View {
                 } else {
                     Image(systemName: "flame.fill")
                         .font(.system(size: 40, weight: .semibold))
-                        .foregroundStyle(AppTheme.Accent.terracotta)
+                        .foregroundStyle(AppTheme.Accent.boxRed)
                         .accessibilityHidden(true)
                 }
                 Text(title(featured: featured))

@@ -393,10 +393,10 @@ final class ReviewAdversarialTests: XCTestCase {
 
     func testDiscoveryStringsAreClampedByUTF8Bytes() async {
         let family = String(repeating: "👨‍👩‍👧‍👦", count: 60)          // 60 Characters, 1500 UTF-8 bytes
-        let clamped = MultipeerService.clamp(family, maxUTF8Bytes: 200)
+        let clamped = NearbyService.clamp(family, maxUTF8Bytes: 200)
         XCTAssertLessThanOrEqual(clamped.utf8.count, 200)
         XCTAssertTrue(family.hasPrefix(clamped), "never splits a character")
-        XCTAssertEqual(MultipeerService.clamp("Ava", maxUTF8Bytes: 200), "Ava")
+        XCTAssertEqual(NearbyService.clamp("Ava", maxUTF8Bytes: 200), "Ava")
     }
 
     func testEventDrivenGameAskingForUnreliableViewsGetsReliableOnes() async {

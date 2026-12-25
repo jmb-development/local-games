@@ -1,8 +1,11 @@
-# Runs the LocalGamesKit PR tier (TESTING.md) on Linux for pull requests that change the package. No macOS
-# runners: the iOS app is built and archived in Xcode on John's own machine.
+# Builds LocalGamesKit and all its tests on Linux for pull requests that change the package: a test that doesn't
+# compile, or code that only builds on Apple platforms, fails here in a couple of minutes. No macOS runners: the
+# iOS app is built and archived in Xcode on John's own machine.
 #
-# The slow tier (bot matches, learning, fuzz, sweeps, Labs games) never runs on its own: start it by hand with
-# Run workflow and tier "slow" or "all".
+# Pull requests don't run the tests. Swift's Linux XCTest loses a test's main-actor job in about one class run in
+# three (a toolchain bug; see scripts/ci-test.sh), so a Linux test run can't be trusted. The tests are run on a Mac
+# before every push (TESTING.md: scripts/test.sh). Run workflow with a tier tries a Linux test run anyway, one class
+# per process under a time limit with one retry: best effort.
 #
 # Where it runs: the repository variable CI_RUNS_ON if it is set (for example "ubuntu-latest"), otherwise John's
 # self-hosted Ubuntu runner with the "ubuntu-server" label. The build is kept in the runner's home directory
@@ -14,13 +17,14 @@ on:
     paths:
       - "Packages/**"
       - "scripts/test.sh"
+      - "scripts/ci-test.sh"
       - ".github/workflows/tests.yml"
   workflow_dispatch:
     inputs:
       tier:
-        description: "Which tests: pr (the PR tier), slow, or all"
+        description: "Also run tests (best effort on Linux): none, pr (the PR tier), slow, or all"
         type: choice
-        options: [pr, slow, all]
+        options: [none, pr, slow, all]
         default: pr
 
 concurrency:
@@ -33,19 +37,27 @@ defaults:
 
 jobs:
   test:
-    name: LocalGamesKit tests (Linux, ${{ inputs.tier || 'pr' }} tier)
+    name: LocalGamesKit ${{ (inputs.tier && inputs.tier != 'none') && format('tests (Linux, {0} tier)', inputs.tier) || 'build (Linux)' }}
     runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-server' }}
-    # The PR tier should take a few minutes; the extra room covers a first build with an empty cache.
-    timeout-minutes: ${{ (inputs.tier == 'slow' || inputs.tier == 'all') && 60 || 10 }}
+    # A build with a warm cache takes a couple of minutes; the room covers a first build with an empty cache.
+    timeout-minutes: ${{ (inputs.tier == 'slow' || inputs.tier == 'all') && 90 || (inputs.tier == 'pr' && 60 || 30) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Swift 6.0
+      - name: Set up Swift 6.2
         uses: swift-actions/setup-swift@v2
         with:
-          swift-version: "6.0"
+          swift-version: "6.2"
       - name: Build
         working-directory: Packages/LocalGamesKit
-        run: swift build --build-tests --scratch-path "$HOME/.cache/local-games/build" 2>&1 | tail -40
-      - name: Run the ${{ inputs.tier || 'pr' }} tier
-        timeout-minutes: ${{ (inputs.tier == 'slow' || inputs.tier == 'all') && 55 || 5 }}
-        run: SWIFT_TEST_SCRATCH="$HOME/.cache/local-games/build" scripts/test.sh ${{ inputs.tier || 'pr' }}
+        # The whole log goes to a file; on failure only the compile errors are shown (the tail used to hide them).
+        # A hand-started test run builds optimized (Spoon Ball's figure posing is far slower in a debug build).
+        run: |
+          config="${{ (inputs.tier && inputs.tier != 'none') && '-c release -Xswiftc -enable-testing' || '' }}"
+          if ! swift build --build-tests $config --scratch-path "$HOME/.cache/local-games/build" > "$RUNNER_TEMP/build.log" 2>&1; then
+            grep -E "error:" -A3 "$RUNNER_TEMP/build.log" | head -150
+            exit 1
+          fi
+      - name: Run the ${{ inputs.tier }} tier (best effort)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.tier != 'none' }}
+        # One class per process under a time limit, retried once if it runs out (scripts/ci-test.sh).
+        run: SWIFT_TEST_SCRATCH="$HOME/.cache/local-games/build" scripts/ci-test.sh ${{ inputs.tier }}

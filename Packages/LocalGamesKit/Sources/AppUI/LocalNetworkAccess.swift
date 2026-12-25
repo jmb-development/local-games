@@ -240,7 +240,7 @@ import Networking
 import Observation
 
 /// Watches whether iOS has denied Local Network access (`LocalNetworkAccess`), with a Network framework Bonjour
-/// browser for KTG's own service (`_local-games._tcp`, as MultipeerConnectivity advertises it). Starting it can raise
+/// browser for KTG's own service (`DirectLinkService.bonjourType`, as `DirectLinkTransport` advertises it). Starting it can raise
 /// the permission prompt, so start it only after `LocalNetworkPrimer` was shown. Tell it when the app becomes active
 /// or inactive (`appBecameActive`, `appResignedActive`): coming back starts a fresh check, so the screen goes away
 /// once access works. Stop it when the screen goes away.
@@ -258,7 +258,7 @@ final class LocalNetworkProbe {
         guard browser == nil else { return }
         let parameters = NWParameters()
         parameters.includePeerToPeer = true
-        let type = "_\(MultipeerService.serviceType)._tcp"
+        let type = DirectLinkService.bonjourType
         let b = NWBrowser(for: .bonjour(type: type, domain: nil), using: parameters)
         b.stateUpdateHandler = { [weak self] state in
             let signal: LocalNetworkAccess.Signal?

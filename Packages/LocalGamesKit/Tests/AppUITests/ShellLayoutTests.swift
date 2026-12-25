@@ -51,8 +51,9 @@ final class ShellLayoutTests: XCTestCase {
                 XCTAssertEqual(ScreenLayout.featuredColumns(contentWidth: width, accessibilityText: accessibility),
                                0, "width \(width)")
             }
-            XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: width, accessibilityText: false), 2)
-            XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: width, accessibilityText: true), 1)
+            // The shelf: one full-width spine per row on a phone, at any text size.
+            XCTAssertEqual(ScreenLayout.shelfColumns(contentWidth: width, accessibilityText: false), 1)
+            XCTAssertEqual(ScreenLayout.shelfColumns(contentWidth: width, accessibilityText: true), 1)
         }
     }
 
@@ -62,13 +63,13 @@ final class ShellLayoutTests: XCTestCase {
             let column = ScreenLayout.columnWidth(width: width, maxWidth: ScreenLayout.homeWidth)
             let content = column - 2 * gutter
             for accessibility in [false, true] {
-                // Game cards: more than a phone's two across without text sizes asking for fewer, and never
-                // narrower than a phone's grid card (about 170 pt).
-                let count = ScreenLayout.homeColumns(contentWidth: column, accessibilityText: accessibility)
+                // The shelf widens: more spines across than a phone's one unless big text asks for fewer, and
+                // a spine never narrower than about 280 pt (440 at accessibility sizes).
+                let count = ScreenLayout.shelfColumns(contentWidth: column, accessibilityText: accessibility)
                 XCTAssertGreaterThanOrEqual(count, 1)
-                if !accessibility { XCTAssertGreaterThan(count, 2, "width \(width)") }
-                let card = (content - Double(count - 1) * spacing) / Double(count)
-                XCTAssertGreaterThanOrEqual(card, accessibility ? 280 : 170, "width \(width)")
+                if !accessibility { XCTAssertGreaterThan(count, 1, "width \(width)") }
+                let spine = (content - Double(count - 1) * spacing) / Double(count)
+                XCTAssertGreaterThanOrEqual(spine, accessibility ? 440 : 270, "width \(width)")
 
                 // Featured: a grid of at least two across (or the sideways row at big text in a narrower column),
                 // each card at least the width the sideways row gives a phone's featured card, near enough.

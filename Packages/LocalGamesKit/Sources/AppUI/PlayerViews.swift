@@ -171,13 +171,12 @@ private struct PlayerStripItem: View {
                             .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
+                            .background(Color(buttonPaletteIndex: player.colorIndex), in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                             .offset(y: 6)
                     }
                 }
             Text(player.name)
                 .font(.caption.weight(isCurrent ? .bold : .medium))
-                .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .lineLimit(1)
                 // A twelve-letter name ("Snazzy Sloth") is a few points over the cap: shrink a little before cutting.
@@ -186,13 +185,13 @@ private struct PlayerStripItem: View {
                 .padding(.top, isMe ? AppTheme.Spacing.xs / 2 : 0)
             if let badge {
                 Text(badge)
-                    .font(.caption2.weight(.bold))
+                    .font(.ktg(.caption2, weight: .bold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .padding(.horizontal, AppTheme.Spacing.xs)
                     .padding(.vertical, 2)
                     .foregroundStyle(isMuted ? AppTheme.Ink.secondary : AppTheme.Ink.primary)
-                    .background(isMuted ? AppTheme.Surface.oat.opacity(0.6) : AppTheme.Surface.oat, in: .capsule)
+                    .background(isMuted ? AppTheme.Surface.oat.opacity(0.6) : AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                     .overlay {
                         if !isMuted {
                             Capsule().strokeBorder(Color(adaptivePaletteIndex: player.colorIndex).opacity(0.55), lineWidth: 1)

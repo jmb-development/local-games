@@ -34,17 +34,17 @@ struct AvatarBuilder: View {
                 options(.hair, names: AvatarLook.hairNames)
                 let cuts = AvatarLook.cutNames(hair: look.hair)
                 if cuts.count > 1 {
-                    Text("Cut").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+                    Text("Cut").font(.ktg(.subheadline, weight: .semibold)).foregroundStyle(AppTheme.Ink.secondary)
                     options(.cut, names: cuts, selectedValue: look.cutIndex)
                 }
                 swatches(.hairColor, colors: AvatarPalettes.hairColors, label: "Hair color")
             case .eyes:
                 options(.eyes, names: AvatarLook.eyesNames)
-                Text("Brows").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+                Text("Brows").font(.ktg(.subheadline, weight: .semibold)).foregroundStyle(AppTheme.Ink.secondary)
                 options(.brows, names: AvatarLook.browsNames)
             case .mouth:
                 options(.mouth, names: AvatarLook.mouthNames)
-                Text("Facial hair").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+                Text("Facial hair").font(.ktg(.subheadline, weight: .semibold)).foregroundStyle(AppTheme.Ink.secondary)
                 options(.facialHair, names: AvatarLook.facialHairNames)
             case .extras:
                 options(.extra, names: AvatarLook.extraNames)
@@ -79,7 +79,7 @@ struct AvatarBuilder: View {
                         AvatarPortrait(look: with(part, value), colorIndex: colorIndex)
                             .frame(width: 68, height: 68)
                             .overlay {
-                                Circle().strokeBorder(selected ? AppTheme.Accent.terracotta : .clear, lineWidth: 3)
+                                Circle().strokeBorder(selected ? AppTheme.Accent.boxRed : .clear, lineWidth: 3)
                                     .padding(-4)
                             }
                         Text(names[value])
@@ -102,7 +102,7 @@ struct AvatarBuilder: View {
     /// it. One row, or a grid of `columns` for a longer list.
     private func chips(_ part: AvatarLook.Part, names: [String], label: String, columns: Int? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+            Text(label).font(.ktg(.subheadline, weight: .semibold)).foregroundStyle(AppTheme.Ink.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns ?? names.count),
                       spacing: 8) {
                 ForEach(0..<part.count, id: \.self) { value in
@@ -117,7 +117,7 @@ struct AvatarBuilder: View {
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(selected ? AppTheme.Surface.oat : AppTheme.Surface.card, in: .capsule)
                             .overlay {
-                                Capsule().strokeBorder(selected ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                                Capsule().strokeBorder(selected ? AppTheme.Accent.boxRed : AppTheme.Line.hairline,
                                                        lineWidth: selected ? 3 : 1)
                             }
                             .contentShape(.capsule)
@@ -133,7 +133,7 @@ struct AvatarBuilder: View {
     /// A row of color dots for `part`.
     private func swatches(_ part: AvatarLook.Part, colors: [Color], label: String, big: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
+            Text(label).font(.ktg(.subheadline, weight: .semibold)).foregroundStyle(AppTheme.Ink.secondary)
             // Even rows: 8 skin or hair colors on one line, 10 shirt colors as two rows of 5.
             let perRow = colors.count > 8 ? (colors.count + 1) / 2 : colors.count
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: perRow), spacing: 8) {
@@ -149,7 +149,7 @@ struct AvatarBuilder: View {
                             .glazeFinish(Circle())
                             .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: 1) }
                             .overlay {
-                                Circle().strokeBorder(selected ? AppTheme.Accent.terracotta : .clear, lineWidth: 3).padding(-4)
+                                Circle().strokeBorder(selected ? AppTheme.Accent.boxRed : .clear, lineWidth: 3).padding(-4)
                             }
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(.rect)

@@ -61,11 +61,15 @@ struct FootballHUD: View, Equatable {
     let me: PlayerID
     let myTeam: Int?
     let players: [PlayerInfo]
+    /// A Learn lesson is running: its coach card hangs under the scoreboard and teaches the controls, so the
+    /// opening how-to strip stays off.
+    var isLesson = false
 
     static let centerWidth: CGFloat = 220
 
     static func == (a: FootballHUD, b: FootballHUD) -> Bool {
         a.state == b.state && a.me == b.me && a.myTeam == b.myTeam && a.players == b.players
+            && a.isLesson == b.isLesson
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The goal card clears after a moment (the board stays the story); a winning goal's card stays.
@@ -75,7 +79,9 @@ struct FootballHUD: View, Equatable {
         VStack(spacing: AppTheme.Spacing.xs) {
             Scoreboard(state: state, me: me, myTeam: myTeam, players: players)
                 .padding(.top, 6)
-            if state.phase == .countdown, state.isFirstKickoff, let myTeam {
+                // First-time hints hang under the scoreboard, in the opening tip's place once it has gone.
+                .gameHintSlot(.below, busy: state.phase == .countdown && state.isFirstKickoff)
+            if state.phase == .countdown, state.isFirstKickoff, !isLesson, let myTeam {
                 HowToTip(team: myTeam)
                     .transition(.opacity)
             }
@@ -150,8 +156,8 @@ struct FootballHUD: View, Equatable {
                     .contentTransition(.numericText(countsDown: true))
             }
             .frame(maxWidth: Self.centerWidth)
-            // Below the how-to strip on the first kickoff.
-            .padding(.top, state.isFirstKickoff ? 70 : 0)
+            // Below the how-to strip on the first kickoff, and below the coach card all through a lesson.
+            .padding(.top, state.isFirstKickoff || isLesson ? 70 : 0)
             .transition(.opacity)
         case .play:
             EmptyView()

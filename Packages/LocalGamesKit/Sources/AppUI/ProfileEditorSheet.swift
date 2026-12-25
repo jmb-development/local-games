@@ -59,7 +59,7 @@ struct ProfileEditorSheet: View {
                         nameField
                         Text(isWelcome ? "You can change this any time from Home."
                                        : "Friends see this name when you play together.")
-                            .font(.caption)
+                            .font(.ktg(.caption))
                             .foregroundStyle(AppTheme.Ink.secondary)
                             .multilineTextAlignment(.center)
                     }
@@ -120,7 +120,7 @@ struct ProfileEditorSheet: View {
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
             Text("Party games for friends in the same room or on a phone or FaceTime call. Everyone plays on their own device.")
-                .font(.subheadline)
+                .font(.ktg(.subheadline))
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -154,7 +154,7 @@ struct ProfileEditorSheet: View {
                     picks += 1
                 } label: {
                     Image(systemName: "shuffle")
-                        .font(.headline.weight(.bold))
+                        .font(.ktg(.headline, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.primary)
                         .frame(width: 44, height: 44)
                         .background(AppTheme.Surface.card, in: .circle)
@@ -173,8 +173,7 @@ struct ProfileEditorSheet: View {
     private var nameField: some View {
         HStack(spacing: AppTheme.Spacing.xs) {
             TextField(isWelcome ? model.profile.name : "Your name", text: $name)
-                .font(.title2.weight(.bold))
-                .fontDesign(.rounded)
+                .font(.ktg(.title2, weight: .bold))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
                 .textInputAutocapitalization(.words)
@@ -189,7 +188,7 @@ struct ProfileEditorSheet: View {
                 picks += 1
             } label: {
                 Image(systemName: "dice.fill")
-                    .font(.title3.weight(.semibold))
+                    .font(.ktg(.title3, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .symbolEffect(.bounce, value: picks)
                     .frame(width: 44, height: 44)
@@ -202,10 +201,11 @@ struct ProfileEditorSheet: View {
         .padding(.leading, AppTheme.Spacing.m)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .background(AppTheme.Surface.card, in: .capsule)
+        .background(AppTheme.Surface.card, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
         .overlay {
-            Capsule().strokeBorder(nameFocused ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
-                                   lineWidth: nameFocused ? AppTheme.Stroke.selected : AppTheme.Stroke.hairline)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                .strokeBorder(nameFocused ? AppTheme.Accent.boxRed : AppTheme.Line.ink,
+                              lineWidth: nameFocused ? AppTheme.Stroke.ink : AppTheme.Stroke.inkFine)
         }
         .animation(AppTheme.Motion.state, value: nameFocused)
     }
@@ -246,7 +246,7 @@ struct ProfileEditorSheet: View {
             }
             .animation(AppTheme.Motion.state, value: colorIndex)
             Text("If someone else already has it, the host picks another for you.")
-                .font(.caption)
+                .font(.ktg(.caption))
                 .foregroundStyle(AppTheme.Ink.secondary)
         }
     }

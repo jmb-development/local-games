@@ -99,7 +99,7 @@ struct SketchWordCard: View {
         .overlay(alignment: .top) {
             // An index card's ruled header line.
             Rectangle()
-                .fill(AppTheme.Accent.terracotta.opacity(0.45))
+                .fill(AppTheme.Accent.boxRed.opacity(0.45))
                 .frame(height: 1.5)
                 .padding(.top, 10)
         }
@@ -324,6 +324,8 @@ struct SketchRevealStage: View {
     var paperSide: CGFloat = CGFloat(SketchLayout.phoneRevealPaper)
     @State private var step = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A Learn lesson's coach card goes on the drawing (`lessonHintSlot`); nothing in a match.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -339,6 +341,9 @@ struct SketchRevealStage: View {
                     .opacity(step >= 2 ? 1 : 0)
                     .padding(.vertical, AppTheme.Spacing.xxs)
                     .accessibilityLabel(Text("The finished drawing"))
+                    // Learn's coach card sits on the drawing, clear of the word and the points, once the
+                    // drawing has been seen: the round-over step (the first reveal) leaves it at the top.
+                    .lessonHintSlot(.center, when: hints?.lessonStep?.id != LessonCatalog.SketchStep.next)
                 scorers(summary)
             } else {
                 SketchPlate {

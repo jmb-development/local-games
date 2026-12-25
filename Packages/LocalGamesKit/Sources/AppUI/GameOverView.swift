@@ -116,14 +116,14 @@ struct GameOverView: View {
                     }
                     .transition(.opacity)
                 } else {
-                    SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 72)
-                        .contactShadow(width: 72)
+                    BoxArt(info: game.info)
                         .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity)
             .frame(height: 132)
-            .background { WoodBoard(seed: game.info.boardSeed) }
+            .background(SeatTray.fill)
+            .printedEdge(RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous), elevation: nil)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showWinners)
             VStack(spacing: AppTheme.Spacing.xxs) {
                 Text(game.info.title).textRole(.eyebrow)
@@ -134,8 +134,7 @@ struct GameOverView: View {
                     .accessibilityAddTraits(.isHeader)
                 if let summary = StandingsFormatter.subtitle(rows) {
                     Text(summary)
-                        .font(.title3.weight(.semibold))
-                        .fontDesign(.rounded)
+                        .font(.ktg(.title3, weight: .semibold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .multilineTextAlignment(.center)
                 }
@@ -195,7 +194,7 @@ struct GameOverView: View {
             VStack(spacing: 6) {
                 if let reason = host.startBlockedReason {
                     Text(reason)
-                        .font(.footnote.weight(.semibold))
+                        .font(.ktg(.footnote, weight: .semibold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .multilineTextAlignment(.center)
                 }
@@ -301,15 +300,14 @@ private struct PodiumView: View {
                     PlayerAvatarView(player: row.playerInfo, size: row.rank == 1 ? 72 : 56, isHighlighted: row.rank == 1)
                         .playerMark(colorIndex: row.colorIndex, avatarSize: row.rank == 1 ? 72 : 56)
                     Text(row.isMe ? "\(row.name) (you)" : row.name)
-                        .font(.subheadline.weight(.bold))
-                        .fontDesign(.rounded)
+                        .font(.ktg(.subheadline, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     // The game's own line ("1:42.3", "3 knock-outs") so the podium says why, not just who.
                     if let detail = row.detail {
                         Text(detail)
-                            .font(.caption)
+                            .font(.ktg(.caption))
                             .foregroundStyle(AppTheme.Ink.secondary)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
@@ -370,8 +368,7 @@ private struct StandingRowView: View {
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
             Text(row.rankText)
-                .font(.headline.weight(.bold))
-                .fontDesign(.rounded)
+                .font(.ktg(.headline, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .frame(minWidth: 40, alignment: .leading)
@@ -384,20 +381,19 @@ private struct StandingRowView: View {
                         .foregroundStyle(AppTheme.Ink.primary)
                     if row.isBot {
                         Image(systemName: "cpu")
-                            .font(.caption.weight(.bold))
+                            .font(.ktg(.caption, weight: .bold))
                             .foregroundStyle(AppTheme.Ink.secondary)
                             .accessibilityLabel(Text("Computer player"))
                     }
                 }
                 if let detail = row.detail {
-                    Text(detail).font(.subheadline).foregroundStyle(AppTheme.Ink.secondary)
+                    Text(detail).font(.ktg(.subheadline)).foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
             Spacer(minLength: 0)
             if let score = row.scoreText {
                 Text(score)
-                    .font(.headline.weight(.bold))
-                    .fontDesign(.rounded)
+                    .font(.ktg(.headline, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(AppTheme.Ink.primary)
             }

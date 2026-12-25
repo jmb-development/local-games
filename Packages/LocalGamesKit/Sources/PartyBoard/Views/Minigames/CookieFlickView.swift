@@ -86,7 +86,7 @@ struct CookieFlickView: View {
                         let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
                         if i == CookieFlick.zones.count - 1 {
                             ctx.toyFill(disc, colour: ringColors[min(i, ringColors.count - 1)],
-                                        deep: AppTheme.Accent.terracotta.opacity(0.6), lift: 1)
+                                        deep: AppTheme.Accent.boxRed.opacity(0.6), lift: 1)
                         } else {
                             ctx.fill(disc, with: .color(ringColors[min(i, ringColors.count - 1)]))
                             ctx.stroke(disc, with: .color(AppTheme.Shadow.warm.opacity(0.2)), lineWidth: 1.5)

@@ -24,6 +24,9 @@ enum BumperColors {
     static let heatOuter = KitchenPalette.tomato.mixed(with: KitchenPalette.chocolate, amount: 0.22)
     /// The jelly pickup (a muted raspberry glaze, not a player colour).
     static let jelly = KitchenPalette.glazes[2].mixed(with: KitchenPalette.tomato, amount: 0.35)
+    /// The effect timer ring round a toy (`BumperStage.effectRingBars`): light enough to read on the dark iron.
+    static let timerIron = KitchenPalette.chalk
+    static let timerJelly = jelly.mixed(with: KitchenPalette.chalk, amount: 0.3)
     /// HUD tints for the pickups (deep enough for a readable label).
     static let ironHUD = Color(buttonPaletteIndex: 4)
     static let jellyHUD = Color(buttonPaletteIndex: 7)

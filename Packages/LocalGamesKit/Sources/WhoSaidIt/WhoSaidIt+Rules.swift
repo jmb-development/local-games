@@ -29,8 +29,10 @@ extension WhoSaidIt {
             guard !AnswerText.sanitize(text).isEmpty else { throw GameError("Write something first") }
         case .pass:
             guard state.phase == .writing else { throw GameError("Answers are closed") }
-        case let .guess(target):
+        case let .guess(answer, target):
             guard state.phase == .guessing else { throw GameError("It's not time to guess") }
+            guard let card = state.answers.first(where: { $0.id == answer }) else { throw GameError("That answer is gone") }
+            guard !card.authors.contains(player) else { throw GameError("That one's yours") }
             guard target != player else { throw GameError("Pick someone other than yourself") }
             guard state.active.contains(target) else { throw GameError("Pick someone who's still playing") }
         case .ready:
@@ -49,8 +51,8 @@ extension WhoSaidIt {
         case .pass:
             state.written[player] = nil
             state.passed.insert(player)
-        case let .guess(target):
-            state.guesses[player] = target
+        case let .guess(answer, target):
+            state.guesses[player, default: [:]][answer] = target
         case .ready:
             state.ready.insert(player)
         }
@@ -90,9 +92,10 @@ extension WhoSaidIt {
         case .writing:
             return finishWriting(&state)
         case .guessing:
+            state.answerIndex = 0
             return revealAnswer(&state)
         case .reveal:
-            return nextAnswer(after: state.answerIndex, state: &state)
+            return nextReveal(after: state.answerIndex, state: &state)
         case .roundEnd:
             return startRound(state.round + 1, state: &state)
         case .gameOver:
@@ -113,12 +116,13 @@ extension WhoSaidIt {
     /// Packs from mildest to cheekiest: ties go to the milder one.
     static let mildness: [Pack] = [.family, .mix, .catchUp, .spicy]
 
-    /// Most votes wins and ties go to the milder pack. Spicy needs more than half of the players at the table and
-    /// no Family vote against it (so the kids can't outvote a parent into it). No votes at all means Mix.
+    /// Most votes wins and ties go to the milder pack. Embarrassing (`.spicy`) needs every player at the table to vote
+    /// for it: one other vote, or one player who didn't vote, keeps it off, so three kids can't outvote a parent
+    /// into it. Without it the other votes decide; no votes at all means Mix.
     static func choosePack(votes: [Pack], players: Int) -> Pack {
         var counts: [Pack: Int] = [:]
         for pack in votes { counts[pack, default: 0] += 1 }
-        if let spicy = counts[.spicy], spicy * 2 <= players || (counts[.family] ?? 0) > 0 { counts[.spicy] = nil }
+        if let cheeky = counts[.spicy], cheeky < players || cheeky < votes.count { counts[.spicy] = nil }
         guard let top = counts.values.max() else { return .mix }
         return mildness.first { counts[$0] == top } ?? .mix
     }
@@ -169,26 +173,39 @@ extension WhoSaidIt {
         guard cards.count >= minimumAnswers || cards.contains(where: { !$0.coAuthors.isEmpty }) else {
             return [.announce("Not enough answers for that one. Next prompt!")] + startRound(state.round + 1, state: &state)
         }
-        state.answers = state.rng.shuffled(cards)
-        return startGuessing(at: 0, state: &state)
+        state.answers = state.rng.shuffled(cards).enumerated().map { i, card in
+            var card = card
+            card.id = i
+            return card
+        }
+        return startGuessing(&state)
     }
 
-    private static func startGuessing(at index: Int, state: inout State) -> [GameEffect] {
-        state.answerIndex = index
+    /// Every answer of the round at once: each player picks a writer for every card they didn't write. Nobody is
+    /// revealed until guessing ends, so no reveal narrows down the next answer.
+    private static func startGuessing(_ state: inout State) -> [GameEffect] {
+        state.answerIndex = 0
         state.guesses = [:]
         state.reveal = nil
-        return enter(.guessing, state: &state) + [.haptic(.light, players: state.active)]
+        _ = enter(.guessing, state: &state)
+        let duration = Timing.guessing(answers: state.answers.count)
+        state.phaseDuration = duration
+        state.phaseRemaining = duration
+        // Every card is shared by everyone still playing (one big jinx): nothing to guess, straight to the reveals.
+        if state.active.allSatisfy({ finishedGuessing($0, state) }) { return advance(&state) }
+        return [.scheduleTick(after: duration), .haptic(.light, players: state.active)]
     }
 
     /// Scores the current answer and shows who wrote it.
     private static func revealAnswer(_ state: inout State) -> [GameEffect] {
-        guard let answer = currentAnswer(state) else { return nextAnswer(after: state.answerIndex, state: &state) }
+        guard state.answers.indices.contains(state.answerIndex) else { return endRound(&state) }
+        let answer = state.answers[state.answerIndex]
         var lines: [GuessLine] = []
         var missed: [PlayerID] = []
         var authorPoints = 0
         let writers = answer.authors.filter { state.active.contains($0) }
         for player in state.active where !answer.authors.contains(player) {
-            guard let pick = state.guesses[player] else { missed.append(player); continue }
+            guard let pick = state.guesses[player]?[answer.id] else { missed.append(player); continue }
             let correct = answer.authors.contains(pick)
             lines.append(GuessLine(guesser: player, picked: pick, isCorrect: correct))
             if correct {
@@ -212,11 +229,17 @@ extension WhoSaidIt {
         return effects
     }
 
-    /// The next answer to guess, or the end of the round.
-    private static func nextAnswer(after index: Int, state: inout State) -> [GameEffect] {
+    /// The next writer to reveal, or the end of the round.
+    private static func nextReveal(after index: Int, state: inout State) -> [GameEffect] {
         if index + 1 < state.answers.count {
-            return startGuessing(at: index + 1, state: &state)
+            state.answerIndex = index + 1
+            return revealAnswer(&state)
         }
+        return endRound(&state)
+    }
+
+    /// The round summary, or the end of the match after the last round.
+    private static func endRound(_ state: inout State) -> [GameEffect] {
         guard state.round < state.roundCount else { return finish(&state) }
         state.reveal = nil
         state.guesses = [:]
@@ -253,10 +276,10 @@ extension WhoSaidIt {
         state.passed.remove(player)
         state.ready.remove(player)
         state.guesses[player] = nil
-        // Guesses for someone who is gone are handed back, so those players can pick again.
-        state.guesses = state.guesses.filter { $0.value != player }
 
-        if state.phase == .guessing || state.phase == .reveal {
+        if state.phase == .guessing {
+            // Picks of someone who is gone are handed back, so those players can pick again.
+            state.guesses = state.guesses.mapValues { $0.filter { $0.value != player } }
             // A shared (jinx) answer stays: the other writers can still tell the story.
             for i in state.answers.indices where state.answers[i].authors.contains(player) && state.answers[i].authors.count > 1 {
                 if state.answers[i].author == player {
@@ -265,16 +288,18 @@ extension WhoSaidIt {
                     state.answers[i].coAuthors.removeAll { $0 == player }
                 }
             }
-            // Their answers still to come are dropped: nobody could ask them about it.
-            let current = state.answerIndex
-            let kept = state.answers.enumerated().filter { $0.offset <= current || $0.element.author != player }
+        }
+        if state.phase == .guessing || state.phase == .reveal {
+            // Answers not revealed yet with no writer left are dropped: nobody could ask about them. During the
+            // reveals guessing is over, so picks and writers stay as they were: a pick of the leaver on a card still
+            // to come is scored as made (`revealAnswer` credits only writers still playing).
+            let current = state.phase == .reveal ? state.answerIndex : -1
+            let kept = state.answers.enumerated().filter { entry in
+                entry.offset <= current || entry.element.authors.contains(where: state.active.contains)
+            }
             state.answers = kept.map(\.element)
-            if state.phase == .guessing, state.answers.indices.contains(current), state.answers[current].author == player {
-                state.answers.remove(at: current)
-                if current < state.answers.count {
-                    return effects + startGuessing(at: current, state: &state)
-                }
-                return effects + nextAnswer(after: current - 1, state: &state)
+            if state.phase == .guessing && state.answers.isEmpty {
+                return effects + endRound(&state)
             }
         }
         effects += advanceIfEveryoneActed(&state)

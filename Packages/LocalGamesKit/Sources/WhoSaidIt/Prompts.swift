@@ -3,8 +3,8 @@ import Foundation
 /// Every prompt the game can deal, written for this app. Each line is "Prompt|quick pick|quick pick|quick pick":
 /// the quick picks are example answers a stuck player can tap (and then edit).
 ///
-/// Catch-up is for "so what's new with you"; Family is silly hypotheticals for every age; Spicy is a little
-/// cheeky (white lies, petty moments, crushes) and never explicit. Mix is Catch-up and Family together.
+/// Catch-up is for "so what's new with you"; Family is silly hypotheticals for every age; Embarrassing (`spicy`) is
+/// awkward stories, white lies and petty moments, never explicit. Mix is Catch-up and Family together.
 public enum WhoSaidItPrompts {
     public struct Prompt: Hashable, Sendable {
         public var text: String
@@ -260,12 +260,12 @@ public enum WhoSaidItPrompts {
         "The worst thing to find in your shoe|A frog|A lost grape|Cold spaghetti",
     ]
 
-    // MARK: - Spicy (a little cheeky, never explicit)
+    // MARK: - Embarrassing (awkward stories and white lies, never explicit)
 
     static let spicyLines: [String] = [
         "The pettiest thing I've ever done|Unfollowed someone over pizza|Took the last cookie on purpose|Pretended I didn't hear",
         "An excuse I used to get out of plans|My cat is sick|I'm not feeling well|Stuck in traffic, at home",
-        "The most embarrassing thing I've looked up online|How to boil water|Song lyrics I got wrong|How old is too old for a nap",
+        "The most embarrassing thing I've said to a stranger|You too, to a waiter|Love you, to a cashier|Hi! to the wrong person",
         "A white lie I tell all the time|I'm five minutes away|I love it!|I already ate",
         "Something I'd never admit at a family dinner|I never read the book|I hate the casserole|I forgot your birthday",
         "My most unpopular food opinion|Cereal is soup|Avocado is overrated|Pizza is better cold",
@@ -289,7 +289,7 @@ public enum WhoSaidItPrompts {
         "Something I judge people for, even though I shouldn't|Socks with sandals|Slow walkers|Bad parking",
         "My villain origin story|Someone ate my leftovers|The office printer|Slow Wi-Fi",
         "The worst thing I've said on a call while I thought I was muted|Not this again|Wake me up later|Who invited him?",
-        "What I'd do if nobody would ever find out|Dessert for breakfast|Skip the gym forever|Sing loudly at work",
+        "The most embarrassing way I've been caught singing|In the car at a red light|In a store aisle|On a call I thought was muted",
         "The most rebellious thing I did as a teenager|Dyed my hair|Stayed out past ten|Skipped class",
         "A habit of mine that would drive a roommate crazy|Cups everywhere|Singing in the shower|Eating their snacks",
         "My go-to excuse for being late|Traffic|Couldn't find my keys|What time did we say?",
@@ -309,7 +309,7 @@ public enum WhoSaidItPrompts {
         "The strangest compliment I've ever received|Nice elbows|You smell like soup|You'd make a good villain",
         "The most dramatic way to end a phone call|Hang up mid-word|Fake a tunnel|Say bye five times",
         "What my open browser tabs say about me|Too many recipes|Can't make up my mind|Planning a trip I'll never take",
-        "A thing I looked up at 3 a.m.|Do fish sleep?|Why am I awake?|Pizza near me",
+        "A question that kept me up at 3 a.m.|Do fish sleep?|Why am I awake?|Is cereal soup?",
         "The cringiest thing I did to impress someone|Pretended to like jazz|Tried to skateboard|Wrote a poem",
         "My most embarrassing celebrity crush|A cartoon fox|A weatherman|A TV chef",
         "The worst advice I ever followed|Cut your own bangs|It's fine, just jump|Wing the exam",

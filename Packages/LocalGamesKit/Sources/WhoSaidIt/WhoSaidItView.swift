@@ -23,8 +23,8 @@ struct WhoSaidItView: View {
     @State private var phaseStart = Date()
     /// The action on its way to the host, keyed by this player's accepted-action count.
     @State private var pending = PendingAction<Int>()
-    /// The guess tapped but not confirmed yet, so the tile lights at once.
-    @State private var pendingGuess: PlayerID?
+    /// Guesses tapped but not confirmed yet, by answer id, so each chip lights at once.
+    @State private var pendingPicks: [Int: PlayerID] = [:]
     @State private var draft = ""
     /// The player tapped "Change answer" (or "Answer after all") after sending.
     @State private var reopened = false
@@ -33,6 +33,8 @@ struct WhoSaidItView: View {
     /// while typing (`compactsWhileTyping`).
     @State private var space: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// First-time hints (answers are anonymous, how to guess), on this phone's first match only.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -67,7 +69,7 @@ struct WhoSaidItView: View {
         .animation(AppTheme.Motion.state, value: composerFocused)
         .onChange(of: view.phaseSerial) { _, _ in
             phaseStart = .now
-            pendingGuess = nil
+            pendingPicks = [:]
             pending.clear()
             if view.phase != .writing {
                 draft = ""
@@ -79,10 +81,21 @@ struct WhoSaidItView: View {
             draft = ""
             reopened = false
         }
-        .onChange(of: me.actionCount) { _, _ in pendingGuess = nil }
-        .onChange(of: context.lastError) { _, error in if error != nil { pendingGuess = nil } }
+        // A pick the host has confirmed no longer needs its pending copy.
+        .onChange(of: me.myPicks) { _, picks in
+            for pick in picks where pendingPicks[pick.answer] == pick.writer { pendingPicks[pick.answer] = nil }
+        }
+        .onChange(of: context.lastError) { _, error in if error != nil { pendingPicks = [:] } }
+        // First-time hints: while I write my first answer, and when the guessing first comes.
+        .onChange(of: view.phase == .writing && me.isPlaying && me.myAnswer == nil && !me.passed, initial: true) { _, writing in
+            hints?.cue(GameHintCatalog.ID.answer, writing)
+        }
+        .onChange(of: me.myAnswer != nil) { _, sent in hints?.complete(GameHintCatalog.ID.answer, when: sent) }
+        .onChange(of: view.phase == .guessing && me.isPlaying, initial: true) { _, guessing in
+            hints?.cue(GameHintCatalog.ID.guess, guessing)
+        }
         .releasesPending($pending, error: context.lastError)
-        .sensoryFeedback(.selection, trigger: pendingGuess)
+        .sensoryFeedback(.selection, trigger: pendingPicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: me.myAnswer) { old, new in old == nil && new != nil }
         // A new prompt: once its card has landed, open the keyboard so people can start typing straight away.
         .task(id: view.phaseSerial) {
@@ -123,10 +136,12 @@ struct WhoSaidItView: View {
                                                                 height: Double(space.height)))
                 .transition(.opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)))
         case .guessing:
-            GuessingStage(context: context, pendingGuess: pendingGuess) { target in
-                guard !isSending else { return }
-                pendingGuess = target
-                send(.guess(target))
+            GuessingStage(context: context, pendingPicks: pendingPicks) { answer, writer in
+                // Picks on different answers go straight out (each one only sets that answer's pick), so quick taps
+                // down the list are never swallowed while an earlier one is on its way.
+                pendingPicks[answer] = writer
+                hints?.complete(GameHintCatalog.ID.guess)
+                context.send(.guess(answer: answer, writer: writer))
             }
             .transition(.opacity)
         case .reveal:
@@ -152,6 +167,8 @@ struct WhoSaidItView: View {
                 case .writing:
                     writingControls(me: me)
                         .readableColumn(maxWidth: ScreenLayout.sheetWidth)
+                        // Learn's coach card stands on the answer box, clear of the prompt.
+                        .lessonHintSlot(.above)
                 case .reveal, .roundEnd:
                     nextButton(view: view, me: me)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
@@ -279,7 +296,7 @@ struct AnswerComposer: View {
                 .background(AppTheme.Surface.raised, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
-                        .strokeBorder(focused.wrappedValue ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                        .strokeBorder(focused.wrappedValue ? AppTheme.Accent.boxRed : AppTheme.Line.hairline,
                                       lineWidth: focused.wrappedValue ? AppTheme.Stroke.selected : AppTheme.Stroke.hairline)
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -346,6 +363,8 @@ struct WhoSaidItTopBar: View {
     let context: GameViewContext<WhoSaidIt>
     let phaseStart: Date
     let compact: Bool
+    /// In a Learn walk-through the clock stands still: the lesson waits for the player.
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let view = context.publicView
@@ -371,8 +390,12 @@ struct WhoSaidItTopBar: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if view.phase != .gameOver && view.phaseDuration > 0 {
-                    WhoSaidItClock(start: phaseStart, duration: view.phaseDuration)
-                        .id(view.phaseSerial)
+                    if hints?.lesson != nil {
+                        CountdownRing(remaining: view.phaseDuration, total: view.phaseDuration, size: 46)
+                    } else {
+                        WhoSaidItClock(start: phaseStart, duration: view.phaseDuration)
+                            .id(view.phaseSerial)
+                    }
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)

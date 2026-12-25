@@ -89,13 +89,20 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [], players: 3), .mix)
     }
 
-    func testSpicyNeedsAClearMajorityAndNoFamilyVote() {
+    func testEmbarrassingNeedsEveryVote() {
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy, .catchUp], players: 4), .catchUp,
+                       "three kids can't outvote a parent into it")
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy], players: 4), .mix, "a missing vote keeps it off")
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy, .spicy], players: 4), .spicy)
+    }
+
+    func testEmbarrassingIsOffWithoutEveryVote() {
         // Two kids can't outvote a parent who wants Family.
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .family], players: 3), .family)
         // Half the table isn't enough.
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .catchUp, .catchUp], players: 4), .catchUp)
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy], players: 3), .mix, "one keen voter isn't a majority")
-        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .catchUp], players: 3), .spicy)
+        XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .catchUp], players: 3), .catchUp)
         XCTAssertEqual(WhoSaidIt.choosePack(votes: [.spicy, .spicy, .spicy], players: 3), .spicy)
     }
 
@@ -109,26 +116,53 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(sim.state.phase, .guessing)
         XCTAssertEqual(sim.state.answers.count, 3, "the two identical answers are one card")
         let jinx = try XCTUnwrap(sim.state.answers.firstIndex { !$0.coAuthors.isEmpty })
-        // Guess through to the jinx card.
-        while sim.state.answerIndex < jinx {
-            try sim.guessAll()
-            try sim.readyAll()
-        }
         let card = sim.state.answers[jinx]
         XCTAssertEqual(Set(card.authors), [sim[0], sim[1]])
-        for writer in card.authors { XCTAssertTrue(sim.privateView(for: writer).isMyAnswer) }
-        let before = sim.state.scores
+        for writer in card.authors {
+            XCTAssertEqual(sim.privateView(for: writer).myCards, [card.id])
+            assertRejected(&sim, .guess(answer: card.id, writer: sim[2]), as: writer)
+        }
         // sim[2] picks the co-author (right), sim[3] picks a non-writer (fooled).
-        try sim.send(.guess(card.coAuthors[0]), as: sim[2])
-        try sim.send(.guess(sim[2]), as: sim[3])
-        try sim.send(.guess(sim[2]), as: sim[0])
-        try sim.send(.guess(sim[3]), as: sim[1])
+        try sim.send(.guess(answer: card.id, writer: card.coAuthors[0]), as: sim[2])
+        try sim.send(.guess(answer: card.id, writer: sim[2]), as: sim[3])
+        // Everyone guesses the other cards, then the reveals run up to the jinx card.
+        var before = sim.state.scores
+        try sim.guessAll()
+        while sim.state.answerIndex < jinx {
+            before = sim.state.scores
+            try sim.readyAll()
+        }
+        XCTAssertEqual(sim.state.phase, .reveal)
+        for writer in card.authors { XCTAssertTrue(sim.privateView(for: writer).isMyAnswer) }
         let reveal = try XCTUnwrap(sim.state.reveal)
+        XCTAssertEqual(Set(reveal.authors), Set(card.authors))
         XCTAssertEqual(reveal.correctGuessers, [sim[2]])
         XCTAssertEqual(reveal.authorPoints, 1)
         XCTAssertEqual(sim.state.scores[sim[2]], (before[sim[2]] ?? 0) + WhoSaidIt.Points.correctGuess)
         for writer in card.authors { XCTAssertEqual(sim.state.scores[writer], (before[writer] ?? 0) + 1) }
         XCTAssertTrue(WhoSaidIt.authorLine(reveal, name: { $0.rawValue }).hasPrefix("Jinx."))
+    }
+
+    func testWhenEveryoneWroteTheSameThingTheRevealComesAtOnce() throws {
+        var sim = Sim(playerCount: 3, seed: 9)
+        try sim.voteAll(.catchUp)
+        for p in sim.ids { try sim.send(.submit("Pizza"), as: p) }
+        XCTAssertEqual(sim.state.phase, .reveal, "nobody has a card to guess, so nobody waits for the timer")
+        let reveal = try XCTUnwrap(sim.publicView().reveal)
+        XCTAssertEqual(Set(reveal.authors), Set(sim.ids))
+        XCTAssertTrue(reveal.guesses.isEmpty)
+        XCTAssertEqual(reveal.authorPoints, 0)
+    }
+
+    func testAJinxThatLeavesSomeoneOutStillWaitsForTheirGuess() throws {
+        var sim = Sim(playerCount: 4, seed: 9)
+        try sim.voteAll(.catchUp)
+        try sim.send(.pass, as: sim[3])
+        for p in sim.ids.prefix(3) { try sim.send(.submit("Pizza"), as: p) }
+        XCTAssertEqual(sim.state.phase, .guessing, "the one who skipped has a card to guess")
+        XCTAssertEqual(sim.publicView().done, Array(sim.ids.prefix(3)))
+        try sim.guessAll()
+        XCTAssertEqual(sim.state.phase, .reveal)
     }
 
     // MARK: Writing
@@ -151,8 +185,7 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(sim.state.phase, .guessing)
         XCTAssertEqual(Set(sim.state.answers.map(\.author)), [sim[0], sim[1], sim[3]])
         XCTAssertEqual(Set(sim.state.answers.map(\.text)), ["Edited", "Changed my mind", "Last one"])
-        XCTAssertEqual(sim.publicView().answerCount, 3)
-        XCTAssertEqual(sim.publicView().answerNumber, 1)
+        XCTAssertEqual(Set(sim.publicView().cards.map(\.text)), ["Edited", "Changed my mind", "Last one"])
     }
 
     func testWritingTimeoutSkipsSilentPlayers() throws {
@@ -193,25 +226,49 @@ final class WhoSaidItRulesTests: XCTestCase {
 
     // MARK: Guessing and reveal
 
-    func testWriterGuessesADecoyAndScoringIsRight() throws {
+    func testEveryoneGuessesEveryOtherCardThenTheWritersAreRevealedAndScored() throws {
         var sim = Sim(playerCount: 4, seed: 9)
         try sim.voteAll(.catchUp)
         try sim.answerAll()
-        let author = try XCTUnwrap(sim.currentAuthor)
+        let author = sim[0]
+        let card = try XCTUnwrap(sim.card(by: author))
         let others = sim.ids.filter { $0 != author }
-        XCTAssertTrue(sim.privateView(for: author).isMyAnswer)
-        XCTAssertFalse(sim.privateView(for: others[0]).isMyAnswer)
-        XCTAssertEqual(sim.publicView().answerText, "Answer from \(author.rawValue)")
-        XCTAssertNil(sim.publicView().reveal, "no names while guessing")
+        let pub = sim.publicView()
+        XCTAssertEqual(Set(pub.cards.map(\.id)), Set(sim.state.answers.map(\.id)), "every card shows at once")
+        XCTAssertTrue(pub.cards.contains { $0.id == card.id && $0.text == "Answer from \(author.rawValue)" })
+        XCTAssertNil(pub.reveal, "no names while guessing")
+        XCTAssertNil(pub.answerText)
+        XCTAssertEqual(sim.scheduledTick, WhoSaidIt.Timing.guessing(answers: pub.cards.count))
 
-        // others[0] right; others[1] and others[2] fooled; the writer's decoy pick scores nothing.
-        try sim.send(.guess(author), as: others[0])
-        try sim.send(.guess(others[0]), as: others[1])
-        try sim.send(.guess(others[0]), as: others[2])
-        XCTAssertEqual(sim.privateView(for: others[1]).myGuess, others[0])
-        XCTAssertEqual(sim.state.phase, .guessing, "the writer still has to tap")
-        try sim.send(.guess(others[1]), as: author)
+        // others[0] right; others[1] and others[2] fooled.
+        try sim.send(.guess(answer: card.id, writer: author), as: others[0])
+        try sim.send(.guess(answer: card.id, writer: others[0]), as: others[1])
+        try sim.send(.guess(answer: card.id, writer: others[0]), as: others[2])
+        XCTAssertEqual(sim.privateView(for: others[1]).myPicks, [WhoSaidIt.Pick(answer: card.id, writer: others[0])])
+        // A pick can be changed until guessing ends.
+        try sim.send(.guess(answer: card.id, writer: others[2]), as: others[1])
+        try sim.send(.guess(answer: card.id, writer: others[0]), as: others[1])
+        // Everyone else (the writer too) picks for the cards they didn't write.
+        for p in others {
+            for c in sim.state.answers where c.id != card.id && !c.authors.contains(p) {
+                try sim.send(.guess(answer: c.id, writer: sim.pick(for: c, by: p, correct: true)), as: p)
+            }
+        }
+        XCTAssertEqual(sim.state.phase, .guessing, "the writer still has to guess the others")
+        XCTAssertFalse(sim.publicView().done.contains(author))
+        var before = sim.state.scores
+        let effectsBefore = sim.effects.count
+        try sim.guessAll()
         XCTAssertEqual(sim.state.phase, .reveal)
+        XCTAssertEqual(sim.publicView().answerNumber, 1)
+        XCTAssertEqual(sim.publicView().answerCount, 4)
+        var effectsAtReveal = Array(sim.effects[effectsBefore...])
+        while sim.currentAuthor != author {
+            before = sim.state.scores
+            let count = sim.effects.count
+            try sim.readyAll()
+            effectsAtReveal = Array(sim.effects[count...])
+        }
 
         let reveal = try XCTUnwrap(sim.publicView().reveal)
         XCTAssertEqual(reveal.author, author)
@@ -219,24 +276,38 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(reveal.correctGuessers, [others[0]])
         XCTAssertEqual(reveal.authorPoints, 2)
         XCTAssertEqual(reveal.fooledCount, 2)
-        XCTAssertEqual(sim.state.scores[others[0]], WhoSaidIt.Points.correctGuess)
-        XCTAssertEqual(sim.state.scores[author], 2 * WhoSaidIt.Points.perPlayerFooled)
-        XCTAssertEqual(sim.state.scores[others[1]], 0)
-        XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [others[0], author])))
+        func gained(_ p: PlayerID) -> Int { (sim.state.scores[p] ?? 0) - (before[p] ?? 0) }
+        XCTAssertEqual(gained(others[0]), WhoSaidIt.Points.correctGuess)
+        XCTAssertEqual(gained(author), 2 * WhoSaidIt.Points.perPlayerFooled)
+        XCTAssertEqual(gained(others[1]), 0)
+        XCTAssertTrue(effectsAtReveal.contains(.haptic(.success, players: [others[0], author])))
     }
 
     func testGuessingTimeoutCountsMissingGuessesAsMissed() throws {
         var sim = Sim(playerCount: 3)
         try sim.voteAll(.catchUp)
         try sim.answerAll()
-        let author = try XCTUnwrap(sim.currentAuthor)
-        let guesser = sim.ids.first { $0 != author }!
-        try sim.send(.guess(author), as: guesser)
+        let guesser = sim[0]
+        let card = try XCTUnwrap(sim.state.answers.first { !$0.authors.contains(guesser) })
+        try sim.send(.guess(answer: card.id, writer: card.author), as: guesser)
         try sim.fireScheduledTick()
         XCTAssertEqual(sim.state.phase, .reveal)
-        let reveal = try XCTUnwrap(sim.publicView().reveal)
-        XCTAssertEqual(reveal.missed.count, 1)
-        XCTAssertEqual(reveal.authorPoints, 0, "a missing guess fools nobody")
+        var reveals: [WhoSaidIt.Reveal] = []
+        while sim.state.phase == .reveal {
+            reveals.append(try XCTUnwrap(sim.publicView().reveal))
+            try sim.readyAll()
+        }
+        XCTAssertEqual(reveals.count, 3, "every card is revealed, guessed or not")
+        for reveal in reveals {
+            XCTAssertEqual(reveal.authorPoints, 0, "a missing guess fools nobody")
+            if reveal.author == card.author {
+                XCTAssertEqual(reveal.correctGuessers, [guesser])
+                XCTAssertEqual(reveal.missed.count, 1)
+            } else {
+                XCTAssertTrue(reveal.guesses.isEmpty)
+                XCTAssertEqual(reveal.missed.count, 2)
+            }
+        }
     }
 
     func testRevealWaitsForEveryonesNextOrTheTimer() throws {
@@ -250,15 +321,17 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertTrue(sim.privateView(for: sim[0]).isReady)
         try sim.send(.ready, as: sim[0]) // idempotent
         XCTAssertEqual(sim.state.phase, .reveal)
+        XCTAssertEqual(sim.publicView().answerNumber, 1)
         try sim.fireScheduledTick()
-        XCTAssertEqual(sim.state.phase, .guessing)
+        XCTAssertEqual(sim.state.phase, .reveal)
         XCTAssertEqual(sim.publicView().answerNumber, 2)
+        XCTAssertFalse(sim.privateView(for: sim[0]).isReady, "Next starts over for each writer")
     }
 
     func testRoundEndThenNextRoundThenGameOver() throws {
         var sim = Sim(playerCount: 3, seed: 5)
         try sim.voteAll(.catchUp)
-        for _ in 0..<3 { try sim.guessAllAfterAnswering() }
+        try sim.playRound()
         XCTAssertEqual(sim.state.phase, .roundEnd)
         XCTAssertNotNil(sim.publicView().prompt)
         try sim.readyAll()
@@ -291,12 +364,11 @@ final class WhoSaidItRulesTests: XCTestCase {
         var sim = Sim(playerCount: 3, seed: 2)
         try sim.voteAll(.family)
         // Ava's answers always fool both others; everyone else guesses right.
+        let ava = sim[0]
         while sim.state.phase != .gameOver {
             switch sim.state.phase {
             case .writing: try sim.answerAll()
-            case .guessing:
-                let fooling = sim.currentAuthor == sim[0]
-                try sim.guessAll { _ in !fooling }
+            case .guessing: try sim.guessAll { _, card in !card.authors.contains(ava) }
             case .reveal, .roundEnd: try sim.readyAll()
             default: XCTFail("unexpected phase")
             }
@@ -323,6 +395,13 @@ final class WhoSaidItRulesTests: XCTestCase {
         _ = try sim.codableRoundTrip()
     }
 
+    func testGuessingTimeGrowsWithTheCardsAndHasAFloor() {
+        let times = (0...8).map { WhoSaidIt.Timing.guessing(answers: $0) }
+        XCTAssertEqual(times, times.sorted(), "more cards never means less time")
+        XCTAssertTrue(times.allSatisfy { $0 >= WhoSaidIt.Timing.guessingMinimum })
+        XCTAssertGreaterThan(times[8], times[2], "a big table gets more time than a small one")
+    }
+
     func testTicksAfterGameOverDoNothing() throws {
         var sim = Sim(playerCount: 3)
         try sim.playToEnd()
@@ -345,14 +424,5 @@ final class WhoSaidItRulesTests: XCTestCase {
         }
         XCTAssertEqual(sim.state.phase, .gameOver)
         XCTAssertNotNil(sim.result)
-    }
-}
-
-extension GameSimulator where G == WhoSaidIt {
-    /// Answers (if writing) then plays one guess + reveal.
-    mutating func guessAllAfterAnswering() throws {
-        if state.phase == .writing { try answerAll() }
-        try guessAll()
-        if state.phase == .reveal { try readyAll() }
     }
 }

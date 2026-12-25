@@ -20,7 +20,8 @@ public enum WhoSaidIt: GameDefinition {
         case catchUp
         /// Silly hypotheticals and kid-friendly questions.
         case family
-        /// A little cheeky (white lies, petty moments, embarrassing crushes). Never explicit.
+        /// Shown as "Embarrassing": awkward stories, white lies, petty moments. Never explicit. Chosen only when every
+        /// player votes for it (`choosePack`). The case keeps its old name because it goes between phones.
         case spicy
         /// Catch-up and Family shuffled together.
         case mix
@@ -29,7 +30,7 @@ public enum WhoSaidIt: GameDefinition {
             switch self {
             case .catchUp: return "Catch-up"
             case .family: return "Family"
-            case .spicy: return "Spicy"
+            case .spicy: return "Embarrassing"
             case .mix: return "Mix"
             }
         }
@@ -39,7 +40,7 @@ public enum WhoSaidIt: GameDefinition {
             switch self {
             case .catchUp: return "What's new with you lately"
             case .family: return "Silly questions for all ages"
-            case .spicy: return "A little cheeky, for grown-ups"
+            case .spicy: return "Awkward stories and white lies. Needs every vote"
             case .mix: return "Catch-up and Family together"
             }
         }
@@ -49,7 +50,7 @@ public enum WhoSaidIt: GameDefinition {
             switch self {
             case .catchUp: return "cup.and.saucer.fill"
             case .family: return "house.fill"
-            case .spicy: return "flame.fill"
+            case .spicy: return "face.smiling.inverse"
             case .mix: return "shuffle"
             }
         }
@@ -63,7 +64,9 @@ public enum WhoSaidIt: GameDefinition {
     public enum Timing {
         public static let packVote: TimeInterval = 25
         public static let writing: TimeInterval = 90
-        public static let guessing: TimeInterval = 40
+        /// Guessing shows every answer of the round at once: this much per answer, and at least `guessingMinimum`.
+        public static let guessingPerAnswer: TimeInterval = 20
+        public static let guessingMinimum: TimeInterval = 45
         /// The talk-about-it moment. Normally ends when everyone taps "Next"; this is only a long backstop so a
         /// story is never cut off mid-sentence.
         public static let reveal: TimeInterval = 90
@@ -71,11 +74,16 @@ public enum WhoSaidIt: GameDefinition {
         /// A tick this close to the deadline counts as on time.
         static let tolerance: TimeInterval = 0.25
 
+        /// Guessing time for a round with `answers` cards.
+        public static func guessing(answers: Int) -> TimeInterval {
+            max(guessingMinimum, guessingPerAnswer * Double(max(answers, 0)))
+        }
+
         public static func duration(of phase: Phase) -> TimeInterval {
             switch phase {
             case .packVote: return packVote
             case .writing: return writing
-            case .guessing: return guessing
+            case .guessing: return guessingMinimum
             case .reveal: return reveal
             case .roundEnd: return roundEnd
             case .gameOver: return 0
@@ -108,12 +116,26 @@ public enum WhoSaidIt: GameDefinition {
 
     /// One submitted answer. Identical answers (ignoring case, spacing and punctuation) share one card: a jinx.
     public struct Answer: Codable, Sendable, Hashable {
+        /// Stable within the round (guesses refer to it), so dropping a card never moves anyone's picks.
+        public var id: Int = 0
         public var author: PlayerID
         public var text: String
         /// Other players who wrote the same thing, in seat order.
         public var coAuthors: [PlayerID] = []
 
         public var authors: [PlayerID] { [author] + coAuthors }
+    }
+
+    /// An anonymous answer card while everyone guesses.
+    public struct Card: Codable, Sendable, Hashable {
+        public var id: Int
+        public var text: String
+    }
+
+    /// One of my picks while guessing: who I think wrote card `answer`.
+    public struct Pick: Codable, Sendable, Hashable {
+        public var answer: Int
+        public var writer: PlayerID
     }
 
     /// One player's guess, published at the reveal.
@@ -184,10 +206,11 @@ public enum WhoSaidIt: GameDefinition {
         public var passed: Set<PlayerID> = []
         /// This round's answers in reveal order.
         public var answers: [Answer] = []
-        /// Index into `answers` of the one being guessed or revealed.
+        /// Index into `answers` of the one being revealed.
         public var answerIndex: Int = 0
-        /// Guesses for the current answer (the writer's decoy pick included).
-        public var guesses: [PlayerID: PlayerID] = [:]
+        /// This round's guesses: guesser, then answer id, then who they picked. Everyone guesses every answer that
+        /// isn't theirs at once, before any writer is revealed, so a reveal never narrows down the next answer.
+        public var guesses: [PlayerID: [Int: PlayerID]] = [:]
         /// Players who tapped "Next" on a reveal or the round summary.
         public var ready: Set<PlayerID> = []
         public var reveal: Reveal?
@@ -210,8 +233,8 @@ public enum WhoSaidIt: GameDefinition {
         case submit(String)
         /// Skip this round's prompt.
         case pass
-        /// Who you think wrote the answer on screen (changeable until everyone has guessed).
-        case guess(PlayerID)
+        /// Who you think wrote answer card `answer` (changeable until guessing ends).
+        case guess(answer: Int, writer: PlayerID)
         /// "Next" on a reveal or the round summary.
         case ready
     }
@@ -231,11 +254,13 @@ public enum WhoSaidIt: GameDefinition {
         public var active: [PlayerID]
         /// Players who have acted in this phase (answered or skipped, guessed, tapped Next). Never says which.
         public var done: [PlayerID]
-        /// 1-based number of the answer on screen.
+        /// 1-based number of the answer being revealed.
         public var answerNumber: Int
         public var answerCount: Int
-        /// The answer being guessed or revealed (anonymous until the reveal).
+        /// The answer being revealed.
         public var answerText: String?
+        /// Every answer of the round, anonymous, while guessing.
+        public var cards: [Card]
         public var reveal: Reveal?
         /// Every seat's score, in seat order.
         public var scores: [ScoreLine]
@@ -251,9 +276,11 @@ public enum WhoSaidIt: GameDefinition {
         public var passed: Bool
         /// Quick-pick example answers for this round's prompt (writing phase only).
         public var suggestions: [String]
-        /// True when the answer on screen is this player's own.
+        /// True when the answer being revealed is this player's own.
         public var isMyAnswer: Bool
-        public var myGuess: PlayerID?
+        /// While guessing: my picks so far, and the cards I wrote (nothing to guess there).
+        public var myPicks: [Pick]
+        public var myCards: [Int]
         public var isReady: Bool
         public var isPlaying: Bool
     }
@@ -265,26 +292,28 @@ public enum WhoSaidIt: GameDefinition {
         rules: """
         For 3 to 8 players, best on a call where everyone can hear each other.
 
-        First, vote on a prompt pack: Catch-up, Family, Spicy (a little cheeky, never rude) or Mix.
+        First, vote on a prompt pack: Catch-up, Family, Embarrassing (awkward stories and white lies, never rude) or Mix. Embarrassing is only picked when everyone votes for it.
 
         Each round everyone gets the same prompt, like "The best thing I ate this month", and writes a short answer in secret. Stuck? Tap Stuck for a few ideas, or skip this one. Wrote exactly the same thing as someone else? Jinx: it shows up once, and either of you counts as a right guess.
 
-        Then the answers come up one at a time with no names. Tap who you think wrote each one. Wrote it yourself? Tap someone anyway so nobody can tell, and keep a straight face.
+        Then all the answers come up together with no names. Tap who you think wrote each one (your own is marked, so skip it). Keep a straight face: nobody finds out who wrote what until everyone has guessed.
+
+        Then the writers are revealed one answer at a time. That's the moment to talk: ask for the story behind it, and tap Next when you're ready.
 
         A right guess scores 2 points. The writer scores 1 point for every player they fooled.
-
-        Then the writer is revealed. That's the moment to talk: ask for the story behind it, and tap Next when you're ready.
 
         Most points after the last round wins.
         """,
         quickStart: [
             QuickStep(symbol: "quote.bubble.fill", text: "Answer in secret, then guess who wrote what"),
-            QuickStep(symbol: "hand.tap.fill", text: "Type your answer, then tap who you think wrote each one"),
+            QuickStep(symbol: "hand.tap.fill", text: "See every answer, tap who you think wrote each one"),
             QuickStep(symbol: "trophy.fill", text: "Most points after the last round wins"),
         ],
         symbol: "quote.bubble.fill",
         categories: [.party],
-        minPlayers: 3, maxPlayers: 8, minimumAge: 8, estimatedMinutes: 15)
+        minPlayers: 3, maxPlayers: 8, minimumAge: 8, estimatedMinutes: 15,
+        // 2: every answer guessed at once (`Action.guess(answer:writer:)`, `PublicView.cards`), then the reveals.
+        wireVersion: 2)
 
     // MARK: - Setup
 
@@ -320,7 +349,7 @@ public enum WhoSaidIt: GameDefinition {
         switch state.phase {
         case .packVote: return Set(state.packVotes.keys)
         case .writing: return Set(state.written.keys).union(state.passed)
-        case .guessing: return Set(state.guesses.keys)
+        case .guessing: return Set(state.active.filter { finishedGuessing($0, state) })
         case .reveal, .roundEnd: return state.ready
         case .gameOver: return []
         }
@@ -333,15 +362,27 @@ public enum WhoSaidIt: GameDefinition {
         return pool.indices.contains(index) ? pool[index] : nil
     }
 
+    /// The answers `player` has to guess: every card they didn't write.
+    static func cardsToGuess(for player: PlayerID, _ state: State) -> [Answer] {
+        state.answers.filter { !$0.authors.contains(player) }
+    }
+
+    /// True once `player` has picked a writer for every card they didn't write.
+    static func finishedGuessing(_ player: PlayerID, _ state: State) -> Bool {
+        let picks = state.guesses[player] ?? [:]
+        return cardsToGuess(for: player, state).allSatisfy { picks[$0.id] != nil }
+    }
+
     static func currentAnswer(_ state: State) -> Answer? {
-        guard state.phase == .guessing || state.phase == .reveal,
+        guard state.phase == .reveal,
               state.answers.indices.contains(state.answerIndex) else { return nil }
         return state.answers[state.answerIndex]
     }
 
     public static func publicView(_ state: State) -> PublicView {
         let done = doneSet(state)
-        let showsAnswers = state.phase == .guessing || state.phase == .reveal
+        let showsAnswers = state.phase == .reveal
+        let guessing = state.phase == .guessing
         return PublicView(
             phase: state.phase,
             round: state.round,
@@ -357,6 +398,7 @@ public enum WhoSaidIt: GameDefinition {
             answerNumber: showsAnswers ? state.answerIndex + 1 : 0,
             answerCount: showsAnswers ? state.answers.count : 0,
             answerText: currentAnswer(state)?.text,
+            cards: guessing ? state.answers.map { Card(id: $0.id, text: $0.text) } : [],
             reveal: state.phase == .reveal ? state.reveal : nil,
             scores: state.seats.map { ScoreLine(player: $0, score: state.scores[$0] ?? 0) },
             endedEarly: state.endedEarly)
@@ -371,8 +413,10 @@ public enum WhoSaidIt: GameDefinition {
             myAnswer: keepsAnswer ? state.written[player] : nil,
             passed: writing && state.passed.contains(player),
             suggestions: writing ? currentPrompt(state)?.suggestions ?? [] : [],
-            isMyAnswer: state.phase == .guessing && currentAnswer(state)?.authors.contains(player) == true,
-            myGuess: state.phase == .guessing ? state.guesses[player] : nil,
+            isMyAnswer: currentAnswer(state)?.authors.contains(player) == true,
+            myPicks: state.phase == .guessing
+                ? state.answers.compactMap { a in state.guesses[player]?[a.id].map { Pick(answer: a.id, writer: $0) } } : [],
+            myCards: state.phase == .guessing ? state.answers.filter { $0.authors.contains(player) }.map(\.id) : [],
             isReady: (state.phase == .reveal || state.phase == .roundEnd) && state.ready.contains(player),
             isPlaying: state.active.contains(player))
     }

@@ -53,7 +53,7 @@ struct TableSettingsCard: View {
                     .font(.caption2.weight(.semibold))
                     .textCase(.uppercase)
                     .tracking(0.6)
-                    .foregroundStyle(DesignTokens.Accent.terracotta.light.color)
+                    .foregroundStyle(DesignTokens.Accent.boxRed.light.color)
                 Spacer(minLength: AppTheme.Spacing.xs)
                 Text(name)
                     .font(.caption.weight(.bold))
@@ -180,7 +180,7 @@ struct TableSettingsSheet: View {
                         VStack(spacing: AppTheme.Spacing.xxs) {
                             Image(systemName: preset.symbol)
                                 .font(.title3.weight(.semibold))
-                                .foregroundStyle(isOn ? AppTheme.Accent.terracotta : AppTheme.Ink.secondary)
+                                .foregroundStyle(isOn ? AppTheme.Accent.boxRed : AppTheme.Ink.secondary)
                                 .symbolEffect(.bounce, value: isOn)
                             Text(preset.name)
                                 .textRole(.cardTitle)
@@ -196,7 +196,7 @@ struct TableSettingsSheet: View {
                         .padding(.vertical, AppTheme.Spacing.s)
                         .padding(.horizontal, AppTheme.Spacing.xxs)
                         .cardSurface(radius: AppTheme.Radius.tile, raised: isOn)
-                        .selectionOutline(isOn ? AppTheme.Accent.terracotta : nil, radius: AppTheme.Radius.tile)
+                        .selectionOutline(isOn ? AppTheme.Accent.boxRed : nil, radius: AppTheme.Radius.tile)
                     }
                     .buttonStyle(.pressable)
                     .accessibilityAddTraits(isOn ? .isSelected : [])

@@ -101,7 +101,7 @@ struct StackSlider: View {
                         .frame(width: w, height: 8)
                         .position(x: w / 2, y: groove)
                     Capsule()
-                        .fill(isAllIn ? AppTheme.Accent.tomato : AppTheme.Accent.terracotta)
+                        .fill(isAllIn ? AppTheme.Accent.tomato : AppTheme.Accent.boxRed)
                         .frame(width: max(8, x), height: 8)
                         .position(x: max(8, x) / 2, y: groove)
                     let pieces = HoldEmPresentation.sliderStack(amount: amount, fraction: fraction)

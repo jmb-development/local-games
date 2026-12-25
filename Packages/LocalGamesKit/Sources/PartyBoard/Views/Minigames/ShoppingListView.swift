@@ -52,7 +52,7 @@ struct ShoppingListView: View {
                 HStack(spacing: 12) {
                     Image(systemName: view.label(item).symbol)
                         .font(.title2.weight(.bold))
-                        .foregroundStyle(AppTheme.Accent.terracotta)
+                        .foregroundStyle(AppTheme.Accent.boxRed)
                         .frame(width: 40)
                     Text(view.label(item).name)
                         .font(.title2.weight(.semibold))
@@ -72,7 +72,7 @@ struct ShoppingListView: View {
         .frame(maxWidth: 380, alignment: .leading)
         .background(AppTheme.Surface.raised, in: .rect(cornerRadius: AppTheme.Radius.small))
         .overlay(alignment: .leading) {
-            Rectangle().fill(AppTheme.Accent.terracotta.opacity(0.45)).frame(width: 2).padding(.leading, 22)
+            Rectangle().fill(AppTheme.Accent.boxRed.opacity(0.45)).frame(width: 2).padding(.leading, 22)
         }
         .overlay {
             RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)

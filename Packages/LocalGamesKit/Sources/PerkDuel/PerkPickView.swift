@@ -52,7 +52,7 @@ struct DuelOverlay: View {
                             }
                             Spacer()
                             CountdownRing(remaining: view.phaseTime, total: Double(PerkDuel.Tuning.pickSteps) * PerkDuel.Tuning.dt,
-                                          size: 40, tint: AppTheme.Accent.terracotta)
+                                          size: 40, tint: AppTheme.Accent.boxRed)
                         }
                         Scoreboard(view: view, me: context.me, players: context.players)
                     }
@@ -216,7 +216,7 @@ struct Scoreboard: View {
                     .foregroundStyle(AppTheme.Ink.secondary)
             }
         } else if f.id == view.roundWinner {
-            Image(systemName: "flag.fill").foregroundStyle(AppTheme.Accent.terracotta)
+            Image(systemName: "flag.fill").foregroundStyle(AppTheme.Accent.boxRed)
         }
     }
 }

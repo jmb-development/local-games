@@ -17,6 +17,12 @@ struct SessionContainerView: View {
     /// The session opened straight into a match (vs Computer, solo): Home's curtain was already showing the card,
     /// so this one appears without its entrance and without avatars, exactly like it.
     @State private var openedInMatch: Bool
+    /// This match's first-time hints (`GameHints`), made as each match starts: active only when this phone had
+    /// not played the game before.
+    @State private var hints: GameHints?
+    @State private var firstMatchOfGame = false
+    /// A hint is in the game's toast slot now: the game steps its banners there aside, as for a toast.
+    @State private var hintInToastSlot = false
 
     init(model: AppModel, active: ActiveSession) {
         self.model = model
@@ -40,7 +46,30 @@ struct SessionContainerView: View {
     var body: some View {
         NavigationStack {
             content
-                .environment(\.sessionToastShowing, !session.toasts.isEmpty)
+                .environment(\.sessionToastShowing, !session.toasts.isEmpty || hintInToastSlot)
+                .environment(\.gameHints, hints)
+                .environment(\.firstMatchOfGame, firstMatchOfGame)
+                // First-time hints: in the game's hint slot, else its toast slot, else at the top. They wait while a
+                // toast is up, while the curtain covers the game, and while the game's own line has the place.
+                .overlayPreferenceValue(GameHintPlacesKey.self) { places in
+                    if let hints, hints.lesson != nil, session.phase.kind == .playing {
+                        // A Learn lesson: the coach card instead of hints, in the same place.
+                        GeometryReader { proxy in
+                            LessonCoachOverlay(hints: hints, place: hintPlace(places, in: proxy),
+                                               blocked: curtainReason != nil || places.coachHidden || places.slot?.busy == true,
+                                               onLeave: leaveGame)
+                        }
+                    } else if let hints, session.phase.kind == .playing {
+                        GeometryReader { proxy in
+                            let place = hintPlace(places, in: proxy)
+                            GameHintOverlay(hints: hints, place: place,
+                                            blocked: !session.toasts.isEmpty || curtainReason != nil
+                                                || places.slot?.busy == true
+                                                || (places.slot == nil && places.toast?.holding == true),
+                                            inToastSlot: $hintInToastSlot)
+                        }
+                    }
+                }
                 // A game that declares a top banner slot (`sessionToastSlot()`) gets its toasts there, one at a
                 // time; otherwise they stack at the top of the screen.
                 .overlayPreferenceValue(ToastSlotPreferenceKey.self, alignment: .top) { slot in
@@ -107,6 +136,31 @@ struct SessionContainerView: View {
         .onChange(of: session.phase) { _, phase in
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
+        // Played once (vs Computer and solo open straight into the match, hence `initial`): the lobby's how-to
+        // card starts closed for this game from now on.
+        //
+        // First-time hints read whether it was played before here, before it is recorded.
+        .onChange(of: session.phase.kind, initial: true) { _, kind in
+            guard kind == .playing, let game = session.phase.game else {
+                hintInToastSlot = false
+                return
+            }
+            let firstMatch = !model.hasPlayed(gameID: game.id)
+            firstMatchOfGame = firstMatch
+            if let host = active.host, host.isLesson {
+                hints = GameHints(lesson: LessonCatalog.steps(for: game.id))
+            } else {
+                hints = GameHints(gameID: game.id, firstMatch: firstMatch)
+            }
+            model.markPlayed(gameID: game.id)
+        }
+        // Learn: the computer players join in at the lesson's step for it, and once it is over the session is an
+        // ordinary game against them (a rematch has no lesson).
+        .onChange(of: LessonProgress(hints?.lesson), initial: true) { _, progress in
+            guard let host = active.host, host.isLesson || host.botsHeld, let progress else { return }
+            if progress.computersPlay { host.botsHeld = false }
+            if progress.finished { host.isLesson = false }
+        }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: session.phase.kind)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isJoining)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),
@@ -121,6 +175,13 @@ struct SessionContainerView: View {
                            returningToPortrait: returningToPortrait,
                            landscapeApplied: DeviceKind.current == .phone
                                && OrientationController.shared.current.isLandscape)
+    }
+
+    /// Where the hint goes, in `proxy`'s coordinates (`GameHintOverlay.Place`).
+    private func hintPlace(_ places: GameHintPlacesKey.Places, in proxy: GeometryProxy) -> GameHintOverlay.Place {
+        if let slot = places.slot { return .slot(proxy[slot.bounds], slot.placement) }
+        if let toast = places.toast { return .toastSlot(proxy[toast.bounds]) }
+        return .top
     }
 
     /// Leave, End for everyone, or Leave on the reconnecting card. From a landscape match the curtain comes up and
@@ -231,7 +292,7 @@ private struct JoiningView: View {
     private var content: some View {
         VStack(spacing: AppTheme.Spacing.l) {
             RadarView(systemImage: isOnSharePlay ? "shareplay" : "antenna.radiowaves.left.and.right",
-                      tint: isOnSharePlay ? AppTheme.Accent.sage : AppTheme.Accent.terracotta)
+                      tint: isOnSharePlay ? AppTheme.Accent.sage : AppTheme.Accent.boxRed)
             VStack(spacing: AppTheme.Spacing.xs) {
                 if isOnSharePlay {
                     Text("On your call").textRole(.eyebrow)
@@ -289,13 +350,12 @@ private struct ReconnectingOverlay: View {
         VStack(spacing: AppTheme.Spacing.m) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
             Text(title)
-                .font(.title2.weight(.bold))
-                .fontDesign(.rounded)
+                .font(.ktg(.title2, weight: .bold))
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -315,7 +375,7 @@ private struct ReconnectingOverlay: View {
     }
 }
 
-/// The game curtain (`GameCurtain`): the game's saucer on its board and the serif "Starting …" line, with everyone's
+/// The game curtain (`GameCurtain`): the game's box art and the "Starting …" line, with everyone's
 /// avatar set down in a row in a lobby match ("we're all sitting down to play"). It covers the screen between the
 /// host's "start" and the game, and while the window turns to or from a landscape game, so the only thing seen
 /// turning is this card. Centred and orientation-neutral; fits a 375 pt landscape height.
@@ -330,13 +390,20 @@ struct GameCurtainCard: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.l) {
-            SaucerTile(systemImage: game?.info.symbol ?? "gamecontroller.fill",
-                       tint: game.map { AppTheme.color(for: $0.info) } ?? AppTheme.accent, size: 96)
-                .contactShadow(width: 96)
-                .frame(width: 220, height: 148)
-                .background { WoodBoard(seed: game?.info.boardSeed ?? 11, cornerRadius: AppTheme.Radius.card) }
-                .elevation(.resting)
-                .setDownEntrance(isEnabled: animatesEntrance)
+            Group {
+                if let game {
+                    BoxArt(info: game.info)
+                } else {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 44, weight: .bold))
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(AppTheme.Surface.card)
+                }
+            }
+            .frame(width: 220, height: 148)
+            .printedEdge(RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
+            .setDownEntrance(isEnabled: animatesEntrance)
             Text(title)
                 .textRole(.display)
                 .foregroundStyle(AppTheme.Ink.primary)
@@ -449,7 +516,7 @@ private struct DisconnectedView: View {
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle = ending.subtitle {
                     Text(subtitle)
-                        .font(.body)
+                        .font(.ktg(.body))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -467,3 +534,15 @@ private struct DisconnectedView: View {
     }
 }
 #endif
+
+/// What the session container watches of a lesson.
+private struct LessonProgress: Equatable {
+    var computersPlay: Bool
+    var finished: Bool
+
+    init?(_ lesson: LessonSequence?) {
+        guard let lesson else { return nil }
+        computersPlay = lesson.computersPlay
+        finished = lesson.isFinished
+    }
+}

@@ -30,8 +30,8 @@ public extension ThemeColor {
 
 // MARK: - Shell colours
 
-/// The Warm Kitchen shell: linen and walnut screens, cream crockery cards, terracotta accent
-/// (docs/ART_DIRECTION.md). Raw values and the platform-independent parts (spacing, radii, elevation numbers,
+/// The Game Box shell: kraft cardboard screens (a navy cupboard board in dark mode), printed paper cards with an
+/// ink outline and a hard offset shadow, box-red accent (docs/ART_DIRECTION.md). Raw values and the platform-independent parts (spacing, radii, elevation numbers,
 /// motion numbers) are in `DesignTokens.swift`.
 public extension AppTheme {
     /// Backgrounds, from the screen up.
@@ -48,8 +48,10 @@ public extension AppTheme {
 
     /// Strokes.
     enum Line {
-        /// 1 pt strokes and separators (darker under Increase Contrast).
+        /// 1 pt separators inside a card (darker under Increase Contrast).
         public static let hairline = DesignTokens.Line.hairline.color
+        /// The printed ink outline round cards, lids, buttons and chips, and the hard shadow under them.
+        public static let ink = DesignTokens.Line.ink.color
     }
 
     /// Text and symbols.
@@ -64,16 +66,26 @@ public extension AppTheme {
         public static let onFill = DesignTokens.Ink.primary.light.color
     }
 
-    /// Shadow colour.
+    /// The printed stamp: a solid block with a knocked-out label (numbered steps, the Home logo).
+    enum Stamp {
+        /// The block (ink in light mode, cream in dark).
+        public static let fill = DesignTokens.Stamp.fill.color
+        /// The label on it.
+        public static let label = DesignTokens.Stamp.label.color
+    }
+
+    /// Shadow colours.
     enum Shadow {
-        /// The base of every 2D shadow. Never black shadows.
+        /// The soft contact shadow under 2D pieces on a table. Never black.
         public static let warm = DesignTokens.shadowWarm.color
+        /// The hard printed shadow under cards, lids and buttons (`Line.ink`).
+        public static let print = DesignTokens.Line.ink.color
     }
 
     /// Brand accents (never player colours).
     enum Accent {
-        /// App accent: primary Host / Start, selected chips.
-        public static let terracotta = DesignTokens.Accent.terracotta.color
+        /// App accent (box red): primary Host / Start, selected chips.
+        public static let boxRed = DesignTokens.Accent.boxRed.color
         /// Ready, success, "Play on FaceTime" (replaces `Color(buttonPaletteIndex: 2)`).
         public static let sage = DesignTokens.Accent.sage.color
         /// Current-turn glow, winner, featured badge. Fill only, ink text; never a glass tint.
@@ -86,8 +98,8 @@ public extension AppTheme {
 
     /// Label colours that read on each accent fill in both modes (white or ink).
     enum Label {
-        /// On `Accent.terracotta`: white in light mode, ink in dark mode.
-        public static let onTerracotta = labelColor(on: DesignTokens.Accent.terracotta)
+        /// On `Accent.boxRed`: white in light mode, ink in dark mode.
+        public static let onBoxRed = labelColor(on: DesignTokens.Accent.boxRed)
         /// On `Accent.sage`.
         public static let onSage = labelColor(on: DesignTokens.Accent.sage)
         /// On `Accent.tomato`.
@@ -107,23 +119,13 @@ public extension AppTheme {
 
     /// Corner radius of cards and panels (same as `Radius.card`).
     static let cornerRadius: CGFloat = Radius.card
-    /// The app's main accent: terracotta. The asset catalog's AccentColor should match it
-    /// (#B9503A light, #E4805F dark).
-    static let accent = Accent.terracotta
+    /// The app's main accent: box red. The asset catalog's AccentColor should match it
+    /// (#CF3A24 light, #F2735C dark).
+    static let accent = Accent.boxRed
     /// The color of a game's symbol and rim band (its `accentIndex` into the player palette).
     static func color(for info: GameInfo) -> Color { Color(paletteIndex: info.accentIndex) }
     /// The deep palette colour for filling a game's buttons and banners. Pair it with `.readableLabel(on:)`.
     static func buttonColor(for info: GameInfo) -> Color { Color(buttonPaletteIndex: info.accentIndex) }
-
-    /// The Home hero's wash: a soft oat-to-butter warmth (no blue / pink). Use `HeroBackdrop` for the full
-    /// backdrop with its bottom fade.
-    static func heroGradient(colorScheme: ColorScheme) -> LinearGradient {
-        let dark = colorScheme == .dark
-        let top = DesignTokens.Surface.oat.resolved(dark: dark).color
-        let glow = (dark ? DesignTokens.Accent.terracotta.dark : DesignTokens.Accent.butter.light).color
-        return LinearGradient(colors: [top, glow.opacity(dark ? 0.12 : 0.18), Surface.base.opacity(0)],
-                              startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
 }
 
 // MARK: - Motion
@@ -155,47 +157,71 @@ public extension AppTheme.Motion {
 
 // MARK: - Backdrops
 
-/// The Home hero's backdrop: a warm wash fading out toward the bottom so it melts into `Surface.base`, extending
-/// up under the status bar.
-///
-///     HomeHeader(...).background { HeroBackdrop() }
-public struct HeroBackdrop: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// Creates the backdrop.
-    public init() {}
-
-    /// The view content.
-    public var body: some View {
-        AppTheme.heroGradient(colorScheme: colorScheme)
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
-                                       .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .backgroundExtensionEffect()
-            .accessibilityHidden(true)
-    }
-}
-
-/// The plain backdrop behind the shell's screens: `AppTheme.Surface.base` (linen in light mode, walnut in dark).
+/// The backdrop behind the shell's screens: `AppTheme.Surface.base` (kraft cardboard in light mode, the navy board
+/// of a games cupboard in dark) with a faint generated fibre, like the inside of a game box. Plain under Increase
+/// Contrast and Reduce Transparency.
 public struct AppBackground: View {
-    /// Kept for source compatibility; behind game tables the backdrop is the same calm base.
+    /// Behind game tables: the plain base, no fibre.
     public var subtle: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     /// Creates the backdrop.
     public init(subtle: Bool = false) { self.subtle = subtle }
 
     /// The view content.
     public var body: some View {
+        let fibre = !subtle && contrast != .increased && !reduceTransparency
+        let dark = colorScheme == .dark
         Rectangle()
             .fill(AppTheme.Surface.base)
+            .overlay {
+                if fibre {
+                    Canvas { context, size in
+                        KraftFibre.draw(in: &context, size: size, dark: dark)
+                    }
+                }
+            }
             .ignoresSafeArea()
             .accessibilityHidden(true)
     }
 }
 
-/// A small meta pill on `Surface.oat`, e.g. "2-4" players or "10 min". `tint` colours the text and symbol.
+/// The cardboard fibre: short, slightly bent strokes, light and dark, scattered by a fixed hash (the same every
+/// launch, so nothing shimmers).
+enum KraftFibre {
+    static func draw(in context: inout GraphicsContext, size: CGSize, dark: Bool) {
+        guard size.width > 0, size.height > 0 else { return }
+        let count = Int(size.width * size.height / 520)
+        let light = Color.white.opacity(dark ? 0.035 : 0.16)
+        let deep = (dark ? Color.black : DesignTokens.shadowWarm.color).opacity(dark ? 0.18 : 0.09)
+        for i in 0..<count {
+            let x = hash(i, 1) * size.width, y = hash(i, 2) * size.height
+            let length = 3 + hash(i, 3) * 9
+            let angle = (hash(i, 4) - 0.5) * 0.9 + (hash(i, 7) < 0.5 ? 0 : .pi)
+            let bend = (hash(i, 5) - 0.5) * 2.5
+            let end = CGPoint(x: x + cos(angle) * length, y: y + sin(angle) * length)
+            var path = Path()
+            path.move(to: CGPoint(x: x, y: y))
+            path.addQuadCurve(to: end, control: CGPoint(x: (x + end.x) / 2 + bend, y: (y + end.y) / 2 - bend))
+            context.stroke(path, with: .color(hash(i, 6) < 0.55 ? light : deep),
+                           style: StrokeStyle(lineWidth: 0.6 + hash(i, 8) * 0.6, lineCap: .round))
+        }
+    }
+
+    /// A stable 0..<1 hash of (index, salt).
+    static func hash(_ i: Int, _ salt: Int) -> CGFloat {
+        var v = UInt64(bitPattern: Int64(i &* 73_856_093 ^ salt &* 19_349_663))
+        v = (v ^ (v >> 33)) &* 0xff51afd7ed558ccd
+        v = (v ^ (v >> 33)) &* 0xc4ceb9fe1a85ec53
+        v ^= v >> 33
+        return CGFloat(v % 10_000) / 10_000
+    }
+}
+
+/// A small meta tag, e.g. "2-4" players or "10 min": Atkinson bold on `Surface.oat` with tight corners, like the
+/// facts printed on the side of a box. `tint` colours the text and symbol.
 ///
 ///     InfoPill(text: "2-4", systemImage: "person.2.fill")
 public struct InfoPill: View {
@@ -219,12 +245,11 @@ public struct InfoPill: View {
             if let systemImage { Image(systemName: systemImage) }
             Text(text).monospacedDigit()
         }
-        .font(.caption.weight(.bold))
-        .fontDesign(.rounded)
+        .font(.ktg(.caption, weight: .bold))
         .foregroundStyle(tint)
         .padding(.horizontal, AppTheme.Spacing.xs)
         .padding(.vertical, AppTheme.Spacing.xxs)
-        .background(AppTheme.Surface.oat, in: .capsule)
+        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.tiny, style: .continuous))
     }
 }
 

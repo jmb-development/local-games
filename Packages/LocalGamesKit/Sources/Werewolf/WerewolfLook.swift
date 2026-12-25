@@ -454,11 +454,11 @@ struct WerewolfStatusLine: View {
         }
         .font(.headline)
         .fontDesign(.rounded)
-        .foregroundStyle(needsMe ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
+        .foregroundStyle(needsMe ? AppTheme.Label.onBoxRed : AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, AppTheme.Spacing.xs)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .hudSolid(in: Capsule(), tint: needsMe ? AppTheme.Accent.terracotta : nil)
+        .hudSolid(in: Capsule(), tint: needsMe ? AppTheme.Accent.boxRed : nil)
         .animation(AppTheme.Motion.state, value: needsMe)
         .sensoryFeedback(.impact(weight: .light), trigger: needsMe) { _, new in new }
         .accessibilityElement(children: .combine)
@@ -490,7 +490,7 @@ struct PhaseClock: View {
     var body: some View {
         TimelineView(.periodic(from: start, by: 0.25)) { timeline in
             CountdownRing(remaining: duration - timeline.date.timeIntervalSince(start), total: duration,
-                          size: size, tint: AppTheme.Accent.terracotta)
+                          size: size, tint: AppTheme.Accent.boxRed)
         }
         .padding(size * 0.1)
         .background(AppTheme.Surface.card, in: .circle)

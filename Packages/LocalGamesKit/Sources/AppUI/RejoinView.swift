@@ -13,11 +13,10 @@ struct RejoinCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
-                SaucerTile(systemImage: "arrow.uturn.backward", tint: AppTheme.Accent.terracotta, size: 56)
+                SaucerTile(systemImage: "arrow.uturn.backward", tint: AppTheme.Accent.boxRed, size: 56)
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     Text(record.question)
-                        .font(.title2.weight(.bold))
-                        .fontDesign(.rounded)
+                        .font(.ktg(.title2, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -49,7 +48,7 @@ struct RejoinCard: View {
 struct RejoinView: View {
     let model: AppModel
     @State private var record: RejoinRecord?
-    @State private var browser: MultipeerTransport?
+    @State private var browser: (any NearbyTransport)?
     @State private var invited: DiscoveredHost?
     @State private var handedOff = false
     @State private var search = RejoinSearch()
@@ -121,7 +120,7 @@ struct RejoinView: View {
     private func start() {
         guard browser == nil else { return }
         record = record ?? model.rejoinOffer
-        let transport = MultipeerTransport(displayName: model.profile.name, role: .client)
+        guard let transport = model.makeNearbyClient() else { return }
         transport.start()
         browser = transport
         handedOff = false
@@ -168,7 +167,7 @@ struct RejoinView: View {
         tryJoin()
     }
 
-    private func handle(_ state: MultipeerTransport.JoinState?) {
+    private func handle(_ state: NearbyJoinState?) {
         guard let state, let browser, let record, !handedOff else { return }
         switch state {
         case let .connected(peer):

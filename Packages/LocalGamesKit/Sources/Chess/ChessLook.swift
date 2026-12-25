@@ -30,7 +30,7 @@ enum ChessLook {
     /// Legal-move dots and capture corners: dark wood stain.
     static let marker = KitchenPalette.contact
     /// The selected square's outline (fixed terracotta: the board never follows dark mode).
-    static let selection = DesignTokens.Accent.terracotta.light
+    static let selection = DesignTokens.Accent.boxRed.light
     /// A king in check.
     static let check = KitchenPalette.tomato
 

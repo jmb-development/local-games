@@ -302,7 +302,7 @@ final class HostLifecycleTests: XCTestCase {
 
     /// The away flag never reaches the wire while the host is here, so an ordinary lobby is what it always was, and
     /// a lobby from an older host (no flag) reads as not away.
-    func testTheAwayFlagIsSentOnlyWhileAway() throws {
+    func testTheAwayFlagIsSentOnlyWhileAway() async throws {
         var lobby = LobbyState(sessionName: "Kitchen", hostID: PlayerID("h"), players: [])
         let plain = try JSONEncoder().encode(lobby)
         XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("isHostAway"))

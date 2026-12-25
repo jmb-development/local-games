@@ -158,10 +158,23 @@ final class WhoSaidItContentTests: XCTestCase {
         try sim.send(.pass, as: sim[1])
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[1])), "Skipped. Waiting for 2 players\u{2026}")
         try sim.answerAll(except: [sim[1]])
-        let author = try XCTUnwrap(sim.currentAuthor)
-        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: author)), "This one's yours. Pick someone anyway.")
-        let other = sim.ids.first { $0 != author }!
-        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: other)), "Who wrote this?")
+        // Two cards: sim[0] and sim[2] each have one to guess, sim[1] (who skipped) has both.
+        XCTAssertEqual(WhoSaidIt.phaseTitle(sim.publicView()), "Round 1 · Who wrote what?")
+        for p in sim.ids {
+            XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: p)), "Tap who you think wrote each answer")
+            XCTAssertTrue(WhoSaidIt.needsAction(sim.publicView(), sim.privateView(for: p)))
+        }
+        XCTAssertEqual(WhoSaidIt.guessesLeft(sim.publicView(), sim.privateView(for: sim[0])), 1, "your own card doesn't count")
+        XCTAssertEqual(WhoSaidIt.guessesLeft(sim.publicView(), sim.privateView(for: sim[1])), 2)
+        let first = sim.state.answers[0]
+        try sim.send(.guess(answer: first.id, writer: first.author), as: sim[1])
+        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[1])), "1 answer left to guess")
+        let second = sim.state.answers[1]
+        try sim.send(.guess(answer: second.id, writer: second.author), as: sim[1])
+        XCTAssertFalse(WhoSaidIt.needsAction(sim.publicView(), sim.privateView(for: sim[1])))
+        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[1])),
+                       "Guesses in. Waiting for 2 players\u{2026}")
+        try sim.guessAll()
         XCTAssertEqual(WhoSaidIt.phaseTitle(sim.publicView()), "Round 1 · Answer 1 of 2")
         XCTAssertTrue(WhoSaidIt.answerAccessibilityLabel(sim.publicView()).hasPrefix("Answer 1 of 2. "))
         try sim.playerLeft(sim[2])
@@ -172,8 +185,8 @@ final class WhoSaidItContentTests: XCTestCase {
         var sim = Sim(playerCount: 4, seed: 6)
         try sim.voteAll(.catchUp)
         try sim.answerAll()
+        try sim.guessAll { _, _ in false }
         let author = try XCTUnwrap(sim.currentAuthor)
-        try sim.guessAll { _ in false }
         let view = sim.publicView()
         let board = WhoSaidIt.leaderboard(view)
         XCTAssertEqual(board.first?.player, author)

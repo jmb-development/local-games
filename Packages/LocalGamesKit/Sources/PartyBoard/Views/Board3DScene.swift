@@ -309,7 +309,7 @@ final class Board3DScene {
         for _ in 0..<2 {
             let ring = Entity()
             if let mesh = KitchenMeshes.ring(radius: Float(BoardLayout3D.tileRadius * 1.45), width: 0.8, segments: 40) {
-                let m = ModelEntity(mesh: mesh, materials: [KitchenMaterial.unlit(DesignTokens.Accent.terracotta.light)])
+                let m = ModelEntity(mesh: mesh, materials: [KitchenMaterial.unlit(DesignTokens.Accent.boxRed.light)])
                 m.components.set(DynamicLightShadowComponent(castsShadow: false))
                 ring.addChild(m)
             }
@@ -1007,7 +1007,7 @@ final class Board3DScene {
             .padding(.vertical, 8)
             .frame(width: 360, height: 72)
             .background(DesignTokens.Surface.card.light.color, in: .capsule)
-            .overlay { Capsule().strokeBorder(DesignTokens.Accent.terracotta.light.color, lineWidth: 3) }
+            .overlay { Capsule().strokeBorder(DesignTokens.Accent.boxRed.light.color, lineWidth: 3) }
             .environment(\.colorScheme, .light)
         let renderer = ImageRenderer(content: content)
         renderer.scale = 2

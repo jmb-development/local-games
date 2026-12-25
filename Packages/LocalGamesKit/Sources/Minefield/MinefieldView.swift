@@ -262,8 +262,8 @@ struct MinefieldView: View {
                 Label(pencil ? "Flagging" : "Flag", systemImage: pencil ? "flag.fill" : "flag")
                     .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(CapsuleButtonStyle(fill: pencil ? AppTheme.Accent.terracotta : nil,
-                                            label: pencil ? AppTheme.Label.onTerracotta : nil))
+            .buttonStyle(CapsuleButtonStyle(fill: pencil ? AppTheme.Accent.boxRed : nil,
+                                            label: pencil ? AppTheme.Label.onBoxRed : nil))
             .animation(AppTheme.Motion.state, value: pencil)
             .accessibilityAddTraits(pencil ? .isSelected : [])
             .accessibilityHint(Text("When on, tapping a tile toggles a pencil flag"))

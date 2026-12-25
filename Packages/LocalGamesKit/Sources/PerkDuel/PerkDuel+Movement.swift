@@ -390,7 +390,7 @@ public enum Movement {
                 if pressingWall { cap = min(cap, T.wallSlideSpeed) }
                 // Air-aim hover: aiming on the way down falls slower for a moment.
                 var gravityMul = fast ? T.fastFallMul : 1
-                if control, input.fire, body.stun <= 0, !body.grounded, body.vel.y > 0, !fast, !gliding, !pressingWall,
+                if control, input.aimHeld, body.stun <= 0, !body.grounded, body.vel.y > 0, !fast, !gliding, !pressingWall,
                    body.hoverTime < T.airAimHoverTime - 1e-9 {
                     gravityMul = T.airAimHoverGravity
                     body.hoverTime += dt

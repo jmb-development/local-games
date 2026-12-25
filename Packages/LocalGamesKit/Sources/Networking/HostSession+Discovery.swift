@@ -10,7 +10,11 @@ import GameCore
 ///   connected phone, while a relaunched phone's old link is being checked (`linkProbes`), and when a player's phone
 ///   has been silent for `quietPeerTimeout` although the radio still reports it connected (a link that died
 ///   without the radio noticing: the relaunched phone has to find the host before that drop is reported);
-/// - with the host's app in the background or the session ended: left on (iOS stops it anyway);
+/// - with the host's app in the background: off. A suspended app can't let anyone in, and an advertisement left up
+///   outlives it: if iOS then ends the app, phones nearby can keep showing the dead game for minutes (the "goodbye"
+///   never reaches them over a sleeping peer-to-peer link), next to the new one the host starts on reopening. Going
+///   quiet while the app still runs withdraws it cleanly;
+/// - with the session ended: left as it is (the transport is stopped);
 /// - for `quietPeerTimeout` plus a ping round after the host's app comes back to the foreground, whoever looks connected: links that
 ///   died while it was suspended can still look up, and those phones are already looking for it;
 /// - on a transport that can't pause discovery (`Transport.canPauseDiscovery`: FaceTime, solo): nothing changes and
@@ -29,7 +33,9 @@ extension HostSession {
 
     /// True when phones nearby should be able to find this game; see the type's notes.
     public var wantsDiscoverable: Bool {
-        guard transport.canPauseDiscovery, !hasLeft, !isInBackground, let m = match, !m.isFinished else { return true }
+        guard transport.canPauseDiscovery, !hasLeft else { return true }
+        if isInBackground { return false }
+        guard let m = match, !m.isFinished else { return true }
         if !awayPlayers.isEmpty || !linkProbes.isEmpty { return true }
         if let until = advertiseAfterReturnUntil, clock.now < until { return true }
         return !missingFromMatch(m).isEmpty

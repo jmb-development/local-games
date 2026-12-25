@@ -1,5 +1,4 @@
 import XCTest
-import simd
 import GameCore
 import RealtimeKit
 #if canImport(simd)

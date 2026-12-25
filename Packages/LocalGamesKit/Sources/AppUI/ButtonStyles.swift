@@ -1,23 +1,23 @@
 #if os(iOS)
 import SwiftUI
 
-/// Big primary action for floating bars (Home Host / Join, the lobby Start bar): a tinted Liquid Glass capsule at
-/// least 56 pt tall with bold rounded text. Defaults to terracotta with a label that reads on it in both modes; any
-/// deep colour works (`AppTheme.buttonColor(for:)`, `Color(buttonPaletteIndex:)`, `AppTheme.Accent.sage`), with
-/// the label picked by `Color.readableLabel(on:in:)`. Under Reduce Transparency the capsule is a solid fill.
-/// Use for the one main action on a screen. For buttons inside content, use `.capsulePrimary`.
+/// Big primary action (Home Host / Join, the lobby Start bar, a sheet's lead action): a printed block at least
+/// 56 pt tall, filled box red by default with a 2 pt ink outline and a hard offset shadow, Bricolage label. Pressing
+/// pushes it down onto its shadow, like pressing a box lid shut (a dim instead under Reduce Motion). Any deep colour
+/// works (`AppTheme.buttonColor(for:)`, `Color(buttonPaletteIndex:)`, `AppTheme.Accent.sage`), with the label picked
+/// by `Color.readableLabel(on:in:)`. Use for the one main action on a screen; inside content use `.capsulePrimary`.
 ///
 ///     Button("Start") { … }.buttonStyle(.bigPrimary)
 public struct PrimaryButtonStyle: ButtonStyle {
-    /// Fill / glass tint.
+    /// Fill.
     public var tint: Color
     /// Label colour; nil picks ink or white from the tint.
     public var label: Color?
 
-    /// Terracotta with its matching label.
+    /// Box red with its matching label.
     public init() {
         tint = AppTheme.accent
-        label = AppTheme.Label.onTerracotta
+        label = AppTheme.Label.onBoxRed
     }
 
     /// A custom tint; the label is picked from it.
@@ -38,8 +38,7 @@ public struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Big secondary action: untinted Liquid Glass capsule (a hairlined `Surface.card` capsule under Reduce
-/// Transparency), same size as `PrimaryButtonStyle`.
+/// Big secondary action: the same printed block on paper (`Surface.card`) with ink text.
 public struct SecondaryButtonStyle: ButtonStyle {
     /// Text color; defaults to `Ink.primary`.
     public var tint: Color?
@@ -60,7 +59,6 @@ private struct BigButtonBody: View {
     let prominent: Bool
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.self) private var environment
 
     var body: some View {
@@ -75,42 +73,58 @@ private struct BigButtonBody: View {
             .padding(.horizontal, AppTheme.Spacing.l)
             .padding(.vertical, AppTheme.Spacing.s)
             .frame(maxWidth: .infinity, minHeight: 56)
-            .contentShape(.capsule)
-            .modifier(BigButtonSurface(prominent: prominent, fill: fill, reduceTransparency: reduceTransparency))
-            .opacity(isEnabled ? 1 : 0.55)
-            .scaleEffect(configuration.isPressed ? AppTheme.Motion.pressScale : 1)
-            .animation(AppTheme.Motion.press, value: configuration.isPressed)
+            .modifier(PrintedBlock(fill: fill, radius: AppTheme.Radius.tile, lineWidth: AppTheme.Stroke.ink,
+                                   lift: AppTheme.Elevation.resting.printOffset ?? .zero,
+                                   pressed: configuration.isPressed, enabled: isEnabled))
     }
 
     private var foreground: Color {
+        if !isEnabled { return AppTheme.Ink.secondary }
         guard prominent else { return tint }
-        if !isEnabled { return AppTheme.Ink.onFill }
         return label ?? Color.readableLabel(on: fill, in: environment)
     }
 
-    /// What the prominent capsule is filled with (oat while disabled).
-    private var fill: Color { isEnabled ? tint : DesignTokens.Surface.oat.light.color }
+    /// The block's fill (oat while disabled).
+    private var fill: Color {
+        guard isEnabled else { return AppTheme.Surface.oat }
+        return prominent ? tint : AppTheme.Surface.card
+    }
 }
 
-private struct BigButtonSurface: ViewModifier {
-    let prominent: Bool
+/// A printed block: fill, ink outline and a hard shadow of `lift`. Pressed, the block slides down onto its shadow
+/// (under Reduce Motion it dims instead); disabled, it lies flat with no shadow.
+struct PrintedBlock: ViewModifier {
     let fill: Color
-    let reduceTransparency: Bool
+    let radius: CGFloat
+    let lineWidth: CGFloat
+    let lift: CGSize
+    let pressed: Bool
+    let enabled: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(prominent ? fill : AppTheme.Surface.card, in: .capsule)
-                .overlay { if !prominent { Capsule().strokeBorder(AppTheme.Line.hairline, lineWidth: 1) } }
-        } else {
-            content.glassEffect(prominent ? Glass.regular.tint(fill).interactive() : Glass.regular.interactive(),
-                                in: .capsule)
-        }
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let sink = pressed && enabled && !reduceMotion
+        let shadow = enabled && !sink ? lift : .zero
+        content
+            .background(fill, in: shape)
+            // The shadow is the block's shape in ink, offset behind it (a view shadow would copy the label too).
+            .background {
+                shape.fill(AppTheme.Shadow.print).offset(x: shadow.width, y: shadow.height)
+                    .opacity(shadow == .zero ? 0 : 1)
+            }
+            .overlay {
+                shape.strokeBorder(enabled ? AppTheme.Line.ink : AppTheme.Ink.tertiary, lineWidth: lineWidth)
+            }
+            .contentShape(shape)
+            .offset(x: sink ? lift.width : 0, y: sink ? lift.height : 0)
+            .opacity(pressed && reduceMotion ? 0.8 : 1)
+            .animation(AppTheme.Motion.press, value: pressed)
     }
 }
 
 public extension ButtonStyle where Self == PrimaryButtonStyle {
-    /// `PrimaryButtonStyle` in terracotta.
+    /// `PrimaryButtonStyle` in box red.
     static var bigPrimary: PrimaryButtonStyle { PrimaryButtonStyle() }
     /// `PrimaryButtonStyle` with a custom tint (a deep player, game or accent colour).
     static func bigPrimary(tint: Color) -> PrimaryButtonStyle { PrimaryButtonStyle(tint: tint) }
@@ -121,17 +135,17 @@ public extension ButtonStyle where Self == SecondaryButtonStyle {
     static var bigSecondary: SecondaryButtonStyle { SecondaryButtonStyle() }
 }
 
-// MARK: - Opaque capsule buttons (inside content)
+// MARK: - Small printed buttons (inside content)
 
-/// An opaque capsule button for actions inside content (cards, sheets, rows), where glass is not allowed.
-/// Primary: a deep fill (terracotta by default) with a white / ink label. Secondary: `Surface.oat` with ink.
-/// At least 44 pt tall, rounded bold `.headline`, press scale 0.96. Put a disabled reason above the button as
-/// `.textRole(.secondary)`, never inside it.
+/// A small printed button for actions inside content (cards, sheets, rows): tight corners, a 1.5 pt ink outline and
+/// a small hard shadow. Primary: a deep fill (box red by default) with a white / ink label. Secondary: paper with
+/// ink. At least 44 pt tall, Atkinson bold `.headline`. Put a disabled reason above the button as
+/// `.textRole(.secondary)`, never inside it. (Named for the capsule it replaced.)
 ///
 ///     Button("Ready") { … }.buttonStyle(.capsulePrimary(tint: AppTheme.Accent.sage, label: AppTheme.Label.onSage))
 ///     Button("Rules") { … }.buttonStyle(.capsuleSecondary)
 public struct CapsuleButtonStyle: ButtonStyle {
-    /// Fill, or nil for the secondary `Surface.oat` look.
+    /// Fill, or nil for the secondary paper look.
     public var fill: Color?
     /// Label colour; nil picks ink or white from the fill (secondary: `Ink.primary`).
     public var label: Color?
@@ -159,8 +173,7 @@ private struct CapsuleButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(.headline.weight(.bold))
-            .fontDesign(.rounded)
+            .font(.ktg(.headline))
             .lineLimit(2)
             .minimumScaleFactor(0.85)
             .multilineTextAlignment(.center)
@@ -168,34 +181,33 @@ private struct CapsuleButtonBody: View {
             .padding(.horizontal, AppTheme.Spacing.m)
             .padding(.vertical, AppTheme.Spacing.xs)
             .frame(maxWidth: style.fullWidth ? .infinity : nil, minHeight: 44)
-            .background(background, in: .capsule)
-            .contentShape(.capsule)
-            .opacity(isEnabled ? 1 : 0.55)
-            .scaleEffect(configuration.isPressed ? AppTheme.Motion.pressScale : 1)
-            .animation(AppTheme.Motion.press, value: configuration.isPressed)
+            .modifier(PrintedBlock(fill: background, radius: AppTheme.Radius.small, lineWidth: AppTheme.Stroke.inkFine,
+                                   lift: CGSize(width: 2, height: 2), pressed: configuration.isPressed,
+                                   enabled: isEnabled))
     }
 
     private var background: Color {
-        guard let fill = style.fill, isEnabled else { return AppTheme.Surface.oat }
-        return fill
+        guard isEnabled else { return AppTheme.Surface.oat }
+        return style.fill ?? AppTheme.Surface.card
     }
 
     private var foreground: Color {
-        guard let fill = style.fill, isEnabled else { return AppTheme.Ink.primary }
+        guard isEnabled else { return AppTheme.Ink.secondary }
+        guard let fill = style.fill else { return AppTheme.Ink.primary }
         return style.label ?? Color.readableLabel(on: fill, in: environment)
     }
 }
 
 public extension ButtonStyle where Self == CapsuleButtonStyle {
-    /// Terracotta capsule with its matching label.
+    /// Box-red button with its matching label.
     static var capsulePrimary: CapsuleButtonStyle {
-        CapsuleButtonStyle(fill: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta)
+        CapsuleButtonStyle(fill: AppTheme.Accent.boxRed, label: AppTheme.Label.onBoxRed)
     }
     /// A capsule in a deep `tint`; `label` nil picks ink or white.
     static func capsulePrimary(tint: Color, label: Color? = nil, fullWidth: Bool = false) -> CapsuleButtonStyle {
         CapsuleButtonStyle(fill: tint, label: label, fullWidth: fullWidth)
     }
-    /// `Surface.oat` capsule with ink text.
+    /// Paper button with ink text.
     static var capsuleSecondary: CapsuleButtonStyle { CapsuleButtonStyle(fill: nil) }
 }
 

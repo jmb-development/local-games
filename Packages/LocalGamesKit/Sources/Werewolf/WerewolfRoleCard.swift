@@ -16,7 +16,7 @@ private enum RoleCardColour {
     static let inkSoft = DesignTokens.Ink.secondary.light.color
     static let edge = DesignTokens.Line.hairline.light.color
     static let well = DesignTokens.Surface.oat.light.color
-    static let print = DesignTokens.Accent.terracotta.light.color
+    static let print = DesignTokens.Accent.boxRed.light.color
 }
 
 /// The role card. `isFaceUp` is true while it is turned over (held, or for 2.5 s after a tap).

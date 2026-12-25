@@ -28,12 +28,12 @@ final class WhoSaidItIntegrityTests: XCTestCase {
         var s = try sim(at: .packVote)
         assertRejected(&s, .submit("hi"), as: s[0])
         assertRejected(&s, .pass, as: s[0])
-        assertRejected(&s, .guess(s[1]), as: s[0])
+        assertRejected(&s, .guess(answer: 0, writer: s[1]), as: s[0])
         assertRejected(&s, .ready, as: s[0])
 
         s = try sim(at: .writing)
         assertRejected(&s, .votePack(.spicy), as: s[0])
-        assertRejected(&s, .guess(s[1]), as: s[0])
+        assertRejected(&s, .guess(answer: 0, writer: s[1]), as: s[0])
         assertRejected(&s, .ready, as: s[0])
         assertRejected(&s, .submit(""), as: s[0])
         assertRejected(&s, .submit("   \n\t  "), as: s[0])
@@ -44,20 +44,24 @@ final class WhoSaidItIntegrityTests: XCTestCase {
         assertRejected(&s, .submit("late"), as: s[0])
         assertRejected(&s, .pass, as: s[0])
         assertRejected(&s, .ready, as: s[0])
-        assertRejected(&s, .guess(s[0]), as: s[0])
-        assertRejected(&s, .guess(PlayerID("stranger")), as: s[0])
+        let mine = try XCTUnwrap(s.card(by: s[0]))
+        let theirs = try XCTUnwrap(s.card(by: s[1]))
+        assertRejected(&s, .guess(answer: mine.id, writer: s[1]), as: s[0])
+        assertRejected(&s, .guess(answer: theirs.id, writer: s[0]), as: s[0])
+        assertRejected(&s, .guess(answer: theirs.id, writer: PlayerID("stranger")), as: s[0])
+        assertRejected(&s, .guess(answer: s.state.answers.map(\.id).max()! + 1, writer: s[1]), as: s[0])
 
         s = try sim(at: .reveal)
-        assertRejected(&s, .guess(s[1]), as: s[0])
+        assertRejected(&s, .guess(answer: 0, writer: s[1]), as: s[0])
         assertRejected(&s, .submit("late"), as: s[0])
         assertRejected(&s, .votePack(.mix), as: s[0])
 
         s = try sim(at: .roundEnd)
-        assertRejected(&s, .guess(s[1]), as: s[0])
+        assertRejected(&s, .guess(answer: 0, writer: s[1]), as: s[0])
         assertRejected(&s, .pass, as: s[0])
 
         s = try sim(at: .gameOver, players: 3)
-        for action in [WhoSaidIt.Action.votePack(.mix), .submit("x"), .pass, .guess(s[1]), .ready] {
+        for action in [WhoSaidIt.Action.votePack(.mix), .submit("x"), .pass, .guess(answer: 0, writer: s[1]), .ready] {
             assertRejected(&s, action, as: s[0])
         }
     }
@@ -82,8 +86,9 @@ final class WhoSaidItIntegrityTests: XCTestCase {
             let priv = try GameCoding.decode(WhoSaidIt.PrivateView.self, from: GameCoding.encode(s.privateView(for: s[0])))
             XCTAssertEqual(priv, s.privateView(for: s[0]))
         }
-        let action = WhoSaidIt.Action.submit("A \"quoted\" answer")
-        XCTAssertEqual(try GameCoding.decode(WhoSaidIt.Action.self, from: GameCoding.encode(action)), action)
+        for action in [WhoSaidIt.Action.submit("A \"quoted\" answer"), .guess(answer: 3, writer: PlayerID("p1"))] {
+            XCTAssertEqual(try GameCoding.decode(WhoSaidIt.Action.self, from: GameCoding.encode(action)), action)
+        }
     }
 
     func testSameSeedSameGameDifferentSeedDifferentDeal() throws {
@@ -126,20 +131,36 @@ final class WhoSaidItIntegrityTests: XCTestCase {
     // MARK: Secrecy
 
     func testNobodyLearnsWhoWroteAnAnswerBeforeTheReveal() throws {
-        let s = try sim(at: .guessing, players: 5)
-        let author = try XCTUnwrap(s.currentAuthor)
+        var s = try sim(at: .guessing, players: 5)
         let pub = s.publicView()
         XCTAssertNil(pub.reveal)
+        XCTAssertNil(pub.answerText)
         XCTAssertEqual(pub.done, [])
+        XCTAssertEqual(pub.cards.count, s.state.answers.count)
         for p in s.ids {
             let view = s.privateView(for: p)
-            XCTAssertEqual(view.isMyAnswer, p == author)
+            XCTAssertFalse(view.isMyAnswer, "no writer is on show while guessing")
+            XCTAssertEqual(view.myCards, [try XCTUnwrap(s.card(by: p)).id], "each phone only learns its own card")
             XCTAssertEqual(view.myAnswer, "Answer from \(p.rawValue)", "players only ever see their own answer privately")
+            XCTAssertTrue(view.myPicks.isEmpty)
             XCTAssertTrue(view.suggestions.isEmpty)
         }
-        // The public view's text never names a seat beyond the lists every phase carries.
+        // The public view's text never names a writer.
         let json = String(decoding: try GameCoding.encode(pub), as: UTF8.self)
         XCTAssertFalse(json.contains("author"))
+
+        // Picks stay private: a guesser finishing changes only the public "done" list, never another phone's view.
+        let guesser = s[0]
+        let othersBefore = s.ids.filter { $0 != guesser }.map { s.privateView(for: $0) }
+        for card in s.state.answers where !card.authors.contains(guesser) {
+            try s.send(.guess(answer: card.id, writer: s.pick(for: card, by: guesser, correct: true)), as: guesser)
+        }
+        XCTAssertEqual(s.state.phase, .guessing)
+        var expected = pub
+        expected.done = [guesser]
+        XCTAssertEqual(s.publicView(), expected)
+        XCTAssertEqual(s.ids.filter { $0 != guesser }.map { s.privateView(for: $0) }, othersBefore)
+        XCTAssertEqual(s.privateView(for: guesser).myPicks.count, pub.cards.count - 1)
     }
 
     func testWritingRevealsWhoIsDoneButNotWhoSkipped() throws {
@@ -154,13 +175,20 @@ final class WhoSaidItIntegrityTests: XCTestCase {
         XCTAssertNil(s.privateView(for: s[2]).myAnswer)
     }
 
-    func testTheWritersDecoyTapLooksLikeAnyOtherGuess() throws {
+    func testNobodyGuessesTheirOwnCardAndDoneMeansEveryOtherCardPicked() throws {
         var s = try sim(at: .guessing)
-        let author = try XCTUnwrap(s.currentAuthor)
-        let other = s.ids.first { $0 != author }!
-        try s.send(.guess(other), as: author)
-        XCTAssertEqual(s.publicView().done, [author])
-        XCTAssertEqual(s.privateView(for: author).myGuess, other)
+        let me = s[0]
+        let mine = try XCTUnwrap(s.card(by: me))
+        assertRejected(&s, .guess(answer: mine.id, writer: s[1]), as: me)
+        let toGuess = s.state.answers.filter { !$0.authors.contains(me) }
+        XCTAssertEqual(toGuess.count, s.state.answers.count - 1)
+        for (i, card) in toGuess.enumerated() {
+            XCTAssertFalse(s.publicView().done.contains(me), "not done with \(toGuess.count - i) cards left")
+            try s.send(.guess(answer: card.id, writer: s.pick(for: card, by: me, correct: false)), as: me)
+        }
+        XCTAssertEqual(s.publicView().done, [me])
+        XCTAssertEqual(Set(s.privateView(for: me).myPicks.map(\.answer)), Set(toGuess.map(\.id)))
+        XCTAssertNil(s.state.guesses[me]?[mine.id])
     }
 
     func testActionCountTracksAcceptedActionsOnly() throws {
@@ -177,9 +205,13 @@ final class WhoSaidItIntegrityTests: XCTestCase {
     func testViewsStaySmallWithEightPlayersAndLongAnswers() throws {
         var s = Sim(playerCount: 8, seed: 3)
         try s.voteAll(.catchUp)
-        let long = String(repeating: "W", count: 200)
-        for p in s.ids { try s.send(.submit(long), as: p) }
+        // Eight different long answers: eight cards at once while guessing.
+        for (i, p) in s.ids.enumerated() { try s.send(.submit("\(i) " + String(repeating: "W", count: 200)), as: p) }
+        XCTAssertEqual(s.state.answers.count, 8)
         XCTAssertEqual(s.state.answers.first?.text.count, WhoSaidIt.maxAnswerLength)
+        XCTAssertEqual(s.state.phase, .guessing)
+        // Guessing carries every card at once: the biggest public view of the game.
+        XCTAssertLessThan(try GameCoding.encode(s.publicView()).count, 2_000)
         try s.guessAll()
         XCTAssertEqual(s.state.phase, .reveal)
         let pub = try GameCoding.encode(s.publicView())

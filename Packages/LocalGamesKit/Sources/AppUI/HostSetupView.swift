@@ -21,13 +21,14 @@ struct HostSetupView: View {
 
     private var multiplayerGames: [AnyGame] { model.visibleGames.filter { $0.info.supportsMultiplayer } }
     private var isInCall: Bool { sharePlay?.isInCall == true }
+    /// The Wi-Fi radio as the interface list shows it (`WiFiOffCard`).
+    @State private var wifi = WiFiRadio.unknown
 
     var body: some View {
         Form {
             Section {
                 TextField("Name", text: $sessionName)
-                    .font(.title3.weight(.semibold))
-                    .fontDesign(.rounded)
+                    .font(.ktg(.title3, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
@@ -79,6 +80,10 @@ struct HostSetupView: View {
                         .creamListRow()
                 }
                 if !isInCall {
+                    if wifi == .off {
+                        WiFiOffCard()
+                            .creamListRow()
+                    }
                     Label("Keep your devices close. No internet needed.", systemImage: "wave.3.right")
                         .creamListRow()
                     Label(NearbyTip.text, systemImage: "wifi")
@@ -90,7 +95,7 @@ struct HostSetupView: View {
             } header: {
                 EyebrowHeader("How friends join")
             }
-            .font(.subheadline)
+            .font(.ktg(.subheadline))
             .foregroundStyle(AppTheme.Ink.secondary)
         }
         .scrollContentBackground(.hidden)
@@ -128,6 +133,7 @@ struct HostSetupView: View {
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: chosenGameID)
         .onAppear { WiFiRadio.debugLog("host setup") }
+        .watchingWiFi($wifi)
         .sheet(isPresented: $showingPrimer, onDismiss: {
             guard hostAfterPrimer else { return }
             hostAfterPrimer = false

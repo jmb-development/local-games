@@ -51,6 +51,11 @@ struct FootballMatchView: View {
     /// This match's game time: it stands still while the match is paused (a charge held through a pause shows
     /// the power the host counted, and the Tackle wait carries on) and skips the paused time after.
     private let clock: SystemClock
+    /// First-time hints (run, shoot, tackle), on this phone's first match only; in a Learn match, the lesson
+    /// (`LessonCatalog.football`), whose steps this view reports as the player does each one.
+    @Environment(\.gameHints) private var hints
+
+    private typealias Step = LessonCatalog.KickaboutStep
 
     struct ChargeState: Equatable {
         var started: Double
@@ -80,7 +85,7 @@ struct FootballMatchView: View {
 
             // The HUD and controls take only what they draw, so the 30 Hz snapshots don't redraw them.
             FootballHUD(state: FootballHUDState(view, isDizzy: mine.map { view.figures[$0].isStunned } ?? false),
-                        me: context.me, myTeam: myTeam, players: context.players)
+                        me: context.me, myTeam: myTeam, players: context.players, isLesson: isLesson)
                 .equatable()
 
             // Hidden behind the goal and full-time cards (nothing to press then), so they never overlap.
@@ -91,6 +96,7 @@ struct FootballMatchView: View {
                     canSwitch: view.figures[Football.teammate(of: mine)].controller == nil,
                     isEnabled: true,
                     team: myTeam,
+                    isLesson: isLesson,
                     slowReady: context.privateView.slowCooldown <= 0,
                     tackleReady: context.privateView.tackleIn == nil,
                     diveReady: client.diveChance(in: view),
@@ -116,7 +122,26 @@ struct FootballMatchView: View {
             client.receive(context.publicView, context.privateView, at: clock.now())
             dropStaleCharge()
         }
-        .onChange(of: stick) { _, _ in pushInput() }
+        .onChange(of: stick) { _, stick in
+            pushInput()
+            if stick != .zero && context.publicView.phase == .play {
+                hints?.complete(GameHintCatalog.ID.move)
+                hints?.complete(Step.run)
+            }
+        }
+        // Learn: a sprint (the stick out at its rim, puff to spare) as the host counts it.
+        .onChange(of: view.phase == .play && mine.map { view.figures[$0].isSprinting } == true) { _, sprinting in
+            if sprinting { hints?.complete(Step.sprint) }
+        }
+        // First-time hints, each at its moment in open play: running at once, Shoot with the ball at my feet,
+        // Tackle while the other team has it.
+        .onChange(of: view.phase == .play, initial: true) { _, playing in hints?.cue(GameHintCatalog.ID.move, playing) }
+        .onChange(of: view.phase == .play && haveTheBall(view), initial: true) { _, mine in
+            hints?.cue(GameHintCatalog.ID.shoot, mine)
+        }
+        .onChange(of: view.phase == .play && theyHaveTheBall(view, myTeam: myTeam), initial: true) { _, theirs in
+            hints?.cue(GameHintCatalog.ID.tackle, theirs)
+        }
         .onChange(of: view.phase) { _, phase in
             // The controls hide behind the goal and full-time cards; a thumb that was down must not keep running.
             if phase != .play && phase != .countdown && stick != .zero { stick = .zero }
@@ -141,6 +166,12 @@ struct FootballMatchView: View {
         return view.ball.owner == mine
     }
 
+    /// True while a figurine of the other team has the ball.
+    private func theyHaveTheBall(_ view: Football.PublicView, myTeam: Int?) -> Bool {
+        guard let myTeam, let owner = view.ball.owner else { return false }
+        return Football.team(ofFigure: owner) != myTeam
+    }
+
     /// Goals so far while a goal card is up (0 otherwise), so each goal triggers its haptic once.
     private func goalCount(_ view: Football.PublicView) -> Int {
         view.phase == .goal ? view.scores.reduce(0, +) : 0
@@ -152,6 +183,10 @@ struct FootballMatchView: View {
         if goal.team != myTeam { return .impact(weight: .heavy) }
         return goal.scorer == context.me ? .impact(weight: .medium) : nil
     }
+
+    /// A Learn lesson is running (the card is up): the aim pad hangs lower, clear of it, and the opening tip
+    /// (which the first steps say again) stays off.
+    private var isLesson: Bool { hints?.isLesson ?? false }
 
     private func pushInput() {
         let view = context.publicView
@@ -166,9 +201,19 @@ struct FootballMatchView: View {
         let phase = context.publicView.phase
         // Switch also works during the kickoff countdown (the host allows it); the other buttons wait for play.
         guard phase == .play || (phase == .countdown && kind == .swap) else { return }
+        let view = context.publicView
+        switch kind {
+        case .pass where haveTheBall(view): hints?.complete(Step.pass)
+        case .lob where haveTheBall(view): hints?.complete(Step.lob)
+        case .swap: hints?.complete(Step.switchPlayer)
+        case .tackle, .slide:
+            if theyHaveTheBall(view, myTeam: context.privateView.team) { hints?.complete(Step.tackle) }
+        default: break
+        }
         if let legacy = client.press(kind, at: clock.now()) { context.send(legacy) }
         pushInput()
         presses += 1
+        if kind == .tackle || kind == .slide { hints?.complete(GameHintCatalog.ID.tackle) }
     }
 
     private func shootBegan() {
@@ -177,6 +222,7 @@ struct FootballMatchView: View {
               charge == nil else { return }
         let start = FootballAimPad.aim(translation: .zero)
         charge = ChargeState(started: clock.now(), u: start.u, v: start.v)
+        hints?.complete(GameHintCatalog.ID.shoot)   // the aim pad takes it from here
         for action in client.shootBegan(u: start.u, v: start.v) { context.send(action) }
         pushInput()
         presses += 1
@@ -196,6 +242,7 @@ struct FootballMatchView: View {
     private func shootEnded() {
         guard let c = charge else { return }
         charge = nil
+        hints?.complete(Step.shoot)
         if let legacy = client.shootEnded(u: c.u, v: c.v) { context.send(legacy) }
         pushInput()
     }
@@ -209,6 +256,8 @@ struct FootballMatchView: View {
         if (clock.now() - c.started > 0.4 && (view.aim == nil || !stillMine)) || view.phase != .play {
             charge = nil
             _ = client.shootEnded(u: c.u, v: c.v)
+            // The host let it go at full power: the shot is still the player's.
+            if view.ball.shot == true { hints?.complete(Step.shoot) }
         }
     }
 

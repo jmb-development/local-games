@@ -3,17 +3,19 @@ import SwiftUI
 import GameCore
 import Networking
 
-/// Browse for nearby hosts over MultipeerConnectivity, tap one to join, show progress, retry on failure.
+/// Browse for nearby hosts (`NearbyTransport`), tap one to join, show progress, retry on failure.
 /// Once the host accepts, the transport is handed to a `ClientSession` (via `AppModel.join`) and the lobby opens.
 /// The first time on this phone, `LocalNetworkPrimerView` comes first: browsing is what makes iOS ask about the
 /// Local Network, so it starts only after Continue.
 struct JoinView: View {
     let model: AppModel
-    @State private var browser: MultipeerTransport?
+    @State private var browser: (any NearbyTransport)?
     @State private var flow = JoinFlow()
     @State private var handedOff = false
     @State private var needsPrimer = LocalNetworkPrimer.isNeeded()
     @State private var probe = LocalNetworkProbe()
+    /// 1.0 games nearby, which this version can't join (shown as "ask them to update").
+    @State private var olderGames = OlderVersionScout()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
 
@@ -28,7 +30,7 @@ struct JoinView: View {
                     startBrowsing()
                 }
             } else if let browser {
-                JoinBrowserContent(browser: browser, flow: flow, isDenied: probe.isDenied,
+                JoinBrowserContent(browser: browser, flow: flow, isDenied: probe.isDenied, olderGames: olderGames.games,
                                    onJoin: join, onRetry: retry, onCancel: cancel)
             } else {
                 ProgressView()
@@ -58,23 +60,25 @@ struct JoinView: View {
 
     private func startBrowsing() {
         guard browser == nil else { return }
-        let transport = MultipeerTransport(displayName: model.profile.name, role: .client)
+        guard let transport = model.makeNearbyClient() else { return }
         transport.start()
         browser = transport
         flow = JoinFlow()
         handedOff = false
         probe.start()
+        olderGames.start()
     }
 
     private func stopBrowsing() {
         probe.stop()
+        olderGames.stop()
         guard !handedOff else { return }
         browser?.stop()
         browser = nil
         flow.cancel()
     }
 
-    /// Gives up on the current host. MultipeerConnectivity can't withdraw an invitation, so if one is still
+    /// Gives up on the current host. A join attempt can't be withdrawn from the host's side, so if one is still
     /// pending (or the host let us in after we stopped waiting) the browser is replaced: otherwise a late accept
     /// would leave this phone connected to a host that never gets our hello, and joining another host would
     /// share that radio session.
@@ -85,7 +89,7 @@ struct JoinView: View {
         if case .inviting = browser.joinState { pending = true }
         guard pending else { return }
         browser.stop()
-        let fresh = MultipeerTransport(displayName: model.profile.name, role: .client)
+        guard let fresh = model.makeNearbyClient() else { return }
         fresh.start()
         self.browser = fresh
     }
@@ -102,7 +106,7 @@ struct JoinView: View {
         handle(browser.joinState)
     }
 
-    private func handle(_ state: MultipeerTransport.JoinState?) {
+    private func handle(_ state: NearbyJoinState?) {
         guard let state, let browser, !handedOff else { return }
         switch state {
         case let .connected(peer):
@@ -118,17 +122,21 @@ struct JoinView: View {
 }
 
 private struct JoinBrowserContent: View {
-    let browser: MultipeerTransport
+    let browser: any NearbyTransport
     let flow: JoinFlow
     /// iOS reports Local Network access as denied (`LocalNetworkProbe`).
     let isDenied: Bool
+    /// Session names of 1.0 games nearby (`OlderVersionScout`).
+    var olderGames: [String] = []
     let onJoin: (DiscoveredHost) -> Void
     let onRetry: () -> Void
     let onCancel: () -> Void
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
-    /// Nothing found for a while: likely Local Network access was denied, which MultipeerConnectivity reports
+    /// Nothing found for a while: likely Local Network access was denied, which can show up
     /// as silence rather than an error.
     @State private var searchIsSlow = false
+    /// The Wi-Fi radio as the interface list shows it (`WiFiOffCard`).
+    @State private var wifi = WiFiRadio.unknown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How long to look before suggesting the Local Network setting.
@@ -145,11 +153,21 @@ private struct JoinBrowserContent: View {
         let hosts = JoinFlow.sorted(browser.discoveredHosts)
         ScrollView {
             VStack(spacing: AppTheme.Spacing.m) {
-                if isInCall { faceTimeCard }
+                if isInCall {
+                    faceTimeCard
+                } else if wifi == .off {
+                    WiFiOffCard()
+                        .transition(.opacity)
+                }
                 // A discovery error (`browser.lastError`) reaches this only through the probe's verdict, which
                 // waits out the permission prompt.
                 if help == .denied {
                     LocalNetworkDeniedCard()
+                        .transition(.opacity)
+                }
+                if !isInCall, let older = OlderVersionScout.message(for: olderGames) {
+                    InfoCard(systemImage: "arrow.down.app", tint: AppTheme.Accent.butter, title: older.title,
+                             message: older.message)
                         .transition(.opacity)
                 }
                 if let message = flow.failureMessage {
@@ -179,7 +197,7 @@ private struct JoinBrowserContent: View {
                 // Always there for play in the room (not on a call, where joining doesn't use the radio).
                 if !isInCall {
                     Label(NearbyTip.text, systemImage: "wifi")
-                        .font(.footnote)
+                        .font(.ktg(.footnote))
                         .foregroundStyle(AppTheme.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,9 +211,12 @@ private struct JoinBrowserContent: View {
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: searchIsSlow)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: help)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: olderGames)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: wifi)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: flow.failureMessage)
         }
         .safeAreaBar(edge: .bottom) { joiningBar }
+        .watchingWiFi($wifi)
         // A light tap when a game shows up, so you can look up from the phone and back.
         .sensoryFeedback(trigger: hosts.count) { old, new in new > old ? SensoryFeedback.impact(weight: .light) : nil }
         .task(id: hosts.isEmpty) {
@@ -232,7 +253,7 @@ private struct JoinBrowserContent: View {
             if !isInCall {
                 Label("Far apart? Start a phone or FaceTime call. The host can then play over the call instead.",
                       systemImage: "video.fill")
-                    .font(.footnote)
+                    .font(.ktg(.footnote))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,9 +276,10 @@ private struct JoinBrowserContent: View {
             HStack(spacing: AppTheme.Spacing.s) {
                 ProgressView()
                     .tint(AppTheme.Ink.secondary)
-                Text("Joining \(host.sessionName)\u{2026}")
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
+                // A first handshake often fails with no shared Wi-Fi network; the transport retries by itself.
+                Text(browser.inviteAttempt > 1 ? "Still trying to join \(host.sessionName)\u{2026}"
+                                               : "Joining \(host.sessionName)\u{2026}")
+                    .font(.ktg(.subheadline, weight: .semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
@@ -322,7 +344,7 @@ private struct HostRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: AppTheme.Spacing.s) {
-                SaucerTile(systemImage: "person.2.fill", tint: AppTheme.Accent.terracotta, size: 48)
+                SaucerTile(systemImage: "person.2.fill", tint: AppTheme.Accent.boxRed, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(host.sessionName)
                         .textRole(.cardTitle)
@@ -338,12 +360,11 @@ private struct HostRow: View {
                         .tint(AppTheme.Ink.secondary)
                 } else {
                     Text("Join")
-                        .font(.subheadline.weight(.bold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(AppTheme.Label.onTerracotta)
+                        .font(.ktg(.subheadline, weight: .bold))
+                        .foregroundStyle(AppTheme.Label.onBoxRed)
                         .padding(.horizontal, AppTheme.Spacing.s)
                         .frame(minHeight: 32)
-                        .background(AppTheme.Accent.terracotta, in: .capsule)
+                        .background(AppTheme.Accent.boxRed, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
                 }
             }
             .padding(AppTheme.Spacing.s)
@@ -362,7 +383,7 @@ private struct HostRow: View {
 /// saucer (an antenna in terracotta nearby, SharePlay in sage on a call). Still under Reduce Motion.
 struct RadarView: View {
     var systemImage = "antenna.radiowaves.left.and.right"
-    var tint: Color = AppTheme.Accent.terracotta
+    var tint: Color = AppTheme.Accent.boxRed
     @State private var expanding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

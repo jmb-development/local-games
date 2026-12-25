@@ -19,15 +19,39 @@ extension GameSimulator where G == WhoSaidIt {
         }
     }
 
-    /// Everyone guesses: right when `correct` says so, otherwise the first other player who isn't the writer.
-    mutating func guessAll(correct: (PlayerID) -> Bool = { _ in true }) throws {
+    /// Everyone picks a writer for every card they didn't write and haven't picked for yet: the right one when `correct` says so, otherwise
+    /// the first other player still in who didn't write it. Ends the guessing phase.
+    mutating func guessAll(correct: (PlayerID, WhoSaidIt.Answer) -> Bool = { _, _ in true }) throws {
         guard state.phase == .guessing else { return }
-        let author = state.answers[state.answerIndex].author
-        for p in state.active where state.phase == .guessing {
-            let wrong = state.active.first { $0 != p && $0 != author } ?? author
-            let target = p == author ? (state.active.first { $0 != p })! : (correct(p) ? author : wrong)
-            try send(.guess(target), as: p)
+        let answers = state.answers
+        for p in state.active {
+            for card in answers where state.phase == .guessing && !card.authors.contains(p)
+                && state.guesses[p]?[card.id] == nil {
+                try send(.guess(answer: card.id, writer: pick(for: card, by: p, correct: correct(p, card))), as: p)
+            }
         }
+    }
+
+    /// The writer `guesser` picks for `card`: a writer when `correct`, else someone still in who didn't write it.
+    func pick(for card: WhoSaidIt.Answer, by guesser: PlayerID, correct: Bool) -> PlayerID {
+        let writer = card.authors.first { state.active.contains($0) } ?? card.author
+        if correct { return writer }
+        return state.active.first { $0 != guesser && !card.authors.contains($0) } ?? writer
+    }
+
+    /// Only `writers` answer; everyone else skips.
+    mutating func answerOnly(_ writers: [PlayerID]) throws {
+        for p in state.active where state.phase == .writing {
+            if writers.contains(p) { try send(.submit("Answer from \(p.rawValue)"), as: p) } else { try send(.pass, as: p) }
+        }
+    }
+
+    /// Answers (if writing), guesses every card, then taps Next through every reveal: ends at the round summary
+    /// (or the end of the match).
+    mutating func playRound() throws {
+        if state.phase == .writing { try answerAll() }
+        try guessAll()
+        while state.phase == .reveal { try readyAll() }
     }
 
     mutating func readyAll() throws {
@@ -52,15 +76,19 @@ extension GameSimulator where G == WhoSaidIt {
         }
     }
 
-    /// The writer of the answer on screen.
+    /// The writer of the answer being revealed.
     var currentAuthor: PlayerID? {
-        guard state.phase == .guessing || state.phase == .reveal, state.answers.indices.contains(state.answerIndex)
-        else { return nil }
+        guard state.phase == .reveal, state.answers.indices.contains(state.answerIndex) else { return nil }
         return state.answers[state.answerIndex].author
     }
 }
 
 /// Asserts that `action` from `player` is rejected and leaves the state untouched.
+extension GameSimulator where G == WhoSaidIt {
+    /// The card `player` wrote this round.
+    func card(by player: PlayerID) -> WhoSaidIt.Answer? { state.answers.first { $0.authors.contains(player) } }
+}
+
 func assertRejected(_ sim: inout Sim, _ action: WhoSaidIt.Action, as player: PlayerID,
                     file: StaticString = #filePath, line: UInt = #line) {
     let before = sim.state

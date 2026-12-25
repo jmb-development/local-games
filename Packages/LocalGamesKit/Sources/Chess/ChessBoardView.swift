@@ -200,9 +200,7 @@ struct ChessBoardView: View {
     }
 
     private func isCapture(_ move: Move) -> Bool {
-        if position.piece(at: move.to) != nil { return true }
-        // En passant: a pawn changing file onto an empty square.
-        return position.piece(at: move.from)?.kind == .pawn && move.from.file != move.to.file
+        ChessPresentation.isCapture(move, in: position)
     }
 
     /// The legal square under a dragged piece, if any.

@@ -219,8 +219,8 @@ private struct RoundDots: View {
     }
 
     private func dotColor(_ r: Int) -> Color {
-        if r < round || phase == .finished { return AppTheme.Accent.terracotta.opacity(0.55) }
-        if r == round { return AppTheme.Accent.terracotta }
+        if r < round || phase == .finished { return AppTheme.Accent.boxRed.opacity(0.55) }
+        if r == round { return AppTheme.Accent.boxRed }
         return AppTheme.Surface.oat
     }
 }
@@ -238,7 +238,7 @@ struct ReflexCountdown: View {
         if let duration, duration > 0 {
             TimelineView(.periodic(from: start, by: 0.1)) { timeline in
                 CountdownRing(remaining: duration - timeline.date.timeIntervalSince(start), total: duration,
-                              size: 48, tint: AppTheme.Accent.terracotta)
+                              size: 48, tint: AppTheme.Accent.boxRed)
             }
         } else {
             Image(systemName: isRedLight ? "hand.raised.fill" : "hourglass")

@@ -57,10 +57,17 @@ struct SpoonBallView: View {
     @State private var throwMeter = SpoonBallThrowMeter()
     /// "Drag to run" by the fielding stick for my first chances this game.
     @State private var stickCue = SpoonBallStickCue()
+    /// I have swung at least once this match: the first-time Power hint waits for that (the call slot teaches the
+    /// swing itself).
+    @State private var hasSwung = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// First-time hints (Power), on this phone's first match only. Shown in the top slot as a toast would be.
+    @Environment(\.gameHints) private var hints
     #if DEBUG
     @State private var demo = SpoonBallDemoDriver()
     #endif
+
+    private typealias Step = LessonCatalog.SpoonBallStep
 
     init(context: GameViewContext<Baseball>) {
         self.context = context
@@ -89,7 +96,7 @@ struct SpoonBallView: View {
                 // I bat and run my own runners: Steal (or Stay) before the pitch, over the call slot on the right.
                 StealArmButton(client: client, clock: clock,
                                tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
-                               onAction: { context.send($0) })
+                               onAction: sendRunnerCall)
                     .transition(.opacity)
             }
 
@@ -105,7 +112,7 @@ struct SpoonBallView: View {
                 // Base running: my side's runners, picked under the left thumb, sent with Run or Back under the
                 // right (each corner moves in on an iPad, `spoonBallThumbReach`).
                 RunnerPad(client: client, clock: clock, tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
-                          onAction: { context.send($0) })
+                          onAction: sendRunnerCall)
                     .transition(.opacity)
             }
         }
@@ -173,6 +180,7 @@ struct SpoonBallView: View {
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
                     context.send(wild)
                     thrown += 1
+                    hints?.complete(Step.throwPitch)   // held too long, but thrown
                 }
                 try? await Task.sleep(for: .milliseconds(20))
             }
@@ -183,6 +191,22 @@ struct SpoonBallView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
         .sensoryFeedback(.success, trigger: perfectPitches)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
+        // The Power hint: between pitches while I bat, once I have swung (never while a pitch is coming).
+        .onChange(of: hasSwung && client.isBatting && view.phase == .aim && !client.isSquared, initial: true) { _, due in
+            hints?.cue(GameHintCatalog.ID.power, due)
+        }
+        // Learn: the host keeps the match in the situation the step showing needs (`SpoonBallLesson`), and the
+        // steps with no button of their own are reported here: the spoon's stick pushed, the target moved.
+        .onChange(of: SpoonBallLesson.drill(forStep: hints?.lessonStep?.id), initial: true) { _, drill in
+            SpoonBallLesson.drill = drill
+        }
+        .onDisappear { SpoonBallLesson.drill = nil }
+        .onChange(of: client.isBatting && (client.aimStick?.length ?? 0) > 0.3) { _, pushed in
+            if pushed { hints?.complete(Step.aim) }
+        }
+        .onChange(of: client.isPitching ? client.aimTarget : nil) { _, target in
+            if let target, target != .zero { hints?.complete(Step.aimPitch) }
+        }
     }
 
     @ViewBuilder
@@ -202,7 +226,7 @@ struct SpoonBallView: View {
             PitchingControls(client: client, clock: clock, view: view, tint: tint,
                              mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()),
                              onWindUp: windUp, onLetGo: throwPitch, onDrawn: throwDrawn,
-                             onAccessibleThrow: accessibleThrow)
+                             onAccessibleThrow: accessibleThrow, onPick: { _ in hints?.complete(Step.pickPitch) })
                 .transition(.opacity)
         case .throwPick(let pad):
             // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
@@ -240,10 +264,15 @@ struct SpoonBallView: View {
         client.cancelGhost()
         if kind == .bunt {
             client.toggleBunt()
+            if client.buntOn { hints?.complete(Step.bunt) }
             return
         }
         let age = touched.map { SpoonBallSwingTiming.touchAge($0, now: Date()) } ?? 0
-        sendSwing(client.swing(kind: kind, at: clock.now(offsetBy: -age), lead: Baseball.swingLead))
+        let swing = client.swing(kind: kind, at: clock.now(offsetBy: -age), lead: Baseball.swingLead)
+        sendSwing(swing)
+        if !hasSwung { hasSwung = true }
+        if kind == .power { hints?.complete(GameHintCatalog.ID.power) }
+        if swing != nil { hints?.complete(kind == .power ? Step.power : Step.swing) }
     }
 
     private func tapSwing(_ kind: Baseball.SwingKind) {
@@ -281,6 +310,7 @@ struct SpoonBallView: View {
     private func sendChase(_ action: Baseball.Action) {
         guard !clock.isPaused else { return }
         context.send(action)
+        if case .chase = action { hints?.complete(Step.field) }
         guard case .field = action else { return }
         catchTap()
     }
@@ -300,6 +330,19 @@ struct SpoonBallView: View {
     private func sendThrow(_ action: Baseball.Action) {
         context.send(action)
         thrown += 1
+        hints?.complete(Step.throwBase)
+    }
+
+    /// A runner call from the runner pad or the Steal button: a Go before the pitch is a steal, one on a ball in
+    /// play sends the runner on (Learn reports each).
+    private func sendRunnerCall(_ action: Baseball.Action) {
+        context.send(action)
+        guard case let .run(call) = action else { return }
+        switch context.publicView.phase {
+        case .aim, .pitch: if call.go { hints?.complete(Step.steal) }
+        case .play: hints?.complete(Step.run)
+        default: break
+        }
     }
 
     /// Hold mode: the right thumb went down, start the wind-up (at the target, down the middle if none moved yet).
@@ -313,6 +356,7 @@ struct SpoonBallView: View {
         guard !clock.isPaused, let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
         thrown += 1
+        hints?.complete(Step.throwPitch)
         if case let .pitch(aim) = action, let release = aim.release {
             popPitch(Baseball.pitchGrade(release: release, kind: aim.kind), onTarget: false)
         }
@@ -325,6 +369,7 @@ struct SpoonBallView: View {
                                             at: clock.now()) else { return }
         context.send(drawn.action)
         thrown += 1
+        hints?.complete(Step.throwPitch)
         popPitch(drawn.score.grade, onTarget: drawn.score.hitTarget)
     }
 
@@ -333,6 +378,7 @@ struct SpoonBallView: View {
         guard !clock.isPaused, let action = client.accessiblePitch() else { return }
         context.send(action)
         thrown += 1
+        hints?.complete(Step.throwPitch)
     }
 
     /// A Perfect pitch's success tap. How it came out is said once, in the pitch note up top ("Swirl, Perfect",
@@ -501,6 +547,8 @@ struct SpoonBallHUD: View {
 
     /// A toast from the app is in the top slot (`SpoonBallTopSlot`): the turn strip steps aside meanwhile.
     @Environment(\.sessionToastShowing) private var toastShowing
+    /// A Learn lesson: its coach card gets a place of its own (below).
+    @Environment(\.gameHints) private var hints
 
     var body: some View {
         let batting = SpoonBallFraming.showsBattingHUD(view, me: me)
@@ -645,6 +693,23 @@ struct SpoonBallHUD: View {
 
             // The big moments: now batting, a home run, the inning change (`SpoonBallMoments`). Never touchable.
             SpoonBallMomentsOverlay(view: view, client: client, clock: clock, me: me, players: players)
+
+            if hints?.isLesson == true {
+                // Learn's coach card hangs from the top-left, under the app's circles (`SpoonBallLesson.cardSlotWidth`):
+                // over my own batter in the batting shot and the outfield in the others, clear of the zone, the
+                // scoreboard, the Steal button and both thumbs' corners. (The top slot is one row tall: a card
+                // centred on it would run off the top of the screen.)
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                        .frame(width: SpoonBallLesson.cardSlotWidth, height: SpoonBallLayout.chromeSize.height)
+                        .gameHintSlot(.below)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, SpoonBallLayout.sideMargin)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
         }
         .animation(AppTheme.Motion.state, value: batting)
     }
@@ -1353,7 +1418,7 @@ private struct CallSlot: View {
         // After a swing the call keeps its timing beside the count ("A bit early · 1 and 1"), so the readout
         // isn't lost when the call takes the slot.
         case .whiff: return item("Swing and a miss", swingCount(count), pitching)
-        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.terracotta.light, big: true)
+        case .foul: return item("Foul ball", swingCount(count), DesignTokens.Accent.boxRed.light, big: true)
         case .walk: return item("Walk", "Take your base", batting, big: true)
         case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:

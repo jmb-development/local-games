@@ -180,6 +180,15 @@ struct RaceHUD: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // First-time hints hang at the head of this column, under the top row and over the road ahead, waiting
+        // while the column has something of its own (the countdown and Go, a coaching hint, a hit toast).
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(maxWidth: 420)
+                .frame(height: 0)
+                .gameHintSlot(.below, busy: view.phase != .racing || view.raceTime < 1.5 || hint != nil
+                                              || hitToast != nil)
+        }
     }
 
     /// The small track label over the "3" (an empty slot of the same height when the circuit is not known yet).
@@ -263,7 +272,7 @@ private struct HintBubble: View {
             Text(hint.text)
         } icon: {
             Image(systemName: hint.symbol)
-                .foregroundStyle(urgent ? AppTheme.Label.onTomato : AppTheme.Accent.terracotta)
+                .foregroundStyle(urgent ? AppTheme.Label.onTomato : AppTheme.Accent.boxRed)
         }
             .font(.headline)
             .fontDesign(.rounded)
@@ -338,7 +347,7 @@ private struct StatusPanel: View, Equatable {
             }
             if let closing {
                 CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 36,
-                              tint: AppTheme.Accent.terracotta)
+                              tint: AppTheme.Accent.boxRed)
                     .accessibilityLabel(Text("Hurry, \(Int(closing.rounded(.up))) seconds left to finish"))
             }
         }
@@ -624,7 +633,7 @@ private struct FinishCard: View {
             }
             if let closing {
                 HStack(spacing: AppTheme.Spacing.s) {
-                    CountdownRing(remaining: closing, total: closingTotal, size: 40, tint: AppTheme.Accent.terracotta)
+                    CountdownRing(remaining: closing, total: closingTotal, size: 40, tint: AppTheme.Accent.boxRed)
                     Text("Waiting for the others…")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -658,7 +667,7 @@ private struct FinishCard: View {
         if isSolo {
             Image(systemName: "stopwatch.fill")
                 .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .symbolEffect(.bounce, value: time)
         } else if place == 1 {
             Image(systemName: "trophy.fill")

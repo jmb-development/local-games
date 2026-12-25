@@ -38,6 +38,8 @@ struct GameContainerView: View {
     @State private var menuItems: [GameMenuItem] = []
     private let device = DeviceKind.current
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// This match's first-time hints: "Show hints again" in How to play restarts them.
+    @Environment(\.gameHints) private var hints
 
     private var host: HostSession? { session as? HostSession }
     private var isSolo: Bool { session.isOffline }
@@ -156,7 +158,9 @@ struct GameContainerView: View {
                     .sharedBackgroundVisibility(.hidden)
                 }
             }
-            .sheet(isPresented: $showingRules) { RulesSheet(info: game.info) }
+            .sheet(isPresented: $showingRules) {
+                RulesSheet(info: game.info, onShowHints: hints?.hasHints == true ? { [hints] in hints?.restart() } : nil)
+            }
             .confirmationDialog("End this round?", isPresented: $confirmingEndRound, titleVisibility: .visible) {
                 Button("End round", role: .destructive) { host?.returnToLobby() }
                 Button("Keep playing", role: .cancel) {}
@@ -412,7 +416,7 @@ private struct AwayPill: View {
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "wifi.exclamationmark")
-                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .foregroundStyle(AppTheme.Accent.boxRed)
                     .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
             }
             .accessibilityElement(children: .combine)
@@ -462,7 +466,7 @@ private struct PausedForAwayCard: View {
         VStack(spacing: AppTheme.Spacing.m) {
             Image(systemName: "pause.fill")
                 .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
@@ -499,7 +503,7 @@ private struct WindowTooSmallCard: View {
         VStack(spacing: AppTheme.Spacing.s) {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(AppTheme.Accent.boxRed)
                 .accessibilityHidden(true)
             Text("Make this window bigger to play")
                 .font(.headline)

@@ -140,6 +140,23 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertEqual(touch.aimed, aimed, "easing back to the centre keeps the aim")
     }
 
+    func testAimAndReleaseWithACancelInTheMiddle() {
+        var touch = DuelAimTouch(downAt: 10, at: o)
+        touch.move(to: at(5, 0))
+        XCTAssertNil(touch.releaseAim, "not aimed yet: letting go here is a tap, not an aimed flick")
+        XCTAssertFalse(touch.isAiming)
+        touch.move(to: at(40, -20))
+        XCTAssertTrue(touch.isAiming)
+        XCTAssertEqual(touch.releaseAim, touch.aimed, "letting go flicks along the aim")
+        touch.move(to: at(4, 2))
+        XCTAssertTrue(touch.isCancelling, "back in the middle")
+        XCTAssertNil(touch.releaseAim, "letting go in the middle cancels")
+        XCTAssertFalse(touch.isTap(liftedAt: 10.05), "a cancelled drag is not a tap either")
+        touch.move(to: at(-30, 0))
+        XCTAssertFalse(touch.isCancelling)
+        XCTAssertLessThan(try XCTUnwrap(touch.releaseAim).x, 0, "aiming again after a cancel works")
+    }
+
     func testAThumbSlidingOnFromJumpTakesOverTheAim() {
         // The aim pad's thumb is aiming; the same thumb (or the other) lands on Jump and slides on.
         var pad = DuelAimTouch(downAt: 1, at: at(0, 0))

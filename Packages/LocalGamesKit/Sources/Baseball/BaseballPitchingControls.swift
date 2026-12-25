@@ -48,13 +48,16 @@ struct PitchingControls: View {
     let onDrawn: ([SpoonBallDrawPitch.Sample]) -> Void
     /// VoiceOver: a Good pitch at the target.
     let onAccessibleThrow: () -> Void
+    /// A pitch chip was tapped (Learn reports it; the chip sets `client.pitchKind` itself).
+    let onPick: (Baseball.PitchKind) -> Void
 
     /// This phone's pick for the match's level (`SpoonBallPitchMode.storageKey(for:)`), set in the lobby.
     @AppStorage private var storedMode: String
 
     init(client: BaseballClient, clock: SystemClock, view: Baseball.PublicView, tint: HexColor, mirrored: Bool,
          onWindUp: @escaping () -> Void, onLetGo: @escaping () -> Void,
-         onDrawn: @escaping ([SpoonBallDrawPitch.Sample]) -> Void, onAccessibleThrow: @escaping () -> Void) {
+         onDrawn: @escaping ([SpoonBallDrawPitch.Sample]) -> Void, onAccessibleThrow: @escaping () -> Void,
+         onPick: @escaping (Baseball.PitchKind) -> Void = { _ in }) {
         self.client = client
         self.clock = clock
         self.view = view
@@ -64,6 +67,7 @@ struct PitchingControls: View {
         self.onLetGo = onLetGo
         self.onDrawn = onDrawn
         self.onAccessibleThrow = onAccessibleThrow
+        self.onPick = onPick
         _storedMode = AppStorage(wrappedValue: SpoonBallPitchMode.defaultMode(for: view.level).rawValue,
                                  SpoonBallPitchMode.storageKey(for: view.level))
     }
@@ -187,6 +191,7 @@ struct PitchingControls: View {
                                            compact: L.chipSide, compactWidth: L.chipWidth) {
                         guard !busy else { return }
                         client.pitchKind = kind
+                        onPick(kind)
                     }
                     .disabled(busy)
                 }
