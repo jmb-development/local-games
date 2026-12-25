@@ -92,7 +92,7 @@ setting). For TestFlight (friends and family over FaceTime): `scripts/testflight
 **Tests (Linux or macOS, no Xcode needed):**
 
 ```
-scripts/test.sh                      # the PR tier, what CI runs (a few minutes)
+scripts/test.sh                      # the PR tier: run it before you push (a few minutes)
 scripts/test.sh all                  # everything (about 3,100 tests, over half an hour)
 scripts/test.sh --filter HoldEmTests # one module
 ```
