@@ -101,6 +101,8 @@ public final class HostSession: PlaySession {
     /// Pings every player while a match runs with nobody missing (`livenessPingInterval`), so a link that died
     /// without the radio noticing still turns advertising back on.
     @ObservationIgnored var livenessTimer: BotTimer?
+    /// Since when players have been pinged without a pause.
+    @ObservationIgnored var pingingSince: TimeInterval?
     /// True while the transport is asked to advertise this game (`setDiscoverable`); see `wantsDiscoverable`.
     public internal(set) var isDiscoverable = true
     /// After the host's app comes back to the foreground it advertises until this time (`clock.now`) at least.
@@ -147,6 +149,10 @@ public final class HostSession: PlaySession {
     @ObservationIgnored var lastSnapshotAt: TimeInterval?
     /// Runs while this host watches for another one of the same game (`claimLoosely`).
     @ObservationIgnored var rivalTimer: BotTimer?
+    /// A friend's phone dropped: until this time (`clock`) the watch goes on even with other friends here.
+    @ObservationIgnored var watchesForRivalsUntil: TimeInterval = 0
+    /// Claims this phone gave way to but could never reach, and until when they are ignored.
+    @ObservationIgnored var ghosts: [HostClaim: TimeInterval] = [:]
     @ObservationIgnored var botNameRNG = GameRNG(seed: UInt64.random(in: .min ... .max))
 
     /// Default `reconnectGrace`: a minute and a half, long enough to unlock a phone, answer a message, walk back
@@ -204,6 +210,7 @@ public final class HostSession: PlaySession {
         self.lobby = lobby
         term = game.snapshot.term
         lastStandInTerm = game.snapshot.term
+        ghosts = game.unreachable.reduce(into: [:]) { $0[$1] = self.clock.now + HostTakeover.ghostTime }
         pickUp(game, oldHost: oldHost)
         connect()
         claimLoosely()
@@ -516,7 +523,11 @@ public final class HostSession: PlaySession {
                 }
                 guard let pid = self.playerOfPeer[peer] else { return }
                 self.forget(peer: peer)
-                if self.isFirm, self.playerOfPeer.isEmpty { self.claimLoosely() }   // maybe it's this phone that dropped
+                if self.isFirm, self.playerOfPeer.isEmpty {
+                    self.claimLoosely()   // maybe it's this phone that dropped
+                } else {
+                    self.watchAfterDrop()
+                }
                 let probe = self.linkProbes.removeValue(forKey: pid)
                 probe?.timer.cancel()
                 if self.holdSeat(pid) {
@@ -592,6 +603,7 @@ public final class HostSession: PlaySession {
             }
             // A re-hello that lists no games (only a hand-made one could) keeps what the phone said before.
             if !games.isEmpty { lobby.gameVersions[existing.rawValue] = games }
+            if existing.rawValue == lobby.standInID { snapshotDue = true }   // it may have missed the last ones
             send(.welcome(lobby), to: [peer])
             publishLobby(except: peer)
             return

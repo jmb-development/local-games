@@ -12,6 +12,19 @@ final class FakeRadioRoom {
     private(set) var radios: [FakeRadio] = []
     /// Phones that can't hear the others: out of range.
     var outOfRange: Set<String> = []
+    /// Phones that wandered off together: they hear each other, not the ones left behind.
+    private var otherRoom: Set<String> = []
+
+    func splitOff(_ names: Set<String>) {
+        otherRoom = names
+        for radio in radios { radio.dropLinksOutOfReach() }
+        changed()
+    }
+
+    func reunite() {
+        otherRoom = []
+        changed()
+    }
     private var queue: [() -> Void] = []
     private var nextNumber = 1
 
@@ -35,7 +48,8 @@ final class FakeRadioRoom {
     }
 
     func canHear(_ a: FakeRadio, _ b: FakeRadio) -> Bool {
-        a.phone == b.phone || (!outOfRange.contains(a.phone) && !outOfRange.contains(b.phone))
+        a.phone == b.phone || (!outOfRange.contains(a.phone) && !outOfRange.contains(b.phone)
+            && otherRoom.contains(a.phone) == otherRoom.contains(b.phone))
     }
 
     /// Who is there or advertising changed: every phone that is looking hears about it.
@@ -133,8 +147,10 @@ final class FakeRadio: NearbyTransport {
 
     func stopAfterFlushing() { room.later { self.stop() } }
 
-    func dropLinks() {
-        for (peer, other) in links {
+    func dropLinksOutOfReach() { dropLinks { !self.room.canHear($0, self) } }
+
+    func dropLinks(where gone: (FakeRadio) -> Bool = { _ in true }) {
+        for (peer, other) in links where gone(other) {
             links[peer] = nil
             connectedPeers.removeAll { $0 == peer }
             if joinState == .connected(peer) { joinState = .idle }

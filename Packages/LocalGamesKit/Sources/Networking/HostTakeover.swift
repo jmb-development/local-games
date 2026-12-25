@@ -31,6 +31,9 @@ public enum HostTakeover {
     public static let snapshotInterval: TimeInterval = 1
     /// How long a host that just took over, or just came back, watches for another phone hosting the same game.
     static let rivalWatch: TimeInterval = 20
+    /// How long a host ignores a claim it gave way to but couldn't reach: a phone that died can go on being listed
+    /// nearby for minutes.
+    static let ghostTime: TimeInterval = 60
     /// Sent among the game versions in `hello` (no game has this id) by phones that can stand in and follow a game to a
     /// new host. 1.0 can't, and is told the game ended instead.
     static let versionKey = "#takeover"
@@ -97,6 +100,8 @@ public struct TakenOverGame {
     public var finished: (game: AnyGame, result: GameResult)?
     /// True when the old host left on purpose: their seat isn't held.
     public var hostLeft: Bool
+    /// A host this phone gave way to earlier and then couldn't find.
+    public var unreachable: [HostClaim] = []
 }
 
 /// Everything a phone that stopped hosting needs to join the phone that took over (`ClientSession.init(following:...)`).
@@ -105,4 +110,6 @@ public struct FollowedGame {
     public var snapshot: HostSnapshot
     public var lobby: LobbyState
     public var matchID: String?
+    /// The claim it gave way to.
+    public var rival: HostClaim
 }

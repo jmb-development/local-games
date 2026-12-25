@@ -4,7 +4,7 @@ import GameCatalog
 @testable import AppUI
 @testable import Networking
 
-/// Four phones wander off, sleep, wake, close and reopen at random. Once everyone is back in the room and awake, there
+/// Four phones wander off, alone or in pairs, sleep, wake, close and reopen at random. Once everyone is back in the room and awake, there
 /// is one game with one host (or, rarely, two that had long given each other up), and nobody has two seats.
 @MainActor
 final class HostTakeoverFuzzTests: XCTestCase {
@@ -30,7 +30,7 @@ final class HostTakeoverFuzzTests: XCTestCase {
             for _ in 0..<12 {
                 let phone = phones[rng.int(in: 0...(phones.count - 1))]
                 let name = phone.name
-                let what = rng.int(in: 0...(5 - 1))
+                let what = rng.int(in: 0...5)
                 switch what {
                 case 0 where !closed.contains(name): room.walkAway(name)
                 case 1: room.comeBack(name)
@@ -41,6 +41,8 @@ final class HostTakeoverFuzzTests: XCTestCase {
                 case 3 where asleep.contains(name):
                     phone.switchBack()
                     asleep.remove(name)
+                case 5:
+                    if rng.int(in: 0...1) == 0 { room.splitOff([name, names[rng.int(in: 0...3)]]) } else { room.reunite() }
                 case 4 where !closed.contains(name) && !asleep.contains(name) && rng.int(in: 0...(2 - 1)) == 0:
                     phone.close()
                     closed.insert(name)
@@ -51,6 +53,7 @@ final class HostTakeoverFuzzTests: XCTestCase {
                 log.append("\(name):\(what):\(wait)")
                 pass(wait)
             }
+            room.reunite()
             for name in names { room.comeBack(name) }
             for phone in phones where asleep.contains(phone.name) { phone.switchBack() }
             pass(30)
@@ -73,7 +76,7 @@ final class HostTakeoverFuzzTests: XCTestCase {
                 XCTAssertNotEqual(phone.client?.isReconnecting, true, "\(phone.name); \(story)")
             }
         }
-        XCTAssertLessThanOrEqual(splits, 5, "nearly always one game")
+        XCTAssertLessThanOrEqual(splits, 2, "nearly always one game")
     }
 
     /// The same on a FaceTime call, where apps sleep, close and open again, and hosts leave the game to someone else.

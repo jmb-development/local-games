@@ -36,6 +36,11 @@ final class HostClaimTests: XCTestCase {
         let other = host("Dee#4", "another"), plain = host("Eli#5", nil), plain2 = host("Fay#6", nil)
         XCTAssertEqual(DiscoveredHost.oncePerGame([old, other, new, plain, plain2]), [other, new, plain, plain2])
         XCTAssertEqual(DiscoveredHost.oncePerGame([old]), [old])
+        // A phone that died with friends there still looks best until it doesn't answer.
+        let dead = host("Ava#1", "game", claim(true, 0, "Ava#1")), next = host("Ben#2", "game", claim(false, 1, "Ben#2"))
+        XCTAssertEqual(DiscoveredHost.oncePerGame([dead, next]), [dead])
+        XCTAssertEqual(DiscoveredHost.oncePerGame([dead, next], failures: [dead.claim: 1]), [next])
+        XCTAssertEqual(DiscoveredHost.oncePerGame([dead, next], failures: [dead.claim: 1, next.claim: 1]), [dead])
     }
 
     /// A phone on 1.0 (on a call) can't host a game it didn't start, and isn't asked to follow one.

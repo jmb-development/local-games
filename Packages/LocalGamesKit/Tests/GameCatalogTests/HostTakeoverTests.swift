@@ -314,6 +314,82 @@ final class HostTakeoverTests: XCTestCase {
         XCTAssertGreaterThan(states.count, 10, "the match moves along")
     }
 
+    /// Two friends wander off together, and one of them hosts there. Back together it is one game again.
+    func testARoomThatSplitInTwoIsOneGameAgain() async throws {
+        for start in [true, false] {
+            for apart in [20.0, 45.0] {
+                (room, clock) = (FakeRadioRoom(), ManualBotClock())
+                let phones = try table(["Ava", "Ben", "Cam", "Dee"], game: "bumper", start: start)
+                room.splitOff(["Ben", "Dee"])
+                pass(apart)
+                XCTAssertNotNil(phones[1].host)
+                XCTAssertTrue(phones[1].seats.contains("Dee"))
+                room.reunite()
+                pass(30)
+                assertOneTable(phones, host: phones[1])
+                XCTAssertEqual(Set(phones[1].seats), ["Ava", "Ben", "Cam", "Dee"], "\(start) \(apart)")
+            }
+        }
+    }
+
+    // MARK: Who stands in
+
+    func testSomeoneInTheMatchStandsInBeforeSomeoneWaiting() async throws {
+        let phones = try table(["Ava", "Ben", "Cam"], game: "memory-match")
+        let dee = FakePhone("Dee", in: room, clock: clock)
+        for name in ["Ben", "Cam"] { room.walkAway(name) }
+        room.settle()
+        XCTAssertTrue(dee.join())
+        for name in ["Ben", "Cam"] { room.comeBack(name) }
+        pass(3)
+        XCTAssertEqual(phones[0].host?.awayPlayers, [])
+        XCTAssertEqual(phones[0].host?.standIn?.name, "Ben", "Dee can't go on with a match she isn't in")
+        phones[0].close()
+        pass(15)
+        XCTAssertNotNil(phones[1].host)
+        for phone in phones.dropFirst() { XCTAssertTrue(phone.isPlaying, phone.name) }
+    }
+
+    func testAPhoneThatSleepsIsNotTheStandIn() async throws {
+        let phones = try table(["Ava", "Ben", "Cam"], game: "memory-match")
+        phones[1].switchAway()   // locked, and iOS keeps the link up
+        pass(12)
+        XCTAssertEqual(phones[0].host?.standIn?.name, "Cam")
+        phones[0].model.leaveToStandIn()
+        room.settle()
+        XCTAssertNotNil(phones[2].host)
+        phones[1].switchBack()
+        pass(20)
+        assertOneTable(Array(phones.dropFirst()), host: phones[2])
+    }
+
+    func testNobodyIsOfferedWhenTheOnlyOtherPhoneSleeps() async throws {
+        let phones = try table(["Ava", "Ben"], game: "memory-match")
+        XCTAssertEqual(phones[0].model.standIn?.name, "Ben")
+        phones[1].switchAway()
+        pass(12)
+        XCTAssertNil(phones[0].model.standIn)
+        phones[1].switchBack()
+        pass(3)
+        XCTAssertEqual(phones[0].model.standIn?.name, "Ben")
+        phones[0].close()
+        pass(15)
+        XCTAssertTrue(phones[1].isPlaying)
+        XCTAssertNotNil(phones[1].host)
+    }
+
+    /// The host hands over just as the stand-in switches apps.
+    func testATakeoverWhileGoingToTheBackground() async throws {
+        let phones = try table(["Ava", "Ben", "Cam"], game: "bumper")
+        phones[1].session.map { ($0 as? ClientSession)?.enterBackground() }
+        phones[0].model.leaveToStandIn()
+        room.settle()
+        XCTAssertEqual(phones[1].host?.isInBackground, true)
+        phones[1].host?.returnToForeground()
+        pass(3)
+        assertOneTable(Array(phones.dropFirst()), host: phones[1])
+    }
+
     // MARK: Leaving on purpose
 
     func testLeavingLetsTheStandInHostAtOnce() async throws {

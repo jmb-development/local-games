@@ -7,7 +7,13 @@ import Networking
 /// and layers toasts and game haptics over every phase.
 struct SessionContainerView: View {
     let model: AppModel
-    let active: ActiveSession
+    /// What was presented. The session on screen can be swapped for another one under the same id
+    /// (`AppModel.swapSession`), which `active` follows whether or not the presentation passes it on.
+    private let presented: ActiveSession
+    private var active: ActiveSession {
+        guard let current = model.activeSession, current.id == presented.id else { return presented }
+        return current
+    }
     @Environment(\.scenePhase) private var scenePhase
     /// The running game has its orientation and has settled (set by `GameContainerView`); until then the curtain
     /// covers it. Kept per running game: when this phone's session is swapped mid-match (`HostTakeover`), or the
@@ -27,7 +33,7 @@ struct SessionContainerView: View {
 
     init(model: AppModel, active: ActiveSession) {
         self.model = model
-        self.active = active
+        presented = active
         _openedInMatch = State(initialValue: active.session.phase.kind == .playing)
     }
 
@@ -45,7 +51,8 @@ struct SessionContainerView: View {
 
     /// The host's name as players know it: the lobby's host first, else the name its phone advertised.
     private var hostName: String? {
-        session.lobby.host?.name ?? active.client?.hostPeer?.displayName
+        if isFollowing { return nil }
+        return session.lobby.host?.name ?? active.client?.hostPeer?.displayName
     }
 
     /// What the game does while this phone is away: a real-time one waits, a turn-based one waits on my turn.
@@ -54,9 +61,12 @@ struct SessionContainerView: View {
         return game.info.tickRate != nil ? .realtime : .turnBased
     }
 
+    /// This phone hosted until another one took over, and is on its way there: the lobby it has still names itself.
+    private var isFollowing: Bool { active.client != nil && session.lobby.hostID == session.me.id }
+
     /// Who hosts if the host stays away (`LobbyState.standIn`).
     private var takeover: ReconnectingCopy.StandIn? {
-        guard let standIn = session.lobby.standIn else { return nil }
+        guard !isFollowing, let standIn = session.lobby.standIn else { return nil }
         return standIn.id == session.me.id ? .me : .other(standIn.name)
     }
 

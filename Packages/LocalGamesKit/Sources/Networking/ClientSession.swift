@@ -138,6 +138,8 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored private var takeoverPutOff: TimeInterval = 0
     /// This phone was the host until another one's claim beat it.
     @ObservationIgnored private var didYield = false
+    /// The host it gave way to.
+    @ObservationIgnored private var yieldedTo: HostClaim?
 
     /// The id of a match: its game and seed, the same on every phone.
     nonisolated public static func matchID(gameID: String, seed: UInt64) -> String { "\(gameID)#\(seed)" }
@@ -208,6 +210,7 @@ public final class ClientSession: PlaySession {
         lobby = game.lobby
         standInSnapshot = game.snapshot
         didYield = true
+        yieldedTo = game.rival
         hasJoined = true
         isReconnecting = true
         matchBeforeLosingHost = game.matchID
@@ -581,7 +584,7 @@ public final class ClientSession: PlaySession {
             if !isReconnecting, let host = hostPeer { transport.giveUp(on: host) }
             return
         }
-        if isReconnecting, takeoverPutOff < HostTakeover.extraDelayWhileVisible, transport.sees(game: lobby.rejoinToken) {
+        if isReconnecting, !didYield, takeoverPutOff < HostTakeover.extraDelayWhileVisible, transport.sees(game: lobby.rejoinToken) {
             takeoverPutOff += HostTakeover.recheck
             return armTakeoverTimer(after: HostTakeover.recheck)
         }
@@ -593,7 +596,8 @@ public final class ClientSession: PlaySession {
         var finished: (game: AnyGame, result: GameResult)?
         if case let .gameOver(game, result) = phase { finished = (game, result) }
         NetworkLog.log("client: taking over as host")
-        onTakeOver(TakenOverGame(snapshot: snapshot, lobby: lobby, finished: finished, hostLeft: hostLeft))
+        onTakeOver(TakenOverGame(snapshot: snapshot, lobby: lobby, finished: finished, hostLeft: hostLeft,
+                                 unreachable: didYield ? [yieldedTo].compactMap { $0 } : []))
     }
 
     /// (Re)starts the wait for the host. Nothing counts down while this phone is in the background.

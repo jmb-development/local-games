@@ -8,12 +8,33 @@ extension HostSession {
 
     /// The player whose phone hosts next, when it is here to do so.
     public var standIn: PlayerInfo? {
-        guard let player = lobby.standIn, !awayPlayers.contains(player.id), peerOfPlayer[player.id] != nil else { return nil }
+        guard let player = lobby.standIn, standInPeer != nil, !isQuiet(player.id) else { return nil }
         return player
     }
 
-    /// Names a stand-in, or another one when the current one can't any more: the first person in seat order with a
-    /// phone here that can host, those in the running match first. Call before sending the lobby.
+    /// Where the stand-in's snapshots go.
+    private var standInPeer: PeerID? {
+        guard let id = lobby.standIn?.id, !awayPlayers.contains(id) else { return nil }
+        return peerOfPlayer[id]
+    }
+
+    /// The phone looks connected but hasn't answered for a while: its app sleeps.
+    private func isQuiet(_ id: PlayerID) -> Bool {
+        guard let pingingSince, let peer = peerOfPlayer[id], let heard = lastHeard[peer] else { return false }
+        return clock.now - max(heard, pingingSince) > Self.quietPeerTimeout
+    }
+
+    /// After a round of pings: another stand-in if the current one fell asleep.
+    func checkStandIn() {
+        guard let id = lobby.standIn?.id, isQuiet(id) else { return }
+        let before = lobby.standInID
+        chooseStandIn()
+        if lobby.standInID != before { publishLobby() }
+    }
+
+    /// Names a stand-in, or a better one: a person with a phone here that can host, best one that is awake and in the
+    /// running match (only such a phone can go on with it). Stays with the current one while it is as good as any,
+    /// else goes by seat order. Call before sending the lobby.
     func chooseStandIn() {
         func can(_ id: PlayerID) -> Bool {
             guard id != me.id, !awayPlayers.contains(id), let peer = peerOfPlayer[id], !kickedPeers.contains(peer),
@@ -21,11 +42,16 @@ extension HostSession {
             guard let m = match, !m.isFinished else { return true }
             return versions[m.game.id] == m.game.info.wireVersion
         }
+        /// Playing counts most: a sleeping player may wake in time, someone who isn't in the match never can go on.
+        func worth(_ id: PlayerID) -> Int {
+            let isPlaying = match.map { $0.isFinished || $0.active.contains(id) } ?? true
+            return (isPlaying ? 2 : 0) + (isQuiet(id) ? 0 : 1)
+        }
         let current = lobby.standInID.map { PlayerID($0) }
-        if let current, can(current) { return }
-        let able = lobby.players.filter { !$0.isBot && can($0.id) }
-        let playing = able.first { p in match.map { !$0.isFinished && $0.active.contains(p.id) } ?? false }
-        let next = (playing ?? able.first)?.id
+        let able = lobby.players.filter { !$0.isBot && can($0.id) }.map(\.id)
+        let best = able.map(worth).max()
+        if let current, able.contains(current), worth(current) == best { return }
+        let next = able.first { worth($0) == best }
         guard next != current else { return }
         lobby.standInID = next?.rawValue
         guard next != nil else { return }
@@ -59,7 +85,7 @@ extension HostSession {
     func sendSnapshot() {
         snapshotTimer?.cancel()
         snapshotTimer = nil
-        guard let standIn, let peer = peerOfPlayer[standIn.id], let snapshot = makeSnapshot() else { return }
+        guard let peer = standInPeer, let snapshot = makeSnapshot() else { return }
         snapshotDue = false
         lastSnapshotAt = clock.now
         send(.standIn(snapshot), to: [peer])
@@ -147,11 +173,19 @@ extension HostSession {
         rivalTimer = clock.schedule(after: HostTakeover.rivalWatch) { [weak self] in self?.rivalWatchOver() }
     }
 
+    /// A friend's phone dropped while others are still here. Several may have wandered off together, and one of them
+    /// may host now: look for that until their seats are given up.
+    func watchAfterDrop() {
+        watchesForRivalsUntil = clock.now + reconnectGrace
+        guard rivalTimer == nil else { return }
+        rivalWatchOver()
+    }
+
     private func rivalWatchOver() {
         rivalTimer = nil
         guard !hasLeft else { return }
-        if isFirm { return transport.watchForRivals(false) }
-        transport.watchForRivals(true)   // on a call, asks again
+        if isFirm, clock.now >= watchesForRivalsUntil { return transport.watchForRivals(false) }
+        transport.watchForRivals(true)   // looks (nearby) or asks (on a call) afresh
         rivalTimer = clock.schedule(after: HostTakeover.rivalWatch) { [weak self] in self?.rivalWatchOver() }
     }
 
@@ -159,7 +193,7 @@ extension HostSession {
     func rivalFound(_ rival: HostClaim) {
         pump.perform { [weak self] in
             guard let self, !self.hasLeft, rival.peer != self.transport.localPeer, rival.outranks(self.claim),
-                  let onYield = self.onYield else { return }
+                  let onYield = self.onYield, self.ghosts[rival].map({ $0 <= self.clock.now }) ?? true else { return }
             NetworkLog.log("host: \(rival.peer) hosts this game now (\(rival.term) over \(self.term)); joining it")
             // A match that couldn't be encoded still lets the phone follow; it just couldn't host again.
             let snapshot = self.makeSnapshot() ?? HostSnapshot(term: self.term, viewSeq: self.viewSeq, match: nil)
@@ -174,7 +208,7 @@ extension HostSession {
             self.send(.hostMoved, to: followers.compactMap { self.peerOfPlayer[$0] })
             self.transport.keepGameGoing()
             self.retire()
-            onYield(FollowedGame(snapshot: snapshot, lobby: lobby, matchID: matchID))
+            onYield(FollowedGame(snapshot: snapshot, lobby: lobby, matchID: matchID, rival: rival))
         }
     }
 

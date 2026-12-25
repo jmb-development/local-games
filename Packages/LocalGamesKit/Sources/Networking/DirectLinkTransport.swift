@@ -88,6 +88,10 @@ public final class DirectLinkTransport: NearbyTransport {
     @ObservationIgnored private var joining: (host: DiscoveredHost, link: Link)?
     @ObservationIgnored private var attemptTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// Every host in sight, also two of the same game.
+    @ObservationIgnored private var allHosts: [DiscoveredHost] = []
+    /// How often a host in sight didn't answer.
+    @ObservationIgnored private var failures: [HostClaim: Int] = [:]
     /// The lost host, and its game's rejoin token.
     @ObservationIgnored private var reconnectTarget: (peer: PeerID, game: String?)?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
@@ -173,6 +177,8 @@ public final class DirectLinkTransport: NearbyTransport {
         let gone = connectedPeers
         connectedPeers = []
         discoveredHosts = []
+        allHosts = []
+        failures = [:]
         joinState = .idle
         for peer in gone { onEvent?(.peerDisconnected(peer)) }
     }
@@ -353,7 +359,7 @@ public final class DirectLinkTransport: NearbyTransport {
     // MARK: - Client: browsing and joining
 
     public func watchForRivals(_ watch: Bool) {
-        guard case .host = role, watch != isWatchingForRivals else { return }
+        guard case .host = role, watch || isWatchingForRivals else { return }
         isWatchingForRivals = watch
         guard isRunning else { return }
         if watch {
@@ -412,13 +418,19 @@ public final class DirectLinkTransport: NearbyTransport {
             for host in hosts where rejoinToken != nil && host.rejoinToken == rejoinToken { onRival?(host.claim) }
             return
         }
-        hosts = DiscoveredHost.oncePerGame(hosts)
+        allHosts = hosts
+        endpoints = places
+        listHosts()
+        if reconnectTarget != nil { retryReconnect() }
+    }
+
+    /// Updates `discoveredHosts`.
+    private func listHosts() {
+        var hosts = DiscoveredHost.oncePerGame(allHosts, failures: failures)
         // Keep the order hosts were first seen in, so the list doesn't shuffle.
         let old = discoveredHosts.map(\.peer)
         hosts.sort { (old.firstIndex(of: $0.peer) ?? .max, $0.peer) < (old.firstIndex(of: $1.peer) ?? .max, $1.peer) }
-        endpoints = places
         if hosts != discoveredHosts { discoveredHosts = hosts }
-        if reconnectTarget != nil { retryReconnect() }
     }
 
     public func invite(_ host: DiscoveredHost) {
@@ -468,7 +480,12 @@ public final class DirectLinkTransport: NearbyTransport {
             joining = nil
             close(link)
         }
-        guard let pause = retryPolicy.delay(afterFailedAttempt: inviteAttempt), isRunning else {
+        let pause = retryPolicy.delay(afterFailedAttempt: inviteAttempt)
+        if reconnectTarget != nil || pause == nil {   // another phone may host the same game: that one next
+            failures[host.claim, default: 0] += 1
+            listHosts()
+        }
+        guard let pause, isRunning else {
             NetworkLog.log("direct: join failed after \(inviteAttempt) attempt(s)")
             inviteAttempt = 0
             joinState = .failed(reason)
@@ -518,7 +535,7 @@ public final class DirectLinkTransport: NearbyTransport {
 
     private func retryReconnect() {
         guard let target = reconnectTarget, isRunning, connectedPeers.isEmpty else { return }
-        // The same game first, whoever hosts it now (`oncePerGame` left only its best host).
+        // The same game first, whoever hosts it now (`oncePerGame` left only the host to try next).
         guard let host = discoveredHosts.first(where: { target.game != nil && $0.rejoinToken == target.game })
                 ?? discoveredHosts.first(where: { $0.peer == target.peer }) else { return }
         invite(host)   // drops an attempt at the old host's phone if the game has moved on meanwhile
@@ -656,6 +673,7 @@ public final class DirectLinkTransport: NearbyTransport {
                 attemptTask?.cancel()
                 retryTask?.cancel()
                 inviteAttempt = 0
+                failures = [:]
                 connected(link, as: hello.peerID)
                 joinState = .connected(hello.peerID)
                 reconnectTarget = nil

@@ -466,6 +466,7 @@ public final class AppModel {
             let host = HostSession(takingOver: game, transport: transport, me: self.me, games: self.games,
                                    clock: self.sessionClockForTests)
             self.learnHabits(in: host)
+            if client.isInBackground { host.enterBackground() }
             self.followIfReplaced(host)
             self.swapSession(host)
         }
@@ -539,9 +540,13 @@ public final class AppModel {
     /// the next ten minutes. A host whose game can go on without it (`standIn`) keeps one too: closed and reopened,
     /// it finds its seat with the new host.
     public func sceneDidEnterBackground() {
-        if let host = activeSession?.host, host.standIn != nil, let token = host.lobby.rejoinToken {
-            rejoinStore.save(RejoinRecord(rejoinToken: token, sessionName: host.lobby.sessionName,
-                                          matchID: host.currentMatchID, savedAt: now()))
+        if let host = activeSession?.host {
+            if host.standIn != nil, let token = host.lobby.rejoinToken {
+                rejoinStore.save(RejoinRecord(rejoinToken: token, sessionName: host.lobby.sessionName,
+                                              matchID: host.currentMatchID, savedAt: now()))
+            } else {
+                rejoinStore.clear()   // closed now, the game is over
+            }
         }
         guard let client = activeSession?.client else { return }
         recordProgress(of: client)

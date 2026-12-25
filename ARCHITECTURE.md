@@ -256,8 +256,11 @@ images: everything is drawn in code (the fonts are the only bundled files).
   token (on a call), not by the phone that hosted it. Every seat is held for `HostSession.defaultReconnectGrace` (90 s),
   the old host's too, so they come back as an ordinary player in their own seat.
   - Two phones can both believe they host. Each advertises a `HostClaim`: a host with friends beats one without, then the
-    later host wins. The lower one stops (`HostSession.onYield`) and joins the other. Two halves of a room that stayed
-    apart until both gave up the others' seats play on as two games.
+    later host wins. The lower one stops (`HostSession.onYield`) and joins the other. A host looks for such a rival after
+    any friend's phone drops, for as long as that seat is held. Two halves of a room that stayed apart until both gave up
+    the others' seats play on as two games.
+  - A phone that died can stay listed nearby for minutes. A host that doesn't answer is tried after one that might, and a
+    claim nobody could reach is ignored for a minute (`HostTakeover.ghostTime`).
   - Leaving on purpose, the host can hand over at once (`leaveToStandIn()`) or end the game for everyone.
   - Phones say they can do this with `HostTakeover.versionKey` among the versions in `hello`; 1.0 phones on a call never
     stand in and are told the game ended.

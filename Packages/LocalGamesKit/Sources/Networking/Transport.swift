@@ -101,7 +101,7 @@ public protocol Transport: AnyObject {
     var claim: HostClaim? { get set }
     /// Host role: called when another phone is found hosting the same game.
     var onRival: ((HostClaim) -> Void)? { get set }
-    /// Host role: actively looks for such phones, or stops looking. Default: nothing.
+    /// Host role: actively looks for such phones (asked again, it looks afresh), or stops looking. Default: nothing.
     func watchForRivals(_ watch: Bool)
     /// Host role: this phone is about to stop hosting, but the game goes on: `stop()` must not end it for the others.
     /// Default: nothing.
