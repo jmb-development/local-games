@@ -949,7 +949,7 @@ final class SpoonBallScene {
         if client.isPitching { client.stepPitchAim(at: now) }
         updateCamera(client: client, now: now, delta: delta)
         let battingSide = view.battingTeam, fieldingSide = view.pitchingTeam
-        let pitcherMark = colorIndex(of: view.pitcher), batterMark = colorIndex(of: view.batter)
+        let pitcherMark = colorIndex(of: view.pitcher)
         let fielding = fieldingPeople(view: view)
         for i in fielders.indices {
             dress(&fielders[i], team: fieldingSide, mark: i == 0 ? pitcherMark : nil, person: fielding[i],
@@ -961,7 +961,9 @@ final class SpoonBallScene {
             dress(&runners[i], team: battingSide, mark: nil,
                   person: runnerLooks[i] ?? spareTeammate(view: view, slot: i))
         }
-        dress(&batter, team: battingSide, mark: batterMark, person: batterLook)
+        // No mark token for the batter: a loose disc on the board beside the box read as a stray control in every shot
+        // (seen on a phone in the batting and the pitching shots), and the turn strip already says whose swing it is.
+        dress(&batter, team: battingSide, mark: nil, person: batterLook)
 
         let hit = view.phase == .play ? view.hit : nil
         // A grounder being cut off is drawn to where the drawn run meets it (`BaseballClient.drawnChance`).
@@ -1645,10 +1647,6 @@ final class SpoonBallScene {
             unwind = nil
             return
         }
-        // The batter's mark token is never shown: a loose disc on the board beside the box read as a stray
-        // control in every shot (seen on a phone in the batting and the pitching shots), and the turn strip
-        // already says whose swing it is.
-        if let token = batter.token { Self.setEnabled(token, false) }
 
         var progress: Double?
         var load: Float = 0
