@@ -32,8 +32,9 @@ struct ChessView: View {
     @State private var confirmingDraw = false
     /// First-time hints (how to move), on this phone's first match only.
     @Environment(\.gameHints) private var hints
-    /// Room for the hint's two lines under my card (it grows with the text size, as the hint does).
-    @ScaledMetric(relativeTo: .subheadline) private var firstHintRoom: CGFloat = 54
+    /// Room for the hint's two lines under my card, growing with the text size as the hint does.
+    @ScaledMetric(relativeTo: .subheadline) private var firstHintLines: CGFloat = 54
+    @Environment(\.dynamicTypeSize) private var textSize
 
     struct PromotionRequest: Equatable {
         var from: Square
@@ -188,6 +189,9 @@ struct ChessView: View {
             playerBar(myColor ?? .white, position: position)
         }
     }
+
+    /// The hint stops growing at the first accessibility size, where it takes three lines.
+    private var firstHintRoom: CGFloat { textSize.isAccessibilitySize ? 110 : firstHintLines }
 
     /// The first-time hint is on (or about to be).
     private var firstHintUp: Bool { hints?.current?.id == GameHintCatalog.ID.chessMove }
