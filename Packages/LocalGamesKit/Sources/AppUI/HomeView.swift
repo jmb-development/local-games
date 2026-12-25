@@ -194,7 +194,8 @@ struct HomeView: View {
 
     #if DEBUG
     /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|intro|lobby|lineup` opens that screen
-    /// at launch (detail and computer use the first game that offers it).
+    /// at launch (detail and computer use the first game that offers it). A screen or game it can't open is a crash,
+    /// so CI's pictures (`scripts/ci-screenshots.sh`) fail instead of showing Home.
     private func openDebugScreen() {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-LGDebugScreen"), i + 1 < args.count else { return }
@@ -210,14 +211,15 @@ struct HomeView: View {
         case let screen where screen == "lobby" || screen.hasPrefix("lobby:"):
             // `lobby` or `lobby:<gameID>` starts hosting and shows the lobby (alone, with that game picked).
             let id = screen.hasPrefix("lobby:") ? String(screen.dropFirst("lobby:".count)) : nil
+            if let id, !model.games.contains(where: { $0.id == id }) { fatalError("-LGDebugScreen: no game \(id)") }
             _ = model.host(sessionName: "", gameID: id)
         case let screen where screen.hasPrefix("play:"):
             // `play:<gameID>` starts a vs-computer match of that game straight away.
             let id = String(screen.dropFirst("play:".count))
-            if let game = model.games.first(where: { $0.id == id }) {
-                _ = model.playVsComputer(game, difficulty: .medium)
-            }
-        default: break
+            guard let game = model.games.first(where: { $0.id == id }),
+                  model.playVsComputer(game, difficulty: .medium) != nil
+            else { fatalError("-LGDebugScreen: can't play \(id) against the computer") }
+        case let screen: fatalError("-LGDebugScreen: no screen \(screen)")
         }
     }
     #endif

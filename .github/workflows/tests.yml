@@ -3,8 +3,9 @@
 #   linux      every LocalGamesKit test (all tiers in TESTING.md), from an optimized build
 #   mac        the same tests on a Mac, also from an optimized build
 #   ios        the iPhone and iPad app compiled in Xcode 27: Debug for the simulator, Release for devices. The Debug
-#              app then opens every 1.0 game on an iPhone and an iPad simulator, and the pictures are kept with the
-#              run for three days (Artifacts, at the bottom of the run's page)
+#              app then opens the 1.0 games on an iPhone and an iPad simulator (Sketch and Who Said It? only as far as
+#              their lobby), and the pictures are kept with the run for three days (Artifacts, at the bottom of the
+#              run's page)
 #
 # Nothing here signs, archives or uploads the app: that happens by hand in Xcode.
 #
@@ -103,7 +104,7 @@ jobs:
           fi
           tail -3 "$RUNNER_TEMP/xcodebuild.log"
       # In this job, because handing the app to another one would store a large artifact on every run.
-      - name: Open every game on the simulators
+      - name: Open the games on the simulators
         if: matrix.configuration == 'Debug'
         timeout-minutes: 40
         run: |
