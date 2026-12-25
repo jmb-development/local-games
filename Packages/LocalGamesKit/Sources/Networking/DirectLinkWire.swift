@@ -37,6 +37,8 @@ public enum DirectLinkService {
     public static func discoveryRestartDelay(afterFailures failures: Int) -> TimeInterval {
         min(5, 0.5 * pow(2, Double(min(max(failures, 1), 8) - 1)))
     }
+    /// A listener or browser that ran this long before failing counts as a first failure again.
+    static let steadyDiscovery: Duration = .seconds(5)
     /// How often a reconnecting client looks for its host again.
     public static let reconnectPollInterval: TimeInterval = 0.75
     /// `.unreliable` sends to one phone that may be in flight at once. Over TCP nothing is dropped by the network,

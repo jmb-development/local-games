@@ -10,7 +10,7 @@ import GameCore
 // What it does: nobody else on the Wi-Fi can read or change what the phones say to each other. What it doesn't: prove
 // who the other phone is. A device that sat between two phones from their very first hello could pretend to be each to
 // the other, as with 1.0's MultipeerConnectivity (encryption required, no identities). The hellos themselves are
-// readable; they carry the name that Bonjour advertises anyway.
+// readable: the host's carries the name that Bonjour advertises anyway, a joining phone's only a random id.
 
 /// Which end of a direct link this phone is.
 public enum DirectLinkSide: Hashable, Sendable {

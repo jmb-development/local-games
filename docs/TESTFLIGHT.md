@@ -126,8 +126,10 @@ that function. Confirm this yourself before you rely on it. Read:
 
 **Decided (2026-10-30): exempt.** Build 1 was answered "None of the algorithms mentioned above" in App Store
 Connect, and `App/LocalGames/Info.plist` now sets `ITSAppUsesNonExemptEncryption` to `<false/>`, so later builds
-skip the question. Revisit this if the app ever adds encryption that protects user data or communications. Distributing in France can need an extra
-declaration. Apple's page explains when.
+skip the question. That answer was given while nearby play used MultipeerConnectivity's encryption. Since 1.1 it uses
+CryptoKit's, which is also part of iOS, so the reasoning above is the same, but check that you still agree before the
+first 1.1 upload. Revisit it if the app ever adds encryption that isn't Apple's to protect what players send.
+Distributing in France can need an extra declaration. Apple's page explains when.
 
 ## Inviting testers
 

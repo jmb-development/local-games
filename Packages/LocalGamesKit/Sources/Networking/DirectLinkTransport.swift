@@ -65,8 +65,9 @@ public final class DirectLinkTransport: NearbyTransport {
 
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var browser: NWBrowser?
-    /// Client role: where each visible host listens.
-    @ObservationIgnored private var endpoints: [PeerID: NWEndpoint] = [:]
+    /// Client role: where each visible host listens. Usually one place; for a moment after a host started a new
+    /// listener its old one may still be listed too, so each attempt tries the next.
+    @ObservationIgnored private var endpoints: [PeerID: [NWEndpoint]] = [:]
     /// Every connection not yet closed, handshaking ones included.
     @ObservationIgnored private var links: [ObjectIdentifier: Link] = [:]
     /// The open link to each connected peer.
@@ -81,10 +82,16 @@ public final class DirectLinkTransport: NearbyTransport {
     /// The wait before a failed listener or browser is replaced, and how many failed in a row.
     @ObservationIgnored private var restartTask: Task<Void, Never>?
     @ObservationIgnored private var discoveryFailures = 0
+    /// When the current listener or browser last said it was running.
+    @ObservationIgnored private var readySince: ContinuousClock.Instant?
 
-    /// Creates a transport. `displayName` is what other phones see.
+    /// Creates a transport. `displayName` is what other phones see of a host. A joining phone's name isn't in its
+    /// `PeerID`, which its hello sends in the clear; the host learns it from the session's own hello, encrypted.
     public init(displayName: String, role: NearbyRole) {
-        localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(displayName))
+        switch role {
+        case .host: localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(displayName))
+        case .client: localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(""), suffixLength: 12)
+        }
         self.role = role
     }
 
@@ -132,6 +139,7 @@ public final class DirectLinkTransport: NearbyTransport {
         restartTask?.cancel()
         restartTask = nil
         discoveryFailures = 0
+        readySince = nil
         attemptTask = nil
         retryTask = nil
         reconnectTask = nil
@@ -160,6 +168,7 @@ public final class DirectLinkTransport: NearbyTransport {
         browser = nil
         reconnectTarget = nil
         reconnectTask?.cancel()
+        restartTask?.cancel()
         guard !connectedPeers.isEmpty else { return stop() }
         for link in linkByPeer.values { write(DirectFrame(.bye), on: link) }
         flushTask?.cancel()
@@ -214,6 +223,9 @@ public final class DirectLinkTransport: NearbyTransport {
     /// Without this a host whose listener died mid-match could never be found again by a phone that dropped.
     private func discoveryFailed() {
         guard isRunning else { return }
+        // One that ran for a while starts the count over; one that says ready and fails at once doesn't.
+        if let readySince, ContinuousClock.now - readySince > DirectLinkService.steadyDiscovery { discoveryFailures = 0 }
+        readySince = nil
         discoveryFailures += 1
         let pause = DirectLinkService.discoveryRestartDelay(afterFailures: discoveryFailures)
         restartTask?.cancel()
@@ -229,7 +241,7 @@ public final class DirectLinkTransport: NearbyTransport {
 
     /// The listener or browser is running.
     private func discoveryReady() {
-        discoveryFailures = 0
+        if readySince == nil { readySince = .now }
         clearProblem()
     }
 
@@ -357,12 +369,12 @@ public final class DirectLinkTransport: NearbyTransport {
 
     private func found(_ results: Set<NWBrowser.Result>) {
         var hosts: [DiscoveredHost] = []
-        var places: [PeerID: NWEndpoint] = [:]
+        var places: [PeerID: [NWEndpoint]] = [:]
         for result in results {
             guard case let .bonjour(record) = result.metadata,
                   let host = DirectAdvert.host(txt: record.dictionary, local: localPeer) else { continue }
             if places[host.peer] == nil { hosts.append(host) }
-            places[host.peer] = result.endpoint
+            places[host.peer, default: []].append(result.endpoint)
         }
         // Keep the order hosts were first seen in, so the list doesn't shuffle.
         let old = discoveredHosts.map(\.peer)
@@ -391,9 +403,10 @@ public final class DirectLinkTransport: NearbyTransport {
     /// One join attempt: a fresh connection to the host, our hello, and `attemptTimeout` for its answer.
     private func attempt(_ host: DiscoveredHost) {
         if let old = joining?.link { close(old) }
-        guard let endpoint = endpoints[host.peer] else {
+        guard let places = endpoints[host.peer], !places.isEmpty else {
             return attemptFailed(host, reason: "\(host.sessionName) is no longer nearby")
         }
+        let endpoint = places[max(0, inviteAttempt - 1) % places.count]
         NetworkLog.log("direct: connecting to \(host.peer.rawValue), attempt \(inviteAttempt)")
         let link = Link(NWConnection(to: endpoint, using: Self.parameters()))
         let handshake = DirectHandshake(peer: localPeer)
