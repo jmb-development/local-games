@@ -6,7 +6,8 @@ import AppUI
 import RealtimeKit
 
 /// The arena as a 3D scene: a big seasoned cast-iron frying pan on a steel hob, set into a stone worktop with a
-/// few kitchen things round it, seen by a fixed tabletop camera (`BumperStage`). The players are little wind-up
+/// few kitchen things round it, seen by a tabletop camera that
+/// keeps the toys in play in the picture (`BumperStage.shot`). The players are little wind-up
 /// toys (deep bumper skirt, a lacquered tub in their colour with the player's own character riding in it,
 /// `BumperRider`, a winding key that turns as they roll) with soft contact shadows. Heat shows as a terracotta-to-butter glow round the shrinking
 /// safe surface, with a dashed chalk line where the edge goes next.
@@ -116,8 +117,10 @@ final class Bumper3DScene {
     private var surfaceRadius: Double = -1
     /// The hot band round the safe surface's edge, scaled with it.
     private lazy var edgeGlow = Entity()
-    /// The radius the camera frames now (eased toward the live safe radius, `BumperStage.easedFraming`).
-    private var framing: Double = Bumper.panRadius
+    /// What the camera frames now, easing toward the toys in play (`BumperStage.shot`).
+    private var follow = BumperStage.ShotFollow()
+    /// Which side of the round-over card its winner is shown on, while it is up.
+    private var winnerSide: Double?
     private var cameraRoll: Float = 0
     private lazy var butter = Entity()
     private var butterAt: Vec2?
@@ -167,6 +170,10 @@ final class Bumper3DScene {
         /// The pointer over my toy, or the name sign over someone else's.
         let marker: Entity?
         let isMine: Bool
+        /// The name sign's width (scene units) and how strongly it shows (`updateTags`).
+        var tagWidth = 0.0
+        var tagOpacity: Float = 1
+        var tagHiding = false
         var shownHeading: Double = 0
         var keyAngle: Float = 0
         var lastPosition: Vec2?
@@ -212,15 +219,16 @@ final class Bumper3DScene {
 
         // Lights first: the rig tunes ceramic roughness for materials built after it. The key comes from the
         // camera's left at 45 degrees, so the soft shadows fall right and away from the viewer.
-        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 900, cameraYaw: 0)
+        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 900 * BumperLook.span, cameraYaw: 0)
 
         root.addChild(BumperLook.worktop(y: Self.worktopY))
         root.addChild(BumperLook.hob())
-        let warmth = KitchenAtmosphere.lightPool(width: 940, depth: 900, strength: 0.2,
+        let warmth = KitchenAtmosphere.lightPool(width: 940 * BumperLook.span, depth: 900 * BumperLook.span,
+                                                 strength: 0.2,
                                                  colour: BumperColors.heatMiddle)
         warmth.position = [0, Float(BumperStage.hobTop) + 0.2, -10]
         root.addChild(warmth)
-        let panShadow = KitchenProps.contactShadow(radius: 420, opacity: 0.3)
+        let panShadow = KitchenProps.contactShadow(radius: 420 * BumperLook.span, opacity: 0.3)
         panShadow.position = [0, Float(BumperStage.hobTop) + 0.4, 6]
         root.addChild(panShadow)
         root.addChild(BumperLook.props(y: Self.worktopY))
@@ -365,6 +373,7 @@ final class Bumper3DScene {
 
         let rig = ToyRig(heading: parts.heading, key: parts.key, ironBand: parts.ironBand, jellyRing: parts.jellyRing,
                          timerBars: timerBars, shadow: shadow, trails: trails, marker: marker, isMine: isMine)
+        if !isMine, let marker { rig.tagWidth = Double(marker.visualBounds(relativeTo: nil).extents.x) }
         rig.root.addChild(timer)
         // The player's character riding in the tub, turning with the toy.
         parts.heading.addChild(BumperRider.make(player, castsShadows: profile.castsKeyShadows))
@@ -400,7 +409,7 @@ final class Bumper3DScene {
         let view = frame.view
 
         updateSurface(view)
-        updateFraming(view.radius, dt: dt)
+        updateFraming(view, dt: dt)
         updateButter(view.butter)
         updatePickup(view.pickup)
         for puck in view.pucks {
@@ -409,6 +418,7 @@ final class Bumper3DScene {
             updateToy(rig, puck, latest: frame.latest, dt: dt)
         }
         for rig in toys.values where rig.seen != frameIndex { hide(rig) }
+        updateTags(view, dt: dt)
         Self.updateEffects(&rings, dt: dt, ring: true)
         Self.updateEffects(&puffs, dt: dt, ring: false)
         updateShake()
@@ -426,8 +436,7 @@ final class Bumper3DScene {
         // The hot band shows once the heat has started eating the pan.
         Self.setEnabled(edgeGlow, r < Bumper.panRadius - 1)
         var soon: Double?
-        if view.phase == .fight, let left = view.timeLeft {
-            let fightSteps = Bumper.roundTimeLimitSteps - Int((left / Bumper.dt).rounded())
+        if let fightSteps = view.fightStep {
             let next = BumperPhysics.radius(atFightStep: fightSteps + 45)
             if next < r - 0.5 { soon = next }
         }
@@ -687,11 +696,11 @@ final class Bumper3DScene {
 
     // MARK: Camera
 
-    /// The tabletop camera (`BumperStage`) framing `framing`, with an optional roll for the small knock-out
+    /// The tabletop camera (`BumperStage`) on the shot of the moment, with an optional roll for the small knock-out
     /// nudge.
     private func placeCamera(roll: Float) {
         cameraRoll = roll
-        let e = BumperStage.eye(framing: framing), t = BumperStage.target(framing: framing)
+        let e = BumperStage.eye(for: follow.shot), t = BumperStage.target(for: follow.shot)
         camera.look(at: SIMD3<Float>(Float(t.x), Float(t.y), Float(t.z)),
                     from: SIMD3<Float>(Float(e.x), Float(e.y), Float(e.z)), relativeTo: nil)
         if roll != 0 { camera.orientation = camera.orientation * simd_quatf(angle: roll, axis: [0, 0, 1]) }
@@ -706,14 +715,51 @@ final class Bumper3DScene {
         camera.camera.fieldOfViewInDegrees = Float(degrees)
     }
 
-    /// Moves the camera in as the heat shrinks the safe surface, so the toys stay big on a small middle, and back
-    /// out when a new round resets it. Eased (critically damped), never per-frame jumps; the knock-out nudge
-    /// below re-places it with the same framing.
-    private func updateFraming(_ liveRadius: Double, dt: Double) {
-        let next = BumperStage.easedFraming(framing, toward: liveRadius, dt: dt)
-        guard abs(next - framing) > 0.01 else { return }
-        framing = next
+    /// Keeps the toys in play (and the pickup) in the picture, as close as that allows, so they are big in a clash
+    /// and the whole pan shows when they are spread across it; moves in with the shrinking heat, and in on the winner
+    /// once a round is over. Eased, never per-frame jumps; the knock-out nudge below re-places it on the same shot.
+    /// Under Reduce Motion it only follows the size of the safe surface.
+    private func updateFraming(_ view: Bumper.PublicView, dt: Double) {
+        let before = follow.shot
+        if reduceMotion {
+            follow.step(toward: .whole(liveRadius: view.radius), closing: 100, dt: dt)
+        } else {
+            var held = BumperStage.spots(for: view.pucks)
+            if let pickup = view.pickup { held.append(pickup.position) }
+            var goal = BumperStage.shot(holding: held, liveRadius: view.radius)
+            var closing = BumperStage.ShotFollow.closing
+            if view.phase == .roundOver, let winner = view.roundWinner.flatMap(view.puck), winner.isActive {
+                let side = winnerSide ?? BumperStage.winnerSide(winner.position)
+                winnerSide = side
+                goal = BumperStage.shot(ofWinner: winner.position, side: side, liveRadius: view.radius)
+                closing = BumperStage.ShotFollow.closingOnWinner
+            } else {
+                winnerSide = nil
+            }
+            let mustHold = view.phase == .fight ? view.pucks.filter(\.isActive).map(\.position) : []
+            follow.step(toward: goal, mustHold: mustHold, closing: closing, dt: dt)
+        }
+        guard abs(follow.shot.radius - before.radius) > 0.01 || follow.shot.center.distance(to: before.center) > 0.01
+        else { return }
         if shake == nil { placeCamera(roll: cameraRoll) }
+    }
+
+    /// Fades the name tag that would hide another toy (two toys one behind the other in a clash).
+    private func updateTags(_ view: Bumper.PublicView, dt: Double) {
+        for puck in view.pucks where puck.isActive {
+            guard let rig = toys[puck.id], !rig.isMine, let tag = rig.marker else { continue }
+            let hides = view.pucks.contains {
+                $0.id != puck.id && $0.isActive
+                    && BumperStage.tagHides(toy: puck.position, width: rig.tagWidth, other: $0.position,
+                                            wasHiding: rig.tagHiding)
+            }
+            rig.tagHiding = hides
+            let goal: Float = hides ? 0.15 : 1
+            guard abs(rig.tagOpacity - goal) > 0.01 else { continue }
+            rig.tagOpacity += (goal - rig.tagOpacity) * Float(1 - exp(-10 * dt))
+            if abs(rig.tagOpacity - goal) <= 0.01 { rig.tagOpacity = goal }
+            tag.components.set(OpacityComponent(opacity: rig.tagOpacity))
+        }
     }
 
     /// A tiny roll (at most 0.5 degrees, docs/ART_DIRECTION.md 7) that settles in about half a second. Not under

@@ -165,6 +165,15 @@ public struct PuckPredictor {
     private var heavy = false
     /// The live pan radius from the latest snapshot (for rim grip).
     private var radius: Double = .infinity
+    /// The round's clock: the latest snapshot's fight step and the local time my prediction starts it at (for the
+    /// cold rim). Nil: no cold rim.
+    private var fight: (step: Double, at: Double)?
+
+    /// How cold the pan is at the predicted time `t`.
+    private func cold(at t: Double) -> Double {
+        guard let fight else { return 0 }
+        return BumperPhysics.cold(atFightStep: fight.step + (t - fight.at) / Bumper.dt)
+    }
 
     public init() {}
 
@@ -225,7 +234,7 @@ public struct PuckPredictor {
                 dashingUntil = max(t, first.time) + Double(Bumper.dashSteps) * Bumper.dt
             }
             let c = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(p, butter: butter), heavy: heavy,
-                                             dashing: t < dashingUntil, radius: radius)
+                                             dashing: t < dashingUntil, radius: radius, cold: cold(at: t))
             BumperPhysics.move(position: &p, velocity: &v, stick: s, conditions: c, dt: h)
             t += h
         }
@@ -235,11 +244,12 @@ public struct PuckPredictor {
 
     /// A snapshot of my puck arrived at `time`: re-predict from it.
     public mutating func reconcile(position server: Vec2, velocity serverVelocity: Vec2, dashAck: Int, butter: Vec2,
-                                   heavy: Bool, radius: Double = .infinity, at time: Double) {
+                                   heavy: Bool, radius: Double = .infinity, fightStep: Int? = nil, at time: Double) {
         self.butter = butter
         self.heavy = heavy
         self.radius = radius
         let start = time - rtt
+        fight = fightStep.map { (Double($0), start) }
         var p = server, v = serverVelocity
         // Presses the host has not processed yet, fired where they happened (or at the window start if older).
         let unapplied = presses.filter { $0.count > dashAck && $0.predicted }.map { press -> Press in
@@ -342,7 +352,7 @@ public final class BumperClient {
         if view.phase == .fight, let mine = view.puck(me), mine.isActive {
             predictor.reconcile(position: mine.position, velocity: mine.velocity, dashAck: priv.dashAck,
                                 butter: view.butter, heavy: mine.effect == .iron, radius: view.radius,
-                                at: time)
+                                fightStep: view.fightStep, at: time)
         } else {
             predictor.reset()
         }

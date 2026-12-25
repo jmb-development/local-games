@@ -78,6 +78,102 @@ final class BumperForgivenessTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(predictor.render(at: 0.3)).x, p.x, accuracy: 1e-6)
     }
 
+    // MARK: The cold start
+
+    /// While the pan is cold nobody goes over, from anywhere on it: not hit by Bonk after Bonk with the stick still
+    /// held, not pushed steadily, not holding the stick out themselves. Once it is hot the same shoving knocks them off.
+    func testNobodyFallsWhileThePanIsCold() throws {
+        enum Doing: CaseIterable { case nothing, holdingOut }
+        func fellAt(from start: Double, _ doing: Doing, startingAt first: Int, steps: Int) -> Int? {
+            var s = fightState(players: 2, positions: [Vec2(start - 170, 0), Vec2(start, 0)])
+            s.fightSteps = first
+            s.pucks[0].velocity = Vec2(topSpeed, 0)
+            for k in 1...steps {
+                for i in 0...1 { s.pucks[i].inputAge = 0 }
+                s.pucks[0].stick = Vec2(1, 0)
+                s.pucks[0].dashQueued = 1   // Bonk whenever it is ready
+                s.pucks[1].stick = doing == .holdingOut ? Vec2(1, 0) : .zero
+                simulate(&s, steps: 1)
+                if s.pucks[1].status != .active { return k }
+            }
+            return nil
+        }
+        for start in stride(from: 150.0, through: Bumper.panRadius - 10, by: 30) {
+            for doing in Doing.allCases {
+                XCTAssertNil(fellAt(from: start, doing, startingAt: 0, steps: Bumper.coldSteps), "from \(start), \(doing)")
+                XCTAssertNotNil(fellAt(from: start, doing, startingAt: Bumper.hotStep, steps: 90),
+                                "from \(start), \(doing)")
+            }
+        }
+    }
+
+    /// The hold doesn't end all at once: a toy already leaned on at the rim has a second to roll away, while a Bonk
+    /// knocks it off before then.
+    func testTheColdRimLetsGoSlowlyOfAToyLeanedOn() {
+        func falls(bonk: Bool) -> Int? {
+            let rim = Bumper.panRadius - 1
+            var s = fightState(players: 2, positions: [Vec2(rim - (bonk ? 150 : 44), 0), Vec2(rim, 0)])
+            s.fightSteps = Bumper.coldSteps
+            for k in 1...200 {
+                s.pucks[0].inputAge = 0
+                s.pucks[0].stick = Vec2(1, 0)
+                if bonk, k == 1 { s.pucks[0].dashQueued = 6 }
+                simulate(&s, steps: 1)
+                if s.pucks[1].status != .active { return k }
+            }
+            return nil
+        }
+        XCTAssertGreaterThan(falls(bonk: false) ?? 0, 30)
+        XCTAssertLessThan(falls(bonk: true) ?? 999, 30)
+    }
+
+    func testTheColdRimLetsGoEvenlyAndOnlyAtTheRim() {
+        XCTAssertEqual(BumperPhysics.cold(atFightStep: 0), 1)
+        XCTAssertEqual(BumperPhysics.cold(atFightStep: Double(Bumper.coldSteps)), 1)
+        XCTAssertEqual(BumperPhysics.cold(atFightStep: Double(Bumper.coldSteps) + Double(Bumper.coldFadeSteps) / 2), 0.5)
+        XCTAssertEqual(BumperPhysics.cold(atFightStep: Double(Bumper.coldSteps + Bumper.coldFadeSteps)), 0)
+        // It is over before the pan starts to shrink, and nowhere but at the rim.
+        XCTAssertLessThan(Bumper.coldSteps + Bumper.coldFadeSteps, Bumper.shrinkDelaySteps)
+        let cold = BumperPhysics.Conditions(radius: Bumper.panRadius, cold: 1)
+        XCTAssertEqual(BumperPhysics.coldGrip(position: Vec2(Bumper.panRadius - Bumper.coldBand - 1, 0), conditions: cold), 0)
+        XCTAssertGreaterThan(BumperPhysics.coldGrip(position: Vec2(Bumper.panRadius - 5, 0), conditions: cold), 0)
+        // It holds against sliding out, not against coming back in.
+        var p = Vec2(Bumper.panRadius - 10, 0), q = p
+        var v = Vec2(-100, 0), w = v
+        BumperPhysics.move(position: &p, velocity: &v, stick: .zero, conditions: cold, dt: Bumper.dt)
+        BumperPhysics.move(position: &q, velocity: &w, stick: .zero, conditions: .init(radius: Bumper.panRadius), dt: Bumper.dt)
+        XCTAssertEqual(p, q)
+    }
+
+    /// My own phone slides my toy the way the host does, cold rim included, right through the moment it lets go.
+    func testThePredictionKnowsTheColdRim() throws {
+        for step in [10, Bumper.coldSteps - 2, Bumper.coldSteps + 20, 400] {
+            var predictor = PuckPredictor()
+            predictor.record(stick: Vec2(1, 0), seq: 1, at: 0)
+            let start = Vec2(Bumper.panRadius - Bumper.coldBand, 0)
+            predictor.reconcile(position: start, velocity: Vec2(200, 0), dashAck: 0, butter: Vec2(1e6, 0), heavy: false,
+                                radius: Bumper.panRadius, fightStep: step, at: 0.3)
+            var p = start, v = Vec2(200, 0)
+            let lead = predictor.rtt
+            for k in 0..<3 {
+                BumperPhysics.move(position: &p, velocity: &v, stick: Vec2(1, 0),
+                                   conditions: .init(radius: Bumper.panRadius,
+                                                     cold: BumperPhysics.cold(atFightStep: Double(step + k))), dt: lead / 3)
+            }
+            XCTAssertEqual(try XCTUnwrap(predictor.render(at: 0.3)).x, p.x, accuracy: 0.2, "from step \(step)")
+        }
+    }
+
+    func testTheViewTellsTheFightStep() throws {
+        var s = fightState(players: 2, positions: [Vec2(-150, 0), Vec2(150, 0)])
+        for step in [0, 1, 89, 240, 1349] {
+            s.fightSteps = step
+            XCTAssertEqual(Bumper.publicView(s).fightStep, step)
+        }
+        s.phase = .countdown
+        XCTAssertNil(Bumper.publicView(s).fightStep)
+    }
+
     // MARK: Pickups
 
     func testEffectRingRunsDownAndEndsWithTheEffect() throws {
@@ -179,6 +275,7 @@ final class BumperForgivenessTests: XCTestCase {
         for players in [2, 4] {
             var s = fightState(players: players, positions: [Vec2(0, 0)] + (1..<players).map { Vec2(Bumper.panRadius + 5, Double($0)) })
             s.contestants = players
+            s.fightSteps = Bumper.hotStep
             s.round = 3
             s.pucks[0].wins = s.winsNeeded - 2
             simulate(&s, steps: 1)
@@ -186,6 +283,7 @@ final class BumperForgivenessTests: XCTestCase {
             XCTAssertFalse(s.matchDecided, "one short of \(s.winsNeeded) with \(players) players")
             s = fightState(players: players, positions: [Vec2(0, 0)] + (1..<players).map { Vec2(Bumper.panRadius + 5, Double($0)) })
             s.contestants = players
+            s.fightSteps = Bumper.hotStep
             s.round = 4
             s.pucks[0].wins = s.winsNeeded - 1
             simulate(&s, steps: 1)

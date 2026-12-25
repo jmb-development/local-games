@@ -44,23 +44,203 @@ final class BumperStageTests: XCTestCase {
         }
     }
 
-    /// docs/ART_DIRECTION.md 8e: every piece reads as a 32 pt silhouette. A drawn toy in the middle of the full pan
-    /// is at least 32 pt across on the smallest phone, a toy at the far rim at least 26 pt, and both grow as the
-    /// camera moves in on a shrinking middle.
+    private func toyWidth(at z: Double, framing r: Double, on size: Vec2) throws -> Double {
+        let half = Bumper.puckRadius * BumperStage.toyDrawScale
+        let left = try XCTUnwrap(BumperStage.project(SIMD3(-half, 0, z), viewSize: size, framing: r))
+        let right = try XCTUnwrap(BumperStage.project(SIMD3(half, 0, z), viewSize: size, framing: r))
+        return right.x - left.x
+    }
+
+    /// docs/ART_DIRECTION.md 8e: every piece reads as a 32 pt silhouette, on the smallest phone. In a round's line-up
+    /// they do; two toys fighting are a fifth larger; only toys spread right across the full pan go below, and
+    /// stay over 23 pt at its far rim.
     func testToysReadAsSilhouettes() throws {
         let se = phones[0]
-        func width(at z: Double, framing r: Double) throws -> Double {
-            let half = Bumper.puckRadius * BumperStage.toyDrawScale
-            let left = try XCTUnwrap(BumperStage.project(SIMD3(-half, 0, z), viewSize: se, framing: r))
-            let right = try XCTUnwrap(BumperStage.project(SIMD3(half, 0, z), viewSize: se, framing: r))
-            return right.x - left.x
-        }
-        XCTAssertGreaterThanOrEqual(try width(at: 0, framing: Bumper.panRadius), 32)
-        XCTAssertGreaterThanOrEqual(try width(at: -Bumper.panRadius, framing: Bumper.panRadius), 26)
-        XCTAssertGreaterThanOrEqual(try width(at: 0, framing: Bumper.minRadius), 45)
-        XCTAssertGreaterThan(try width(at: 0, framing: 200), try width(at: 0, framing: 260))
+        let lineUp = (0..<6).map { Vec2(angle: Double($0) * .pi / 3, length: Bumper.panRadius * 0.55) }
+        let start = BumperStage.shot(holding: lineUp, liveRadius: Bumper.panRadius)
+        XCTAssertGreaterThanOrEqual(try toyWidth(at: 0, framing: start.radius, on: se), 32)
+        let clash = BumperStage.shot(holding: [Vec2(100, 40), Vec2(150, 60)], liveRadius: Bumper.panRadius)
+        XCTAssertGreaterThanOrEqual(try toyWidth(at: 0, framing: clash.radius, on: se), 39)
+        XCTAssertGreaterThanOrEqual(try toyWidth(at: 0, framing: Bumper.panRadius, on: se), 27)
+        XCTAssertGreaterThanOrEqual(try toyWidth(at: -Bumper.panRadius, framing: Bumper.panRadius, on: se), 23)
+        XCTAssertGreaterThanOrEqual(try toyWidth(at: 0, framing: Bumper.minRadius, on: se), 45)
         // Honest: the drawn toy is at most a fifth larger than what the physics collides.
         XCTAssertLessThanOrEqual(BumperStage.toyDrawScale, 1.2)
+    }
+
+    // MARK: The moving camera
+
+    /// Whoever is where, the shot holds them all (with the pickup), never looks past the pan, and is as close as the
+    /// toys' spread allows.
+    func testTheShotHoldsEveryoneWithRoom() {
+        var rng = GameRNG(seed: 12)
+        for _ in 0..<3000 {
+            let live = Double.random(in: Bumper.minRadius...Bumper.panRadius, using: &rng)
+            let spread = Double.random(in: 0.05...1, using: &rng)
+            let points = (0..<Int.random(in: 1...7, using: &rng)).map { _ in
+                Vec2(angle: Double.random(in: 0...(2 * .pi), using: &rng),
+                     length: live * spread * Double.random(in: 0...1, using: &rng).squareRoot())
+            }
+            let shot = BumperStage.shot(holding: points, liveRadius: live)
+            let whole = BumperStage.framedRadius(live)
+            XCTAssertTrue(shot.contains(points))
+            XCTAssertLessThanOrEqual(shot.radius, whole + 1e-9)
+            XCTAssertGreaterThanOrEqual(shot.radius, min(BumperStage.closestShotRadius, whole) - 1e-9)
+            XCTAssertLessThanOrEqual(shot.center.length + shot.radius, whole + BumperStage.shotOverlook + 1e-6,
+                                     "looks past the pan")
+            // Room in front of every toy: `shotRoom`, or all the way to the rim.
+            for p in points {
+                let room = shot.radius - p.distance(to: shot.center)
+                XCTAssertGreaterThanOrEqual(room, min(BumperStage.shotRoom, live - p.length) - 1e-6)
+            }
+        }
+        XCTAssertEqual(BumperStage.shot(holding: [], liveRadius: 300), .whole(liveRadius: 300))
+        XCTAssertEqual(BumperStage.shot(holding: [Vec2(.nan, 0)], liveRadius: 300), .whole(liveRadius: 300))
+        // Two together near the rim: a close shot, over them.
+        let close = BumperStage.shot(holding: [Vec2(200, 0), Vec2(250, 20)], liveRadius: Bumper.panRadius)
+        XCTAssertEqual(close.radius, BumperStage.closestShotRadius)
+        XCTAssertGreaterThan(close.center.x, 100)
+    }
+
+    /// A toy in the framed circle is on screen from its skirt to its rider's head, wherever the camera has moved to.
+    func testAToyInTheShotIsOnScreen() throws {
+        let half = Bumper.puckRadius * BumperStage.toyDrawScale
+        for phone in phones {
+            for shot in [BumperStage.Shot(center: Vec2(140, 0), radius: 200), .init(center: Vec2(-60, 90), radius: 230),
+                         .init(center: Vec2(0, -40), radius: 300)] {
+                // The projection of a moved camera is the centred one, moved back.
+                let e = BumperStage.eye(for: shot) - BumperStage.eye(framing: shot.radius)
+                let c = BumperStage.target(for: shot) - BumperStage.target(framing: shot.radius)
+                XCTAssertEqual(e, c)
+                XCTAssertEqual(e, SIMD3(shot.center.x, 0, shot.center.y))
+                let b = BumperStage.circleBounds(radius: shot.radius + half, low: BumperStage.surfaceHeight,
+                                                 high: BumperStage.surfaceHeight + BumperStage.toyHeight * 1.2,
+                                                 viewSize: phone, framing: shot.radius)
+                XCTAssertGreaterThanOrEqual(b.minY, 0)
+                XCTAssertLessThanOrEqual(b.maxY, phone.y)
+                XCTAssertGreaterThanOrEqual(b.minX, 0)
+                XCTAssertLessThanOrEqual(b.maxX, phone.x)
+            }
+        }
+    }
+
+    /// The side reach is on screen, on phones and iPads alike.
+    func testToysToTheSidesOfTheShotAreOnScreen() throws {
+        let half = Bumper.puckRadius * BumperStage.toyDrawScale
+        for size in phones + iPads {
+            for r in [BumperStage.closestFramedRadius, 250, Bumper.panRadius] {
+                for side in [-1.0, 1] {
+                    let edge = side * (r * BumperStage.sideReach + half)
+                    let p = try XCTUnwrap(BumperStage.project(SIMD3(edge, 0, 0), viewSize: size, framing: r))
+                    XCTAssertTrue((0...size.x).contains(p.x), "\(size), radius \(r)")
+                }
+            }
+        }
+    }
+
+    /// The winner stands beside the round-over card (up to 320 pt, in the middle), not behind it.
+    func testTheWinnerIsBesideTheCard() throws {
+        let half = Bumper.puckRadius * BumperStage.toyDrawScale
+        for size in phones + iPads {
+            for (at, live) in [(Vec2(0, 0), 340.0), (Vec2(-200, 90), 340), (Vec2(150, -150), 230), (Vec2(20, 30), 64)] {
+                let shot = BumperStage.shot(ofWinner: at, side: BumperStage.winnerSide(at), liveRadius: live)
+                let xs = try [-half, half].map { d in
+                    try XCTUnwrap(BumperStage.project(SIMD3(at.x - shot.center.x + d, 20, 0), viewSize: size,
+                                                      framing: shot.radius)).x
+                }
+                XCTAssertGreaterThan(xs[0], 0)
+                XCTAssertLessThan(xs[1], size.x)
+                XCTAssertTrue(xs[1] < size.x / 2 - 150 || xs[0] > size.x / 2 + 150, "behind the card on \(size)")
+            }
+        }
+    }
+
+    /// A winner still rolling as the round ends, right across the middle, is followed without the camera turning round.
+    func testTheCameraFollowsACoastingWinnerOneWay() {
+        var at = Vec2(-20, 0), speed = 200.0
+        let side = BumperStage.winnerSide(at)
+        var follow = BumperStage.ShotFollow(.init(center: .zero, radius: 260))
+        var last = follow.shot, fastest = 0.0
+        for frame in 0..<150 {
+            at.x += speed / 60
+            speed *= exp(-Bumper.friction / 60)
+            follow.step(toward: BumperStage.shot(ofWinner: at, side: side, liveRadius: 300),
+                        closing: BumperStage.ShotFollow.closingOnWinner, dt: 1.0 / 60)
+            XCTAssertGreaterThanOrEqual(follow.shot.center.x, last.center.x - 1e-6, "frame \(frame)")
+            fastest = max(fastest, (follow.shot.center - last.center).length * 60)
+            last = follow.shot
+        }
+        XCTAssertLessThan(fastest, 600)
+        XCTAssertLessThan(at.x - last.center.x, -1.1 * last.radius)
+    }
+
+    /// In real bot rounds, at 60 frames a second: no toy in play leaves the picture, whoever slides toward the rim
+    /// sees it (but for a moment after a hard hit), and the picture moves smoothly (it neither races nor twitches, sideways or in and out).
+    @MainActor
+    func testTheCameraFollowsRealRoundsSmoothly() throws {
+        var frames = 0, unseen = 0, rimFrames = 0, rimUnseen = 0, turns = 0
+        var fastest = 0.0, twitch = 0.0, seconds = 0.0
+        for seed in 1...12 as ClosedRange<UInt64> {
+            let count = [2, 2, 4, 6][Int(seed % 4)]
+            let arena = BotArena<Bumper>(skills: [BotSkill](repeating: seed % 3 == 0 ? .easy : .medium, count: count),
+                                         seed: seed)
+            var follow = BumperStage.ShotFollow()
+            var last = follow.shot, lastPan = Vec2.zero, lastZoom = 0.0
+            var peak = follow.shot.radius, zoomingIn = false
+            while arena.now < 40, arena.state.phase != .finished {
+                let before = Bumper.publicView(arena.state)
+                arena.advance(by: Bumper.dt)
+                let after = Bumper.publicView(arena.state)
+                for half in [0.5, 1.0] {
+                    let view = BumperInterpolation.interpolate(before, after, half)
+                    let active = view.pucks.filter(\.isActive)
+                    let goal = BumperStage.shot(holding: BumperStage.spots(for: view.pucks)
+                                                    + (view.pickup.map { [$0.position] } ?? []), liveRadius: view.radius)
+                    let fighting = view.phase == .fight
+                    follow.step(toward: goal, mustHold: fighting ? active.map(\.position) : [], dt: 1.0 / 60)
+                    let pan = follow.shot.center - last.center, zoom = follow.shot.radius - last.radius
+                    fastest = max(fastest, pan.length * 60, abs(zoom) * 60)
+                    twitch = max(twitch, (pan - lastPan).length, abs(zoom - lastZoom))
+                    (last, lastPan, lastZoom) = (follow.shot, pan, zoom)
+                    // A turn: the zoom goes back on itself by more than 15.
+                    if zoomingIn ? follow.shot.radius > peak + 15 : follow.shot.radius < peak - 15 {
+                        zoomingIn.toggle(); if fighting { turns += 1 }; peak = follow.shot.radius
+                    }
+                    peak = zoomingIn ? min(peak, follow.shot.radius) : max(peak, follow.shot.radius)
+                    guard fighting else { continue }
+                    seconds += 1.0 / 60
+                    for p in active {
+                        frames += 1
+                        if !follow.shot.shows([p.position]) { unseen += 1 }
+                        let soon = p.position + p.velocity * 0.4
+                        guard p.position.length < view.radius, soon.length > view.radius else { continue }
+                        rimFrames += 1
+                        if !follow.shot.shows([soon.clamped(length: view.radius)]) { rimUnseen += 1 }
+                    }
+                }
+            }
+        }
+        print("Bumper camera: fastest \(Int(fastest)) u/s, largest change \(twitch) u a frame, toys unseen "
+                + "\(unseen) of \(frames), rim ahead unseen \(rimUnseen) of \(rimFrames), "
+                + "\(Int(Double(turns) / seconds * 60)) zoom turns a minute")
+        XCTAssertLessThan(Double(unseen), Double(frames) * 0.001)
+        XCTAssertLessThan(Double(rimUnseen), Double(rimFrames) * 0.08)
+        XCTAssertLessThan(fastest, 400)
+        XCTAssertLessThan(twitch, 2.5)
+        XCTAssertLessThan(Double(turns) / seconds * 60, 12)
+    }
+
+    func testATagHidesTheToyBehindIt() {
+        let toy = Vec2(30, 40)
+        XCTAssertTrue(BumperStage.tagHides(toy: toy, width: 90, other: toy + Vec2(5, -44)), "right behind, touching")
+        XCTAssertTrue(BumperStage.tagHides(toy: toy, width: 90, other: toy + Vec2(-40, -50)))
+        XCTAssertFalse(BumperStage.tagHides(toy: toy, width: 90, other: toy + Vec2(0, 44)), "in front")
+        XCTAssertFalse(BumperStage.tagHides(toy: toy, width: 90, other: toy + Vec2(0, -140)), "far behind")
+        XCTAssertFalse(BumperStage.tagHides(toy: toy, width: 90, other: toy + Vec2(90, -44)), "off to the side")
+        // Once faint, it stays so a little past the edge.
+        let edge = toy + Vec2(65, -44)
+        XCTAssertFalse(BumperStage.tagHides(toy: toy, width: 90, other: edge))
+        XCTAssertTrue(BumperStage.tagHides(toy: toy, width: 90, other: edge, wasHiding: true))
     }
 
     // MARK: iPad
@@ -113,27 +293,33 @@ final class BumperStageTests: XCTestCase {
                              BumperStage.fieldOfViewDegrees)
     }
 
-    func testCameraEasesTowardTheLiveRadius() {
+    func testCameraEasesFromShotToShot() {
         XCTAssertEqual(BumperStage.framedRadius(Bumper.minRadius), BumperStage.closestFramedRadius)
         XCTAssertEqual(BumperStage.framedRadius(400), Bumper.panRadius)
         XCTAssertEqual(BumperStage.framedRadius(.nan), Bumper.panRadius)
-        // Frame-rate independent: two half steps land where one whole step does.
-        let one = BumperStage.easedFraming(280, toward: 200, dt: 0.1)
-        let two = BumperStage.easedFraming(BumperStage.easedFraming(280, toward: 200, dt: 0.05), toward: 200, dt: 0.05)
-        XCTAssertEqual(one, two, accuracy: 1e-9)
-        XCTAssertLessThan(one, 280)
-        XCTAssertGreaterThan(one, 200)
-        // Settles on the goal within two seconds, both ways.
-        var f = 280.0
-        for _ in 0..<120 { f = BumperStage.easedFraming(f, toward: 190, dt: 1.0 / 60) }
-        XCTAssertEqual(f, 190, accuracy: 0.5)
-        for _ in 0..<120 { f = BumperStage.easedFraming(f, toward: 280, dt: 1.0 / 60) }
-        XCTAssertEqual(f, 280, accuracy: 2)
+        // Settles both ways, out within two seconds, without passing its goal.
+        var follow = BumperStage.ShotFollow(.whole(liveRadius: Bumper.panRadius))
+        let close = BumperStage.Shot(center: Vec2(100, -40), radius: 230)
+        for _ in 0..<400 {
+            follow.step(toward: close, dt: 1.0 / 60)
+            XCTAssertGreaterThanOrEqual(follow.shot.radius, 230)
+            XCTAssertLessThanOrEqual(follow.shot.center.length, close.center.length + 1e-9)
+        }
+        XCTAssertEqual(follow.shot.radius, 230, accuracy: 2)
+        XCTAssertLessThan(follow.shot.center.distance(to: close.center), 1)
+        for _ in 0..<120 { follow.step(toward: .whole(liveRadius: Bumper.panRadius), dt: 1.0 / 60) }
+        XCTAssertEqual(follow.shot.radius, Bumper.panRadius, accuracy: 1)
+        // A toy hit hard toward the far side is caught up with in a few frames.
+        var chase = BumperStage.ShotFollow(close)
+        let far = [Vec2(120, -40), Vec2(-330, 0)]
+        let goal = BumperStage.shot(holding: far, liveRadius: Bumper.panRadius)
+        for _ in 0..<20 { chase.step(toward: goal, mustHold: far, dt: 1.0 / 60) }
+        XCTAssertTrue(chase.shot.shows(far))
     }
 
     func testAFarSideNameSignStaysOnScreen() throws {
         for phone in phones {
-            for r in [Bumper.panRadius, 230, BumperStage.closestFramedRadius] {
+            for r in [Bumper.panRadius, 285, 230, BumperStage.closestFramedRadius] {
                 let top = BumperStage.surfaceHeight + BumperStage.badgeHeight + BumperStage.badgeSize / 2
                 let sign = try XCTUnwrap(BumperStage.project(SIMD3(0, top, -r), viewSize: phone, framing: r))
                 XCTAssertGreaterThanOrEqual(sign.y, 0, "at radius \(r) on \(phone)")

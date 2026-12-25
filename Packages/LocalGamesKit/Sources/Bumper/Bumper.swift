@@ -24,14 +24,15 @@ public enum Bumper: GameDefinition {
     public static let dt: Double = 1 / stepRate
 
     /// Radius of the pan at the start of each round (world units; world y points down like the screen).
-    /// (290: as large as the smallest phone allows while a toy in the middle still reads at 32 pt, `BumperStage`.)
-    public static let panRadius: Double = 290
+    /// Large enough that a slide has room to be saved and a bump somewhere to go; the camera follows the toys
+    /// (`BumperStage.shot`), so they stay big on a small phone all the same.
+    public static let panRadius: Double = 340
     /// The pan never shrinks below this radius.
     public static let minRadius: Double = 64
     /// The pan starts shrinking after this many fight steps (8 s)...
     public static let shrinkDelaySteps = 240
-    /// ...by this much per step (8 units per second).
-    public static let shrinkPerStep: Double = 8.0 / 30
+    /// ...by this much per step (9 units per second, so it is down to `minRadius` a few seconds before the time limit).
+    public static let shrinkPerStep: Double = 9.0 / 30
     /// Hard round time limit in fight steps (45 s): then the puck closest to the middle wins.
     public static let roundTimeLimitSteps = 45 * 30
 
@@ -67,6 +68,20 @@ public enum Bumper: GameDefinition {
     /// stick points inward). Crossing the whole band takes about `rimGrip * rimBand` off the outward speed: enough
     /// to save a slip at top speed, not enough to stop a real bonk.
     public static let rimGrip: Double = 6
+
+    /// The pan starts cold: for the first moments of a round nobody goes over its edge (stick or not, Bonk or not), so
+    /// an opening clash or a wild first Bonk skids to a stop at the rim instead of ending a player's round in a second
+    /// or two. All cold until `coldSteps` (3 s)...
+    public static let coldSteps = 90
+    /// ...then it lets go evenly over this many steps (2 s), so nobody at the rim drops the moment it ends.
+    public static let coldFadeSteps = 60
+    /// The cold rim's band and grip: together they take about `coldGrip * coldBand` off an outward slide, and the
+    /// stick pushes out that much less there.
+    public static let coldBand: Double = 45
+    public static let coldGrip: Double = 18
+    /// The rim stops a toy sliding out slower than this (units/s) as the pan starts to warm up, less and less until it
+    /// is hot.
+    public static let coldHold: Double = 250
 
     /// Velocity added by a dash (Bonk).
     public static let dashBoost: Double = 380
@@ -338,6 +353,12 @@ public enum Bumper: GameDefinition {
         }
 
         public func puck(_ id: PlayerID) -> PuckView? { pucks.first { $0.id == id } }
+
+        /// Fight steps since "GO", worked back from `timeLeft`; nil outside the fight.
+        public var fightStep: Int? {
+            guard phase == .fight, let timeLeft, timeLeft.isFinite else { return nil }
+            return Bumper.roundTimeLimitSteps - Int((timeLeft / Bumper.dt).rounded())
+        }
     }
 
     public struct PrivateView: Codable, Sendable, Equatable {
@@ -370,7 +391,7 @@ public enum Bumper: GameDefinition {
 
         Tap Bonk on the right for a quick burst forward. Hit someone during the burst and they are pushed much further. Bonk needs a moment to wind up again; the ring around the button shows when it is ready.
 
-        The pan heats up as the round goes on and the safe middle gets smaller. The hot ring outside it knocks you out, and a dashed line shows where the edge goes next. The butter puddle is slippery and hard to steer on. Near the edge, pull back toward the middle and your toy grips the pan harder, so a quick save can keep you on.
+        The pan starts cold, and for the first three seconds nobody can go over its edge. Then it heats up and the safe middle gets smaller. The hot ring outside it knocks you out, and a dashed line shows where the edge goes next. The butter puddle is slippery and hard to steer on. Near the edge, pull back toward the middle and your toy grips the pan harder, so a quick save can keep you on.
 
         Grab a pickup when one appears. Cast iron makes you heavy and hard to push. Jelly makes you bouncy, so anyone who hits you is pushed away. Each lasts a few seconds, and a ring round the toy shows how long is left. Pickups tend to appear nearer whoever has won the fewest rounds.
 
@@ -384,7 +405,9 @@ public enum Bumper: GameDefinition {
         symbol: "frying.pan.fill",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 6,
-        tickRate: Bumper.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true)
+        tickRate: Bumper.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true,
+        // 2: the larger pan and its cold start. A phone on version 1 frames, draws and predicts the smaller pan.
+        wireVersion: 2)
 
     // MARK: Setup
 

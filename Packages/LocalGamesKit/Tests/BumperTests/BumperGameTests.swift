@@ -162,6 +162,7 @@ final class BumperGameTests: XCTestCase {
     func testDoubleSplashScoresNobody() {
         var s = fightState(players: 2, positions: [Vec2(Bumper.panRadius - 1, 0), Vec2(-Bumper.panRadius + 1, 0)])
         s.contestants = 2
+        s.fightSteps = Bumper.hotStep
         s.pucks[0].velocity = Vec2(100, 0)
         s.pucks[1].velocity = Vec2(-100, 0)
         let effects = simulate(&s, steps: 1)
@@ -174,6 +175,7 @@ final class BumperGameTests: XCTestCase {
     func testMatchEndsAfterMaxRoundsEvenWithoutAWinner() throws {
         var s = fightState(players: 2, positions: [Vec2(Bumper.panRadius - 1, 0), Vec2(-Bumper.panRadius + 1, 0)])
         s.contestants = 2
+        s.fightSteps = Bumper.hotStep
         s.round = Bumper.maxRounds
         s.pucks[0].wins = 1
         s.pucks[1].wins = 1
@@ -193,6 +195,7 @@ final class BumperGameTests: XCTestCase {
     func testWinnerCoastsSafelyThroughTheRoundOverCard() {
         var s = fightState(players: 2, positions: [Vec2(Bumper.panRadius - 30, 0), Vec2(-Bumper.panRadius + 1, 0)])
         s.contestants = 2
+        s.fightSteps = Bumper.hotStep
         s.pucks[0].velocity = Vec2(400, 0)   // heading for the rim as the round ends
         s.pucks[1].velocity = Vec2(-100, 0)
         simulate(&s, steps: 1)
