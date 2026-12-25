@@ -3,14 +3,14 @@
 CI opens the app on an iPhone and an iPad simulator on every pull request and on main, and takes a picture of the main
 screens and of each 1.0 game: starting or being played, and its results. The latest pictures are on the
 [`ui-screenshots`](https://github.com/jmb-development/local-games/tree/ui-screenshots) branch, in a folder for `main`
-and one for each open pull request (`pr-82`). Nobody has to work on a screen blind: look before and after.
+and one for each open pull request from this repository (`pr-82`), unless it only changes docs. Nobody has to work on a screen blind: look before and after.
 
 ## Before and after
 
 1. **Before you change a screen**, get main's pictures and open the ones of the screen you are changing:
 
    ```
-   scripts/get-screenshots.sh main        # into screenshots/main (not committed)
+   scripts/get-screenshots.sh main        # into a new folder in screenshots/ (not committed)
    ```
 
    They are plain JPEGs named `<device>-<screen>.jpg`, like `iphone-racing-race.jpg`. An agent opens one with its file
@@ -20,10 +20,12 @@ and one for each open pull request (`pr-82`). Nobody has to work on a screen bli
 3. **Get the pull request's pictures** and compare the same file names, on the iPhone and the iPad:
 
    ```
-   scripts/get-screenshots.sh pr-82       # into screenshots/pr-82
+   scripts/get-screenshots.sh pr-82
    ```
 
-   `info.txt` in the folder says which commit they show. Check that it is yours.
+   `iphone-info.txt` and `ipad-info.txt` say which commit each device's pictures show (your commit merged with main).
+   Check that it is yours: a device GitHub had no Mac for keeps its older pictures. A `PROBLEM` line is a screen that
+   crashed or didn't open.
 4. **Say in the pull request what you looked at** and what still looks wrong.
 
 To take only a few screens again, start the workflow by hand on your branch with a pattern. The rest of the folder's
@@ -43,18 +45,19 @@ A picture shows that a screen opens, and how it looks at one moment. It doesn't 
 whether a game plays well: that takes a phone. The simulator also draws 3D without a phone's graphics chip, so judge
 layout, size, color and readability here, not smoothness.
 
-Matches start the same way every time (same track, cards and words), but real-time games don't play out to the frame, so
-two pictures of one screen are alike, not identical.
+Matches start the same way every time (same player, track, cards and words), but the computer players' names and faces
+vary, and real-time games don't play out to the frame. So two pictures of one screen are alike, not identical, and one
+can land on a countdown or a pause. That is not a bug.
 
 ## Adding a screen
 
-The list is in `scripts/ci-screenshots.sh`: a name, what to open, and how many seconds after launch to take each picture.
+The list is in `scripts/ci-screenshots.sh`: a name, what to open, and how many seconds after it has opened to take each picture.
 What it opens is the app's debug launch argument, which works in Xcode's scheme arguments too (test builds only, never
 the App Store build):
 
 | `-LGDebugScreen` | Opens |
 | --- | --- |
-| `intro`, `welcome`, `profile`, `host`, `join`, `lineup` | that screen |
+| `home`, `intro`, `welcome`, `profile`, `host`, `join`, `lineup` | that screen |
 | `detail:<game>`, `computer:<game>` | the game's page, or its computer players sheet |
 | `lobby:<game>`, `friends:<game>` | the lobby, alone or with three made-up friends in it |
 | `play:<game>` | a match against the computer, waiting for you to play |

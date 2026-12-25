@@ -194,14 +194,16 @@ struct HomeView: View {
 
     #if DEBUG
     /// DEBUG only, for screenshots: `-LGDebugScreen <screen>` opens that screen at launch (docs/SCREENSHOTS.md). Home's
-    /// own are `host`, `join`, `detail`, `computer` (both with `:<game>`, or the first game that offers it), `profile`,
+    /// own are `home`, `host`, `join`, `detail`, `computer` (both with `:<game>`, or the first game that offers it), `profile`,
     /// `welcome`, `intro` and `lineup`; `DebugScreens` has the ones that start a session. A screen or game it can't
     /// open is a crash, so CI's pictures fail instead of showing Home.
     private func openDebugScreen() {
         guard let screen = DebugScreens.requested else { return }
-        let game = screen.split(separator: ":", maxSplits: 1).dropFirst().first
-            .flatMap { id in model.games.first { $0.id == id } }
-        switch screen.split(separator: ":").first ?? "" {
+        let parts = screen.split(separator: ":", maxSplits: 1).map(String.init)
+        let game = parts.count > 1 ? model.games.first { $0.id == parts[1] } : nil
+        if parts.count > 1 && game == nil { fatalError("-LGDebugScreen: no game \(parts[1])") }
+        switch parts.first {
+        case "home": break
         case "host": model.path = [.hostSetup(gameID: nil)]
         case "join": model.path = [.join]
         case "detail": detailGame = game ?? model.games.first { $0.info.supportsMultiplayer && $0.supportsBots }
@@ -211,8 +213,12 @@ struct HomeView: View {
         case "intro": showingIntro = true
         case "lineup": debugLineup = true
         default:
-            if !DebugScreens.open(screen, in: model) { fatalError("-LGDebugScreen can't open \(screen)") }
+            if !DebugScreens.open(screen, in: model, ready: DebugScreens.markReady) {
+                fatalError("-LGDebugScreen can't open \(screen)")
+            }
+            return
         }
+        DebugScreens.markReady()
     }
     #endif
 

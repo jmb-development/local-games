@@ -7,7 +7,8 @@ import Networking
 /// `scripts/ci-screenshots.sh` takes CI's pictures this way; docs/SCREENSHOTS.md lists the screens. `HomeView` opens the
 /// ones that are its own sheets; the ones here start a session, and work without the app too, so tests run them.
 ///
-/// Every match here starts from the same seed, so two pictures of a screen show the same track, cards and words.
+/// Every match here starts from the same seed and this phone's player is always the same, so two pictures of a screen
+/// show the same track, cards and words. The computer players' names and faces still vary.
 @MainActor
 public enum DebugScreens {
     public static let seed: UInt64 = 7
@@ -21,6 +22,19 @@ public enum DebugScreens {
         return args[i + 1]
     }()
 
+    /// This phone's player on every debug screen, instead of the one saved on the phone.
+    static let profile: PlayerProfile = {
+        var rng = GameRNG(seed: seed)
+        return .makeDefault(using: &rng)
+    }()
+
+    /// Says the screen is open, in the file `KTG_DEBUG_READY` names. `scripts/ci-screenshots.sh` waits for it, so a slow
+    /// simulator doesn't get its picture taken too early.
+    static func markReady() {
+        guard let path = ProcessInfo.processInfo.environment["KTG_DEBUG_READY"] else { return }
+        try? Data("ready".utf8).write(to: URL(fileURLWithPath: path))
+    }
+
     /// Made-up friends join over this instead of the radio, on the screens that need them.
     private static var room = InMemoryNetwork()
     private static var friends: [ClientSession] = []
@@ -33,28 +47,28 @@ public enum DebugScreens {
     }
 
     /// Opens `screen` when it is one that starts a session. False: it isn't one, or the game can't be opened that way.
+    /// Calls `ready` once it is open, which for results is when the match ends.
     ///
     /// - `lobby`, `lobby:<game>`: hosting, alone
     /// - `friends:<game>`: the lobby with three friends in it
     /// - `play:<game>`: a match against the computer, waiting for you
     /// - `watch:<game>`: a match that plays itself, this phone's seat included
     /// - `over:<game>`: the results of a finished match
-    public static func open(_ screen: String, in model: AppModel) -> Bool {
+    public static func open(_ screen: String, in model: AppModel, ready: @escaping @MainActor () -> Void = {}) -> Bool {
         let parts = screen.split(separator: ":", maxSplits: 1).map(String.init)
         let game = parts.count > 1 ? model.games.first { $0.id == parts[1] } : nil
         if parts.count > 1 && game == nil { return false }
         switch (parts.first, game) {
         case ("lobby", _):
             model.host(sessionName: "", gameID: game?.id)
-            return true
         case let ("friends", game?):
-            return hostWithFriends(game, in: model) != nil
+            guard hostWithFriends(game, in: model) != nil else { return false }
         case let ("play", game?):
-            return model.playVsComputer(game, difficulty: .medium, seed: seed) != nil
+            guard model.playVsComputer(game, difficulty: .medium, seed: seed) != nil else { return false }
         case let ("watch", game?):
             guard let host = startMatch(game, in: model) else { return false }
             pilots = ([host] + friends as [any PlaySession]).compactMap { $0.phase.runtime.flatMap(DebugPilot.init) }
-            return !pilots.isEmpty
+            guard !pilots.isEmpty else { return false }
         case let ("over", game?):
             guard let host = startMatch(game, in: model),
                   let runtime = host.phase.runtime as? any DebugPilotable else { return false }
@@ -62,11 +76,14 @@ public enum DebugScreens {
                 // The match is seen starting first, as it is in a real one.
                 try? await Task.sleep(for: .seconds(2))
                 host.debugFinish(with: runtime.debugPlayedOutResult(seed: seed))
+                ready()
             }
             return true
         default:
             return false
         }
+        ready()
+        return true
     }
 
     private static func startMatch(_ game: AnyGame, in model: AppModel) -> HostSession? {

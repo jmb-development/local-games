@@ -50,6 +50,12 @@ jobs:
         device: [iphone, ipad]
     steps:
       - uses: actions/checkout@v7
+      # Before the long part: a run by hand needs an open pull request (or main) to put its pictures in.
+      - name: Find where the pictures go
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+        run: scripts/ci-screenshots-label.sh
       - name: Build
         run: scripts/ci-build-app.sh Debug "$RUNNER_TEMP/derived"
       - name: Open the screens
@@ -92,8 +98,5 @@ jobs:
           SHOT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           SCREENS: ${{ inputs.screens }}
         run: |
-          if [ -z "$PULL" ] && [ "$GITHUB_REF_NAME" != main ]; then
-            PULL=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[0].number // empty')
-            [ -n "$PULL" ] || { echo "$GITHUB_REF_NAME has no open pull request, so there is nowhere to put its pictures"; exit 1; }
-          fi
-          scripts/ci-publish-screenshots.sh "$RUNNER_TEMP/screenshots" "${PULL:+pr-}${PULL:-main}" "$([ -z "$SCREENS" ] && echo all || echo some)"
+          label=$(scripts/ci-screenshots-label.sh)
+          scripts/ci-publish-screenshots.sh "$RUNNER_TEMP/screenshots" "$label" "$([ -z "$SCREENS" ] && echo all || echo some)"
