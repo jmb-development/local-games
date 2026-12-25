@@ -476,8 +476,9 @@ public final class DuelAssets: @unchecked Sendable {
             return
         }
         building.insert(key)
-        // Keep at most the current and the next map round: drop other maps' bitmaps.
-        if maps.count > 2 { maps = maps.filter { $0.key.map == key.map } }
+        // Only this map's: the last round's map does not come round again for a few rounds, and a terrain bitmap is
+        // 14 to 26 MB on the standard tier, up to 45 on high.
+        maps = maps.filter { $0.key.map == key.map }
         lock.unlock()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let set = Self.build(key)
