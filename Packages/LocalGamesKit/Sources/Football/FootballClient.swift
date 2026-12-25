@@ -433,6 +433,54 @@ public struct HeightSmoother: Sendable {
     }
 }
 
+/// Which figurines start their kick pose each frame. A figurine kicks when the ball leaves its feet (the host's
+/// word), but my own starts the moment I press Pass or Lob or let go of Shoot, and does not start again when the
+/// ball then goes. Drawing only: the ball itself still waits for the host.
+public struct KickPoses: Sendable {
+    public struct Start: Sendable, Equatable {
+        public var figure: Int
+        /// Seconds until the ball is expected to go (0: it just went), so the foot can draw back first and come
+        /// through with it.
+        public var ballIn: Double
+    }
+
+    /// The ball leaving within this long of a press is that press's kick, already shown (longer than a slow link's
+    /// answer takes).
+    public static let answerTime: Double = 1
+
+    private var mine: (figure: Int, time: Double)?
+    private var pending: Start?
+    private var lastOwner: Int?
+
+    public init() {}
+
+    /// My press or let-go at `time`, with the ball at `figure`'s feet; the host's answer is about `ballIn` seconds
+    /// away. A second one while the pose still plays (a double tap) does nothing.
+    public mutating func press(figure: Int, ballIn: Double, at time: Double) {
+        if let mine, mine.figure == figure, time - mine.time < Double(KickaboutFigure.kickSeconds) { return }
+        mine = (figure, time)
+        pending = Start(figure: figure, ballIn: ballIn)
+    }
+
+    /// The kicks starting this frame. `isStunned`: whether that figurine is dizzy (it was tackled off the ball, which
+    /// is no kick).
+    public mutating func update(owner: Int?, at time: Double, isStunned: (Int) -> Bool) -> [Start] {
+        var out: [Start] = []
+        if let pending { out.append(pending) }
+        pending = nil
+        if let last = lastOwner, last != owner {
+            if let mine, mine.figure == last, time - mine.time < Self.answerTime {
+                self.mine = nil
+                if !out.isEmpty { out[0].ballIn = 0 }   // pressed and answered within one frame (the host's phone)
+            } else if !isStunned(last) {
+                out.append(Start(figure: last, ballIn: 0))
+            }
+        }
+        lastOwner = owner
+        return out
+    }
+}
+
 /// What to draw this frame.
 public struct FootballFrame {
     /// Others interpolated ~100 ms behind, my figurine predicted at "now" (and the ball with it when I dribble,
@@ -442,6 +490,8 @@ public struct FootballFrame {
     public var latest: Football.PublicView
     /// The figurine I control.
     public var mine: Int?
+    /// The figurines whose kick pose starts with this frame.
+    public var kicks: [KickPoses.Start] = []
 }
 
 /// Everything the match screen keeps between frames: the snapshot buffer, my figurine's prediction, the button
@@ -493,6 +543,7 @@ public final class FootballClient {
     private var lastBallSource: Int?
     private var lastFrame: Double?
     private var renderClock = RenderClock()
+    private var kicks = KickPoses()
     private var latestArrival: Double = 0
 
     public init(me: PlayerID, isHost: Bool = false) {
@@ -510,6 +561,7 @@ public final class FootballClient {
             buffer.removeAll()   // a new match restarted the step counter
             predictor.reset()
             buttons = Football.Buttons()
+            kicks = KickPoses()
         }
         hostReadsButtons = priv.presses != nil
         tackleIn = priv.tackleIn
@@ -543,8 +595,12 @@ public final class FootballClient {
     /// next `input` at once too.
     public func press(_ kind: Press, at time: Double) -> Football.Action? {
         switch kind {
-        case .pass: buttons.pass += 1
-        case .lob: buttons.lob = buttons.lobs + 1
+        case .pass:
+            buttons.pass += 1
+            startLocalKick(at: time)
+        case .lob:
+            buttons.lob = buttons.lobs + 1
+            startLocalKick(at: time)
         case .tackle:
             buttons.tackle += 1
             startLocalLunge(at: time)
@@ -579,9 +635,11 @@ public final class FootballClient {
         buttons.v = v
     }
 
-    /// Shoot was let go at this aim. Returns the one-shot action for an older host.
-    public func shootEnded(u: Double, v: Double) -> Football.Action? {
+    /// Shoot was let go at this aim. Returns the one-shot action for an older host. `isShot` false: the charge was
+    /// dropped (the ball was lost, or the host let the shot go by itself), so no kick starts here.
+    public func shootEnded(u: Double, v: Double, isShot: Bool = true, at time: Double) -> Football.Action? {
         guard buttons.isHeld else { return nil }
+        if isShot { startLocalKick(shot: true, at: time) }
         buttons.held = nil
         buttons.u = u
         buttons.v = v
@@ -633,6 +691,15 @@ public final class FootballClient {
             heading = dive
         }
         predictor.startLunge(heading: heading, sliding: sliding, at: time)
+    }
+
+    /// My figurine's kick pose starts on this phone at once, when the host will plainly take the press for a kick: the
+    /// ball is at my feet in open play. While I charge a shot, Pass and Lob do nothing.
+    private func startLocalKick(shot: Bool = false, at time: Double) {
+        guard let latest = buffer.latestSnapshot, latest.phase == .play, let f = latest.figure(controlledBy: me),
+              f < latest.figures.count, latest.ball.owner == f, !latest.figures[f].isStunned,
+              shot || (latest.aim?.figure != f && !buttons.isHeld) else { return }
+        kicks.press(figure: f, ballIn: predictor.rtt, at: time)
     }
 
     /// The frame for a display refresh: `displayTime` is the display's own frame timestamp (RealityKit's summed
@@ -697,7 +764,10 @@ public final class FootballClient {
         view.ball.x = drawnBall.x
         view.ball.y = drawnBall.y
         view.ball.z = ballHeight.draw(view.ball.z, source: ballSource, dt: dt)
-        return FootballFrame(view: view, latest: latest, mine: mine)
+        let starting = kicks.update(owner: latest.ball.owner, at: time) {
+            $0 < latest.figures.count && latest.figures[$0].isStunned
+        }
+        return FootballFrame(view: view, latest: latest, mine: mine, kicks: starting)
     }
 
     /// How much of a loose ball near me to draw in my (predicted) time this frame: by its distance from my

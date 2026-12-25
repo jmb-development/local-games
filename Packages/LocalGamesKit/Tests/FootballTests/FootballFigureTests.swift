@@ -256,6 +256,22 @@ final class FootballFigureTests: XCTestCase {
         }
     }
 
+    /// My own press on a call: the ball goes when the host answers, so the foot draws back first and is through the
+    /// ball by about then, never waiting behind it.
+    func testMyOwnKickDrawsBackBeforeTheBallGoes() {
+        let pose = FigureAnimator.Pose()
+        var m = K.Motion()
+        m.kick(ballIn: 0.1)
+        var xs: [Float] = []
+        for _ in 0..<12 {
+            let s = m.update(input(), animated: pose, ball: nil, dt: 1 / 60)
+            assertOnBoard(s, "my own kick")
+            xs.append(board(s.pose.soleRight, s).x)
+        }
+        XCTAssertLessThan(xs[0...3].min()!, -0.15, "drawn back")
+        XCTAssertGreaterThan(xs[6], 0.4, "and through by a tenth of a second")
+    }
+
     func testAJumpAcrossTheBoardStartsOver() {
         var m = K.Motion()
         let pose = FigureAnimator.Pose()

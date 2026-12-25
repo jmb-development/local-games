@@ -128,9 +128,11 @@ public enum KickaboutFigure {
 
         /// The ball just left this figurine's feet (a pass or a shot). The ball is already away, so the foot
         /// strikes at once from where it is; only a charged shot, its foot already drawn back, swings through
-        /// from behind.
-        public mutating func kick() {
-            kickAge = aim > 0.5 ? 0 : kickSwing * kickSeconds * 0.4
+        /// from behind. With `ballIn` (my own press: the ball goes when the host answers, about that many seconds
+        /// from now) the foot starts further back by as much, so it comes through as the ball goes.
+        public mutating func kick(ballIn: Double = 0) {
+            let swing = kickSwing * kickSeconds
+            kickAge = aim > 0.5 ? 0 : max(0, swing * 0.4 - Float(max(ballIn, 0)))
         }
 
         /// Advances `dt` seconds (`timeScale` 1 normal, less in slow motion: every action plays slowed too) to

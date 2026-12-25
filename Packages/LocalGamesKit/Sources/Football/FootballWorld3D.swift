@@ -418,14 +418,17 @@ final class Football3DScene {
             lastSliding = view.figures.map(\.isSliding)
             lastLunging = view.figures.map(\.isLunging)
         }
+        for kick in frame.kicks where kick.figure < figures.count {
+            figures[kick.figure].animator.kick(reduceMotion: reduceMotion)
+            figures[kick.figure].motion.kick(ballIn: kick.ballIn)
+        }
         for f in figures.indices where f < view.figures.count {
             let fig = view.figures[f]
             let mineInvolved = f == frame.mine
             // The ball just left this figurine's feet, and not because it was tackled (the victim goes dizzy):
-            // a pass or a shot. A puff at its foot, and a kick of the camera that grows with the strike.
+            // a pass or a shot. A puff at its foot, and a kick of the camera that grows with the strike. (Its kick
+            // pose is `frame.kicks`' business: mine has started already.)
             if let last = lastOwner, last == f, owner != f, !fig.isStunned {
-                figures[f].animator.kick(reduceMotion: reduceMotion)
-                figures[f].motion.kick()
                 let speed = view.ball.velocity.length + abs(view.ball.vz)
                 let hard = min(max((speed - 300) / 500, 0), 1)
                 puff(at: Self.world(view.ball.position, y: 2), count: 4 + Int(hard * 6), strength: 0.6 + Float(hard) * 0.6)

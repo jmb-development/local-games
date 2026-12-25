@@ -326,4 +326,103 @@ final class FootballInputTests: XCTestCase {
         XCTAssertGreaterThan(present.position.x, -40 + 300 * 0.1, "moved on by the wait plus a round trip")
         XCTAssertLessThan(present.position.x, -40 + 300 * FootballClient.maxBallLead + 1)
     }
+
+    // MARK: My kick, at once
+
+    /// A match against the computer with the ball at my feet, played on a phone `oneWay` seconds from the host.
+    /// `stepping` presses buttons before each frame is drawn; returns when (and how often) my figurine started a kick pose, and when the ball went.
+    private func kickRun(oneWay: Double, isHost: Bool = false, until end: Double = 1.8,
+                         stepping: (FootballClient, Int, Double) -> Void) throws -> (poses: [Double], ballGone: Double?) {
+        var s = try carrying(mate: Vec2(150, 0))
+        let client = FootballClient(me: id(0), isHost: isHost)
+        var toHost: [(at: Double, action: F.Action)] = [], toPhone: [(at: Double, F.PublicView, F.PrivateView)] = []
+        var tickIndex = 0, poses: [Double] = [], gone: Double?
+        func broadcast(_ t: Double) { toPhone.append((t + oneWay, F.publicView(s), F.privateView(s, for: id(0)))) }
+        for frame in 0..<Int(end * 60) {
+            let t = Double(frame) / 60
+            while let first = toHost.first, first.at <= t {
+                toHost.removeFirst()
+                try send(&s, first.action, as: id(0))
+                broadcast(first.at)
+            }
+            while Double(tickIndex) * F.dt <= t {
+                try tick(&s)
+                // Nobody else comes for the ball, and the teammate stands still.
+                for f in 2..<4 { s.figures[f].position = Vec2(250, f == 2 ? -140 : 140) }
+                broadcast(Double(tickIndex) * F.dt)
+                tickIndex += 1
+            }
+            while let first = toPhone.first, first.at <= t {
+                toPhone.removeFirst()
+                client.receive(first.1, first.2, at: first.at)
+            }
+            stepping(client, frame, t)
+            if let a = client.input(stick: .zero, at: t) { toHost.append((t + oneWay, a)) }
+            guard let drawn = client.frame(at: t) else { continue }
+            if drawn.kicks.contains(where: { $0.figure == 0 }) { poses.append(t) }
+            if gone == nil, drawn.latest.ball.owner != 0 { gone = t }
+        }
+        return (poses, gone)
+    }
+
+    /// Pass, Lob and letting go of Shoot start my figurine's kick on the same frame, before the ball goes, and it
+    /// does not kick again when the host's answer arrives: over a call, a slow call, and on the host's own phone.
+    func testMyKickStartsOnThePressAndOnlyOnce() throws {
+        for (oneWay, isHost) in [(0.05, false), (0.2, false), (0, true)] {
+            for kind in [FootballClient.Press.pass, .lob] {
+                let run = try kickRun(oneWay: oneWay, isHost: isHost) { client, frame, t in
+                    if frame == 60 { _ = client.press(kind, at: t) }
+                    if frame == 65 { _ = client.press(kind, at: t) }   // an impatient second tap
+                }
+                XCTAssertEqual(run.poses, [1], "\(kind), \(oneWay) s away")
+                XCTAssertGreaterThan(try XCTUnwrap(run.ballGone), 1 + oneWay)
+            }
+            let shot = try kickRun(oneWay: oneWay, isHost: isHost, until: 2.2) { client, frame, t in
+                if frame == 60 { _ = client.shootBegan(u: 0, v: 0) }
+                if frame == 80 { _ = client.shootEnded(u: 0, v: 0, at: t) }
+            }
+            XCTAssertEqual(shot.poses.map { ($0 * 60).rounded() }, [80])
+        }
+    }
+
+    /// No kick without the ball, none for Pass while a shot is charging (the host ignores it), and none for a charge
+    /// that was dropped.
+    func testNoKickPoseWhenThePressCannotBeAKick() throws {
+        let charging = try kickRun(oneWay: 0.05, until: 1.5) { client, frame, t in
+            if frame == 60 { _ = client.shootBegan(u: 0, v: 0) }
+            if frame == 62 { _ = client.press(.pass, at: t) }
+            if frame == 75 { _ = client.press(.lob, at: t) }
+        }
+        XCTAssertEqual(charging.poses, [])
+        var s = playing()
+        clearBoard(&s, ball: Vec2(200, 100))
+        s.controllers[0].figure = 0
+        let client = FootballClient(me: id(0))
+        client.receive(F.publicView(s), F.privateView(s, for: id(0)), at: 0)
+        _ = client.press(.pass, at: 0.01)
+        _ = client.press(.lob, at: 0.02)
+        XCTAssertEqual(try XCTUnwrap(client.frame(at: 0.03)).kicks, [])
+        s.ball.owner = 0
+        try tick(&s)
+        client.receive(F.publicView(s), F.privateView(s, for: id(0)), at: 0.04)
+        _ = client.shootBegan(u: 0, v: 0)
+        _ = client.shootEnded(u: 0, v: 0, isShot: false, at: 0.5)
+        XCTAssertEqual(try XCTUnwrap(client.frame(at: 0.5)).kicks, [])
+    }
+
+    /// Everyone else, and my shot when the host lets it go by itself, kicks as the ball leaves; a figurine tackled
+    /// off the ball doesn't kick.
+    func testOthersKickWhenTheBallLeavesTheirFeetButNotWhenTackled() {
+        var poses = KickPoses()
+        XCTAssertEqual(poses.update(owner: 2, at: 0) { _ in false }, [])
+        XCTAssertEqual(poses.update(owner: nil, at: 0.1) { _ in false }, [KickPoses.Start(figure: 2, ballIn: 0)])
+        XCTAssertEqual(poses.update(owner: 3, at: 0.2) { _ in false }, [])
+        XCTAssertEqual(poses.update(owner: 0, at: 0.3) { $0 == 3 }, [])
+        // My press, then robbed of the ball: a kick later on is a new one.
+        poses.press(figure: 0, ballIn: 0.1, at: 0.4)
+        XCTAssertEqual(poses.update(owner: 0, at: 0.4) { _ in false }.count, 1)
+        XCTAssertEqual(poses.update(owner: 2, at: 0.45) { $0 == 0 }, [])
+        XCTAssertEqual(poses.update(owner: 0, at: 0.6) { $0 == 2 }, [])
+        XCTAssertEqual(poses.update(owner: nil, at: 0.8) { _ in false }.count, 1)
+    }
 }
