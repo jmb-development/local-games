@@ -25,7 +25,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     GameCatalog/               `GameCatalog.all: [AnyGame]` — the list the app shows
   Tests/<Target>Tests/         XCTest per module; runs on Linux
 App/                           thin iOS app target (Xcode project) that links LocalGamesKit
-scripts/test.sh                runs the tests on Linux (tiers in TESTING.md)
+scripts/test.sh                runs the tests on Linux or macOS (tiers in TESTING.md)
 ```
 
 ## Platform and design language

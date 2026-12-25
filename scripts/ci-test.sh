@@ -6,17 +6,16 @@
 #   scripts/ci-test.sh [pr|slow|all]      default pr; build first (`swift build --build-tests`)
 #
 # Why: Swift's Linux XCTest runs every test as a main-actor job and now and then loses that job, so the process
-# waits forever (about one class run in three on Swift 6.2, even for a class that takes milliseconds; seen with
-# lldb: the main thread idles in the run loop, nothing is queued). It's in the toolchain, not this code, so CI
-# doesn't run tests on pull requests (it only builds them); this script is for a hand-started run, best effort.
+# waits forever (seen on Swift 6.0 and 6.2, even for a class that takes milliseconds; with lldb: the main thread
+# idles in the run loop, nothing is queued). It's in the toolchain, not this code.
 # On a Mac use scripts/test.sh, which runs the same tiers through `swift test`.
 #
-# Build optimized, as CI does: Spoon Ball's figure posing is many times slower in a debug build, enough to run a
-# class past its time limit on a small runner:
-#   swift build --build-tests -c release -Xswiftc -enable-testing
-# Set SWIFT_TEST_SCRATCH to the build's scratch path (CI keeps it between runs), CI_CONFIG to the configuration built
-# (release or debug, default release). CI_CLASS_TIMEOUT sets the time limit per class in seconds (default 120);
-# CI_JOBS how many classes run at once (default: the number of cores).
+# Build optimized, as CI does: Spoon Ball's figure posing is many times slower in a debug build. DEBUG keeps the parts
+# only test builds have (Labs, Spoon Ball's practice and recorder) in, which some tests need:
+#   swift build --build-tests -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG
+# Set SWIFT_TEST_SCRATCH to the build's scratch path, CI_CONFIG to the configuration built (release or debug, default
+# release). CI_CLASS_TIMEOUT sets the time limit per class in seconds (default 480: the longest, Spoon Ball's stealing
+# games, takes about four and a half minutes); CI_JOBS how many classes run at once (default: the number of cores).
 set -uo pipefail
 scripts=$(cd "$(dirname "$0")" && pwd)
 cd "$scripts/../Packages/LocalGamesKit"
@@ -24,7 +23,7 @@ cd "$scripts/../Packages/LocalGamesKit"
 tier=${1:-pr}
 scratch=${SWIFT_TEST_SCRATCH:-.build}
 config=${CI_CONFIG:-release}
-limit=${CI_CLASS_TIMEOUT:-120}
+limit=${CI_CLASS_TIMEOUT:-480}
 jobs=${CI_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 
 # Keep these in step with scripts/test.sh.
@@ -71,7 +70,15 @@ export -f run_class
 export binary limit logs
 
 start=$(date +%s)
+[ "$count" -gt 0 ] || { echo "No tests in the '$tier' tier" >&2; exit 1; }
 xargs -P "$jobs" -I{} bash -c 'run_class "$@"' _ {} <<<"$classes"
+# Every class must have finished with a result: a worker that was killed leaves none.
+for class in $classes; do
+    [ -s "$logs/$class.count" ] || [ -e "$logs/$class.failed" ] || {
+        echo "FAILED $class (no result)"
+        touch "$logs/$class.failed"
+    }
+done
 failed=$(find "$logs" -name '*.failed' | wc -l | tr -d ' ')
 ran=$(cat "$logs"/*.count 2>/dev/null | awk '{n += $2} END {print n + 0}')
 echo "$ran tests in $count classes, $((($(date +%s) - start)))s" >&2

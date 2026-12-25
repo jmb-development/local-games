@@ -1,11 +1,12 @@
 # Testing
 
-This is an early-stage app, so CI is kept small on purpose: one Linux job on GitHub's standard runner. The point of CI
-is to confirm a pull request, not to find out whether it works. You find that out on your own machine first.
+CI runs everything on every pull request: all the tests on Linux and on a Mac, and the iOS app build, on GitHub's
+standard runners, which are free for this public repository. The point of CI is still to confirm a pull request, not
+to find out whether it works. You find that out on your own machine first.
 
 ## The two tiers
 
-**PR tier** (`scripts/test.sh`, run on your Mac before every push; CI only builds it, see below):
+**PR tier** (`scripts/test.sh`, run on your own machine before every push):
 
 - the rules, scoring and turn flow of the ten 1.0 games: Racing, Table Kickabout (`Football`), Placemat Party
   (`PartyBoard`), Splat Pack (`PerkDuel`), Bumper Pan (`Bumper`), Spoon Ball (`Baseball`), Who Said It?, Sketch,
@@ -16,7 +17,7 @@ is to confirm a pull request, not to find out whether it works. You find that ou
 
 These tests are deterministic and quick. Together they should finish in a few minutes on the runner.
 
-**Slow tier** (`scripts/test.sh slow`, never automatic):
+**Slow tier** (`scripts/test.sh slow`):
 
 - simulations rather than rule checks: classes named `…BotTests`, `…LearningTests`, `…FuzzTests`, `…SoakTests`,
   `…BenchmarkTests`, `…ArenaTests` and `…CompetitiveTests` (whole bot matches, learning runs, random games);
@@ -25,9 +26,8 @@ These tests are deterministic and quick. Together they should finish in a few mi
 - the Labs games (Hold'em, Cheat, Crazy Eights, Werewolf, Reflex, Tic-Tac-Toe, Minefield) and the modules only
   they use (`Cards`, `MentalPoker`).
 
-Run it by hand when you change a bot, a game's balance or a Labs game, and before a release
-(`scripts/test.sh all` runs both tiers). In CI it runs only when started by hand: Actions, Tests, Run workflow,
-tier `slow` or `all`.
+Run it yourself when you change a bot, a game's balance or a Labs game, and before a release
+(`scripts/test.sh all` runs both tiers). CI runs both tiers on every pull request.
 
 The tiers are set in `scripts/test.sh`. A new test class is in the PR tier unless its name or module puts it in
 the slow tier, so name a simulation class `…BotTests`, `…FuzzTests` or `…SoakTests`, and keep anything in the PR
@@ -99,16 +99,28 @@ number moved, rewrite the test to check the invariant. Don't re-record the numbe
 3. **When CI fails, reproduce it locally** with just the failing test
    (`scripts/test.sh --filter 'RacingTests.KartTests/testBoost'`), fix it, and push once. Never re-run the
    whole suite in CI to check one test.
-4. **Never add macOS jobs, Xcode builds or archives to CI.** John builds and archives the app in Xcode himself.
+4. **Standard runners only, no secrets.** The repository is public, so anyone's pull request runs these jobs. Never
+   use a self-hosted runner, `pull_request_target`, a write token or a secret, and no `-large` or `-xlarge` runner
+   (those are billed). John archives and uploads the app in Xcode himself, so CI never signs or archives it.
 
-**What CI does.** On pull requests CI only builds the package and its tests on Linux: it catches a test that
-doesn't compile and code that only builds on Apple platforms, in a couple of minutes. It doesn't run them, because
-Swift's Linux XCTest loses a test's main-actor job in about one class run in three, even for a class that takes
-milliseconds (a toolchain bug, checked with lldb on Swift 6.0 and 6.2). So the tests you run on your Mac are the
-real check. Actions, Tests, Run workflow with a tier tries a Linux run anyway (`scripts/ci-test.sh`: one class per
-process from an optimized build, under a time limit with one retry): best effort. Two Linux-only rules for tests,
-which the build checks: a synchronous test on a `@MainActor` class doesn't compile into Linux's test list, so make
-main-actor tests `async`; and guard `import simd` with `#if canImport(simd)`.
+**What CI does** (`.github/workflows/tests.yml`), on every pull request and on main. Changes to docs only are
+skipped, and a new push stops the run it replaces.
+
+| Job | What it runs |
+| --- | --- |
+| All tests (Linux) | Both tiers from an optimized build, one test class per process (`scripts/ci-test.sh`) |
+| PR tier (Mac), Slow tier (Mac) | The same tiers through `scripts/test.sh`, on macOS |
+| iOS app (Debug), iOS app (Release) | The app compiled in Xcode 27, for the simulator and for devices, unsigned |
+
+The optimized builds are made with `DEBUG` set, so the parts only test builds have (Labs, Spoon Ball's practice and
+recorder) are tested too. To run them the same way:
+`scripts/test.sh slow -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG`.
+
+Swift's Linux XCTest now and then loses a test's main-actor job, and the process then waits forever (a toolchain bug,
+checked with lldb on Swift 6.0 and 6.2). So `scripts/ci-test.sh` gives each class a time limit and one retry. A class
+that runs out of time twice on Linux and passes on the Mac is that bug, or a class that has grown too slow. Two
+Linux-only rules for tests, which the build checks: a synchronous test on a `@MainActor` class doesn't compile into
+Linux's test list, so make main-actor tests `async`; and guard `import simd` with `#if canImport(simd)`.
 
 ## Playtesting Spoon Ball on a phone
 

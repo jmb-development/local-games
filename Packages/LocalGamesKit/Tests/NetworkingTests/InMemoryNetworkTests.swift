@@ -124,7 +124,10 @@ final class InMemoryNetworkTests: XCTestCase {
         var got = 0
         transports[1].onEvent = { if case .message = $0 { got += 1 } }
         transports.forEach { $0.start() }
-        try transports[0].send(Data([1]), to: [transports[1].localPeer], mode: .reliable)
-        XCTAssertEqual(got, 1)
+        // An optimized build may let go of `transports` right after its last use, before the message is counted.
+        try withExtendedLifetime(transports) {
+            try transports[0].send(Data([1]), to: [transports[1].localPeer], mode: .reliable)
+            XCTAssertEqual(got, 1)
+        }
     }
 }
