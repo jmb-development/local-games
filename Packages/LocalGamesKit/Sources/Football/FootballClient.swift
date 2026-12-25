@@ -464,7 +464,8 @@ public final class FootballClient {
     public static let networkDelay: Double = 0.1
     /// On the host's own phone the snapshots come straight from its own steps (no network): one step plus a
     /// display frame of slack for the main thread is enough, so the ball and the other figurines are drawn about
-    /// 50 ms behind instead of 100.
+    /// 50 ms behind instead of 100. While steps come later than that slack the buffer draws a little further behind,
+    /// up to 80 ms (`SnapshotBuffer.Adaptive.hostPhone`).
     public static let hostDelay: Double = Football.dt + 0.017
 
     public let me: PlayerID
@@ -499,7 +500,7 @@ public final class FootballClient {
         self.isHost = isHost
         if isHost {
             buffer.delay = Self.hostDelay
-            buffer.adaptive = nil   // no network in between: the short delay stays
+            buffer.adaptive = .hostPhone
             sender.throttle = Football.dt
         }
     }

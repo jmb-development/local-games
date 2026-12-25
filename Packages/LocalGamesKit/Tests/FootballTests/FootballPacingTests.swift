@@ -108,4 +108,43 @@ final class FootballPacingTests: XCTestCase {
         XCTAssertGreaterThan(mean, 1)
         for step in steps { XCTAssertEqual(step, mean, accuracy: mean * 0.1) }
     }
+
+    /// On the host's phone a step that comes late (the main thread was busy) should not stop the other figurines:
+    /// after the first one or two they run on through it. A steady host keeps the short delay.
+    func testLateStepsOnTheHostsPhoneDoNotFreezeTheOthers() throws {
+        let speed = 200.0
+        /// Runs ten seconds with every 20th step `late` seconds late. The slowest frame (share of an even one) in the
+        /// last eight seconds, and how far behind the host the runner is drawn at the end.
+        func run(late: Double) throws -> (slowest: Double, fastest: Double, behind: Double) {
+            let client = FootballClient(me: me, isHost: true)
+            var tick = 0, last: Double?, slowest = 1.0, fastest = 1.0, behind = 0.0
+            let even = speed / 60
+            for k in 0..<600 {
+                let t = Double(k) / 60
+                while Double(tick) * F.dt + (tick % 20 == 10 ? late : 0) <= t {
+                    let at = Double(tick) * F.dt + (tick % 20 == 10 ? late : 0)
+                    client.receive(view(tick: 100 + tick, rivalX: speed * Double(tick) * F.dt),
+                                   F.PrivateView(ack: 0, team: 0, presses: 0), at: at)
+                    tick += 1
+                }
+                let x = try XCTUnwrap(client.frame(wall: t, displayTime: t)).view.figures[2].x
+                if let last, t > 2 {
+                    slowest = min(slowest, (x - last) / even)
+                    fastest = max(fastest, (x - last) / even)
+                }
+                last = x
+                behind = t - x / speed
+            }
+            return (slowest, fastest, behind)
+        }
+        let steady = try run(late: 0)
+        XCTAssertEqual(steady.behind, FootballClient.hostDelay, accuracy: 0.002)
+        let bumpy = try run(late: 0.03)
+        XCTAssertGreaterThan(bumpy.slowest, 0.7, "never stops, at most eases a little")
+        XCTAssertLessThan(bumpy.fastest, 1.3, "and never hops")
+        XCTAssertLessThan(bumpy.behind, 0.081)
+        XCTAssertGreaterThan(bumpy.behind, steady.behind)
+        // A step far too late can't push it past the ceiling (a phone on a call has 100 ms and more).
+        XCTAssertLessThan(try run(late: 0.2).behind, 0.081 + 0.001)
+    }
 }
