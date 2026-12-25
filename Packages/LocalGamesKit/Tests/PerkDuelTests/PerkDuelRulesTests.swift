@@ -367,6 +367,27 @@ final class PerkDuelRulesTests: XCTestCase {
         XCTAssertEqual(s.fighters[0].input, DuelInput(jumps: 3, dodges: 2, tap: 5))
     }
 
+    /// The link stalls for more than a second after a few flicks: when the phone is heard again, nothing flies until
+    /// its player lets go again.
+    func testAStallFiresNoPeasOfItsOwn() throws {
+        var s = combatState()
+        let id = s.fighters[0].id
+        func hear(shots: Int, seq: Int) throws {
+            _ = try PerkDuel.reduce(&s, .action(.input(DuelInput(shots: shots, shotAim: Vec2(0.7, -0.7)), seq: seq), from: id))
+        }
+        s.fighters[0].shotsSeen = 6
+        try hear(shots: 6, seq: 100)
+        var effects: [GameEffect] = []
+        for _ in 0..<(T.inputTimeoutSteps + 10) { PerkDuel.step(&s, effects: &effects) }   // nothing heard
+        let before = s.fighters[0].flickCount
+        try hear(shots: 6, seq: 101)
+        simulate(&s, steps: 20)
+        XCTAssertEqual(s.fighters[0].flickCount, before, "no flick the player didn't make")
+        try hear(shots: 7, seq: 102)
+        simulate(&s, steps: 20)
+        XCTAssertEqual(s.fighters[0].flickCount, before + 1, "the next real one still counts")
+    }
+
     // MARK: Leaving
 
     func testLeavingWithTwoPlayersEndsTheMatch() throws {

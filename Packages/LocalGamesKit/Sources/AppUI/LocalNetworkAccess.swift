@@ -1,7 +1,8 @@
 import Foundation
+import Networking
 
 /// The screen shown once before the first Host or Join, so a grown-up knows to tap Allow when iOS asks about the
-/// Local Network. Starting the radio (MultipeerConnectivity advertising or browsing) is what makes iOS ask, so the
+/// Local Network. Starting the radio (Bonjour advertising or browsing) is what makes iOS ask, so the
 /// app shows this first and starts the radio only after Continue.
 public enum LocalNetworkPrimer {
     /// The `UserDefaults` key recording that the screen was shown.
@@ -23,9 +24,9 @@ public enum LocalNetworkPrimer {
 
 /// Which Local Network help a nearby screen shows. Pure, so the timing rules are tested on Linux.
 ///
-/// A denied Local Network permission is silent in MultipeerConnectivity: nobody shows up and nobody can join. The
-/// app watches for it with `LocalNetworkAccess` (a Network framework browser's "policy denied", and
-/// MultipeerConnectivity failing to start), which only gives its verdict once it has held for a moment with the app
+/// A denied Local Network permission is silent: nobody shows up and nobody can join. The
+/// app watches for it with `LocalNetworkAccess` (a Network framework browser's "policy denied", and the game's own
+/// radio reporting the same), which only gives its verdict once it has held for a moment with the app
 /// active, so the permission prompt being up never counts. Its verdict alone shows the big `denied` card.
 /// Otherwise, after a quiet spell, the softer `quiet` card says where the switch is.
 public enum LocalNetworkHelp: Equatable, Sendable {
@@ -75,8 +76,8 @@ public enum LocalNetworkHelp: Equatable, Sendable {
 /// Whether iOS lets this phone find nearby phones, worked out from what a Bonjour browser for KTG's own service
 /// reports. There is no API that answers directly; the usual way (Apple TN3179) is a Network framework browser,
 /// which waits or fails with `kDNSServiceErr_PolicyDenied` (-65570) while access is denied, and runs (`ready`) once
-/// it is allowed. MultipeerConnectivity's advertiser or browser failing to start counts as a denial too (it can
-/// happen while the prompt is up, so it follows the same rule). Pure, so the rules are tested on Linux;
+/// it is allowed. The game's own radio reporting the same denial counts too (it can happen while the prompt is up, so
+/// it follows the same rule); any other radio trouble, such as Wi-Fi being off, never does. Pure, so the rules are tested on Linux;
 /// `LocalNetworkProbe` feeds it on iOS.
 ///
 /// iOS asks only once. While its prompt is up the app is inactive and the browser may already report "policy
@@ -97,7 +98,7 @@ public struct LocalNetworkAccess: Equatable, Sendable {
         case waiting(dnsError: Int32?)
         /// The browser failed, with its DNS service error if it has one.
         case failed(dnsError: Int32?)
-        /// MultipeerConnectivity's advertiser or browser did not start (`didNotStart...` delegate calls).
+        /// The game's own radio says Local Network access is denied (`DiscoveryProblem.localNetworkDenied`).
         case discoveryDidNotStart
     }
 
@@ -199,20 +200,24 @@ public struct LocalNetworkAccess: Equatable, Sendable {
         new == .allowed && old != .allowed && (old == .denied || hasDiscoveryError)
     }
 
-    /// What to do when MultipeerConnectivity's advertiser or browser reports it did not start.
+    /// What to do when the game's radio reports a `DiscoveryProblem`.
     public enum DiscoveryErrorResponse: Equatable, Sendable {
         /// Access already works, so the radio hit a passing snag: start discovery over (which clears the error).
         case restartDiscovery
         /// Count it as a sign of denial (`Signal.discoveryDidNotStart`).
         case countAsDenial
+        /// Not about permission, so nothing to show here: the radio keeps trying by itself (`DirectLinkTransport`), and
+        /// the "Wi-Fi looks off" card covers the usual cause.
+        case leaveToTheRadio
     }
 
-    /// The response to a discovery error arriving while the verdict is `verdict`. Once access is allowed nothing
-    /// else would restart discovery (the verdict doesn't change), so the first error restarts it; one that comes
-    /// back before the verdict changes (`alreadyRestarted`) counts as a denial, so a radio that keeps failing
-    /// doesn't restart forever.
-    public static func response(toDiscoveryErrorWith verdict: Verdict, alreadyRestarted: Bool) -> DiscoveryErrorResponse {
-        verdict == .allowed && !alreadyRestarted ? .restartDiscovery : .countAsDenial
+    /// The response to `problem` arriving while the verdict is `verdict`. Once access is allowed nothing else would
+    /// restart discovery (the verdict doesn't change), so the first problem restarts it. When one comes back before
+    /// the verdict changes (`alreadyRestarted`), or access isn't known to work, only a denial counts as a denial.
+    public static func response(to problem: DiscoveryProblem, verdict: Verdict,
+                                alreadyRestarted: Bool) -> DiscoveryErrorResponse {
+        if verdict == .allowed, !alreadyRestarted { return .restartDiscovery }
+        return problem == .localNetworkDenied ? .countAsDenial : .leaveToTheRadio
     }
 
     /// When to call `update(at:)` next so a pending denial or a pending `ready` is confirmed on time; `nil` when
@@ -236,7 +241,6 @@ public struct LocalNetworkAccess: Equatable, Sendable {
 
 #if os(iOS) && canImport(Network)
 import Network
-import Networking
 import Observation
 
 /// Watches whether iOS has denied Local Network access (`LocalNetworkAccess`), with a Network framework Bonjour
@@ -288,7 +292,7 @@ final class LocalNetworkProbe {
         browser = nil
     }
 
-    /// MultipeerConnectivity could not start advertising or browsing (`Transport.lastError` appeared).
+    /// The game's own radio reported the denial (`DiscoveryProblem.localNetworkDenied`).
     func discoveryDidNotStart() { receive(.discoveryDidNotStart) }
 
     /// The permission prompt is up, or the app left the foreground.

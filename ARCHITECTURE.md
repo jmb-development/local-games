@@ -222,7 +222,11 @@ images: everything is drawn in code (the fonts are the only bundled files).
 - `DirectLinkTransport` (`#if canImport(Network)`), the only nearby radio since 1.1 — Network.framework over peer-to-peer
   Wi-Fi, never cellular: Bonjour `_ktg-direct._tcp` (the TXT record carries the host's `PeerID`, session name and
   rejoin token), one TCP connection per phone with fast keep-alive, frames of `DirectFrame` (kind byte + 4-byte
-  length) starting with a `DirectHello` each way. `.unreliable` rides the same connection but is skipped while
+  length) starting with a `DirectHello` each way. The hellos swap X25519 public keys made for that connection, and
+  every later frame is encrypted (`DirectLinkSecurity.swift`, CryptoKit: ChaCha20-Poly1305, one key per direction), so
+  nobody else on the Wi-Fi can read or change it; it doesn't prove who the other phone is. A listener or browser that
+  iOS shut (it does that to suspended apps) is replaced for as long as the game runs, and returning to the foreground
+  always makes a new listener, so a phone that dropped can find the game again. `.unreliable` rides the same connection but is skipped while
   `maxUnreliableInFlight` sends to that phone are still queued. The pure half (`DirectLinkWire.swift`) is
   testable on Linux. Wi-Fi only (no Bluetooth). It replaced MultipeerConnectivity (1.0, service `local-games`) after
   issue 75: phones next to each other with no Wi-Fi network could see each other's games but never join. 1.0 phones

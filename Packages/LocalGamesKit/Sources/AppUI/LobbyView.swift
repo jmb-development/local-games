@@ -150,7 +150,7 @@ struct LobbyView: View {
         .onAppear { if hostsNearby { probe.start() } }
         .onDisappear { probe.stop() }
         .localNetworkDeniedScreen(probe: probe, isEnabled: waitingForFriends,
-                                  discoveryError: hostsNearby ? host?.transport.lastError : nil) {
+                                  discoveryProblem: hostsNearby ? host?.transport.discoveryProblem : nil) {
             host?.transport.restartDiscovery()   // access works now: clear the old error and advertise again
         }
         .task(id: humanCount == 1) {

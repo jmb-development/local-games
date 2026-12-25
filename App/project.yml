@@ -119,6 +119,8 @@ targets:
         ENABLE_PREVIEWS: "YES"
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: LocalGames/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: KTG
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.family-games
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"

@@ -84,9 +84,11 @@ extension PerkDuel {
         for i in state.fighters.indices {
             state.fighters[i].inputAge += 1
             if state.fighters[i].inputAge > Tuning.inputTimeoutSteps {
-                // Hands off: stop and hold fire, but keep the press counters (and the aim, by sending none).
+                // Hands off: stop and hold fire, but keep every press counter (and the aim, by sending none). A counter
+                // that fell to zero here would look like new presses once the phone is heard again.
                 let old = state.fighters[i].input
-                state.fighters[i].input = DuelInput(jumps: old.jumps, dodges: old.dodges, tap: old.tap)
+                state.fighters[i].input = DuelInput(jumps: old.jumps, dodges: old.dodges, tap: old.tap,
+                                                    shots: old.shots, shotAim: old.shotAim)
             }
         }
         if !state.pops.isEmpty {

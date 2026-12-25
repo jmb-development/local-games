@@ -131,16 +131,16 @@ def need_text(key, why):
     if not (isinstance(value, str) and len(value.strip()) > 10):
         errors.append(f"Info.plist needs {key} ({why}).")
 
-if "MultipeerConnectivity" in swift:
-    need_text("NSLocalNetworkUsageDescription", "MultipeerConnectivity uses the local network")
-    m = re.search(r'static let serviceType\s*=\s*"([^"]+)"', swift)
-    if m:
-        want = [f"_{m.group(1)}._tcp", f"_{m.group(1)}._udp"]
-        have = info.get("NSBonjourServices") or []
-        missing = [s for s in want if s not in have]
-        if missing:
-            errors.append(f"Info.plist NSBonjourServices is missing {missing} (Multipeer service type {m.group(1)!r}).")
-# MultipeerConnectivity's Bluetooth needs no usage string; only CoreBluetooth does.
+if "NWBrowser" in swift:
+    need_text("NSLocalNetworkUsageDescription", "nearby play uses the local network")
+    # What the code browses for or advertises: the direct link's service type (DirectLinkWire.swift) and any Bonjour
+    # type written out in full (OlderVersionScout listens for 1.0's).
+    want = {f"_{t}._tcp" for t in re.findall(r'static let serviceType\s*=\s*"([^"]+)"', swift)}
+    want |= set(re.findall(r'"(_[a-z0-9-]+\._tcp)"', swift))
+    missing = sorted(want - set(info.get("NSBonjourServices") or []))
+    if missing:
+        errors.append(f"Info.plist NSBonjourServices is missing {missing}, so iOS would refuse to look for them.")
+# Only CoreBluetooth needs a Bluetooth usage string.
 if "NSBluetoothAlwaysUsageDescription" in info and "CoreBluetooth" not in swift:
     warnings.append("NSBluetoothAlwaysUsageDescription is set but nothing uses CoreBluetooth.")
 elif "CoreBluetooth" in swift:

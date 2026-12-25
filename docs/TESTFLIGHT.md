@@ -105,9 +105,10 @@ until you do. The script does not answer for you, and neither does this repo.
 
 What the app contains:
 
-- **Apple-provided encryption only, for transport.** MultipeerConnectivity runs with
-  `encryptionPreference: .required`, and SharePlay/GroupActivities messages are encrypted by the system. Apple's
-  guidance treats encryption provided by the OS as exempt.
+- **Apple-provided encryption only, for transport.** Nearby play is encrypted with CryptoKit, which is part of iOS
+  (`Networking/DirectLinkSecurity.swift`: X25519 key agreement and ChaCha20-Poly1305, fresh keys for each connection;
+  1.0 used MultipeerConnectivity's own required encryption), and SharePlay/GroupActivities messages are encrypted by
+  the system. Apple's guidance treats encryption provided by the OS as exempt.
 - **Its own crypto code:** `Packages/LocalGamesKit/Sources/MentalPoker`, an SRA commutative-encryption
   ("mental poker") protocol with a hand-written big-integer library and SHA-256. Players use it to shuffle and deal
   cards so that no phone, the host included, can see or choose other players' cards. It protects game state in an
