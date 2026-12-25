@@ -168,6 +168,7 @@ extension HostSession {
         isFirm = false
         transport.claim = claim
         guard humanCount > 1 else { return }
+        lonelyWatchUntil = clock.now + HostTakeover.lonelyWatch
         transport.watchForRivals(true)
         rivalTimer?.cancel()
         rivalTimer = clock.schedule(after: HostTakeover.rivalWatch) { [weak self] in self?.rivalWatchOver() }
@@ -184,16 +185,22 @@ extension HostSession {
     private func rivalWatchOver() {
         rivalTimer = nil
         guard !hasLeft else { return }
-        if isFirm, clock.now >= watchesForRivalsUntil { return transport.watchForRivals(false) }
+        let isOver = isFirm ? clock.now >= watchesForRivalsUntil : humanCount <= 1 && clock.now >= lonelyWatchUntil
+        if isOver { return transport.watchForRivals(false) }
         transport.watchForRivals(true)   // looks (nearby) or asks (on a call) afresh
         rivalTimer = clock.schedule(after: HostTakeover.rivalWatch) { [weak self] in self?.rivalWatchOver() }
+    }
+
+    private func isGhost(_ rival: HostClaim) -> Bool {
+        guard let tries = ghosts[rival] else { return false }
+        return clock.now < startedAt + HostTakeover.ghostTime(tries: tries)
     }
 
     /// Another phone hosts this game too. If its claim is the higher one, this phone stops hosting and joins it.
     func rivalFound(_ rival: HostClaim) {
         pump.perform { [weak self] in
             guard let self, !self.hasLeft, rival.peer != self.transport.localPeer, rival.outranks(self.claim),
-                  let onYield = self.onYield, self.ghosts[rival].map({ $0 <= self.clock.now }) ?? true else { return }
+                  let onYield = self.onYield, !self.isGhost(rival) else { return }
             NetworkLog.log("host: \(rival.peer) hosts this game now (\(rival.term) over \(self.term)); joining it")
             // A match that couldn't be encoded still lets the phone follow; it just couldn't host again.
             let snapshot = self.makeSnapshot() ?? HostSnapshot(term: self.term, viewSeq: self.viewSeq, match: nil)
@@ -208,7 +215,8 @@ extension HostSession {
             self.send(.hostMoved, to: followers.compactMap { self.peerOfPlayer[$0] })
             self.transport.keepGameGoing()
             self.retire()
-            onYield(FollowedGame(snapshot: snapshot, lobby: lobby, matchID: matchID, rival: rival))
+            onYield(FollowedGame(snapshot: snapshot, lobby: lobby, matchID: matchID, rival: rival,
+                                 unreachable: self.ghosts))
         }
     }
 

@@ -12,6 +12,9 @@ final class FakeRadioRoom {
     private(set) var radios: [FakeRadio] = []
     /// Phones that can't hear the others: out of range.
     var outOfRange: Set<String> = []
+    /// Phones that died but are still listed nearby, and phones whose attempts to join fail for now.
+    var ghosts: [DiscoveredHost] = []
+    var cannotJoin: Set<String> = []
     /// Phones that wandered off together: they hear each other, not the ones left behind.
     private var otherRoom: Set<String> = []
 
@@ -168,7 +171,7 @@ final class FakeRadio: NearbyTransport {
 
     /// Reads what is advertised nearby.
     func look() {
-        let hosts = room.radios.filter {
+        let hosts = room.ghosts + room.radios.filter {
             $0 !== self && $0.isHost && $0.isRunning && !$0.isAsleep && $0.isDiscoverable && room.canHear($0, self)
         }.map { radio -> DiscoveredHost in
             // Through the real TXT record, both ways.
@@ -198,7 +201,7 @@ final class FakeRadio: NearbyTransport {
         room.later { [weak self] in
             guard let self, self.isRunning, self.joinState == .inviting(host.peer), !self.isAsleep else { return }
             guard let far = self.room.radios.first(where: { $0.localPeer == host.peer }), far.isRunning, !far.isAsleep,
-                  self.room.canHear(far, self) else {
+                  self.room.canHear(far, self), !self.room.cannotJoin.contains(self.phone) else {
                 self.joinState = .failed("gone")
                 return
             }

@@ -101,7 +101,7 @@ struct JoinView: View {
     }
 
     private func retry() {
-        guard let browser, let host = flow.retry() else { return }
+        guard let browser, let host = flow.retry(listed: browser.discoveredHosts) else { return }
         browser.invite(host)
         handle(browser.joinState)
     }

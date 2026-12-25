@@ -138,8 +138,8 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored private var takeoverPutOff: TimeInterval = 0
     /// This phone was the host until another one's claim beat it.
     @ObservationIgnored private var didYield = false
-    /// The host it gave way to.
-    @ObservationIgnored private var yieldedTo: HostClaim?
+    /// `TakenOverGame.unreachable`, with the host it gave way to, until that one lets it in.
+    @ObservationIgnored private var unreachable: [HostClaim: Int] = [:]
 
     /// The id of a match: its game and seed, the same on every phone.
     nonisolated public static func matchID(gameID: String, seed: UInt64) -> String { "\(gameID)#\(seed)" }
@@ -210,7 +210,8 @@ public final class ClientSession: PlaySession {
         lobby = game.lobby
         standInSnapshot = game.snapshot
         didYield = true
-        yieldedTo = game.rival
+        unreachable = game.unreachable
+        unreachable[game.rival, default: 0] += 1
         hasJoined = true
         isReconnecting = true
         matchBeforeLosingHost = game.matchID
@@ -597,7 +598,7 @@ public final class ClientSession: PlaySession {
         if case let .gameOver(game, result) = phase { finished = (game, result) }
         NetworkLog.log("client: taking over as host")
         onTakeOver(TakenOverGame(snapshot: snapshot, lobby: lobby, finished: finished, hostLeft: hostLeft,
-                                 unreachable: didYield ? [yieldedTo].compactMap { $0 } : []))
+                                 unreachable: unreachable))
     }
 
     /// (Re)starts the wait for the host. Nothing counts down while this phone is in the background.
@@ -637,6 +638,7 @@ public final class ClientSession: PlaySession {
     private func finishReconnecting() {
         isReconnecting = false
         didYield = false
+        unreachable = [:]
         reconnectTimer?.cancel()
         reconnectTimer = nil
         syncTakeoverTimer()

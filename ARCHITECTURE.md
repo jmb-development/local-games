@@ -260,7 +260,7 @@ images: everything is drawn in code (the fonts are the only bundled files).
     any friend's phone drops, for as long as that seat is held. Two halves of a room that stayed apart until both gave up
     the others' seats play on as two games.
   - A phone that died can stay listed nearby for minutes. A host that doesn't answer is tried after one that might, and a
-    claim nobody could reach is ignored for a minute (`HostTakeover.ghostTime`).
+    claim nobody could reach is ignored for a minute, longer each time (`HostTakeover.ghostTime`).
   - Leaving on purpose, the host can hand over at once (`leaveToStandIn()`) or end the game for everyone.
   - Phones say they can do this with `HostTakeover.versionKey` among the versions in `hello`; 1.0 phones on a call never
     stand in and are told the game ended.

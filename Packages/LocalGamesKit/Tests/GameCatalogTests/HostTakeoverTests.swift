@@ -332,6 +332,57 @@ final class HostTakeoverTests: XCTestCase {
         }
     }
 
+    /// Getting into the new host's game can take a second try, ten seconds later.
+    func testAnOldHostWhoseFirstTryFailsStillFollows() async throws {
+        for slow in [2, 12, 22] {
+            (room, clock) = (FakeRadioRoom(), ManualBotClock())
+            let phones = try table(["Ava", "Ben", "Cam"], game: "bumper")
+            phones[0].switchAway()
+            phones[0].loseLinks()
+            pass(20)
+            room.cannotJoin = ["Ava"]
+            phones[0].switchBack()
+            pass(Double(slow))
+            room.cannotJoin = []
+            for _ in 0..<5 {
+                room.changed()
+                pass(1)
+            }
+            assertOneTable(phones, host: phones[1])
+        }
+    }
+
+    /// Ava's battery died, but her game is still listed nearby. Ben gives way to it now and then, ever more rarely.
+    func testAGameThatIsStillListedAfterItsPhoneDied() async throws {
+        let phones = try table(["Ava", "Ben"], game: "bumper", start: false)
+        let claim = try XCTUnwrap(phones[0].host?.claim)
+        XCTAssertTrue(claim.isFirm)
+        room.ghosts = [DiscoveredHost(peer: claim.peer, sessionName: "Ava's game",
+                                      rejoinToken: phones[0].host?.lobby.rejoinToken, claim: claim)]
+        phones[0].close()
+        var hosting = 0, gaveWay = 0, wasHosting = false
+        for _ in 0..<600 {
+            pass(1)
+            let hosts = phones[1].host != nil
+            if hosts { hosting += 1 }
+            if wasHosting, !hosts { gaveWay += 1 }
+            wasHosting = hosts
+        }
+        XCTAssertLessThanOrEqual(gaveWay, 4)
+        XCTAssertGreaterThan(hosting, 450)
+        XCTAssertNotNil(phones[1].host)
+    }
+
+    func testAHostLeftAloneStopsLookingAfterAWhile() async throws {
+        let phones = try table(["Ava", "Ben"], game: "bumper", start: false)
+        room.walkAway("Ben")
+        pass(60)
+        XCTAssertTrue(room.radios.contains { $0.phone == "Ava" && $0.isWatching })
+        pass(600)
+        XCTAssertFalse(room.radios.contains { $0.phone == "Ava" && $0.isWatching })
+        XCTAssertNotNil(phones[0].host)
+    }
+
     // MARK: Who stands in
 
     func testSomeoneInTheMatchStandsInBeforeSomeoneWaiting() async throws {

@@ -25,15 +25,17 @@ public enum HostTakeover {
     /// How often it looks again meanwhile.
     static let recheck: TimeInterval = 2
     /// A phone that stopped hosting because another one had taken over, and then can't find that one, hosts again after
-    /// this much more than `delay`.
-    static let extraDelayAfterYielding: TimeInterval = 5
+    /// this much more than `delay`: together, enough for two tries at connecting to it.
+    static let extraDelayAfterYielding: TimeInterval = 15
     /// The running match goes to the stand-in at most this often.
     public static let snapshotInterval: TimeInterval = 1
-    /// How long a host that just took over, or just came back, watches for another phone hosting the same game.
+    /// A host that watches for another phone hosting the same game looks afresh this often.
     static let rivalWatch: TimeInterval = 20
+    /// How long a host with nobody there watches: friends it lost may have gone on without it.
+    static let lonelyWatch: TimeInterval = 10 * 60
     /// How long a host ignores a claim it gave way to but couldn't reach: a phone that died can go on being listed
-    /// nearby for minutes.
-    static let ghostTime: TimeInterval = 60
+    /// nearby for minutes. Each time in vain makes it four times as long.
+    static func ghostTime(tries: Int) -> TimeInterval { 60 * pow(4, Double(max(0, min(tries, 5) - 1))) }
     /// Sent among the game versions in `hello` (no game has this id) by phones that can stand in and follow a game to a
     /// new host. 1.0 can't, and is told the game ended instead.
     static let versionKey = "#takeover"
@@ -100,8 +102,8 @@ public struct TakenOverGame {
     public var finished: (game: AnyGame, result: GameResult)?
     /// True when the old host left on purpose: their seat isn't held.
     public var hostLeft: Bool
-    /// A host this phone gave way to earlier and then couldn't find.
-    public var unreachable: [HostClaim] = []
+    /// Hosts this phone gave way to earlier and then couldn't find, and how often.
+    public var unreachable: [HostClaim: Int] = [:]
 }
 
 /// Everything a phone that stopped hosting needs to join the phone that took over (`ClientSession.init(following:...)`).
@@ -112,4 +114,6 @@ public struct FollowedGame {
     public var matchID: String?
     /// The claim it gave way to.
     public var rival: HostClaim
+    /// `TakenOverGame.unreachable`, from before.
+    public var unreachable: [HostClaim: Int]
 }

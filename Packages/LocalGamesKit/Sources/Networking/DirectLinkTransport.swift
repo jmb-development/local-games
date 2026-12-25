@@ -90,6 +90,8 @@ public final class DirectLinkTransport: NearbyTransport {
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     /// Every host in sight, also two of the same game.
     @ObservationIgnored private var allHosts: [DiscoveredHost] = []
+    /// The current browser has found something: until then the lists are from the one before.
+    @ObservationIgnored private var hasLooked = false
     /// How often a host in sight didn't answer.
     @ObservationIgnored private var failures: [HostClaim: Int] = [:]
     /// The lost host, and its game's rejoin token.
@@ -373,6 +375,7 @@ public final class DirectLinkTransport: NearbyTransport {
     private func startBrowser() {
         if case .client = role { restartTask?.cancel() }
         browser?.cancel()
+        hasLooked = false
         let made = NWBrowser(for: .bonjourWithTXTRecord(type: DirectLinkService.bonjourType, domain: nil),
                              using: Self.parameters())
         made.stateUpdateHandler = { [weak self, weak made] state in
@@ -406,6 +409,7 @@ public final class DirectLinkTransport: NearbyTransport {
     }
 
     private func found(_ results: Set<NWBrowser.Result>) {
+        hasLooked = true
         var hosts: [DiscoveredHost] = []
         var places: [PeerID: [NWEndpoint]] = [:]
         for result in results {
@@ -509,7 +513,7 @@ public final class DirectLinkTransport: NearbyTransport {
     public var followsGame: Bool { role == .client }
 
     public func sees(game: String?) -> Bool {
-        guard let game else { return false }
+        guard let game, hasLooked else { return false }
         return discoveredHosts.contains { $0.rejoinToken == game }
     }
 

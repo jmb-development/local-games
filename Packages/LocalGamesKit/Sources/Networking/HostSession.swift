@@ -151,8 +151,12 @@ public final class HostSession: PlaySession {
     @ObservationIgnored var rivalTimer: BotTimer?
     /// A friend's phone dropped: until this time (`clock`) the watch goes on even with other friends here.
     @ObservationIgnored var watchesForRivalsUntil: TimeInterval = 0
-    /// Claims this phone gave way to but could never reach, and until when they are ignored.
-    @ObservationIgnored var ghosts: [HostClaim: TimeInterval] = [:]
+    /// The same for a host with nobody there.
+    @ObservationIgnored var lonelyWatchUntil: TimeInterval = 0
+    /// Claims this phone gave way to but couldn't reach, and how often: ignored for a while (`ghostTime(tries:)`)
+    /// from when it took over again.
+    @ObservationIgnored var ghosts: [HostClaim: Int] = [:]
+    @ObservationIgnored private(set) var startedAt: TimeInterval = 0
     @ObservationIgnored var botNameRNG = GameRNG(seed: UInt64.random(in: .min ... .max))
 
     /// Default `reconnectGrace`: a minute and a half, long enough to unlock a phone, answer a message, walk back
@@ -210,7 +214,8 @@ public final class HostSession: PlaySession {
         self.lobby = lobby
         term = game.snapshot.term
         lastStandInTerm = game.snapshot.term
-        ghosts = game.unreachable.reduce(into: [:]) { $0[$1] = self.clock.now + HostTakeover.ghostTime }
+        ghosts = game.unreachable
+        startedAt = self.clock.now
         pickUp(game, oldHost: oldHost)
         connect()
         claimLoosely()
