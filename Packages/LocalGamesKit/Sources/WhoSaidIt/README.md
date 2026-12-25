@@ -27,8 +27,10 @@ moment to talk: "wait, that was YOU?"
    "Jinx!".
 4. **Reveals**, one answer at a time (each until everyone taps Next; a 90 s backstop so a story is never cut off):
    who wrote it, how everyone guessed, the points (added to the scores as each answer is revealed), and a
-   question to get people talking.
+   question to get people talking. The host scores a reveal as it starts; each phone holds the points and its haptic
+   back until its screen has shown the writer, about 1.3 s in, so neither gives the answer away.
 5. **Round summary** (20 s, or Next) between rounds. Rounds: 4 with 3 players, 3 with 4-5, 2 with 6-8.
+6. **Final scores** (2.5 s) after the last round, then the results screen.
 
 Every phase ends early once all players still in the game have acted. A round with fewer than 2 answers is
 skipped with a toast.

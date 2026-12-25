@@ -221,7 +221,7 @@ final class WhoSaidItRulesTests: XCTestCase {
             for p in sim.ids { try sim.send(.pass, as: p) }
         }
         XCTAssertEqual(sim.state.phase, .gameOver)
-        XCTAssertNotNil(sim.result)
+        try sim.seeFinalScores()
     }
 
     // MARK: Guessing and reveal
@@ -280,7 +280,11 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(gained(others[0]), WhoSaidIt.Points.correctGuess)
         XCTAssertEqual(gained(author), 2 * WhoSaidIt.Points.perPlayerFooled)
         XCTAssertEqual(gained(others[1]), 0)
-        XCTAssertTrue(effectsAtReveal.contains(.haptic(.success, players: [others[0], author])))
+        // Nothing buzzes as the reveal starts (it would give the answer away); each phone does when it shows the writer.
+        XCTAssertEqual(effectsAtReveal, [.scheduleTick(after: WhoSaidIt.Timing.reveal)])
+        for p in sim.ids {
+            XCTAssertEqual(WhoSaidIt.revealHaptic(reveal, me: p), [others[0], author].contains(p) ? .success : .medium)
+        }
     }
 
     func testGuessingTimeoutCountsMissingGuessesAsMissed() throws {
@@ -373,6 +377,7 @@ final class WhoSaidItRulesTests: XCTestCase {
             default: XCTFail("unexpected phase")
             }
         }
+        try sim.seeFinalScores()
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.standings.count, 3)
         XCTAssertGreaterThanOrEqual(sim.state.playersFooled[sim[0]] ?? 0, 8)
@@ -423,6 +428,6 @@ final class WhoSaidItRulesTests: XCTestCase {
             try sim.fireScheduledTick()
         }
         XCTAssertEqual(sim.state.phase, .gameOver)
-        XCTAssertNotNil(sim.result)
+        try sim.seeFinalScores()
     }
 }

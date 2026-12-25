@@ -70,7 +70,7 @@ extension WhoSaidIt {
     // MARK: - Time
 
     private static func tick(_ state: inout State, elapsed: TimeInterval) -> [GameEffect] {
-        guard state.phase != .gameOver else { return [] }
+        guard !state.finished else { return [] }
         // NaN and negative ticks are no time at all; anything longer than what is left (including +infinity) ends
         // the phase. Clamping keeps `phaseRemaining` finite, so the state always encodes.
         let step = elapsed.isNaN ? 0 : min(max(0, elapsed), max(0, state.phaseRemaining))
@@ -99,6 +99,7 @@ extension WhoSaidIt {
         case .roundEnd:
             return startRound(state.round + 1, state: &state)
         case .gameOver:
+            state.finished = true
             return []
         }
     }
@@ -110,7 +111,7 @@ extension WhoSaidIt {
         let duration = Timing.duration(of: phase)
         state.phaseDuration = duration
         state.phaseRemaining = duration
-        return phase == .gameOver ? [] : [.scheduleTick(after: duration)]
+        return [.scheduleTick(after: duration)]
     }
 
     /// Packs from mildest to cheekiest: ties go to the milder one.
@@ -221,12 +222,9 @@ extension WhoSaidIt {
                             authorPoints: authorPoints, missed: missed,
                             coAuthors: answer.coAuthors.filter { state.active.contains($0) })
         state.reveal = reveal
-        var effects = enter(.reveal, state: &state)
-        let winners = reveal.correctGuessers + (authorPoints > 0 ? writers : [])
-        if !winners.isEmpty { effects.append(.haptic(.success, players: winners)) }
-        let others = state.active.filter { !winners.contains($0) }
-        if !others.isEmpty { effects.append(.haptic(.medium, players: others)) }
-        return effects
+        // No haptic from here: it would tell a player whether they were right before the writer is shown. Each phone
+        // plays its own when its reveal gets there (`revealHaptic`).
+        return enter(.reveal, state: &state)
     }
 
     /// The next writer to reveal, or the end of the round.
@@ -268,7 +266,10 @@ extension WhoSaidIt {
 
         if state.active.count < minimumActivePlayers {
             state.endedEarly = true
-            return effects + finish(&state)
+            _ = finish(&state)
+            // The players who are left aren't kept waiting over scores they already know.
+            state.finished = true
+            return effects
         }
 
         state.packVotes[player] = nil
