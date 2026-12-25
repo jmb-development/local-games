@@ -111,6 +111,11 @@ skipped, and a new push stops the run it replaces.
 | All tests (Linux) | Both tiers from an optimized build, one test class per process (`scripts/ci-test.sh`) |
 | PR tier (Mac), Slow tier (Mac) | The same tiers through `scripts/test.sh`, on macOS |
 | iOS app (Debug), iOS app (Release) | The app compiled in Xcode 27, for the simulator and for devices, unsigned |
+| in iOS app (Debug) | The app opened on an iPhone and an iPad simulator, each 1.0 game in turn (`scripts/ci-screenshots.sh`). A crash fails the job |
+
+The simulator pictures are kept with the run for three days: open the run on GitHub and download **screenshots** under
+Artifacts. Look at them when a change touches something a player sees. A picture shows that a screen opens and how it
+looks, not that the game plays well: that still takes a phone.
 
 The optimized builds are made with `DEBUG` set, so the parts only test builds have (Labs, Spoon Ball's practice and
 recorder) are tested too. To run them the same way:
