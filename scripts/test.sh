@@ -13,7 +13,7 @@
 #
 # Extra arguments go to `swift test`. With a tier, `--skip` narrows it; repeated `--filter`s are OR'd, so to run part
 # of a tier give the filter alone (`scripts/test.sh --filter RacingTests.RacingBotTests`).
-# Set SWIFT_TEST_SCRATCH to keep the build somewhere other than .build (CI keeps it between runs).
+# Set SWIFT_TEST_SCRATCH to keep the build somewhere other than .build.
 #
 # Prints only errors, failures and the summary lines. Exits with `swift test`'s status, so a failing test or a
 # build error makes this script fail too.

@@ -70,7 +70,15 @@ export -f run_class
 export binary limit logs
 
 start=$(date +%s)
+[ "$count" -gt 0 ] || { echo "No tests in the '$tier' tier" >&2; exit 1; }
 xargs -P "$jobs" -I{} bash -c 'run_class "$@"' _ {} <<<"$classes"
+# Every class must have finished with a result: a worker that was killed leaves none.
+for class in $classes; do
+    [ -s "$logs/$class.count" ] || [ -e "$logs/$class.failed" ] || {
+        echo "FAILED $class (no result)"
+        touch "$logs/$class.failed"
+    }
+done
 failed=$(find "$logs" -name '*.failed' | wc -l | tr -d ' ')
 ran=$(cat "$logs"/*.count 2>/dev/null | awk '{n += $2} END {print n + 0}')
 echo "$ran tests in $count classes, $((($(date +%s) - start)))s" >&2
