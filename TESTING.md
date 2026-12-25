@@ -1,6 +1,6 @@
 # Testing
 
-This is an early-stage app with one person's self-hosted runner, so CI is kept small on purpose. The point of CI
+This is an early-stage app, so CI is kept small on purpose: one Linux job on GitHub's standard runner. The point of CI
 is to confirm a pull request, not to find out whether it works. You find that out on your own machine first.
 
 ## The two tiers
