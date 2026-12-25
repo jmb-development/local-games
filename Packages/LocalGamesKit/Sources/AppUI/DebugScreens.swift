@@ -23,6 +23,12 @@ public enum DebugScreens {
         return args[i + 1]
     }()
 
+    /// The third part of `play:<game>:<variant>`: a picture that game sets up by itself (Placemat Party's new board).
+    public static let variant: String? = requested.flatMap { screen in
+        let parts = screen.split(separator: ":")
+        return parts.count > 2 ? String(parts[2]) : nil
+    }
+
     /// This phone's player on every debug screen, instead of the one saved on the phone.
     static let profile: PlayerProfile = {
         var rng = GameRNG(seed: seed)
@@ -53,11 +59,11 @@ public enum DebugScreens {
     ///
     /// - `lobby`, `lobby:<game>`: hosting, alone
     /// - `friends:<game>`: the lobby with three friends in it
-    /// - `play:<game>`: a match against the computer, waiting for you
+    /// - `play:<game>`: a match against the computer, waiting for you (`play:<game>:<variant>`: see `variant`)
     /// - `watch:<game>`: a match that plays itself, this phone's seat included
     /// - `over:<game>`: the results of a finished match
     public static func open(_ screen: String, in model: AppModel, ready: @escaping @MainActor () -> Void = {}) -> Bool {
-        let parts = screen.split(separator: ":", maxSplits: 1).map(String.init)
+        let parts = screen.split(separator: ":").map(String.init)
         let game = parts.count > 1 ? model.games.first { $0.id == parts[1] } : nil
         if parts.count > 1 && game == nil { return false }
         switch (parts.first, game) {

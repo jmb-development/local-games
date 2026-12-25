@@ -7,8 +7,16 @@ import SwiftUI
 
 extension PartyBoard: GameUI {
     #if os(iOS)
-    @MainActor public static func makeView(_ context: GameViewContext<PartyBoard>) -> some View {
+    @MainActor @ViewBuilder public static func makeView(_ context: GameViewContext<PartyBoard>) -> some View {
+        #if DEBUG
+        if let shot = StageShot.requested {
+            StageShotView(shot: shot, players: context.players, me: context.me)
+        } else {
+            PartyBoardView(context: context)
+        }
+        #else
         PartyBoardView(context: context)
+        #endif
     }
     #endif
 }

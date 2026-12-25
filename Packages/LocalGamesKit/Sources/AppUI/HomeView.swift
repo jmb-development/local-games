@@ -199,7 +199,7 @@ struct HomeView: View {
     /// open is a crash, so CI's pictures fail instead of showing Home.
     private func openDebugScreen() {
         guard let screen = DebugScreens.requested else { return }
-        let parts = screen.split(separator: ":", maxSplits: 1).map(String.init)
+        let parts = screen.split(separator: ":").map(String.init)
         let game = parts.count > 1 ? model.games.first { $0.id == parts[1] } : nil
         if parts.count > 1 && game == nil { fatalError("-LGDebugScreen: no game \(parts[1])") }
         switch parts.first {

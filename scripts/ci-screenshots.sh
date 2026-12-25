@@ -31,6 +31,8 @@ screens=(
   "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
   "party-board=watch:party-board 12=board 27=minigame"
+  "placemat-turn=play:party-board:turn 14"
+  "placemat-map=play:party-board:map 14"
   "chess=watch:chess 25"
   "memory-match=watch:memory-match 22"
   "sketch=watch:sketch 13=drawing 43=guessing"
