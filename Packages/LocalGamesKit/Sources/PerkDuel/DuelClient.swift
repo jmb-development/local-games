@@ -2,17 +2,23 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-// The phone side of a match (spec 8.4): the snapshot buffer that draws rivals about 100 ms behind, my own figure
-// predicted with the host's `Movement.step` (`FighterPredictor`), peas flown forward to my present, ghost peas
-// that leave my spoon the moment I flick, the hit flash, and the input sender. A solo game against the computer
-// runs this same path through the in-process loopback, so it must be smooth there first.
+// The phone side of a match (spec 8.4): the snapshot buffer that draws rivals about 100 ms behind (50 on the
+// host's own phone), my own figure predicted with the host's `Movement.step` (`FighterPredictor`), peas flown
+// forward to my present, ghost peas that leave my spoon the moment I flick, the hit flash, and the input sender. A
+// solo game against the computer runs this same path through the in-process loopback, so it must be smooth there
+// first.
 
 /// Decides when to send controls: at once on a change, and at least every `heartbeat` seconds otherwise (the
-/// host treats a second of silence as hands off). Numbers every send.
+/// host treats a second of silence as hands off). With a `throttle`, a plain stick or aim movement waits until that
+/// long after the last send; a button, a flick, and the stick starting or stopping still go at once. Numbers every
+/// send.
 public struct DuelInputSender: Sendable {
     public static let heartbeat: Double = 0.1
     /// Smallest stick change (per axis) worth sending.
     public static let moveStep: Double = 0.015
+    /// The least time between two sends for a plain stick or aim movement (0: none; the host's own phone uses one
+    /// step, since its input lands in the next step anyway and every send makes the host send its views again).
+    public var throttle: Double = 0
     public private(set) var lastSent: PerkDuel.DuelInput?
     public private(set) var lastTime: Double = -.infinity
     public private(set) var seq = 0
@@ -21,19 +27,21 @@ public struct DuelInputSender: Sendable {
 
     /// The action to send for `input` at `now`, or nil when nothing needs sending yet.
     public mutating func action(for input: PerkDuel.DuelInput, at now: Double) -> PerkDuel.Action? {
-        let changed: Bool
+        let urgent: Bool, moved: Bool
         if let last = lastSent {
             // Starting to run and stopping always go at once, however small the push.
             let wasStill = last.mx == 0 && last.my == 0, isStill = input.mx == 0 && input.my == 0
-            changed = last.fire != input.fire || last.jumpHeld != input.jumpHeld || last.jumps != input.jumps
+            urgent = last.fire != input.fire || last.jumpHeld != input.jumpHeld || last.jumps != input.jumps
                 || last.dodges != input.dodges || last.tap != input.tap || wasStill != isStill
                 || last.aiming != input.aiming || last.shots != input.shots
-                || abs(last.mx - input.mx) > Self.moveStep || abs(last.my - input.my) > Self.moveStep
+            moved = abs(last.mx - input.mx) > Self.moveStep || abs(last.my - input.my) > Self.moveStep
                 || abs(last.ax - input.ax) > 0.02 || abs(last.ay - input.ay) > 0.02
         } else {
-            changed = true
+            urgent = true
+            moved = true
         }
-        guard changed || now - lastTime >= Self.heartbeat else { return nil }
+        let since = now - lastTime
+        guard urgent || (moved && since >= throttle) || since >= Self.heartbeat else { return nil }
         lastSent = input
         lastTime = now
         seq += 1
@@ -80,8 +88,8 @@ public struct DuelFrame: Sendable {
 /// `TimelineView` without SwiftUI updates.
 ///
 /// What each phone draws (spec 8.4):
-/// - Rivals about 100 ms behind (more on a link that delivers in bursts: the buffer's adaptive delay), between two
-///   snapshots (`SnapshotBuffer`); a jump over 90 u is not blended.
+/// - Rivals about 100 ms behind (50 on the host's own phone; more on a link that delivers in bursts: the buffer's
+///   adaptive delay), between two snapshots (`SnapshotBuffer`); a jump over 90 u is not blended.
 /// - My figure predicted (`FighterPredictor`), so it answers the thumb at once.
 /// - Peas in my present: each pea in the newest snapshot is flown on by `shotLead = min(0.30 s, time since it
 ///   arrived + rtt)`, the moment my own figure is drawn at, so what visibly reaches me is what the host judges.
@@ -89,10 +97,20 @@ public struct DuelFrame: Sendable {
 /// - My flicks at once: a ghost pea leaves my spoon on the flick and hands over to the host's pea when that shows
 ///   up (the error blends over 0.25 s); a ghost with no match after `rtt + 0.2 s` fades (a dud).
 public final class DuelClient {
+    /// How far behind "now" a phone draws its rivals, at least: 100 ms covers FaceTime jitter, and the buffer draws
+    /// further behind (adaptive, up to 0.3 s) on a link that delivers in bursts.
+    public static let networkDelay = 0.1
+    /// On the host's own phone the snapshots come straight from its own steps (no network): one step plus a display
+    /// frame of slack is enough, so rivals are drawn about 50 ms behind instead of 100, and up to 80 while steps come
+    /// late (as in Table Kickabout, `FootballClient.hostDelay`).
+    public static let hostDelay = PerkDuel.Tuning.dt + 0.017
+
     public let me: PlayerID
+    /// True on the phone that runs the match.
+    public let isHost: Bool
     private var cache: PerkDuel.PerkCache
-    private var sender = DuelInputSender()
-    private var buffer = SnapshotBuffer<PerkDuel.PublicView>(capacity: 32, delay: 0.1, tickInterval: PerkDuel.Tuning.dt,
+    public private(set) var sender = DuelInputSender()
+    private var buffer = SnapshotBuffer<PerkDuel.PublicView>(capacity: 32, delay: DuelClient.networkDelay, tickInterval: PerkDuel.Tuning.dt,
                                                              adaptive: .standard)
     private var newest: PerkDuel.PublicView?
     private var mine = PerkDuel.PrivateView()
@@ -160,9 +178,15 @@ public final class DuelClient {
     public private(set) var shots = 0
     public private(set) var shotAim: Vec2 = .zero
 
-    public init(me: PlayerID, seatPlayers: [PlayerID]) {
+    public init(me: PlayerID, seatPlayers: [PlayerID], isHost: Bool = false) {
         self.me = me
+        self.isHost = isHost
         cache = PerkDuel.PerkCache(seatPlayers: seatPlayers)
+        if isHost {
+            buffer.delay = Self.hostDelay
+            buffer.adaptive = .hostPhone
+            sender.throttle = PerkDuel.Tuning.dt
+        }
     }
 
     public func pressJump() { jumps += 1 }
@@ -312,7 +336,7 @@ public final class DuelClient {
         updateFlicks(at: time)
         var view = latest
 
-        // Rivals: about 100 ms behind, between two snapshots.
+        // Rivals: about 100 ms behind (50 on the host's phone), between two snapshots.
         if let pair = buffer.samplePair(renderTime: time) {
             let a = pair.from.snapshot, b = pair.to.snapshot
             for k in view.fighters.indices where k < view.seatList.count {

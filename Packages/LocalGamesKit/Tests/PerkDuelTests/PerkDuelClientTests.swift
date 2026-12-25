@@ -27,11 +27,11 @@ private final class Link {
     var drawnLate = 0.0
     private var drawScript = Script(state: 21)
 
-    init(rtt: Double, jitter: Double = 0, state: PerkDuel.State = combatState(players: 2)) {
+    init(rtt: Double, jitter: Double = 0, state: PerkDuel.State = combatState(players: 2), isHost: Bool = false) {
         self.state = state
         self.jitter = jitter
         oneWay = rtt / 2
-        client = DuelClient(me: Self.me, seatPlayers: [PlayerID("p0"), PlayerID("p1")])
+        client = DuelClient(me: Self.me, seatPlayers: [PlayerID("p0"), PlayerID("p1")], isHost: isHost)
         hostBodies.append((0, state.fighters[0].body))
         send(at: 0)
     }
@@ -469,5 +469,77 @@ final class PerkDuelClientTests: XCTestCase {
             XCTAssertGreaterThan(mean, 1, "\(name) is running")
             for step in steps { XCTAssertEqual(step, mean, accuracy: mean * 0.08, name) }
         }
+    }
+
+    // MARK: The host's own phone
+
+    /// How far behind the host's own figure a rival running at a steady speed is drawn, in seconds.
+    private func rivalLag(rtt: Double, isHost: Bool) -> Double {
+        var state = combatState(players: 2)
+        stand(&state, 1, x: 160, y: floorY)
+        control(&state, 1, DuelInput(mx: 1))
+        let link = Link(rtt: rtt, state: state, isHost: isHost)
+        var lags: [Double] = []
+        link.run(until: 1.6, each: { t, frame in
+            guard t > 1, let drawn = frame?.view.fighter(seat: 1) else { return }
+            // The host's figure as of its last step, moved on to now.
+            let body = link.state.fighters[1].body
+            let now = body.pos.x + body.vel.x * (t - Double(link.hostStep) * PerkDuel.Tuning.dt)
+            lags.append((now - drawn.x) / body.vel.x)
+        })
+        return lags.reduce(0, +) / Double(max(lags.count, 1))
+    }
+
+    /// With no network in between, rivals on the host's phone are drawn half as far behind; a phone across a link
+    /// keeps its full delay.
+    func testTheHostsPhoneDrawsRivalsWithLessDelay() {
+        let host = rivalLag(rtt: 0, isHost: true)
+        XCTAssertEqual(host, DuelClient.hostDelay, accuracy: 0.005)
+        XCTAssertLessThan(host, 0.06)
+        let phone = rivalLag(rtt: 0.08, isHost: false)
+        XCTAssertGreaterThanOrEqual(phone, DuelClient.networkDelay + 0.035, "its own delay on top of the link's")
+    }
+
+    /// On the host's phone a thumb sliding round the stick sends once a step at most, but a press, a flick, starting
+    /// to run and letting go never wait. Other phones send every movement as before.
+    func testTheHostsPhoneSendsPlainStickMovementOnceAStep() {
+        func sends(isHost: Bool) -> Int {
+            var sender = DuelClient(me: PlayerID("p0"), seatPlayers: [], isHost: isHost).sender
+            var n = 0
+            for k in 0..<120 {   // a second at 120 Hz
+                let angle = Double(k) * 0.05
+                let input = DuelInput(mx: cos(angle), my: sin(angle))
+                if sender.action(for: input, at: Double(k) / 120) != nil { n += 1 }
+            }
+            return n
+        }
+        XCTAssertLessThanOrEqual(sends(isHost: true), Int(1 / PerkDuel.Tuning.dt) + 1)
+        XCTAssertGreaterThan(sends(isHost: true), 20)
+        XCTAssertEqual(sends(isHost: false), 120)
+
+        var sender = DuelClient(me: PlayerID("p0"), seatPlayers: [], isHost: true).sender
+        var input = DuelInput(mx: 0.5)
+        var t = 0.0
+        func sent() -> Bool {
+            t += 0.002
+            return sender.action(for: input, at: t) != nil
+        }
+        XCTAssertTrue(sent())
+        input.mx = 0.8
+        XCTAssertFalse(sent(), "within a step: waits")
+        input.jumps += 1
+        XCTAssertTrue(sent(), "Jump")
+        input.dodges += 1
+        XCTAssertTrue(sent(), "Roll")
+        input.shots += 1
+        XCTAssertTrue(sent(), "a flick")
+        input.mx = 0
+        XCTAssertTrue(sent(), "letting go")
+        input.mx = -0.4
+        XCTAssertTrue(sent(), "starting to run")
+        input.mx = -0.9
+        XCTAssertFalse(sent())
+        t += PerkDuel.Tuning.dt
+        XCTAssertTrue(sent(), "the newest stick goes out with the next step")
     }
 }

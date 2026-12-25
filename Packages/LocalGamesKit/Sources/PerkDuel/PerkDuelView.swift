@@ -138,7 +138,8 @@ struct PerkDuelView: View {
 
     init(context: GameViewContext<PerkDuel>) {
         self.context = context
-        _client = State(initialValue: DuelClient(me: context.me, seatPlayers: context.players.map(\.id)))
+        _client = State(initialValue: DuelClient(me: context.me, seatPlayers: context.players.map(\.id),
+                                                  isHost: context.isHost))
         detail = DuelDetail(tier: GraphicsSettings.tier)
     }
 
