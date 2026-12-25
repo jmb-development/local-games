@@ -134,20 +134,31 @@ public final class OrientationController {
     public func apply(_ orientation: GameOrientation) {
         guard orientation != current else { return }
         current = orientation
-        guard DeviceKind.current == .phone else { return }
+        guard turnsWindow else { return }
         OrientationLog.note("apply \(orientation.rawValue)")
         request()
     }
 
     /// Asks iOS again for the applied orientation, for when a request made mid-presentation was dropped. Phone only.
     public func retry() {
-        guard DeviceKind.current == .phone else { return }
+        guard turnsWindow else { return }
         OrientationLog.note("retry \(current.rawValue)")
         request()
     }
 
+    /// A phone's window is turned for the player, an iPad's never is: except on a debug screen, where nobody is there to
+    /// turn the iPad and a picture of a landscape game should show it held sideways.
+    private var turnsWindow: Bool {
+        #if DEBUG
+        if DebugScreens.requested != nil { return true }
+        #endif
+        return DeviceKind.current == .phone
+    }
+
     private func request() {
-        let mask = supportedMask
+        // An iPad only gets here on a debug screen (`turnsWindow`).
+        let mask: UIInterfaceOrientationMask = DeviceKind.current == .phone ? supportedMask
+            : current.isLandscape ? .landscapeRight : .portrait
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
                 var controller = window.rootViewController

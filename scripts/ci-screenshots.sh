@@ -26,9 +26,9 @@ screens=(
 
   "racing=watch:racing 6=vote 45=race"
   "splat-pack=watch:splat-pack 11"
-  "party-board=watch:party-board 6=board 25=minigame"
-  "bumper=watch:bumper 7"
-  "baseball=watch:baseball 8=early 21=later"
+  "party-board=watch:party-board 12=board 26=minigame"
+  "bumper=watch:bumper 10"
+  "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
   "chess=watch:chess 25"
   "memory-match=watch:memory-match 22"

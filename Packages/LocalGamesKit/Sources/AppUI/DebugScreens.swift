@@ -11,7 +11,8 @@ import Networking
 /// show the same track, cards and words. The computer players' names and faces still vary.
 @MainActor
 public enum DebugScreens {
-    public static let seed: UInt64 = 7
+    /// (With this one, this phone draws first in Sketch.)
+    public static let seed: UInt64 = 2
     /// Friends who join a game that has no computer players.
     static let friendCount = 3
 
