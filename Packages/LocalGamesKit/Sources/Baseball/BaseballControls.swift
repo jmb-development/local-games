@@ -34,6 +34,65 @@ private struct TapAnywhere: View {
     }
 }
 
+// MARK: Values that change every frame
+//
+// The spoon's spot and the pitcher's target move on every frame while a thumb aims, and a view that reads one in its
+// body is worked out again each time. These read them in a small body of their own, so the controls round them (and
+// the whole match view) are not.
+
+extension View {
+    /// Runs `action` when `value` changes, as `onChange(of:)` does, without this view's body reading it.
+    func spoonBallOnChange<Value: Equatable>(of value: @escaping () -> Value,
+                                             perform action: @escaping (Value) -> Void) -> some View {
+        background { ChangeWatch(value: value, action: action) }
+    }
+}
+
+/// `spoonBallOnChange`'s body: nothing drawn, nothing to touch or read out.
+private struct ChangeWatch<Value: Equatable>: View {
+    let value: () -> Value
+    let action: (Value) -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: value()) { _, new in action(new) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// `content`, an accessibility element, with a spoken value that may change every frame.
+struct SpokenValue<Content: View>: View {
+    let words: () -> String
+    let content: Content
+
+    var body: some View {
+        content.accessibilityValue(Text(words()))
+    }
+}
+
+/// The stick under the thumb: the kit's stick face where the thumb landed, its knob leaning toward the thumb (the
+/// push is `SpoonBallAimStick`'s maths; the face only draws it). `point` is a binding so only this is redrawn as the
+/// thumb moves.
+struct FloatingAimStick: View {
+    let origin: CGPoint?
+    @Binding var point: CGPoint?
+    let tint: HexColor
+
+    var body: some View {
+        if let origin, let point {
+            let radius = CGFloat(SpoonBallAimStick.radius)
+            let knob = SpoonBallAimStick.knob(from: Vec2(origin), to: Vec2(point))
+            SpoonBallKit.ThumbStickFace(value: CGPoint(x: (CGFloat(knob.x) - origin.x) / radius,
+                                                       y: (CGFloat(knob.y) - origin.y) / radius),
+                                        isActive: true, tint: tint.color, diameter: SpoonBallLayout.padSide)
+                .position(origin)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 /// Batting, two thumbs. The left half is the aim stick (`SpoonBallAimStick`): a floating stick that appears where
 /// the left thumb lands and moves the spoon ring on the zone in the 3D view the way it is pushed, as fast as it is
 /// pushed; let go, the ring stays where it is. At rest the kit's stick face is drawn bottom-left, where the thumb
@@ -117,7 +176,7 @@ struct BattingControls: View {
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.selection, trigger: client.buntOn)
         // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
-        .onChange(of: client.aimStick == nil) { _, up in
+        .spoonBallOnChange(of: { client.aimStick == nil }) { up in
             if up {
                 stickOrigin = nil
                 stickPoint = nil
@@ -169,30 +228,9 @@ struct BattingControls: View {
     /// is pushed (`BaseballClient.aimStickMoved`); the view's loop moves the ring on between touches
     /// (`BaseballClient.stepAimStick`).
     private var stickSurface: some View {
-        Rectangle()
-            .fill(.clear)
-            .contentShape(.rect)
-            .overlay(alignment: .topLeading) { stickDrawing }
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        guard !clock.isPaused else { return }   // paused: touches don't count
-                        let origin = stickOrigin ?? value.startLocation
-                        stickOrigin = origin
-                        stickPoint = value.location
-                        let stick = SpoonBallAimStick.vector(from: Vec2(origin), to: Vec2(value.location))
-                        client.aimStickMoved(stick, at: clock.now())
-                    }
-                    .onEnded { _ in
-                        stickOrigin = nil
-                        stickPoint = nil
-                        client.aimStickReleased(at: clock.now())
-                    }
-            )
-            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+        SpokenValue(words: { [client] in Self.aimDescription(client.batAim) }, content: stickTouches
             .accessibilityElement()
-            .accessibilityLabel(Text("Spoon ring"))
-            .accessibilityValue(Text(aimDescription))
+            .accessibilityLabel(Text("Spoon ring")))
             // VoiceOver: swipe up or down adjusts the height; the actions rotor moves it sideways or back.
             .accessibilityHint(Text("Swipe up or down to swing higher or lower. Use the actions to move left, move right, or go back to the middle."))
             .accessibilityAdjustableAction { direction in
@@ -204,23 +242,32 @@ struct BattingControls: View {
             .accessibilityAction(named: Text("Back to the middle")) { client.setAim(.zero) }
     }
 
-    /// The stick under the thumb: the kit's stick face where the thumb landed, its knob leaning toward the thumb
-    /// (the push is `SpoonBallAimStick`'s maths; the face only draws it).
-    @ViewBuilder private var stickDrawing: some View {
-        if let origin = stickOrigin, let point = stickPoint {
-            let radius = CGFloat(SpoonBallAimStick.radius)
-            let knob = SpoonBallAimStick.knob(from: Vec2(origin), to: Vec2(point))
-            SpoonBallKit.ThumbStickFace(value: CGPoint(x: (CGFloat(knob.x) - origin.x) / radius,
-                                                       y: (CGFloat(knob.y) - origin.y) / radius),
-                                        isActive: true, tint: tint.color, diameter: SpoonBallLayout.padSide)
-                .position(origin)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+    private var stickTouches: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .overlay(alignment: .topLeading) { FloatingAimStick(origin: stickOrigin, point: $stickPoint, tint: tint) }
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard !clock.isPaused else { return }   // paused: touches don't count
+                        let origin = stickOrigin ?? value.startLocation
+                        if stickOrigin != origin { stickOrigin = origin }
+                        stickPoint = value.location
+                        let stick = SpoonBallAimStick.vector(from: Vec2(origin), to: Vec2(value.location))
+                        client.aimStickMoved(stick, at: clock.now())
+                    }
+                    .onEnded { _ in
+                        stickOrigin = nil
+                        stickPoint = nil
+                        client.aimStickReleased(at: clock.now())
+                    }
+            )
+            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
     }
 
-    private var aimDescription: String {
-        let a = client.batAim
+    /// Where the spoon is, in words.
+    private static func aimDescription(_ a: Vec2) -> String {
         let height = a.y > 0.4 ? "high" : a.y < -0.4 ? "low" : "middle"
         let side = a.x > 0.4 ? ", right" : a.x < -0.4 ? ", left" : ""
         return height + side
