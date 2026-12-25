@@ -17,12 +17,11 @@ import GameCore
 /// - with the session ended: left as it is (the transport is stopped);
 /// - for `quietPeerTimeout` plus a ping round after the host's app comes back to the foreground, whoever looks connected: links that
 ///   died while it was suspended can still look up, and those phones are already looking for it;
-/// - on a transport that can't pause discovery (`Transport.canPauseDiscovery`: FaceTime, solo): nothing changes and
-///   no pings are sent.
+/// - on a transport that can't pause discovery (`Transport.canPauseDiscovery`: FaceTime, solo): nothing changes.
 ///
 /// While a match runs the host pings every player every `livenessPingInterval` (the ordinary ping, which every
 /// phone answers), so a silent link is noticed within about `quietPeerTimeout`. The answers also fill
-/// `roundTripTimes`. A dropped phone needs nothing new: it already remembers the host and looks for it by its
+/// `roundTripTimes`, and tell when the stand-in's app has gone to sleep (`checkStandIn()`; on a call too). A dropped phone needs nothing new: it already remembers the host and looks for it by its
 /// `PeerID` or its rejoin token, which the host advertises again as soon as the drop is seen.
 extension HostSession {
     /// How often a running match pings every player.
@@ -74,11 +73,14 @@ extension HostSession {
 
     /// Runs the liveness pings while a match is going with another phone in it, stops them otherwise.
     private func updateLivenessPings() {
-        let needed = transport.canPauseDiscovery && !hasLeft && !isInBackground && match.map { !$0.isFinished } == true && !playerPeers.isEmpty
+        let needed = (transport.canPauseDiscovery || lobby.standInID != nil) && !hasLeft && !isInBackground
+            && match.map { !$0.isFinished } == true && !playerPeers.isEmpty
         if !needed {
             livenessTimer?.cancel()
             livenessTimer = nil
+            pingingSince = nil
         } else if livenessTimer == nil {
+            pingingSince = pingingSince ?? clock.now
             scheduleLivenessPing()
         }
     }
@@ -89,6 +91,7 @@ extension HostSession {
                 guard let self else { return }
                 self.livenessTimer = nil
                 guard !self.hasLeft else { return }
+                self.checkStandIn()
                 self.pingAll()
                 self.updateDiscoverability()   // re-arms the next ping while it is still needed
             }

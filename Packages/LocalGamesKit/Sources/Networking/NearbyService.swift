@@ -71,13 +71,30 @@ public struct DiscoveredHost: Identifiable, Hashable, Sendable {
     public let sessionName: String
     /// The hosted game's rejoin token, if the host advertises it (`NearbyService.rejoinTokenKey`).
     public let rejoinToken: String?
+    /// The host's claim to that game (`HostTakeover`).
+    public let claim: HostClaim
     /// Identity for lists.
     public var id: PeerID { peer }
 
-    /// Creates a discovered host.
-    public init(peer: PeerID, sessionName: String, rejoinToken: String? = nil) {
+    /// Creates a discovered host. Without a claim it counts as the game's first host with nobody there yet.
+    public init(peer: PeerID, sessionName: String, rejoinToken: String? = nil, claim: HostClaim? = nil) {
         self.peer = peer
         self.sessionName = sessionName
         self.rejoinToken = rejoinToken
+        self.claim = claim ?? HostClaim(isFirm: false, term: 0, peer: peer)
+    }
+
+    /// `hosts` with each game listed once: when two phones host the same game (one is taking over from the other),
+    /// only the one that will go on with it. A phone that died can still be listed for a while, so one that didn't
+    /// answer (`failures`: how often) comes after one that might.
+    static func oncePerGame(_ hosts: [DiscoveredHost], failures: [HostClaim: Int] = [:]) -> [DiscoveredHost] {
+        func isBetter(_ a: DiscoveredHost, than b: DiscoveredHost) -> Bool {
+            let (x, y) = (failures[a.claim] ?? 0, failures[b.claim] ?? 0)
+            return x != y ? x < y : a.claim.outranks(b.claim)
+        }
+        return hosts.filter { host in
+            guard let token = host.rejoinToken else { return true }
+            return !hosts.contains { $0.rejoinToken == token && isBetter($0, than: host) }
+        }
     }
 }

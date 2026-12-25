@@ -133,6 +133,20 @@ public final class LaggedTransport: Transport {
     }
 
     public func reconnect(to peer: PeerID) { base.reconnect(to: peer) }
+    public func reconnect(to peer: PeerID, game: String?) { base.reconnect(to: peer, game: game) }
+    public var followsGame: Bool { base.followsGame }
+    public func sees(game: String?) -> Bool { base.sees(game: game) }
+    public func giveUp(on host: PeerID) { base.giveUp(on: host) }
+    public var claim: HostClaim? {
+        get { base.claim }
+        set { base.claim = newValue }
+    }
+    public var onRival: ((HostClaim) -> Void)? {
+        get { base.onRival }
+        set { base.onRival = newValue }
+    }
+    public func watchForRivals(_ watch: Bool) { base.watchForRivals(watch) }
+    public func keepGameGoing() { base.keepGameGoing() }
 
     public func restartDiscovery() { base.restartDiscovery() }
     public func setDiscoverable(_ discoverable: Bool) { base.setDiscoverable(discoverable) }

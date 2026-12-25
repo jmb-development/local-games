@@ -30,6 +30,8 @@ final class SharePlayTransportTests: XCTestCase {
             .unreliable(Data("snapshot".utf8)),
             .hostAnnounce(token: token, link: 0xFEEDF00D),
             .hostQuery(token: token),
+            .hostClaim(token: token, link: 5, term: 0, firm: false),
+            .hostClaim(token: token, link: UInt32.max, term: 70_000, firm: true),
         ]
         for f in frames { XCTAssertEqual(SharePlayFrame.decode(f.encode()), f) }
         XCTAssertEqual(SharePlayFrame.unreliable(Data(count: 10)).encode().count, 10 + SharePlayFrame.unreliableHeaderSize)
@@ -38,6 +40,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertNil(SharePlayFrame.decode(Data([0x7B, 1, 2])), "JSON or another format is rejected")
         XCTAssertNil(SharePlayFrame.decode(Data([0xA1, 1, 0, 0])), "truncated reliable header")
         XCTAssertNil(SharePlayFrame.decode(Data([0xA1, 3, 1, 2])), "short token")
+        XCTAssertNil(SharePlayFrame.decode(SharePlayFrame.hostClaim(token: token, link: 5, term: 1, firm: true).encode().dropLast()))
         XCTAssertNil(SharePlayFrame.decode(Data([0xA1, 9])), "unknown kind")
         // Decoding a slice (non-zero startIndex) works too.
         let padded = Data([0, 0]) + SharePlayFrame.unreliable(Data([9])).encode()

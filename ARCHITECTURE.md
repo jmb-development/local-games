@@ -234,7 +234,7 @@ images: everything is drawn in code (the fonts are the only bundled files).
   (`OlderVersionScout`, never connects) and shows "ask them to update" when one is nearby.
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
-  returnToLobby, ping/pong.
+  returnToLobby, ping/pong, and for host takeover standIn(HostSnapshot), takeOver, hostMoved.
 - Versions: `WireEnvelope.currentVersion` covers the session messages themselves. Each game also has its own
   `GameInfo.wireVersion` (default 1). Every phone sends the versions of the games it has in its `hello`; the host
   keeps them in `LobbyState.gameVersions`, and `LobbyState.versionGap(for:)` says who is behind for a game. The
@@ -248,6 +248,25 @@ images: everything is drawn in code (the fonts are the only bundled files).
   delivers effects, handles `playerLeft`. The host is also a player: it drives its own `ClientGameRuntime` through an
   in-process loopback, so UI code is identical for host and client.
 - `ClientSession`: joins, mirrors lobby, owns the `ClientGameRuntime`, forwards actions, runs `autoActions`.
+- **Host takeover** (`HostTakeover.swift`, `HostSession+Takeover.swift`): when the host drops, another phone hosts and
+  the match goes on. The host names a stand-in (`LobbyState.standInID`, first in seat order, preferring players in the
+  match) and sends it the whole game state about once a second while it changes. After `HostTakeover.delay` (10 s)
+  without the host, the stand-in's `ClientSession.onTakeOver` fires and `AppModel` swaps its session for a
+  `HostSession(takingOver:...)` on the same screen. Everyone else finds the game by its rejoin token (nearby) or host
+  token (on a call), not by the phone that hosted it. Every seat is held for `HostSession.defaultReconnectGrace` (90 s),
+  the old host's too, so they come back as an ordinary player in their own seat.
+  - Two phones can both believe they host. Each advertises a `HostClaim`: a host with friends beats one without, then the
+    later host wins. The lower one stops (`HostSession.onYield`) and joins the other. A host looks for such a rival after
+    any friend's phone drops, for as long as that seat is held. Two halves of a room that stayed apart until both gave up
+    the others' seats play on as two games.
+  - A phone that died can stay listed nearby for minutes. A host that doesn't answer is tried after one that might, and a
+    claim nobody could reach is ignored for a minute, longer each time (`HostTakeover.ghostTime`).
+  - Leaving on purpose, the host can hand over at once (`leaveToStandIn()`) or end the game for everyone.
+  - Phones say they can do this with `HostTakeover.versionKey` among the versions in `hello`; 1.0 phones on a call never
+    stand in and are told the game ended.
+  - **A game needs nothing for this** as long as its whole `State` survives `Codable` and nothing the rules use lives
+    outside it. `HostTakeoverTests` moves every launch game to a new host mid-match; `HostTakeoverFuzzTests` drops,
+    sleeps and closes phones at random, nearby and on a call.
 - Both expose `@Observable` state for the UI (`lobby`, `phase`, `gameRuntime`, `error`) and are fully testable on
   Linux with `InMemoryNetwork` + `TicTacToe`.
 

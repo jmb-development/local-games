@@ -19,6 +19,8 @@ public enum DirectLinkService {
     public static let peerKey = "peer"
     public static let sessionNameKey = NearbyService.sessionNameKey
     public static let rejoinTokenKey = NearbyService.rejoinTokenKey
+    /// TXT record key: the host's claim to the game (`HostClaim`), as its term, then `+` when it is firm.
+    public static let claimKey = "claim"
 
     /// How long one connection attempt gets to finish the hello exchange before it is retried
     /// (`InviteRetryPolicy`). TCP over peer-to-peer Wi-Fi normally connects in well under a second.
@@ -161,13 +163,15 @@ public struct DirectHello: Codable, Equatable, Sendable {
 /// A host as advertised over Bonjour (TXT record), turned into a `DiscoveredHost`.
 public enum DirectAdvert {
     /// The TXT entries a host advertises.
-    public static func txt(peer: PeerID, sessionName: String, rejoinToken: String?) -> [String: String] {
+    public static func txt(peer: PeerID, sessionName: String, rejoinToken: String?,
+                           claim: HostClaim? = nil) -> [String: String] {
         var txt = [DirectLinkService.peerKey: peer.rawValue,
                    DirectLinkService.sessionNameKey:
                        NearbyService.clamp(sessionName, maxUTF8Bytes: NearbyService.maxSessionNameBytes)]
         if let rejoinToken, rejoinToken.utf8.count <= NearbyService.maxRejoinTokenBytes {
             txt[DirectLinkService.rejoinTokenKey] = rejoinToken
         }
+        if let claim { txt[DirectLinkService.claimKey] = "\(claim.term)\(claim.isFirm ? "+" : "")" }
         return txt
     }
 
@@ -178,7 +182,14 @@ public enum DirectAdvert {
         let peer = PeerID(raw)
         guard peer != local else { return nil }
         return DiscoveredHost(peer: peer, sessionName: txt[DirectLinkService.sessionNameKey] ?? peer.displayName,
-                              rejoinToken: txt[DirectLinkService.rejoinTokenKey])
+                              rejoinToken: txt[DirectLinkService.rejoinTokenKey],
+                              claim: txt[DirectLinkService.claimKey].flatMap { claim($0, peer: peer) })
+    }
+
+    private static func claim(_ text: String, peer: PeerID) -> HostClaim? {
+        let isFirm = text.hasSuffix("+")
+        guard let term = Int(isFirm ? String(text.dropLast()) : text), term >= 0 else { return nil }
+        return HostClaim(isFirm: isFirm, term: term, peer: peer)
     }
 
     /// The Bonjour instance name for a host: its `PeerID`, cut to fit (the TXT record carries the full one).

@@ -101,6 +101,8 @@ public final class HostSession: PlaySession {
     /// Pings every player while a match runs with nobody missing (`livenessPingInterval`), so a link that died
     /// without the radio noticing still turns advertising back on.
     @ObservationIgnored var livenessTimer: BotTimer?
+    /// Since when players have been pinged without a pause.
+    @ObservationIgnored var pingingSince: TimeInterval?
     /// True while the transport is asked to advertise this game (`setDiscoverable`); see `wantsDiscoverable`.
     public internal(set) var isDiscoverable = true
     /// After the host's app comes back to the foreground it advertises until this time (`clock.now`) at least.
@@ -133,6 +135,28 @@ public final class HostSession: PlaySession {
     /// Called on the main actor whenever a match finishes with a result (before the game-over phase is
     /// observed by the UI), e.g. to record a vs-computer result.
     @ObservationIgnored public var onMatchFinished: ((AnyGame, GameResult) -> Void)?
+    /// This phone hosted, another phone hosts the same game now, and this one should join it (`HostTakeover`). The
+    /// session has ended and left its transport running. Without this set, the session never gives way.
+    @ObservationIgnored public var onYield: ((FollowedGame) -> Void)?
+    /// `HostClaim.term` and `isFirm` of this host.
+    @ObservationIgnored let term: Int
+    @ObservationIgnored var isFirm = false
+    /// The highest `HostClaim.term` given to a stand-in so far.
+    @ObservationIgnored var lastStandInTerm: Int
+    /// The stand-in hasn't heard about the latest change yet; see `noteMatchChanged()`.
+    @ObservationIgnored var snapshotDue = false
+    @ObservationIgnored var snapshotTimer: BotTimer?
+    @ObservationIgnored var lastSnapshotAt: TimeInterval?
+    /// Runs while this host watches for another one of the same game (`claimLoosely`).
+    @ObservationIgnored var rivalTimer: BotTimer?
+    /// A friend's phone dropped: until this time (`clock`) the watch goes on even with other friends here.
+    @ObservationIgnored var watchesForRivalsUntil: TimeInterval = 0
+    /// The same for a host with nobody there.
+    @ObservationIgnored var lonelyWatchUntil: TimeInterval = 0
+    /// Claims this phone gave way to but couldn't reach, and how often: ignored for a while (`ghostTime(tries:)`)
+    /// from when it took over again.
+    @ObservationIgnored var ghosts: [HostClaim: Int] = [:]
+    @ObservationIgnored private(set) var startedAt: TimeInterval = 0
     @ObservationIgnored var botNameRNG = GameRNG(seed: UInt64.random(in: .min ... .max))
 
     /// Default `reconnectGrace`: a minute and a half, long enough to unlock a phone, answer a message, walk back
@@ -161,6 +185,45 @@ public final class HostSession: PlaySession {
                                 maxPlayers: min(max(1, maxPlayers), PlayerPalette.count),
                                 gameVersions: [host.id.rawValue: GameVersions.of(games)],
                                 rejoinToken: rejoinToken)
+        term = 0
+        lastStandInTerm = 0
+        connect()
+    }
+
+    /// Goes on hosting `game`, which another phone hosted until it dropped or left (`HostTakeover`). Everyone else's
+    /// seat, the old host's included, is held for `reconnectGrace` while their phones find this one; until they do, a
+    /// real-time match is paused. Set the transport's rejoin token to the lobby's before this.
+    public init(takingOver game: TakenOverGame, transport: any Transport, me: PlayerInfo, games: [AnyGame],
+                reconnectGrace: TimeInterval = HostSession.defaultReconnectGrace,
+                clock: (any SessionClock)? = nil) {
+        self.reconnectGrace = reconnectGrace
+        if let clock {   // tests: for the computer players too, who sit down right here
+            self.clock = clock
+            makeBotClock = { clock }
+        }
+        self.me = game.lobby.player(me.id) ?? me
+        self.games = games
+        self.transport = transport
+        let oldHost = game.lobby.hostID
+        var lobby = game.lobby
+        lobby.hostID = me.id
+        lobby.standInID = nil
+        lobby.isHostAway = false
+        lobby.isMatchPaused = false
+        lobby.gameVersions[me.id.rawValue] = GameVersions.of(games)
+        self.lobby = lobby
+        term = game.snapshot.term
+        lastStandInTerm = game.snapshot.term
+        ghosts = game.unreachable
+        startedAt = self.clock.now
+        pickUp(game, oldHost: oldHost)
+        connect()
+        claimLoosely()
+    }
+
+    private func connect() {
+        transport.claim = claim
+        transport.onRival = { [weak self] rival in self?.rivalFound(rival) }
         transport.onEvent = { [weak self] event in self?.handle(event) }
         transport.start()
     }
@@ -262,6 +325,7 @@ public final class HostSession: PlaySession {
             self.lobby.isGameInProgress = false
             self.publishLobby()
             self.phase = .lobby
+            self.noteMatchChanged(beganOrEnded: true)
         }
     }
 
@@ -357,11 +421,16 @@ public final class HostSession: PlaySession {
         linkProbes = [:]
         livenessTimer?.cancel()
         livenessTimer = nil
+        snapshotTimer?.cancel()
+        snapshotTimer = nil
+        rivalTimer?.cancel()
+        rivalTimer = nil
         send(.kicked(reason: ClientSession.EndReason.hostEnded.message), to: playerPeers)
         for pid in awayPlayers { endAway(pid) }
         endMatch()
         hasLeft = true
         transport.onEvent = nil
+        transport.onRival = nil
         transport.stopAfterFlushing()
         phase = .disconnected
     }
@@ -398,6 +467,7 @@ public final class HostSession: PlaySession {
             for timer in self.awayTimers.values { timer.cancel() }
             self.awayTimers = [:]
             self.publishLobby()   // syncs the pause and the clocks, then tells every phone
+            self.sendSnapshot()   // the clocks have stopped, so this is exactly where the game is
         }
     }
 
@@ -409,6 +479,7 @@ public final class HostSession: PlaySession {
         pump.perform { [weak self] in
             guard let self, !self.hasLeft, self.isInBackground else { return }
             self.isInBackground = false
+            self.claimLoosely()   // someone may have taken over meanwhile
             self.markAllHeard()   // the time away doesn't count as a quiet link
             // Advertise for a while whatever the radio says: links that died while this app was suspended may still
             // look connected, and those phones are looking for this one now (`wantsDiscoverable`).
@@ -457,6 +528,11 @@ public final class HostSession: PlaySession {
                 }
                 guard let pid = self.playerOfPeer[peer] else { return }
                 self.forget(peer: peer)
+                if self.isFirm, self.playerOfPeer.isEmpty {
+                    self.claimLoosely()   // maybe it's this phone that dropped
+                } else {
+                    self.watchAfterDrop()
+                }
                 let probe = self.linkProbes.removeValue(forKey: pid)
                 probe?.timer.cancel()
                 if self.holdSeat(pid) {
@@ -478,6 +554,7 @@ public final class HostSession: PlaySession {
     private func receive(_ data: Data, from peer: PeerID) {
         guard !kickedPeers.contains(peer) else { return }
         lastHeard[peer] = clock.now
+        if playerOfPeer[peer] != nil { noteFriendHeard() }
         let message: WireMessage
         do {
             message = try WireCodec.decode(data)
@@ -531,6 +608,7 @@ public final class HostSession: PlaySession {
             }
             // A re-hello that lists no games (only a hand-made one could) keeps what the phone said before.
             if !games.isEmpty { lobby.gameVersions[existing.rawValue] = games }
+            if existing.rawValue == lobby.standInID { snapshotDue = true }   // it may have missed the last ones
             send(.welcome(lobby), to: [peer])
             publishLobby(except: peer)
             return
@@ -569,9 +647,11 @@ public final class HostSession: PlaySession {
         playerOfPeer[peer] = info.id
         peerOfPlayer[info.id] = peer
         lastActionSeq[peer] = nil
+        noteFriendHeard()
         // A phone whose seat was already given up may still show the old match: put it in the lobby with everyone
         // else (a brand-new joiner ignores this, as it comes before the welcome).
         resync(info.id, peer: peer)
+        chooseStandIn()
         send(.welcome(lobby), to: [peer])
         publishLobby(except: peer)
     }
@@ -581,6 +661,7 @@ public final class HostSession: PlaySession {
     /// Pings `old` (the link `info.id` is bound to) and holds the newcomer's hello until it answers (refuse the
     /// newcomer) or `staleLinkTimeout` passes (the old link is dead: the newcomer takes over).
     private func probeOldLink(_ old: PeerID, of info: PlayerInfo, games: [String: Int], newcomer: PeerID) {
+        if linkProbes[info.id]?.newcomer == newcomer { return }   // it said hello again while waiting
         guard linkProbes[info.id] == nil else {   // already checking for another newcomer: one at a time
             send(.kicked(reason: ClientSession.EndReason.alreadyJoinedMessage), to: [newcomer])
             return
@@ -632,7 +713,7 @@ public final class HostSession: PlaySession {
 
     /// (Re)starts the countdown on `pid`'s held seat. While the host is in the background nothing counts down:
     /// `returnToForeground()` arms every held seat afresh.
-    private func armAwayTimer(_ pid: PlayerID) {
+    func armAwayTimer(_ pid: PlayerID) {
         awayTimers.removeValue(forKey: pid)?.cancel()
         guard !isInBackground else { return }
         let grace = min(reconnectGrace, 3600)
@@ -677,6 +758,8 @@ public final class HostSession: PlaySession {
             lobby.players[i].avatar = info.avatar
             lobby.players[i].look = info.look
         }
+        noteFriendHeard()
+        chooseStandIn()
         syncPause()   // before the welcome, so the returning phone doesn't see a pause that just ended
         resync(pid, peer: peer)
         send(.welcome(lobby), to: [peer])
@@ -738,8 +821,10 @@ public final class HostSession: PlaySession {
     /// (`syncPause`) up to date.
     func publishLobby(except excluded: PeerID? = nil) {
         if lobby.isHostAway != isInBackground { lobby.isHostAway = isInBackground }   // phones stop waiting in time
+        chooseStandIn()
         syncPause()
         send(.lobby(lobby), to: playerPeers.filter { $0 != excluded })
+        sendSnapshotWhenDue()   // a stand-in named just now
         updateDiscoverability()
     }
 

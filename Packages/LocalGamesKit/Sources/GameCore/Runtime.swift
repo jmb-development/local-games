@@ -66,6 +66,13 @@ public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
                                     settings: GameSetting.resolve(settings, for: G.settings))
     }
 
+    /// Goes on with a match another phone was hosting, from its `stateData()`.
+    public init(players: [PlayerInfo], state: Data) throws {
+        self.info = G.info
+        self.players = players
+        self.state = try GameCoding.decode(G.State.self, from: state)
+    }
+
     public func apply(_ input: GameInput<Data>) throws -> [GameEffect] {
         let typed: GameInput<G.Action>
         switch input {
@@ -208,6 +215,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     private typealias BotFactory = @MainActor (BotSeat, any BotClock, Bool, Data, Data) throws -> any BotRuntime
 
     private let _makeHost: @MainActor ([PlayerInfo], UInt64, GameSettingValues) -> any HostGameRuntime
+    private let _resumeHost: @MainActor ([PlayerInfo], Data) throws -> any HostGameRuntime
     private let _makeClient: @MainActor (PlayerID, [PlayerInfo], Bool, Data, Data) throws -> any ClientGameRuntime
     private let _makeBot: BotFactory?
     /// The game's habit learning (`HabitLearningGame`), `nil` when its bots don't learn people's habits.
@@ -240,6 +248,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
         settings = G.settings
         _phoneSettings = { G.phoneSettings(lobby: $0) }
         _makeHost = { players, seed, settings in HostRuntime<G>(players: players, seed: seed, settings: settings) }
+        _resumeHost = { players, state in try HostRuntime<G>(players: players, state: state) }
         _makeClient = { me, players, isHost, pub, priv in
             GameViewContext<G>(me: me, players: players, isHost: isHost,
                                publicView: try GameCoding.decode(G.PublicView.self, from: pub),
@@ -275,6 +284,11 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     @MainActor public func makeHostRuntime(players: [PlayerInfo], seed: UInt64,
                                            settings: GameSettingValues = [:]) -> any HostGameRuntime {
         _makeHost(players, seed, settings)
+    }
+
+    /// A host runtime that goes on with a match another phone was hosting, from its `stateData()`.
+    @MainActor public func makeHostRuntime(players: [PlayerInfo], state: Data) throws -> any HostGameRuntime {
+        try _resumeHost(players, state)
     }
 
     /// Create a client runtime from the first public/private views the host sent.
