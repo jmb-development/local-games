@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the LocalGamesKit tests on Linux or macOS. See TESTING.md for what each tier is for.
 #
-#   scripts/test.sh                       the PR tier: what CI runs on every pull request (a few minutes)
+#   scripts/test.sh                       the PR tier: run it before every push (a few minutes)
 #   scripts/test.sh slow                  the slow tier: bot matches, learning, fuzz and soak runs, camera and
 #                                         flight sweeps, and the Labs games
 #   scripts/test.sh all                   everything (about 3,100 tests; over half an hour on 4 cores)
@@ -13,7 +13,7 @@
 #
 # Extra arguments go to `swift test`. With a tier, `--skip` narrows it; repeated `--filter`s are OR'd, so to run part
 # of a tier give the filter alone (`scripts/test.sh --filter RacingTests.RacingBotTests`).
-# Set SWIFT_TEST_SCRATCH to keep the build somewhere other than .build (CI keeps it between runs).
+# Set SWIFT_TEST_SCRATCH to keep the build somewhere other than .build.
 #
 # Prints only errors, failures and the summary lines. Exits with `swift test`'s status, so a failing test or a
 # build error makes this script fail too.
