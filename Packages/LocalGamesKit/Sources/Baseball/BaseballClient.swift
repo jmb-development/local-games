@@ -415,8 +415,8 @@ public final class BaseballClient {
 
     /// Moves the spoon on under the aim stick to `now`: toward the spot the stick points at
     /// (`SpoonBallAimStick.spot`: the stick's middle is the zone's middle, a full push its edge and a little
-    /// more), with a light ease (`SpoonBallAimStick.follow`). Call often (the view's 20 ms loop, and each time the
-    /// thumb moves); with no thumb on the stick it changes nothing. Once I have swung at this pitch the spoon is
+    /// more), with a light ease (`SpoonBallAimStick.follow`). Call often (every frame the scene draws, the view's
+    /// 20 ms loop, and each time the thumb moves); with no thumb on the stick it changes nothing. Once I have swung at this pitch the spoon is
     /// frozen where I swung until the next one. `now` is the match clock; the ease runs in real seconds
     /// (`SpoonBallAimStick.realSeconds`), so the game's pace never slows a thumb.
     public func stepAimStick(at now: Double) {
@@ -1301,8 +1301,10 @@ public final class BaseballClient {
         pitchStick = nil
     }
 
-    /// Moves the target on under the pitching aim stick to `now`, inside `Baseball.aimLimit`. Call often (the
-    /// view's 20 ms loop); with no thumb on the stick and the target at rest it changes nothing.
+    /// Moves the target on under the pitching aim stick to `now`, inside `Baseball.aimLimit`. Call often (every
+    /// frame the scene draws, the view's 20 ms loop, and each time the thumb moves: each call moves it on only by
+    /// the time since the last, so together they never go faster); with no thumb on the stick and the target at rest
+    /// it changes nothing.
     public func stepPitchAim(at now: Double) {
         defer { pitchStepAt = now }
         guard let last = pitchStepAt, let target = aimTarget, pitchStick != nil || pitchAimVelocity != .zero else {

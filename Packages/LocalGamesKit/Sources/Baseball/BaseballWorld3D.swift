@@ -945,6 +945,8 @@ final class SpoonBallScene {
         time += delta
         // The aim stick moves the spoon ring on every frame, so it glides (the view's loop steps it too).
         client.stepAimStick(at: now)
+        // So does the pitching stick with the target, each step only by the time since the last.
+        if client.isPitching { client.stepPitchAim(at: now) }
         updateCamera(client: client, now: now, delta: delta)
         let battingSide = view.battingTeam, fieldingSide = view.pitchingTeam
         let pitcherMark = colorIndex(of: view.pitcher), batterMark = colorIndex(of: view.batter)
