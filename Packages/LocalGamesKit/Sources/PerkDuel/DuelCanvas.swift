@@ -43,7 +43,9 @@ struct DuelArenaView: View {
             let tick = timeline.date.timeIntervalSinceReferenceDate
             Canvas(opaque: true) { ctx, size in
                 renderer.tick = tick
-                renderer.draw(&ctx, size: size, client: client, now: clock.now(), me: me, players: players,
+                // Paced by the timeline's own frame times, not by when this closure happened to run.
+                let now = client.renderTime(wall: clock.now(), displayTime: tick)
+                renderer.draw(&ctx, size: size, client: client, now: now, me: me, players: players,
                               safe: safeInsets, detail: detail, reduceMotion: reduceMotion)
             } symbols: {
                 ForEach(players) { player in

@@ -106,6 +106,7 @@ public final class DuelClient {
     private var statsBySeat: [Int: (perks: [PerkDuel.Perk], stats: PerkDuel.Stats)] = [:]
     private var jumps = 0, dodges = 0, taps = 0
     private var lastFlash: [Int: Double] = [:]
+    private var renderClock = RenderClock()
 
     // Peas.
     private var paths: [Int: PeaPath] = [:]
@@ -189,8 +190,9 @@ public final class DuelClient {
     /// 1 right after `seat` was hit, fading to 0 over `flashTime`.
     public func flash(seat: Int, at time: Double) -> Double {
         guard let t = lastFlash[seat] else { return 0 }
+        // Frames are drawn at `renderTime`, which can sit a hair before the moment the hit arrived.
         let age = time - t
-        return age >= 0 && age < Self.flashTime ? 1 - age / Self.flashTime : 0
+        return age > -RenderClock.snapError && age < Self.flashTime ? 1 - max(age, 0) / Self.flashTime : 0
     }
 
     /// `view` with ids and perk lists filled in from what earlier snapshots carried.
@@ -297,6 +299,13 @@ public final class DuelClient {
     }
 
     // MARK: Drawing
+
+    /// The time to draw a display refresh at: `displayTime` is the display's own frame timestamp (the timeline's
+    /// date, in seconds), `wall` the clock read while drawing. Pass it to `frame(at:)` and use it for everything that
+    /// moves, so motion advances by the display's frame interval however late the drawing ran (`RenderClock`).
+    public func renderTime(wall: Double, displayTime: Double) -> Double {
+        renderClock.time(wall: wall, displayTime: displayTime)
+    }
 
     public func frame(at time: Double) -> DuelFrame? {
         guard let latest = newest, let world = room else { return nil }

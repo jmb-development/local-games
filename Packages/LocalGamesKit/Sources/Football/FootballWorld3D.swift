@@ -41,7 +41,8 @@ struct FootballWorld3DView: View {
                 let delta = event.deltaTime
                 MainActor.assumeIsolated {
                     guard let scene else { return }
-                    scene.update(frame: client.frame(at: clock.now()), delta: delta)
+                    scene.displayTime += delta
+                    scene.update(frame: client.frame(wall: clock.now(), displayTime: scene.displayTime), delta: delta)
                 }
             }
         } update: { _ in
@@ -161,6 +162,8 @@ final class Football3DScene {
         }
     }
     var subscription: EventSubscription?
+    /// Sum of RealityKit's frame intervals: the display's own clock, for `FootballClient.frame(wall:displayTime:)`.
+    var displayTime: Double = 0
 
     private lazy var camera = PerspectiveCamera()
     private var isSetUp = false

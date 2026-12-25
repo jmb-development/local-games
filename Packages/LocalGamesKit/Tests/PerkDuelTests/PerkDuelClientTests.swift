@@ -22,6 +22,11 @@ private final class Link {
     let jitter: Double
     private var script = Script(state: 7)
 
+    /// The drawing runs up to this late (seconds), by a different amount each frame, and is paced by
+    /// `DuelClient.renderTime` as the arena does it. 0: drawn on the dot.
+    var drawnLate = 0.0
+    private var drawScript = Script(state: 21)
+
     init(rtt: Double, jitter: Double = 0, state: PerkDuel.State = combatState(players: 2)) {
         self.state = state
         self.jitter = jitter
@@ -66,7 +71,9 @@ private final class Link {
             } else {
                 script(tf, client)
                 if let a = client.action(at: tf) { toHost.append((tf + oneWay, a)) }
-                each(tf, client.frame(at: tf))
+                let drawn = drawnLate > 0
+                    ? client.renderTime(wall: tf + drawScript.next() * drawnLate, displayTime: 500 + tf) : tf
+                each(tf, client.frame(at: drawn))
                 frameIndex += 1
             }
         }
@@ -439,5 +446,28 @@ final class PerkDuelClientTests: XCTestCase {
             rivalLag = max(rivalLag, abs(frame.view.fighter(seat: 1)!.x - link.state.fighters[1].body.pos.x))
         })
         XCTAssertLessThan(rivalLag, 1, "a standing rival stays put")
+    }
+
+    /// The drawing runs up to 4 ms late, by a different amount each frame: my figure and a rival, both running at a
+    /// steady speed, still move the same distance every frame.
+    func testRunnersMoveEvenlyThoughFramesAreDrawnLate() {
+        var state = combatState(players: 2)
+        stand(&state, 0, x: 200, y: floorY)
+        stand(&state, 1, x: 260, y: floorY)
+        control(&state, 1, DuelInput(mx: 1))
+        let link = Link(rtt: 0.08, state: state)
+        link.drawnLate = 0.004
+        var mine: [Double] = [], rival: [Double] = []
+        link.run(until: 1.6, script: { _, c in c.stick = Vec2(1, 0) }, each: { t, frame in
+            guard t > 0.8, let view = frame?.view else { return }
+            mine.append(view.fighter(seat: 0)!.x)
+            rival.append(view.fighter(seat: 1)!.x)
+        })
+        for (name, xs) in [("mine", mine), ("rival", rival)] {
+            let steps = zip(xs.dropFirst(), xs).map { $0 - $1 }
+            let mean = steps.reduce(0, +) / Double(max(steps.count, 1))
+            XCTAssertGreaterThan(mean, 1, "\(name) is running")
+            for step in steps { XCTAssertEqual(step, mean, accuracy: mean * 0.08, name) }
+        }
     }
 }

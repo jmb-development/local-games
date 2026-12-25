@@ -491,6 +491,7 @@ public final class FootballClient {
     public private(set) var ballLead: Double = 0
     private var lastBallSource: Int?
     private var lastFrame: Double?
+    private var renderClock = RenderClock()
     private var latestArrival: Double = 0
 
     public init(me: PlayerID, isHost: Bool = false) {
@@ -631,6 +632,13 @@ public final class FootballClient {
             heading = dive
         }
         predictor.startLunge(heading: heading, sliding: sliding, at: time)
+    }
+
+    /// The frame for a display refresh: `displayTime` is the display's own frame timestamp (RealityKit's summed
+    /// `deltaTime`), `wall` the match clock read in the callback. Drawn at `RenderClock` time, so motion advances by
+    /// the display's frame interval however late the callback ran.
+    public func frame(wall: Double, displayTime: Double) -> FootballFrame? {
+        frame(at: renderClock.time(wall: wall, displayTime: displayTime))
     }
 
     public func frame(at time: Double) -> FootballFrame? {
