@@ -58,7 +58,7 @@ so navigation bars, sheets, alerts and system controls get Liquid Glass automati
    **Try Again**, or enable *Group Activities* for the App ID at developer.apple.com > Certificates, Identifiers &
    Profiles). A free personal team may not be allowed this capability: if signing fails only because of it, delete
    the `com.apple.developer.group-session` line from the entitlements file for your own builds. Nearby play and
-   vs Computer don't need it; only Play over FaceTime does. MultipeerConnectivity needs only the Info.plist keys that
+   vs Computer don't need it; only Play over FaceTime does. Nearby play needs only the Info.plist keys that
    are already there.
 
 ## 3. Run on a phone
@@ -70,11 +70,10 @@ so navigation bars, sheets, alerts and system controls get Liquid Glass automati
    Settings > General > VPN & Device Management.
 4. Repeat for every phone that will play, or send them a TestFlight build (see step 5).
 
-**Use real devices for multiplayer.** MultipeerConnectivity finds nearby phones over Wi-Fi, peer-to-peer Wi-Fi and
-Bluetooth. The Simulator is fine for working on the UI. Two simulators on one Mac, or a simulator and a phone on the
-same Wi-Fi network, can usually find each other through the Mac's network. The Simulator has no Bluetooth or
-peer-to-peer Wi-Fi, though, so only real phones test real play. The phones don't need internet or a shared Wi-Fi
-network, but Wi-Fi and Bluetooth must both be turned on.
+**Use real devices for multiplayer.** Nearby play finds phones over Wi-Fi and peer-to-peer Wi-Fi. The Simulator is
+fine for working on the UI. Two simulators on one Mac, or a simulator and a phone on the same Wi-Fi network, can
+usually find each other through the Mac's network. The Simulator has no peer-to-peer Wi-Fi, though, so only real
+phones test real play. The phones don't need internet or a shared Wi-Fi network, but Wi-Fi must be turned on.
 
 ## 4. The Local Network permission prompt
 
@@ -124,7 +123,7 @@ The quickest way is the one-command script: `scripts/testflight.sh` (setup and s
    The app's privacy manifest (`PrivacyInfo.xcprivacy`) is already in the bundle. If App Store Connect ever emails
    about a missing API declaration (ITMS-91053), add the category and reason it names to that file and upload again.
 5. Wait for the processing email. In App Store Connect > your app > TestFlight, answer the **export compliance**
-   question if it shows "Missing Compliance". MultipeerConnectivity uses Apple's built-in encryption, and the poker
+   question if it shows "Missing Compliance". Nearby play is encrypted with Apple's CryptoKit, and the poker
    game implements its own card-shuffling cryptography (SRA mental poker). Read Apple's export compliance guidance
    and answer for your situation. Once you know the answer, you can add `ITSAppUsesNonExemptEncryption` to
    Info.plist so you aren't asked on every upload.

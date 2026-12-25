@@ -81,6 +81,16 @@ public protocol Transport: AnyObject {
     var canPauseDiscovery: Bool { get }
     /// Last discovery problem worth showing (e.g. Local Network access denied); `nil` when fine. Default: `nil`.
     var lastError: String? { get }
+    /// What kind of problem `lastError` is, so only a real denial is ever shown as one. Default: `nil`.
+    var discoveryProblem: DiscoveryProblem? { get }
+}
+
+/// Why a radio can't advertise or look for games right now.
+public enum DiscoveryProblem: Hashable, Sendable {
+    /// iOS says this app may not use the Local Network: someone has to allow it in Settings.
+    case localNetworkDenied
+    /// Anything else, such as Wi-Fi being off or iOS having stopped the radio. It says nothing about permission.
+    case radio
 }
 
 /// Times the sessions' longer waits: how long a dropped player's seat is held (`HostSession.reconnectGrace`) and
@@ -101,6 +111,8 @@ public extension Transport {
     var canPauseDiscovery: Bool { false }
     /// Default: never reports a problem.
     var lastError: String? { nil }
+    /// Default: never reports a problem.
+    var discoveryProblem: DiscoveryProblem? { nil }
 
     /// Default broadcast: `send` to `connectedPeers`, logging failures.
     func broadcast(_ data: Data, mode: SendMode) {

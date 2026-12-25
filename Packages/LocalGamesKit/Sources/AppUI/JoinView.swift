@@ -40,7 +40,7 @@ struct JoinView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
         .localNetworkDeniedScreen(probe: probe, isEnabled: !needsPrimer && !handedOff && !isInCall,
-                                  discoveryError: browser?.lastError) {
+                                  discoveryProblem: browser?.discoveryProblem) {
             browser?.restartDiscovery()   // access works now: clear the old error and look again
         }
         .navigationTitle("Join a game")
@@ -159,7 +159,7 @@ private struct JoinBrowserContent: View {
                     WiFiOffCard()
                         .transition(.opacity)
                 }
-                // A discovery error (`browser.lastError`) reaches this only through the probe's verdict, which
+                // A Local Network denial (`browser.discoveryProblem`) reaches this only through the probe's verdict, which
                 // waits out the permission prompt.
                 if help == .denied {
                     LocalNetworkDeniedCard()

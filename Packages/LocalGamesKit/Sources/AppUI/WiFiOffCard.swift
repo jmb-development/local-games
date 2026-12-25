@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// "Wi-Fi looks off" on the nearby Host and Join screens, shown only while `WiFiRadio.current()` reads `.off`. A
+/// "Wi-Fi looks off" on the nearby Host and Join screens and a nearby host's lobby, shown only while `WiFiRadio.current()` reads `.off`. A
 /// hint, never a block: the reading is an observation, not an iOS contract (`WiFiRadio`).
 struct WiFiOffCard: View {
     var body: some View {

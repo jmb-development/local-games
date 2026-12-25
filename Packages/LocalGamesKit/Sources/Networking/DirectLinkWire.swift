@@ -3,7 +3,7 @@ import GameCore
 
 // The platform-independent half of `DirectLinkTransport` (Network.framework, phone to phone): the Bonjour service,
 // the frames that carry `WireMessage` bytes over a TCP stream, and the hello each side sends first. Plain Swift, so
-// it is tested on Linux.
+// it is tested on Linux. The encryption is in `DirectLinkSecurity.swift` (CryptoKit).
 
 /// Constants for the direct link (`DirectLinkTransport`).
 public enum DirectLinkService {
@@ -32,6 +32,13 @@ public enum DirectLinkService {
     public static let helloTimeout: TimeInterval = 10
     /// `stopAfterFlushing()`: how long queued messages get before the links close.
     public static let flushDelay: TimeInterval = 0.4
+    /// The listener or the browser failed for good (iOS does this to an app it suspended): how long to wait before
+    /// making a new one, after `failures` in a row. Quick at first, then every few seconds for as long as it takes.
+    public static func discoveryRestartDelay(afterFailures failures: Int) -> TimeInterval {
+        min(5, 0.5 * pow(2, Double(min(max(failures, 1), 8) - 1)))
+    }
+    /// A listener or browser that ran this long before failing counts as a first failure again.
+    static let steadyDiscovery: Duration = .seconds(5)
     /// How often a reconnecting client looks for its host again.
     public static let reconnectPollInterval: TimeInterval = 0.75
     /// `.unreliable` sends to one phone that may be in flight at once. Over TCP nothing is dropped by the network,
@@ -115,18 +122,26 @@ public struct DirectFrameReader: Sendable {
     }
 }
 
-/// The first frame on a link, from each side: who is speaking. The host's answer tells the client it is in.
+/// The first frame on a link, from each side: who is speaking, and the key to encrypt the rest with. The only frame
+/// sent in the clear. The host's answer tells the client it is in.
 public struct DirectHello: Codable, Equatable, Sendable {
     /// Bumped if the framing ever changes; a phone that sees a version it does not know closes the link.
-    public static let currentVersion = 1
+    /// 1: plain frames (1.1 test builds only, never released). 2: `key`, and every later frame encrypted.
+    public static let currentVersion = 2
+    /// Bytes in `key`.
+    public static let keySize = 32
 
     public var version: Int
     /// The sender's `PeerID.rawValue`.
     public var peer: String
+    /// The sender's public key for this link alone (X25519), from which both sides work out the keys that encrypt
+    /// everything after the hellos (`DirectHandshake`).
+    public var key: Data
 
-    public init(peer: PeerID, version: Int = DirectHello.currentVersion) {
+    public init(peer: PeerID, key: Data, version: Int = DirectHello.currentVersion) {
         self.version = version
         self.peer = peer.rawValue
+        self.key = key
     }
 
     public var peerID: PeerID { PeerID(peer) }
@@ -138,7 +153,7 @@ public struct DirectHello: Codable, Equatable, Sendable {
     /// The hello in `frame`, or nil when it is not a readable hello of a version this build speaks.
     public init?(_ frame: DirectFrame) {
         guard frame.kind == .hello, let hello = try? JSONDecoder().decode(DirectHello.self, from: frame.payload),
-              hello.version == Self.currentVersion, !hello.peer.isEmpty else { return nil }
+              hello.version == Self.currentVersion, !hello.peer.isEmpty, hello.key.count == Self.keySize else { return nil }
         self = hello
     }
 }

@@ -18,7 +18,7 @@ round against the computer, leave.
 - Everyone on the **same TestFlight build**. The lobby now names who needs to update for a game, but a submission
   run should not depend on that.
 - Three ways to connect, because each one breaks different things:
-  1. **Nearby** (same room, MultipeerConnectivity): fastest link, the baseline.
+  1. **Nearby** (same room, Wi-Fi on): fastest link, the baseline.
   2. **Nearby with fake lag**: turn on Show experimental games, then **Fake FaceTime lag** under it (test builds
      only: run from Xcode or upload with `--labs`). Set it on **every** phone. "Like FaceTime" adds about 150 ms
      each way with jitter and a few lost real-time updates; "Bad connection" about 375 ms and more loss. It only

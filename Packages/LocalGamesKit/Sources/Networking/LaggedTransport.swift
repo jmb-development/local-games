@@ -100,6 +100,7 @@ public final class LaggedTransport: Transport {
         set { base.onEvent = newValue }
     }
     public var lastError: String? { base.lastError }
+    public var discoveryProblem: DiscoveryProblem? { base.discoveryProblem }
 
     public func send(_ data: Data, to peers: [PeerID], mode: SendMode) throws {
         // Refuse a peer that isn't there now, as the real transport would.

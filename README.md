@@ -59,8 +59,8 @@ also fill empty seats in a nearby game with computer players. Bots see only what
 - **Host-authoritative games.** One phone owns the game state and runs the rules; everyone else receives a public
   view plus their own private view. Every game is a pure state machine (`GameDefinition`) with no networking inside,
   so all rules are unit-tested on Linux without a phone. See [ARCHITECTURE.md](ARCHITECTURE.md).
-- **SharePlay** (GroupActivities) carries the same sessions over FaceTime and Messages; **MultipeerConnectivity**
-  discovers phones nearby over Wi‑Fi and Bluetooth. Both are implementations of one `Transport` protocol, so the
+- **SharePlay** (GroupActivities) carries the same sessions over FaceTime and Messages; **Network.framework**
+  finds phones nearby with Bonjour and connects them directly over Wi‑Fi, encrypted. Both are implementations of one `Transport` protocol, so the
   game sessions don't know which one they run on.
 - **Mental poker** (SRA commutative encryption over a 1024-bit safe prime, hash-derived quadratic-residue card
   encodings, commitments, end-of-hand verification) lives in its own dependency-free module, `MentalPoker`.
@@ -84,7 +84,7 @@ scripts/testflight.sh     one-command TestFlight upload (docs/TESTFLIGHT.md)
 
 **On a phone (what you actually want):** follow [App/README.md](App/README.md). Short version: open
 `App/LocalGames.xcodeproj` in Xcode 26 or later, pick your team under Signing & Capabilities, run on devices
-running iOS 26 or 27. MultipeerConnectivity needs real devices (the simulator can't do Bluetooth). Allow the
+running iOS 26 or 27. Nearby play needs real devices with Wi-Fi on (the simulator has no peer-to-peer Wi-Fi). Allow the
 Local Network prompt on first launch (if friends can't see each other, the Join screen and lobby point to the
 setting). For TestFlight (friends and family over FaceTime): `scripts/testflight.sh`, set up once with
 [docs/TESTFLIGHT.md](docs/TESTFLIGHT.md).

@@ -16,6 +16,8 @@ struct LobbyView: View {
     @State private var aloneForAWhile = false
     /// Tells the host at once when iOS has denied Local Network access (nobody could find this game).
     @State private var probe = LocalNetworkProbe()
+    /// The Wi-Fi radio as the interface list shows it (`WiFiOffCard`).
+    @State private var wifi = WiFiRadio.unknown
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -79,7 +81,12 @@ struct LobbyView: View {
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
-            if help == .quiet {
+            if wifi == .off, waitingForFriends, help != .denied {
+                Section {
+                    WiFiOffCard()
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                }
+            } else if help == .quiet {
                 Section {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
@@ -149,8 +156,9 @@ struct LobbyView: View {
         }
         .onAppear { if hostsNearby { probe.start() } }
         .onDisappear { probe.stop() }
+        .watchingWiFi($wifi)
         .localNetworkDeniedScreen(probe: probe, isEnabled: waitingForFriends,
-                                  discoveryError: hostsNearby ? host?.transport.lastError : nil) {
+                                  discoveryProblem: hostsNearby ? host?.transport.discoveryProblem : nil) {
             host?.transport.restartDiscovery()   // access works now: clear the old error and advertise again
         }
         .task(id: humanCount == 1) {

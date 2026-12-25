@@ -711,8 +711,8 @@ class Checker:
         }
         for key, want in expect.items():
             self.check(info.get(key) == want, f"Info.plist {key} == {want!r} (found {info.get(key)!r})")
-        # MultipeerConnectivity's Bluetooth needs no usage string; asking for Bluetooth the app never uses only
-        # adds a scary prompt and an App Review question. Add it back only together with CoreBluetooth code.
+        # Nearby play is Wi-Fi only. Asking for Bluetooth the app never uses only adds a scary prompt and an App
+        # Review question. Add it back only together with CoreBluetooth code.
         self.check("NSBluetoothAlwaysUsageDescription" not in info,
                    "Info.plist has no NSBluetoothAlwaysUsageDescription (nothing uses CoreBluetooth)")
         self.check(os.path.isfile(os.path.join(self.source_root, "LocalGames/Assets.xcassets/LaunchBackground.colorset/Contents.json")),
@@ -727,21 +727,26 @@ class Checker:
         self.check("UIRequiresFullScreen" not in info, "Info.plist has no UIRequiresFullScreen (the iPad app is resizable)")
         services = self.expected_bonjour_services()
         self.check(info.get("NSBonjourServices") == services,
-                   f"Info.plist NSBonjourServices == {services} (MultipeerService.bonjourServices; found {info.get('NSBonjourServices')})")
+                   f"Info.plist NSBonjourServices == {services} (DirectLinkService and OlderVersionScout; found {info.get('NSBonjourServices')})")
         known = set(XCODE_PROVIDED_VARS) | set(self.effective.get("Release", {}))
         used = set(re.findall(r"\$\((\w+)\)", json.dumps(info)))
         self.check(used <= known, f"every $(VAR) in Info.plist is a build setting (unknown: {sorted(used - known)})")
 
     def expected_bonjour_services(self):
-        src = os.path.join(self.source_root, PACKAGE_RELATIVE_PATH, "Sources/Networking/MultipeerTransport.swift")
-        service = "local-games"
-        if os.path.isfile(src):
-            with open(src, encoding="utf-8") as f:
-                m = re.search(r'static let serviceType\s*=\s*"([^"]+)"', f.read())
-            if self.check(m is not None, "found MultipeerService.serviceType in Networking/MultipeerTransport.swift"):
-                service = m.group(1)
-        self.check(re.fullmatch(r"[a-z0-9-]{1,15}", service), f"Bonjour service type {service!r} is valid")
-        return [f"_{service}._tcp", f"_{service}._udp"]
+        """The service nearby play uses, then 1.0's, which the Join screen listens for (to say "ask them to update")."""
+        package = os.path.join(self.source_root, PACKAGE_RELATIVE_PATH, "Sources")
+        services = []
+        for path, pattern in (("Networking/DirectLinkWire.swift", r'static let serviceType\s*=\s*"([^"]+)"'),
+                              ("AppUI/OlderVersionScout.swift", r'static let legacyBonjourType\s*=\s*"_([^"]+)\._tcp"')):
+            try:
+                with open(os.path.join(package, path), encoding="utf-8") as f:
+                    m = re.search(pattern, f.read())
+            except OSError:
+                m = None
+            if self.check(m is not None, f"found the Bonjour service type in {path}"):
+                self.check(re.fullmatch(r"[a-z0-9-]{1,15}", m.group(1)), f"Bonjour service type {m.group(1)!r} is valid")
+                services.append(f"_{m.group(1)}._tcp")
+        return services
 
     def check_entitlements(self):
         path = os.path.join(self.source_root, APP_SETTINGS["CODE_SIGN_ENTITLEMENTS"])

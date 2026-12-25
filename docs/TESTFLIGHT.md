@@ -105,9 +105,10 @@ until you do. The script does not answer for you, and neither does this repo.
 
 What the app contains:
 
-- **Apple-provided encryption only, for transport.** MultipeerConnectivity runs with
-  `encryptionPreference: .required`, and SharePlay/GroupActivities messages are encrypted by the system. Apple's
-  guidance treats encryption provided by the OS as exempt.
+- **Apple-provided encryption only, for transport.** Nearby play is encrypted with CryptoKit, which is part of iOS
+  (`Networking/DirectLinkSecurity.swift`: X25519 key agreement and ChaCha20-Poly1305, fresh keys for each connection;
+  1.0 used MultipeerConnectivity's own required encryption), and SharePlay/GroupActivities messages are encrypted by
+  the system. Apple's guidance treats encryption provided by the OS as exempt.
 - **Its own crypto code:** `Packages/LocalGamesKit/Sources/MentalPoker`, an SRA commutative-encryption
   ("mental poker") protocol with a hand-written big-integer library and SHA-256. Players use it to shuffle and deal
   cards so that no phone, the host included, can see or choose other players' cards. It protects game state in an
@@ -125,8 +126,10 @@ that function. Confirm this yourself before you rely on it. Read:
 
 **Decided (2026-10-30): exempt.** Build 1 was answered "None of the algorithms mentioned above" in App Store
 Connect, and `App/LocalGames/Info.plist` now sets `ITSAppUsesNonExemptEncryption` to `<false/>`, so later builds
-skip the question. Revisit this if the app ever adds encryption that protects user data or communications. Distributing in France can need an extra
-declaration. Apple's page explains when.
+skip the question. That answer was given while nearby play used MultipeerConnectivity's encryption. Since 1.1 it uses
+CryptoKit's, which is also part of iOS, so the reasoning above is the same, but check that you still agree before the
+first 1.1 upload. Revisit it if the app ever adds encryption that isn't Apple's to protect what players send.
+Distributing in France can need an extra declaration. Apple's page explains when.
 
 ## Inviting testers
 

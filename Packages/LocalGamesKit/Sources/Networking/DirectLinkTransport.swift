@@ -20,8 +20,14 @@ import Observation
 /// Wire: frames of `DirectFrame` (kind + length + bytes). Each side's first frame is a `DirectHello` naming its
 /// `PeerID`; the client is connected when the host's hello arrives. `.unreliable` sends go over the same TCP
 /// connection, but a phone that still has `maxUnreliableInFlight` of them queued skips the new one, so a slow link
-/// sheds old real-time snapshots instead of falling behind. No TLS: the games send moves and views, and the card
-/// games that hide secrets encrypt them themselves (`MentalPoker`).
+/// sheds old real-time snapshots instead of falling behind.
+///
+/// Everything after the two hellos is encrypted (`DirectHandshake`, `DirectSecureChannel`), with keys made fresh for
+/// each connection. The hellos carry the keys, so it costs no extra round trip and changes nothing about how phones
+/// connect.
+///
+/// iOS can shut the listener or the browser of an app it suspended. Either one failing is replaced by a new one for
+/// as long as the transport runs (`discoveryFailed`), and coming back to the foreground always starts a new listener.
 ///
 /// Every callback is delivered on the main queue (`start(queue: .main)`) and handled on the main actor.
 @MainActor
@@ -34,6 +40,7 @@ public final class DirectLinkTransport: NearbyTransport {
     public private(set) var joinState: NearbyJoinState = .idle
     public private(set) var inviteAttempt = 0
     public private(set) var lastError: String?
+    public private(set) var discoveryProblem: DiscoveryProblem?
     public private(set) var isRunning = false
     /// Host role: whether the game is advertised (`setDiscoverable`).
     public private(set) var isDiscoverable = true
@@ -47,6 +54,10 @@ public final class DirectLinkTransport: NearbyTransport {
         /// Set once its hello has arrived (the peer it is to).
         var peer: PeerID?
         var reader = DirectFrameReader()
+        /// Client role: our half of the key exchange, sent in our hello.
+        var handshake: DirectHandshake?
+        /// Encrypts and decrypts every frame after the hellos; set once both are in.
+        var channel: DirectSecureChannel?
         var unreliableInFlight = 0
         var isClosed = false
         init(_ connection: NWConnection) { self.connection = connection }
@@ -54,8 +65,9 @@ public final class DirectLinkTransport: NearbyTransport {
 
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var browser: NWBrowser?
-    /// Client role: where each visible host listens.
-    @ObservationIgnored private var endpoints: [PeerID: NWEndpoint] = [:]
+    /// Client role: where each visible host listens. Usually one place; for a moment after a host started a new
+    /// listener its old one may still be listed too, so each attempt tries the next.
+    @ObservationIgnored private var endpoints: [PeerID: [NWEndpoint]] = [:]
     /// Every connection not yet closed, handshaking ones included.
     @ObservationIgnored private var links: [ObjectIdentifier: Link] = [:]
     /// The open link to each connected peer.
@@ -67,10 +79,19 @@ public final class DirectLinkTransport: NearbyTransport {
     @ObservationIgnored private var reconnectTarget: PeerID?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
+    /// The wait before a failed listener or browser is replaced, and how many failed in a row.
+    @ObservationIgnored private var restartTask: Task<Void, Never>?
+    @ObservationIgnored private var discoveryFailures = 0
+    /// When the current listener or browser last said it was running.
+    @ObservationIgnored private var readySince: ContinuousClock.Instant?
 
-    /// Creates a transport. `displayName` is what other phones see.
+    /// Creates a transport. `displayName` is what other phones see of a host. A joining phone's name isn't in its
+    /// `PeerID`, which its hello sends in the clear; the host learns it from the session's own hello, encrypted.
     public init(displayName: String, role: NearbyRole) {
-        localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(displayName))
+        switch role {
+        case .host: localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(displayName))
+        case .client: localPeer = PeerID.make(displayName: NearbyService.peerDisplayName(""), suffixLength: 12)
+        }
         self.role = role
     }
 
@@ -97,7 +118,7 @@ public final class DirectLinkTransport: NearbyTransport {
     public func start() {
         guard !isRunning else { return }
         isRunning = true
-        lastError = nil
+        clearProblem()
         switch role {
         case .host: startListener()
         case .client: startBrowser()
@@ -115,6 +136,10 @@ public final class DirectLinkTransport: NearbyTransport {
         retryTask?.cancel()
         reconnectTask?.cancel()
         flushTask?.cancel()
+        restartTask?.cancel()
+        restartTask = nil
+        discoveryFailures = 0
+        readySince = nil
         attemptTask = nil
         retryTask = nil
         reconnectTask = nil
@@ -143,6 +168,7 @@ public final class DirectLinkTransport: NearbyTransport {
         browser = nil
         reconnectTarget = nil
         reconnectTask?.cancel()
+        restartTask?.cancel()
         guard !connectedPeers.isEmpty else { return stop() }
         for link in linkByPeer.values { write(DirectFrame(.bye), on: link) }
         flushTask?.cancel()
@@ -162,6 +188,7 @@ public final class DirectLinkTransport: NearbyTransport {
         isDiscoverable = discoverable
         NetworkLog.log("direct: advertising \(discoverable ? "on" : "off")")
         guard isRunning else { return }
+        if discoverable, !hasUsableListener { return startListener() }
         listener?.service = discoverable ? advertisedService() : nil
     }
 
@@ -169,25 +196,68 @@ public final class DirectLinkTransport: NearbyTransport {
         guard isRunning else { return }
         switch role {
         case .host:
-            lastError = nil
-            if let listener, Self.isUsable(listener.state) {
-                listener.service = isDiscoverable ? advertisedService() : nil
-            } else {
-                startListener()
-            }
+            // Always a new listener: one that iOS shut while the app was suspended can still say it is ready.
+            // Phones already connected keep their links.
+            clearProblem()
+            startListener()
         case .client:
-            guard reconnectTarget != nil || connectedPeers.isEmpty else { return }
-            lastError = nil
+            guard isLookingForHost else { return }
+            clearProblem()
             startBrowser()
             retryReconnect()
         }
     }
 
-    /// A listener that can still advertise (not failed or cancelled).
-    private static func isUsable(_ state: NWListener.State) -> Bool {
-        switch state {
-        case .failed, .cancelled: return false
+    /// True while there is a listener that can still advertise (not failed or cancelled).
+    private var hasUsableListener: Bool {
+        switch listener?.state {
+        case nil, .failed, .cancelled: return false
         default: return true
+        }
+    }
+
+    /// Client role: not joined, or trying to get back to a lost host.
+    private var isLookingForHost: Bool { reconnectTarget != nil || connectedPeers.isEmpty }
+
+    /// The listener or browser is gone for good: makes a new one after `DirectLinkService.discoveryRestartDelay`.
+    /// Without this a host whose listener died mid-match could never be found again by a phone that dropped.
+    private func discoveryFailed() {
+        guard isRunning else { return }
+        // One that ran for a while starts the count over; one that says ready and fails at once doesn't.
+        if let readySince, ContinuousClock.now - readySince > DirectLinkService.steadyDiscovery { discoveryFailures = 0 }
+        readySince = nil
+        discoveryFailures += 1
+        let pause = DirectLinkService.discoveryRestartDelay(afterFailures: discoveryFailures)
+        restartTask?.cancel()
+        restartTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(pause))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            switch self.role {
+            case .host: self.startListener()
+            case .client: if self.isLookingForHost { self.startBrowser() }
+            }
+        }
+    }
+
+    /// The listener or browser is running.
+    private func discoveryReady() {
+        if readySince == nil { readySince = .now }
+        clearProblem()
+    }
+
+    private func clearProblem() {
+        lastError = nil
+        discoveryProblem = nil
+    }
+
+    private func report(_ error: NWError) {
+        // kDNSServiceErr_PolicyDenied is the one people can fix in Settings; nothing else is about permission.
+        if case let .dns(code) = error, code == -65570 {
+            discoveryProblem = .localNetworkDenied
+            lastError = "Couldn't search for nearby devices. Allow Local Network access for KTG in Settings."
+        } else {
+            discoveryProblem = .radio
+            lastError = "Couldn't search for nearby devices. Check that Wi-Fi is on."
         }
     }
 
@@ -204,14 +274,17 @@ public final class DirectLinkTransport: NearbyTransport {
     }
 
     private func startListener() {
+        restartTask?.cancel()
         listener?.cancel()
         let made: NWListener
         do {
             made = try NWListener(using: Self.parameters())
         } catch {
             NetworkLog.log("direct: listener failed to start: \(error)")
+            listener = nil
+            discoveryProblem = .radio
             lastError = "Couldn't start the game for nearby devices. Try again."
-            return
+            return discoveryFailed()
         }
         made.service = isDiscoverable ? advertisedService() : nil
         made.stateUpdateHandler = { [weak self, weak made] state in
@@ -233,11 +306,15 @@ public final class DirectLinkTransport: NearbyTransport {
     private func listenerChanged(_ state: NWListener.State) {
         switch state {
         case .ready:
-            lastError = nil
+            discoveryReady()
             NetworkLog.log("direct: listening on port \(listener?.port?.rawValue ?? 0)")
-        case let .waiting(error), let .failed(error):
-            NetworkLog.log("direct: listener \(state): \(error)")
-            lastError = Self.describe(error)
+        case let .waiting(error):
+            NetworkLog.log("direct: listener waiting: \(error)")
+            report(error)
+        case let .failed(error):
+            NetworkLog.log("direct: listener failed; starting a new one: \(error)")
+            report(error)
+            discoveryFailed()
         default:
             break
         }
@@ -258,6 +335,7 @@ public final class DirectLinkTransport: NearbyTransport {
     // MARK: - Client: browsing and joining
 
     private func startBrowser() {
+        restartTask?.cancel()
         browser?.cancel()
         let made = NWBrowser(for: .bonjourWithTXTRecord(type: DirectLinkService.bonjourType, domain: nil),
                              using: Self.parameters())
@@ -265,11 +343,15 @@ public final class DirectLinkTransport: NearbyTransport {
             MainActor.assumeIsolated {
                 guard let self, let made, self.browser === made else { return }
                 switch state {
-                case let .waiting(error), let .failed(error):
-                    NetworkLog.log("direct: browser \(state): \(error)")
-                    self.lastError = Self.describe(error)
+                case let .waiting(error):
+                    NetworkLog.log("direct: browser waiting: \(error)")
+                    self.report(error)
+                case let .failed(error):
+                    NetworkLog.log("direct: browser failed; starting a new one: \(error)")
+                    self.report(error)
+                    self.discoveryFailed()
                 case .ready:
-                    self.lastError = nil
+                    self.discoveryReady()
                 default:
                     break
                 }
@@ -287,12 +369,12 @@ public final class DirectLinkTransport: NearbyTransport {
 
     private func found(_ results: Set<NWBrowser.Result>) {
         var hosts: [DiscoveredHost] = []
-        var places: [PeerID: NWEndpoint] = [:]
+        var places: [PeerID: [NWEndpoint]] = [:]
         for result in results {
             guard case let .bonjour(record) = result.metadata,
                   let host = DirectAdvert.host(txt: record.dictionary, local: localPeer) else { continue }
             if places[host.peer] == nil { hosts.append(host) }
-            places[host.peer] = result.endpoint
+            places[host.peer, default: []].append(result.endpoint)
         }
         // Keep the order hosts were first seen in, so the list doesn't shuffle.
         let old = discoveredHosts.map(\.peer)
@@ -321,14 +403,17 @@ public final class DirectLinkTransport: NearbyTransport {
     /// One join attempt: a fresh connection to the host, our hello, and `attemptTimeout` for its answer.
     private func attempt(_ host: DiscoveredHost) {
         if let old = joining?.link { close(old) }
-        guard let endpoint = endpoints[host.peer] else {
+        guard let places = endpoints[host.peer], !places.isEmpty else {
             return attemptFailed(host, reason: "\(host.sessionName) is no longer nearby")
         }
+        let endpoint = places[max(0, inviteAttempt - 1) % places.count]
         NetworkLog.log("direct: connecting to \(host.peer.rawValue), attempt \(inviteAttempt)")
         let link = Link(NWConnection(to: endpoint, using: Self.parameters()))
+        let handshake = DirectHandshake(peer: localPeer)
+        link.handshake = handshake
         joining = (host, link)
         open(link)
-        write(DirectHello(peer: localPeer).frame, on: link)   // queued until the connection is ready
+        write(handshake.hello, on: link)   // queued until the connection is ready
         attemptTask?.cancel()
         attemptTask = Task { [weak self, weak link] in
             try? await Task.sleep(for: .seconds(DirectLinkService.attemptTimeout))
@@ -410,9 +495,18 @@ public final class DirectLinkTransport: NearbyTransport {
         }
     }
 
+    /// Queues `frame`, encrypted unless it is our hello.
     private func write(_ frame: DirectFrame, on link: Link, done: (() -> Void)? = nil) {
         guard !link.isClosed else { return }
-        link.connection.send(content: frame.encoded, completion: .contentProcessed { [weak self, weak link] error in
+        var out = frame
+        if frame.kind != .hello {
+            guard let sealed = try? link.channel?.seal(frame) else {   // never send anything else in the clear
+                NetworkLog.log("direct: couldn't encrypt for \(link.peer?.rawValue ?? "a new phone"); closing the link")
+                return close(link)
+            }
+            out = sealed
+        }
+        link.connection.send(content: out.encoded, completion: .contentProcessed { [weak self, weak link] error in
             MainActor.assumeIsolated {
                 done?()
                 guard let error, let self, let link, !link.isClosed else { return }
@@ -488,15 +582,24 @@ public final class DirectLinkTransport: NearbyTransport {
             }
             switch role {
             case .host:
+                let handshake = DirectHandshake(peer: localPeer)
+                guard let channel = try? handshake.channel(as: .host, theirs: frame) else {
+                    NetworkLog.log("direct: no usable key in a new phone's hello; closing the link")
+                    return close(link)
+                }
                 // A phone joining again replaces its old link: it only dials when it has lost us.
                 if let old = linkByPeer[hello.peerID] { close(old) }
-                write(DirectHello(peer: localPeer).frame, on: link)
+                write(handshake.hello, on: link)
+                link.channel = channel
                 connected(link, as: hello.peerID)
             case .client:
-                guard let join = joining, join.link === link, hello.peerID == join.host.peer else {
+                guard let join = joining, join.link === link, hello.peerID == join.host.peer,
+                      let channel = try? link.handshake?.channel(as: .client, theirs: frame) else {
                     NetworkLog.log("direct: hello from an unexpected host; closing the link")
                     return close(link)
                 }
+                link.channel = channel
+                link.handshake = nil
                 joining = nil
                 attemptTask?.cancel()
                 retryTask?.cancel()
@@ -508,14 +611,18 @@ public final class DirectLinkTransport: NearbyTransport {
                     reconnectTask?.cancel()
                 }
                 // Joined: stop browsing to spare the radio. `reconnect(to:)` starts it again if the link drops.
+                restartTask?.cancel()
                 browser?.cancel()
                 browser = nil
             }
-        case .data:
+        case .data, .bye:
+            guard let opened = try? link.channel?.open(frame) else {
+                NetworkLog.log("direct: couldn't decrypt from \(link.peer?.rawValue ?? "a new phone"); closing the link")
+                return close(link)
+            }
+            if opened.kind == .bye { return close(link) }
             guard let peer = link.peer, linkByPeer[peer] === link else { return }
-            onEvent?(.message(frame.payload, from: peer))
-        case .bye:
-            close(link)
+            onEvent?(.message(opened.payload, from: peer))
         }
     }
 
@@ -559,14 +666,6 @@ public final class DirectLinkTransport: NearbyTransport {
             }
         }
         return "unknown"
-    }
-
-    /// What to show for a discovery error. Local Network access denied is the one people can fix.
-    private static func describe(_ error: NWError) -> String {
-        if case let .dns(code) = error, code == -65570 {   // kDNSServiceErr_PolicyDenied
-            return "Couldn't search for nearby devices. Allow Local Network access for KTG in Settings."
-        }
-        return "Couldn't search for nearby devices. Check that Wi-Fi is on."
     }
 }
 #endif

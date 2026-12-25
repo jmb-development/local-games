@@ -1,4 +1,5 @@
 import XCTest
+import Networking
 @testable import AppUI
 
 /// The Local Network pre-prompt is shown once, and a denied permission gets the big card at once.
@@ -57,16 +58,28 @@ final class LocalNetworkAccessTests: XCTestCase {
         var access = LocalNetworkAccess()
         access.receive(.found, at: t0)
         XCTAssertEqual(access.verdict, .allowed)
-        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: access.verdict, alreadyRestarted: false),
-                       .restartDiscovery)
+        for problem in [DiscoveryProblem.localNetworkDenied, .radio] {
+            XCTAssertEqual(LocalNetworkAccess.response(to: problem, verdict: access.verdict, alreadyRestarted: false),
+                           .restartDiscovery)
+        }
         XCTAssertFalse(LocalNetworkAccess.shouldRestartDiscovery(from: .allowed, to: .allowed, hasDiscoveryError: true),
                        "the verdict path alone never would")
-        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: .allowed, alreadyRestarted: true),
+        XCTAssertEqual(LocalNetworkAccess.response(to: .localNetworkDenied, verdict: .allowed, alreadyRestarted: true),
                        .countAsDenial, "it failed again right after the restart")
-        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: .unknown, alreadyRestarted: false),
+        XCTAssertEqual(LocalNetworkAccess.response(to: .localNetworkDenied, verdict: .unknown, alreadyRestarted: false),
                        .countAsDenial, "before access is known it may be the prompt")
-        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: .denied, alreadyRestarted: false),
+        XCTAssertEqual(LocalNetworkAccess.response(to: .localNetworkDenied, verdict: .denied, alreadyRestarted: false),
                        .countAsDenial)
+    }
+
+    /// With Wi-Fi off the radio reports trouble too, but Settings can't fix that: a grown-up is never sent there for it.
+    func testWiFiOffIsNeverShownAsADenial() {
+        for verdict in [LocalNetworkAccess.Verdict.unknown, .denied, .allowed] {
+            XCTAssertEqual(LocalNetworkAccess.response(to: .radio, verdict: verdict, alreadyRestarted: true),
+                           .leaveToTheRadio)
+        }
+        XCTAssertEqual(LocalNetworkAccess.response(to: .radio, verdict: .unknown, alreadyRestarted: false),
+                       .leaveToTheRadio)
     }
 
     func testQuietCardOnlyAfterTheDelay() {
