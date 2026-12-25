@@ -109,7 +109,7 @@ skipped, and a new push stops the run it replaces.
 | Job | What it runs |
 | --- | --- |
 | All tests (Linux) | Both tiers from an optimized build, one test class per process (`scripts/ci-test.sh`) |
-| PR tier (Mac), Slow tier (Mac) | The same tiers through `scripts/test.sh`, on macOS |
+| All tests (Mac) | The same tests on macOS (`scripts/test.sh all`), also from an optimized build |
 | iOS app (Debug), iOS app (Release) | The app compiled in Xcode 27, for the simulator and for devices, unsigned |
 | in iOS app (Debug) | The app opened on an iPhone and an iPad simulator, each 1.0 game in turn (`scripts/ci-screenshots.sh`). A crash fails the job |
 

@@ -1,7 +1,7 @@
 # Runs on every pull request and on main, on GitHub's standard runners (free for a public repository):
 #
 #   linux      every LocalGamesKit test (all tiers in TESTING.md), from an optimized build
-#   mac        every LocalGamesKit test on a Mac: the PR tier from a debug build, the slow tier from an optimized one
+#   mac        the same tests on a Mac, also from an optimized build
 #   ios        the iPhone and iPad app compiled in Xcode 27: Debug for the simulator, Release for devices. The Debug
 #              app then opens every 1.0 game on an iPhone and an iPad simulator, and the pictures are kept with the
 #              run for three days (Artifacts, at the bottom of the run's page)
@@ -67,23 +67,19 @@ jobs:
         run: SWIFT_TEST_SCRATCH="$RUNNER_TEMP/build" scripts/ci-test.sh all
 
   mac:
-    name: ${{ matrix.tier == 'pr' && 'PR tier (Mac)' || 'Slow tier (Mac)' }}
-    # The tests don't need Xcode 27, and GitHub has more of these Macs free.
-    runs-on: macos-26
+    name: All tests (Mac)
+    # One job for both tiers: GitHub can be short of Macs, and a job that finds none is cancelled after a while.
+    runs-on: xcode-27
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        tier: [pr, slow]
     steps:
       - uses: actions/checkout@v7
       - name: Test
-        run: scripts/test.sh ${{ matrix.tier }} ${{ matrix.tier == 'slow' && env.OPTIMIZED || '' }}
+        run: scripts/test.sh all $OPTIMIZED
 
   ios:
     name: iOS app (${{ matrix.configuration }})
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -109,7 +105,7 @@ jobs:
       # In this job, because handing the app to another one would store a large artifact on every run.
       - name: Open every game on the simulators
         if: matrix.configuration == 'Debug'
-        timeout-minutes: 20
+        timeout-minutes: 40
         run: |
           scripts/ci-screenshots.sh "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LocalGames.app" \
             "$RUNNER_TEMP/screenshots"

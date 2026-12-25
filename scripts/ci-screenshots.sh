@@ -31,25 +31,28 @@ screens=(
   "who-said-it=lobby:who-said-it"
 )
 
-# The newest available simulator whose name starts with $1: its UDID, then its name.
+# The newest available simulator whose name matches the pattern $1: its UDID, then its name.
 device_for() {
   xcrun simctl list devices available -j | python3 -I -c '
 import json, re, sys
-best = None
+found = []
 for runtime, devices in json.load(sys.stdin)["devices"].items():
     if "iOS" not in runtime: continue
-    version = tuple(int(n) for n in re.findall(r"\d+", runtime.split("iOS")[-1]))
+    system = [int(n) for n in re.findall(r"\d+", runtime.split("iOS")[-1])]
     for d in devices:
-        if d["name"].startswith(sys.argv[1]) and (best is None or version > best[0]):
-            best = (version, d["udid"], d["name"])
-if best: print(best[1], best[2])' "$1"
+        if re.match(sys.argv[1], d["name"]):
+            found.append((system, [int(n) for n in re.findall(r"\d+", d["name"])], d["udid"], d["name"]))
+if found: print(*max(found)[2:])' "$1"
 }
 
 failed=0
-shoot() {   # $1 the start of a simulator's name, $2 label for the files
+shoot() {   # $1 which simulator (a pattern for its name), $2 label for the files
   local udid name entry screen target pid launched
   read -r udid name <<<"$(device_for "$1")"
-  if [ -z "$udid" ]; then echo "No simulator named $1*" >&2; failed=1; return; fi
+  if [ -z "$udid" ]; then
+    echo "No simulator matches '$1'. This Mac has:" >&2; xcrun simctl list devices available >&2
+    failed=1; return
+  fi
   echo "== $name"
   xcrun simctl boot "$udid" 2>/dev/null
   xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; failed=1; return; }
@@ -72,7 +75,8 @@ shoot() {   # $1 the start of a simulator's name, $2 label for the files
       # Small enough that a few days of runs take little storage.
       sips -Z 1100 -s format jpeg -s formatOptions 60 "$out/$2-$screen.png" --out "$out/$2-$screen.jpg" >/dev/null
       rm -f "$out/$2-$screen.png"
-      echo "   $2 $screen"
+      # Size in bytes: a blank screen's picture is far smaller than the rest.
+      echo "   $2 $screen $(sips -g pixelWidth -g pixelHeight "$out/$2-$screen.jpg" | awk '/pixel/ {printf "%s ", $2}')$(stat -f %z "$out/$2-$screen.jpg")"
     else
       echo "No picture of $2 $screen" >&2; failed=1
     fi
@@ -80,8 +84,8 @@ shoot() {   # $1 the start of a simulator's name, $2 label for the files
   xcrun simctl shutdown "$udid"
 }
 
-[ "$only" = ipad ] || shoot "iPhone 17 Pro" iphone
-[ "$only" = iphone ] || shoot "iPad Pro 13-inch" ipad
+[ "$only" = ipad ] || shoot 'iPhone \d+ Pro$' iphone
+[ "$only" = iphone ] || shoot 'iPad Pro 13-inch' ipad
 if [ "$failed" -ne 0 ]; then
   # What the crash reports say, if there are any.
   for report in "$HOME"/Library/Logs/DiagnosticReports/LocalGames*.ips; do
