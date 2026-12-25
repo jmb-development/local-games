@@ -68,6 +68,9 @@ public final class DebugPilot {
     private let player: any BotRuntime
     private var seen: Int
     private var loop: Task<Void, Never>?
+    private var played: TimeInterval = 0
+    /// Called with every whole second played.
+    public var onSecond: ((Int) -> Void)?
 
     /// `nil` when the game has no player for the seat.
     public init?(_ runtime: any ClientGameRuntime) {
@@ -98,6 +101,9 @@ public final class DebugPilot {
             try? player.receive(publicView: views.publicView, privateView: views.privateView)
         }
         player.tick(elapsed: elapsed)
+        let before = Int(played)
+        played += elapsed
+        if Int(played) > before { onSecond?(Int(played)) }
     }
 
     public func stop() {

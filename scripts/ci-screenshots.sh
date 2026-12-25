@@ -12,8 +12,9 @@ bundle=com.jmb.ktg
 mkdir -p "$out"
 
 # <name>=<-LGDebugScreen value> <picture>...
-# A picture is the seconds after the screen has opened to take it at, then "=<what it shows>" when a screen gets more
-# than one. watch: plays the whole table, this phone's seat too, always from the same start. over: is a match's results.
+# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played),
+# then "=<what it shows>" when a screen gets more than one. watch: plays the whole table, this phone's seat too, always
+# from the same start. over: is a match's results.
 screens=(
   "intro=intro 6"
   "home=home 6"
@@ -26,10 +27,10 @@ screens=(
 
   "racing=watch:racing 6=vote 45=race"
   "splat-pack=watch:splat-pack 11"
-  "party-board=watch:party-board 12=board 26=minigame"
   "bumper=watch:bumper 10"
   "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
+  "party-board=watch:party-board 12=board 27=minigame"
   "chess=watch:chess 25"
   "memory-match=watch:memory-match 22"
   "sketch=watch:sketch 13=drawing 43=guessing"
@@ -78,15 +79,35 @@ xcrun simctl boot "$udid" 2>/dev/null
 xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; exit 1; }
 xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --wifiBars 3 --cellularBars 4 2>/dev/null
+# Landscape games on an iPad: the app never turns an iPad, so the simulator has to be, and only its own app can do that.
+if [ "$device" = ipad ]; then
+  open -a Simulator --args -CurrentDeviceUDID "$udid"
+  sleep 10
+fi
+turn() {   # Left or Right
+  osascript -e 'tell application "Simulator" to activate' -e 'delay 1' -e "tell application \"System Events\"
+    tell process \"Simulator\" to click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1
+  end tell" 2>&1 | tail -1
+  sleep 3
+}
 xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit 1; }
 
-taken=0
+taken=0 turned=no
+landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games played sideways
 problems="$out/$device-problems.txt"   # published with the pictures
 problem() { echo "$1" | tee -a "$problems" >&2; }
 work=$(mktemp -d)
 
 # A simulator's apps are ordinary processes on the Mac.
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
+
+# How many seconds in the screen is.
+clock() {
+  case "$target" in
+    watch:*) cat "$ready" ;;
+    *) echo $((SECONDS - opened)) ;;
+  esac
+}
 
 snap() {   # $1 the picture's name, $2 the app's process
   local picture="$out/$device-$1.jpg"
@@ -96,7 +117,7 @@ snap() {   # $1 the picture's name, $2 the app's process
   # Sharp enough to read, small enough that a set of them is a few megabytes.
   if sips -Z 1300 -s format jpeg -s formatOptions 65 "$work/$1.png" --out "$picture" >/dev/null 2>&1; then
     taken=$((taken + 1))
-    echo "   $1, $((SECONDS - opened)) s after it opened, $(stat -f %z "$picture") bytes"
+    echo "   $1, $(clock) s in ($((SECONDS - launch)) s after launch), $(stat -f %z "$picture") bytes"
   else
     problem "$1: no picture"
   fi
@@ -106,6 +127,13 @@ for entry in "${screens[@]}"; do
   screen=${entry%%=*}
   [[ "$screen" =~ $only ]] || continue
   read -r target shots <<<"${entry#*=}"
+  if [ "$device" = ipad ] && { [[ "$target" =~ $landscape ]] || [ "$turned" = yes ]; }; then
+    if [[ "$target" =~ $landscape ]]; then
+      if [ "$turned" = no ]; then turn Left; turned=yes; fi
+    else
+      turn Right; turned=no
+    fi
+  fi
   ready="$work/$screen.ready"   # the app writes it once the screen is open
   # The intro and the name sheet count as seen, so each launch goes straight to its screen.
   launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
@@ -122,8 +150,12 @@ for entry in "${screens[@]}"; do
   fi
   opened=$SECONDS
   for shot in $shots; do
-    wait=$((opened + ${shot%%=*} - SECONDS))
-    [ "$wait" -gt 0 ] && sleep "$wait"
+    # The match's own clock, but never more than a few minutes for a picture.
+    waiting=$SECONDS
+    while [ "$(clock)" -lt "${shot%%=*}" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$opens_within" ]; do
+      sleep 0.5
+    done
+    [ "$(clock)" -ge "${shot%%=*}" ] || problem "$screen: never got ${shot%%=*} seconds in"
     case "$shot" in
       *=*) snap "$screen-${shot#*=}" "$pid" ;;
       *) snap "$screen" "$pid" ;;

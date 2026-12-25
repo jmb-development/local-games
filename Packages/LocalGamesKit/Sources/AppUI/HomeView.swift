@@ -213,7 +213,7 @@ struct HomeView: View {
         case "intro": showingIntro = true
         case "lineup": debugLineup = true
         default:
-            if !DebugScreens.open(screen, in: model, ready: DebugScreens.markReady) {
+            if !DebugScreens.open(screen, in: model, ready: { DebugScreens.markReady() }) {
                 fatalError("-LGDebugScreen can't open \(screen)")
             }
             return

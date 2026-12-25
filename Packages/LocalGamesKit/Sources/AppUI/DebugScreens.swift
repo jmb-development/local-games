@@ -29,11 +29,12 @@ public enum DebugScreens {
         return .makeDefault(using: &rng)
     }()
 
-    /// Says the screen is open, in the file `KTG_DEBUG_READY` names. `scripts/ci-screenshots.sh` waits for it, so a slow
-    /// simulator doesn't get its picture taken too early.
-    static func markReady() {
+    /// Says the screen is open, in the file `KTG_DEBUG_READY` names: how many seconds a match that plays itself has been
+    /// played for, 0 for any other screen. `scripts/ci-screenshots.sh` goes by it, because a slow simulator's match falls
+    /// far behind the clock on the wall.
+    static func markReady(seconds: Int = 0) {
         guard let path = ProcessInfo.processInfo.environment["KTG_DEBUG_READY"] else { return }
-        try? Data("ready".utf8).write(to: URL(fileURLWithPath: path))
+        try? Data("\(seconds)".utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
     }
 
     /// Made-up friends join over this instead of the radio, on the screens that need them.
@@ -69,7 +70,8 @@ public enum DebugScreens {
         case let ("watch", game?):
             guard let host = startMatch(game, in: model) else { return false }
             pilots = ([host] + friends as [any PlaySession]).compactMap { $0.phase.runtime.flatMap(DebugPilot.init) }
-            guard !pilots.isEmpty else { return false }
+            guard let mine = pilots.first else { return false }
+            mine.onSecond = { markReady(seconds: $0) }
         case let ("over", game?):
             guard let host = startMatch(game, in: model),
                   let runtime = host.phase.runtime as? any DebugPilotable else { return false }
