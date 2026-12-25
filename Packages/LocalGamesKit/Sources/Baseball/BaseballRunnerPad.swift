@@ -54,6 +54,8 @@ struct RunnerPad: View {
     typealias L = SpoonBallActionLayout
 
     var body: some View {
+        // What the pad says, a few times a second. What moves on it (the picker's dots, the edge arrows, the "Go!"
+        // beat) runs on its own timeline at the display's rate, so the rest isn't laid out again for it.
         TimelineView(.animation(minimumInterval: 1 / 15)) { _ in
             let now = clock.now()
             let moment = L.RunnerMoment(client.view?.phase ?? .play)
@@ -79,7 +81,7 @@ struct RunnerPad: View {
                 // On a live play the words are up top only (`SpoonBallHUD`'s runner line), not in a pill over the
                 // button in the thumb's corner, where it hid the runners the camera frames there.
                 VStack(alignment: .trailing, spacing: L.hintGap) {
-                    rightThumb(go: go, back: nil, now: now, toggles: moment == .play)
+                    rightThumb(go: go, back: nil, toggles: moment == .play)
                         .opacity(moment == .play && toggle == nil ? 0 : 1)
                 }
                 .padding(.trailing, L.runMargin)
@@ -156,9 +158,8 @@ struct RunnerPad: View {
     }
 
     /// Run, and Back beside it (a little higher, along the thumb's arc) when it is shown.
-    private func rightThumb(go: RunnerButton, back: RunnerButton?, now: Double, toggles: Bool) -> some View {
-        let pulse: CGFloat = go.urgent && !reduceMotion ? 1 + 0.06 * CGFloat(sin(now * 8)) : 1
-        return HStack(alignment: .bottom, spacing: L.runGap) {
+    private func rightThumb(go: RunnerButton, back: RunnerButton?, toggles: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: L.runGap) {
             if let back {
                 SpoonBallKit.ActionButton(back.word, systemImage: "arrow.left", emphasis: .secondary,
                                           tint: tint.color, size: L.backSide, spoken: back.title) {
@@ -172,17 +173,17 @@ struct RunnerPad: View {
             // a firm tap, the moment a tag-up is allowed.
             // A throw on its way to the bag, or too far to make it: quiet, on the plate, a warning sign (a tap
             // still sends them).
-            SpoonBallKit.ActionButton(go.word,
-                                      systemImage: go.urgent ? "figure.run" : go.waiting ? "hourglass"
-                                          : go.warning != nil ? "exclamationmark.triangle.fill"
-                                          : go.word.hasPrefix("Back") ? "arrow.left" : "arrow.right",
-                                      emphasis: go.waiting || go.warning != nil ? .secondary : .primary,
-                                      tint: go.urgent ? SpoonBallKit.Palette.best : tint.color, size: L.primarySide,
-                                      spoken: go.title) {
-                if toggles { sendToggle() } else { send(go: true) }
-            }
-            .disabled(!go.enabled)
-            .scaleEffect(pulse)
+            Pulsing(isOn: go.urgent && !reduceMotion, clock: clock, content:
+                SpoonBallKit.ActionButton(go.word,
+                                          systemImage: go.urgent ? "figure.run" : go.waiting ? "hourglass"
+                                              : go.warning != nil ? "exclamationmark.triangle.fill"
+                                              : go.word.hasPrefix("Back") ? "arrow.left" : "arrow.right",
+                                          emphasis: go.waiting || go.warning != nil ? .secondary : .primary,
+                                          tint: go.urgent ? SpoonBallKit.Palette.best : tint.color, size: L.primarySide,
+                                          spoken: go.title) {
+                    if toggles { sendToggle() } else { send(go: true) }
+                }
+                .disabled(!go.enabled))
             .sensoryFeedback(trigger: go.urgent) { _, on in on ? SensoryFeedback.impact(weight: .heavy) : nil }
             .animation(AppTheme.Motion.state, value: go.urgent)
         }
@@ -197,6 +198,20 @@ struct RunnerPad: View {
     private func send(go: Bool) {
         guard !clock.isPaused else { return }   // paused: touches don't count
         if let action = client.sendRun(go: go, at: clock.now()) { onAction(action) }
+    }
+}
+
+/// `content` swelling and easing back a little while `isOn` (the "Go!" on a tag-up), at the display's rate: only its
+/// scale is worked out each frame.
+private struct Pulsing<Content: View>: View {
+    let isOn: Bool
+    let clock: SystemClock
+    let content: Content
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !isOn)) { _ in
+            content.scaleEffect(isOn ? 1 + 0.06 * CGFloat(sin(clock.now() * 8)) : 1)
+        }
     }
 }
 
