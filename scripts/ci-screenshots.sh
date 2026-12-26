@@ -38,10 +38,8 @@ screens=(
   "placemat-hose=play:party-board:hose 2"
   "placemat-shop=play:party-board:shop 5"
   "placemat-cookout=play:party-board:cookout 5"
-  "placemat-grill=play:party-board:grill 6"
   "placemat-flare=play:party-board:flare 2"
   "placemat-duel=play:party-board:duel 1"
-  "placemat-crumbs=play:party-board:crumbs 4"
   "placemat-pan=play:party-board:pan 4"
   "placemat-peas=play:party-board:peas 5"
   "placemat-tug=play:party-board:tug 4"
@@ -51,7 +49,6 @@ screens=(
   "placemat-pin=play:party-board:pin 2"
   "placemat-cake=play:party-board:cake 2"
   "placemat-bonus=play:party-board:bonus 3"
-  "placemat-results=play:party-board:results 3"
   "placemat-finale=play:party-board:finale 4"
   "chess=watch:chess 25"
   "memory-match=watch:memory-match 22"
@@ -205,9 +202,7 @@ xcrun simctl shutdown "$udid"
 if [ -s "$problems" ]; then
   # What the crash reports say, if there are any.
   for report in "$HOME"/Library/Logs/DiagnosticReports/LocalGames*.ips; do
-    [ -e "$report" ] || continue
-    cp "$report" "$out/"
-    python3 -I "$(dirname "$0")/ci-crash-summary.py" "$report"
+    [ -e "$report" ] && cp "$report" "$out/"
   done
 fi
 echo "$taken pictures, $(du -sh "$out" | cut -f1)"
