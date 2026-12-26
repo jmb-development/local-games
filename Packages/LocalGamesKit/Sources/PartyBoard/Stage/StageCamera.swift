@@ -161,9 +161,14 @@ public enum StageCamera {
 
     /// The map's trick: every space it reaches, and where it leaves people.
     public static func trick(_ map: BoardMap, in frame: StageFrame) -> StagePose {
-        var spaces = map.spaces.filter(\.isRisky).map(\.id)
-        switch map.trick { case let .wash(to): spaces.append(to) }
+        let spaces = map.spaces.filter(\.isRisky).map(\.id) + [map.trick.to]
         return fit(spaces.flatMap { person(at: map[$0].position) }, azimuth: 0.1, elevation: 0.6, in: frame)
+    }
+
+    /// The map's gate: what is behind it, and where it lets people out.
+    public static func gate(_ map: BoardMap, in frame: StageFrame) -> StagePose {
+        let spaces = map.spaces.filter(\.isRisky).map(\.id) + (map.gate.map { [$0.out] } ?? [])
+        return fit(spaces.flatMap { person(at: map[$0].position, height: dieHeight) }, azimuth: 0.1, elevation: 0.6, in: frame)
     }
 
     /// Someone and what they have met (a spoon, a shop, a rival), close.

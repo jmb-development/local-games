@@ -55,8 +55,11 @@ final class MatchScene {
     private var arrows: [Entity] = []
     private var thief: Entity?
     private var thiefAt: Double?
-    /// When the flood began.
-    private var floodAt: Double?
+    /// When the map's trick went off (the flood, the flare).
+    private var trickAt: Double?
+    /// How far the grill's lid is up, 0 to 1, and when it was told to come down with people in there.
+    private var lidUp: Double?
+    private var gateAt: Double?
     /// "+3" and the like, on their way up.
     private lazy var words = StageWords()
     /// When the shot last changed, and which it is.
@@ -173,7 +176,7 @@ final class MatchScene {
             flight = nil
             for spoon in spoons { Self.stand(of: spoon, shows: true) }
             rolledAt = nil
-            floodAt = nil
+            trickAt = nil
             placeSpoons(new)
             shot = nil
             control.showsMap = false
@@ -252,13 +255,24 @@ final class MatchScene {
                 }
             }
         case .trick:
-            floodAt = time
+            trickAt = time
             for id in note.swept ?? [] {
                 guard let to = new.space(of: id), let from = people[id]?.position else { continue }
-                // Up on the water, then carried to the bank.
-                let up = from + [0, 5, 0]
-                people[id]?.go(StageWalk(legs: [.init(from: from, to: up, step: .slide, seconds: 0.7),
-                                                .init(from: up, to: footing(to), step: .slide, seconds: 1.3)], start: time + 0.55))
+                switch map.trick {
+                case .wash:
+                    // Up on the water, then carried to the bank.
+                    let up = from + [0, 5, 0]
+                    people[id]?.go(StageWalk(legs: [.init(from: from, to: up, step: .slide, seconds: 0.7),
+                                                    .init(from: up, to: footing(to), step: .slide, seconds: 1.3)], start: time + 0.55))
+                case .fling:
+                    people[id]?.go(StageWalk(legs: [.init(from: from, to: footing(to), step: .launch, seconds: 1.5)], start: time + 0.6))
+                }
+            }
+        case .gate:
+            gateAt = time
+            for (k, id) in (note.swept ?? []).enumerated() {
+                guard let to = new.space(of: id), let from = people[id]?.position else { continue }
+                people[id]?.go(StageWalk(legs: [.init(from: from, to: footing(to), step: .launch, seconds: 0.8)], start: time + 0.1 + Double(k) * 0.08))
             }
         default: break
         }
@@ -308,6 +322,7 @@ final class MatchScene {
         updateDice(input)
         updateSpoons()
         updateWater(input)
+        updateGrill(input, dt: dt)
         updateThief()
         words.update(time: time)
         good.update(time: time, dt: dt)
@@ -377,21 +392,50 @@ final class MatchScene {
         guard let water = stage?.water else { return }
         let calmLevel = CounterScenery.calmWater
         var level = calmLevel + Float(sin(time * 1.1)) * 0.12
-        if let start = floodAt {
+        if let start = trickAt {
             let age = time - start
             let up = Float(min(age / 0.8, 1)), down = Float(min(max((age - 2.3) / 0.9, 0), 1))
             let rise = up * up * (3 - 2 * up) * (1 - down * down * (3 - 2 * down))
             level += rise * (CounterScenery.floodWater - calmLevel) + Float(sin(time * 9)) * 0.3 * rise
-            if age > 3.3 { floodAt = nil }
+            if age > 3.3 { trickAt = nil }
         } else if input.trickSet {
             level += 1.6 + Float(sin(time * 7)) * 0.35
         }
         water.position.y = level
         // The tap runs while it gurgles and floods.
         if let stream = stage?.stream {
-            Self.show(stream, input.trickSet || floodAt != nil)
-            let wide: Float = floodAt != nil ? 1.6 : 0.8 + 0.12 * Float(sin(time * 17))
+            Self.show(stream, input.trickSet || trickAt != nil)
+            let wide: Float = trickAt != nil ? 1.6 : 0.8 + 0.12 * Float(sin(time * 17))
             stream.scale = [wide, 1, wide]
+        }
+    }
+
+    /// The grill: its lid up or down, the coals glowing once they are set off, and the flare.
+    private func updateGrill(_ input: StageInput, dt: Double) {
+        guard let lid = stage?.lid else { return }
+        let goal = map.isShut(round: input.round) ? 0.0 : 1
+        var up = lidUp ?? goal
+        // Nobody is shut in: it waits while they jump out.
+        if gateAt.map({ time - $0 > 0.7 }) ?? true { up += min(max(goal - up, -dt / 0.55), dt / 0.8) }
+        lidUp = up
+        // Comes down like something heavy, goes up easily.
+        let eased = goal == 0 ? 1 - (1 - up) * (1 - up) : up * up * (3 - 2 * up)
+        lid.orientation = simd_quatf(angle: -CookoutScenery.lidUp * Float(eased), axis: [1, 0, 0])
+        if let embers = stage?.embers {
+            Self.show(embers, input.trickSet || trickAt != nil)
+            embers.scale = [1, 1 + 0.12 * Float(sin(time * 6)), 1]
+        }
+        if let flames = stage?.flames {
+            var tall = input.trickSet ? 0.22 + 0.05 * Float(sin(time * 9)) : 0
+            if let start = trickAt {
+                let age = time - start
+                tall = Float(min(age / 0.25, 1) * min(max((2.4 - age) / 0.8, 0), 1)) * (1.5 + 0.18 * Float(sin(time * 21)))
+                if age > 2.4 { trickAt = nil }
+            }
+            // Under a shut lid it stays in the box.
+            if up < 0.5 { tall = min(tall, 0.2) }
+            Self.show(flames, tall > 0.02)
+            flames.scale = [1, max(tall, 0.02), 1]
         }
     }
 
@@ -433,6 +477,7 @@ final class MatchScene {
         case let .meeting(id, other): goal = StageCamera.meeting(feet(id, input), [other], on: map, in: frame)
         case let .pair(a, b): goal = StageCamera.meeting(feet(a, input), [feet(b, input)], height: StageCamera.personHeight, reach: 4, on: map, in: frame)
         case .trick: goal = StageCamera.trick(map, in: frame)
+        case .gate: goal = StageCamera.gate(map, in: frame)
         }
         if calm { pace *= 0.7 }
         let pose = spring.pose == nil ? goal : spring.step(to: goal, dt: dt, pace: pace)

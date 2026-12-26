@@ -21,7 +21,9 @@ public.ev.m:str
 public.ev.o:str
 public.ev.p:str
 public.ev.q:num
+public.ev.s:num
 public.ev.t:str
+public.ev.w[]:str
 public.g[]:num
 public.m:str
 public.ms:num

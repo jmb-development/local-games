@@ -131,7 +131,7 @@ struct BoardTray: View {
                 .accessibilityHint(Text(item.blurb))
             }
             if me?.items.isEmpty != false {
-                Text(myTurn ? "Lunch bags and the pantry give you items to use here" : "Items you pick up go here")
+                Text(myTurn ? "Lunch bags and \(context.publicView.words.shop) give you items to use here" : "Items you pick up go here")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .lineLimit(2)
@@ -216,7 +216,7 @@ struct BoardTray: View {
                 Button("Walk on") { pick(nil) }.buttonStyle(.capsuleSecondary)
             }
         case .shop:
-            panel("The pantry", detail: "You have \(me?.crumbs ?? 0) crumbs") {
+            panel(context.publicView.words.shop.capitalisedFirst, detail: "You have \(me?.crumbs ?? 0) crumbs") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
                     ForEach(Array(ask.options.enumerated()), id: \.offset) { k, option in
                         if let item = option.item {
@@ -227,7 +227,7 @@ struct BoardTray: View {
                 Button("Nothing today") { pick(nil) }.buttonStyle(.capsuleSecondary)
             }
         case .thief:
-            panel("The Mouse will rob someone for you", detail: "You have \(me?.crumbs ?? 0) crumbs") {
+            panel("The \(context.publicView.words.thief) will rob someone for you", detail: "You have \(me?.crumbs ?? 0) crumbs") {
                 ForEach([false, true], id: \.self) { forSpoon in
                     let offers = ask.options.enumerated().filter { ($0.element.spoon ?? false) == forSpoon }
                     if let price = offers.first?.element.price {

@@ -19,7 +19,7 @@ public struct BoardMap: Sendable, Identifiable {
         case bag
         /// Salt and pepper: a duel with a rival.
         case duel
-        /// The map's own trick (on the counter, the tap).
+        /// The map's own trick (on the counter, the tap; at the cookout, the coals).
         case trick
         /// A fortune cookie: something good, bad or odd.
         case fortune
@@ -47,16 +47,46 @@ public struct BoardMap: Sendable, Identifiable {
         public let position: SIMD3<Double>
         /// The ways on: one, or at a fork two.
         public var exits: [Exit]
-        /// On a surface the map's trick washes clean (the counter's spoon bridge).
+        /// On the part of the map its trick clears and its gate shuts off (the spoon bridge, the grill).
         public let isRisky: Bool
 
         public var isFork: Bool { exits.count > 1 }
     }
 
     /// What the map does to people when someone lands on its trick space. It is always told one turn ahead.
+    /// Everyone on a risky space ends up at `to`, and traps there are gone.
     public enum Trick: Sendable, Hashable {
-        /// Everyone on a risky space is carried off to `to`, and traps there are washed away.
+        /// Carried off on water.
         case wash(to: Int)
+        /// Thrown through the air.
+        case fling(to: Int)
+
+        public var to: Int {
+            switch self { case let .wash(to), let .fling(to): return to }
+        }
+    }
+
+    /// The way over the risky spaces opens and shuts, `every` so many rounds, open first. Shut, nobody can go in, and
+    /// whoever is still in there when it shuts comes out at `out`.
+    public struct Gate: Sendable, Hashable {
+        public let every: Int
+        public let out: Int
+        /// What the table reads when it shuts and when it opens.
+        public let shuts: String, opens: String
+        /// Under those: the way that is closed, and the people it let out.
+        public let closed: String, open: String, letOut: String
+    }
+
+    /// What this map calls its things.
+    public struct Words: Sendable, Hashable {
+        /// "the pantry", and the greeting there.
+        public let shop: String
+        /// "Mouse", after "the" or "The".
+        public let thief: String
+        /// The trick set going, set going again, and what to do about it.
+        public let trickSet: String, trickAlready: String, trickWarning: String
+        /// The trick going off, with someone there and with nobody.
+        public let trick: String, caught: String, missed: String
     }
 
     /// Something with a place of its own beside a space: a golden spoon's stand, the shop, the thief. A piece passing
@@ -88,6 +118,8 @@ public struct BoardMap: Sendable, Identifiable {
     public let shops: [Stop]
     public let thieves: [Stop]
     public let trick: Trick
+    public var gate: Gate?
+    public let words: Words
     /// The ways at forks, by the space each starts with.
     public let signs: [Int: Sign]
     /// The middle and half size (x, z) of what the whole-map shot holds.
@@ -97,7 +129,7 @@ public struct BoardMap: Sendable, Identifiable {
     public subscript(_ id: Int) -> Space { spaces[id] }
 
     /// Every map, by id; the state and the views carry the id.
-    public static let all: [BoardMap] = [.counter]
+    public static let all: [BoardMap] = [.counter, .cookout]
     public static func named(_ id: String) -> BoardMap { all.first { $0.id == id } ?? .counter }
 
     /// Seconds a piece takes over one step.
@@ -106,6 +138,14 @@ public struct BoardMap: Sendable, Identifiable {
         case .hop: return 0.28
         case .launch, .slide: return 0.95
         }
+    }
+
+    /// Whether the map's gate is shut in `round` (1-based).
+    public func isShut(round: Int) -> Bool { gate.map { (max(round, 1) - 1) / $0.every % 2 == 1 } ?? false }
+
+    /// The ways on from `space`: with the gate shut, none goes in there from outside.
+    public func ways(from space: Int, shut: Bool) -> [Exit] {
+        shut && !spaces[space].isRisky ? spaces[space].exits.filter { !spaces[$0.to].isRisky } : spaces[space].exits
     }
 
     /// The way from `space` to `next`, if they join.
@@ -117,14 +157,14 @@ public struct BoardMap: Sendable, Identifiable {
     }
 
     /// How many hops from `start` until a piece first arrives at `goal` by the shortest way; standing on it already
-    /// counts a whole trip round. Nil if it can't be reached.
-    public func hops(from start: Int, to goal: Int) -> Int? {
+    /// counts a whole trip round. Nil if it can't be reached. `shut`: the gate is.
+    public func hops(from start: Int, to goal: Int, shut: Bool = false) -> Int? {
         var seen: Set<Int> = [], edge = [start], steps = 0
         while !edge.isEmpty {
             steps += 1
             var next: [Int] = []
             for id in edge {
-                for exit in spaces[id].exits where !seen.contains(exit.to) {
+                for exit in ways(from: id, shut: shut) where !seen.contains(exit.to) {
                     if exit.to == goal { return steps }
                     seen.insert(exit.to)
                     next.append(exit.to)
@@ -136,8 +176,8 @@ public struct BoardMap: Sendable, Identifiable {
     }
 
     /// Hops to `goal` going out of `start` by `exit`.
-    public func hops(from start: Int, by exit: Exit, to goal: Int) -> Int? {
-        exit.to == goal ? 1 : hops(from: exit.to, to: goal).map { $0 + 1 }
+    public func hops(from start: Int, by exit: Exit, to goal: Int, shut: Bool = false) -> Int? {
+        exit.to == goal ? 1 : hops(from: exit.to, to: goal, shut: shut).map { $0 + 1 }
     }
 
     // MARK: Writing a map

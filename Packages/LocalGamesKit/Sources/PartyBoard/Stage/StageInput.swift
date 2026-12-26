@@ -58,6 +58,8 @@ public enum StageShotKind: Equatable, Sendable {
     case close(PlayerID)
     /// The map's trick going off.
     case trick
+    /// The map's gate opening or shutting.
+    case gate
 
     public static func now(_ input: StageInput) -> StageShotKind {
         let map = BoardMap.named(input.map)
@@ -88,6 +90,7 @@ public enum StageShotKind: Equatable, Sendable {
             guard let note = input.note else { return input.turn.map { .close($0) } ?? .overview }
             switch note.moment {
             case .trick: return .trick
+            case .gate: return .gate
             case .trickSet: return .overview
             case .duel, .swap:
                 if let a = note.player, let b = note.other { return .pair(a, b) }

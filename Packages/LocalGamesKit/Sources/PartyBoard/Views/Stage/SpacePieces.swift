@@ -16,6 +16,7 @@ enum SpacePieces {
     enum Paint {
         static let bag = HexColor(0x3F9AA0)
         static let trick = HexColor(0x2F62C4)
+        static let fire = HexColor(0xE0702A)
         static let fortune = HexColor(0xC0352F)
         static let duel = HexColor(0x4A4440)
         static let paperBag = HexColor(0xC99A62)
@@ -41,7 +42,7 @@ enum SpacePieces {
         }
     }
 
-    static func add(_ kind: BoardMap.Kind, at p: SIMD3<Float>, seed: Int, to batch: inout KitchenBatch) {
+    static func add(_ kind: BoardMap.Kind, at p: SIMD3<Float>, seed: Int, trick: BoardMap.Trick, to batch: inout KitchenBatch) {
         let turn = Float(seed) * 1.7
         switch kind {
         case .start: napkin(at: p, to: &batch)
@@ -55,8 +56,14 @@ enum SpacePieces {
             shaker(KitchenPalette.chalk, at: p + [-1.45, 1.1, -1], to: &batch)
             shaker(KitchenPalette.rubber, at: p + [1.45, 1.1, -1], to: &batch)
         case .trick:
-            coaster(Paint.trick, at: p, to: &batch)
-            drop(at: p + [0, 1.15, 0], to: &batch)
+            switch trick {
+            case .wash:
+                coaster(Paint.trick, at: p, to: &batch)
+                drop(at: p + [0, 1.15, 0], to: &batch)
+            case .fling:
+                coaster(Paint.fire, at: p, to: &batch)
+                flame(at: p + [0, 1.15, 0], to: &batch)
+            }
         case .fortune:
             coaster(Paint.fortune, at: p, to: &batch)
             fortuneCookie(at: p + [0, 1.1, -1], turn: sin(turn) * 0.5, to: &batch)
@@ -153,6 +160,16 @@ enum SpacePieces {
         }
         batch.add("steel", KitchenMaterial.steel) {
             $0.lathe([[0.86, 2.85], [0.95, 2.95], [0.95, 3.4], [0.6, 3.95], [0, 4.1]], segments: 20, place: Place(at: p))
+        }
+    }
+
+    /// A flat flame, tip to the back: this space sets the coals going.
+    static func flame(at p: SIMD3<Float>, to batch: inout KitchenBatch) {
+        let outline: [SIMD2<Float>] = [[0, -2.7], [0.9, -1.5], [1.35, -0.9], [1.75, 0.2], [1.5, 1.3], [0.7, 2], [-0.7, 2], [-1.5, 1.3], [-1.75, 0.2],
+                                       [-1.45, -0.8], [-1.0, -1.35], [-0.55, -0.9]]
+        batch.add("flameOuter", KitchenMaterial.toyPaint(HexColor(0xFFD24A))) { $0.plate(outline, height: 0.35, place: Place(at: p)) }
+        batch.add("flameInner", KitchenMaterial.toyPaint(HexColor(0xFFF3C4))) {
+            $0.plate(outline.map { [$0.x * 0.5, $0.y * 0.5 + 0.8] }, height: 0.5, place: Place(at: p))
         }
     }
 

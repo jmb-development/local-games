@@ -23,8 +23,8 @@ extension PartyBoard.PublicView {
             switch ask?.kind {
             case .fork: return (say("Which way?", "{A} is picking a way"), "\(stepsLeft) \(stepsLeft == 1 ? "hop" : "hops") left")
             case .spoon: return (say("Buy the golden spoon?", "{A} reached the golden spoon"), nil)
-            case .shop: return (say("Welcome to the pantry", "{A} is shopping"), nil)
-            case .thief: return (say("Who should the Mouse rob?", "{A} is talking to the Mouse"), nil)
+            case .shop: return (say("Welcome to \(words.shop)", "{A} is shopping"), nil)
+            case .thief: return (say("Who should the \(words.thief) rob?", "{A} is talking to the \(words.thief)"), nil)
             case .duel: return (say("Pick someone to duel", "{A} is picking a rival"), nil)
             case nil: return ("", nil)
             }
@@ -59,4 +59,9 @@ extension PartyBoard.PublicView {
         let sign = map.signs[next] ?? .init(title: "This way", symbol: "arrow.up")
         return (sign.title, sign.symbol, hopsToSpoon(from: from, by: exit) ?? 0)
     }
+}
+
+extension String {
+    /// "the pantry" at the start of a line.
+    var capitalisedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

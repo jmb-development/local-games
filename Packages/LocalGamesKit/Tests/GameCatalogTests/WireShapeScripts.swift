@@ -2,6 +2,7 @@ import Foundation
 import GameCore
 import RealtimeKit
 @testable import Baseball
+@testable import PartyBoard
 @testable import PerkDuel
 
 /// Messages a run of computer players doesn't send, played out by hand so the recorded shape has them too.
@@ -12,8 +13,33 @@ enum WireShapeScripts {
             try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() + spoonBallStick()
                 + spoonBallStickBobble() + spoonBallRundown()
         },
+        "party-board": { try placematMoments() },
         "splat-pack": { try splatPackFourAtTheTable() },
     ]
+
+    /// Placemat Party's rarer notes, whichever map and luck the recorded match draws: an item found, a trap sprung, a
+    /// duel, and people moved by the map.
+    static func placematMoments() throws -> [(Data, String)] {
+        typealias P = PartyBoard
+        let players = [PlayerInfo].sample(3)
+        func note(_ happen: (inout P.State, PlayerID, PlayerID) -> Void) throws -> (Data, String) {
+            var state = P.initialState(players: players, seed: 7)
+            state.mapID = BoardMap.cookout.id
+            state.turn = state.active[0]
+            state.racers[state.active[0]]?.space = 24
+            happen(&state, state.active[0], state.active[1])
+            return (try GameCoding.encoder.encode(P.publicView(state)), "public")
+        }
+        return [
+            try note { s, _, _ in _ = P.land(&s) },
+            try note { s, me, rival in
+                s.traps = [P.Trap(space: 24, owner: rival)]
+                _ = P.springTrap(&s, me)
+            },
+            try note { s, me, rival in _ = P.duel(&s, me, rival) },
+            try note { s, _, _ in _ = P.trickGoesOff(&s) },
+        ]
+    }
 
     /// Splat Pack with four at the table: a round on a map's wider cut (`wd`), with a splat on the floor (`k`). The
     /// recorded run is one phone and one computer player, which never plays a wider cut.

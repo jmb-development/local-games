@@ -24,6 +24,8 @@ extension PartyBoard {
         case rush
         /// A minigame's own screen.
         case crumbs, pan, peas, tug
+        /// The cookout: your turn, at the fork by the grill, on the cooler, the lid coming down and the coals flaring.
+        case cookout, grill, raccoon, lid, flare
         /// How a minigame went.
         case results
         /// The end.
@@ -49,7 +51,28 @@ extension PartyBoard {
         s.racers[me]?.spoons = 1
         s.racers[me]?.items = [.doubleDice, .cup]
         s.turn = me
+        if [.cookout, .grill, .raccoon, .lid, .flare].contains(staging) {
+            s.mapID = BoardMap.cookout.id
+            for (k, id) in others.enumerated() { s.racers[id]?.space = [25, 14, 3, 30, 20][k % 5] }
+            s.traps = others.prefix(1).map { Trap(space: 13, owner: $0) }
+            s.racers[me]?.space = 10
+            s.round = 2
+        }
         switch staging {
+        case .cookout: setPhase(&s, .roll, for: rollTimeout)
+        case .grill: arrive(me, from: 11, steps: 5, &s)
+        case .raccoon:
+            s.racers[me]?.crumbs = 38
+            arrive(me, from: 32, steps: 3, &s)
+        case .lid, .flare:
+            s.racers[me]?.space = 24
+            if staging == .lid {
+                s.round = 3
+                _ = beginRound(&s)
+            } else {
+                s.trickIn = 0
+                _ = trickGoesOff(&s)
+            }
         case .turn: setPhase(&s, .roll, for: rollTimeout)
         case .fork: arrive(me, from: 9, steps: 3, &s)
         case .shop: arrive(me, from: 5, steps: 3, &s)

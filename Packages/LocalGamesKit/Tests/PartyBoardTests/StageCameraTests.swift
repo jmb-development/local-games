@@ -39,9 +39,8 @@ final class StageCameraTests: XCTestCase {
 
     /// People stay big enough to know: at least a seventh of the free height while they walk, on a phone.
     func testPeopleReadOnAPhone() {
-        let map = BoardMap.counter
         for frame in frames.prefix(3) {
-            for space in map.spaces {
+            for (map, space) in BoardMap.all.flatMap({ map in map.spaces.map { (map, $0) } }) {
                 let feet = space.position
                 let roll = StageCamera.roll(space.id, on: map, in: frame)
                 let walk = StageCamera.walk(feet, toward: map[space.exits[0].to].position, on: map, in: frame)

@@ -138,7 +138,16 @@ public enum PartyBoard: GameDefinition {
             .init(id: "full", title: "Full", detail: "Ten rounds, about 15 to 20 minutes."),
         ], defaultChoice: "full")
 
-    public static var settings: [GameSetting] { [lengthSetting] }
+    /// Which kitchen the match is in. "surprise" draws one.
+    public static let mapSetting = GameSetting(
+        id: "map", title: "Map",
+        choices: [
+            .init(id: "surprise", title: "Surprise", detail: "A different map every time, drawn when you start."),
+            .init(id: BoardMap.counter.id, title: "Counter", detail: "The kitchen counter. Mind the sink: it floods."),
+            .init(id: BoardMap.cookout.id, title: "Cookout", detail: "The picnic table. The grill lid opens and shuts, and the coals flare."),
+        ], defaultChoice: "surprise")
+
+    public static var settings: [GameSetting] { [mapSetting, lengthSetting] }
 
     // MARK: - Phases
 
@@ -284,6 +293,8 @@ public enum PartyBoard: GameDefinition {
 
         public func racer(_ id: PlayerID) -> Racer { racers[id] ?? Racer() }
         public var map: BoardMap { .named(mapID) }
+        /// The map's gate is shut this round.
+        public var isGateShut: Bool { map.isShut(round: round) }
         public var isRush: Bool { PartyBoard.isRush(round: round, of: totalRounds) }
     }
 
@@ -369,7 +380,7 @@ public enum PartyBoard: GameDefinition {
     /// What kind of thing a note is about; the stage picks its camera move and effect by it.
     public enum Moment: String, Codable, Sendable, Hashable, CaseIterable {
         case start, crumbs, spill, bag, fortune, trickSet, trick, trapSet, trap, blocked, swap, butter, bought, spoon,
-             theft, spoonTheft, duel, rush
+             theft, spoonTheft, duel, rush, gate
     }
 
     /// One line of a note. Every phone shows the same event, so the text is a template phrased per viewer:
@@ -404,7 +415,7 @@ public enum PartyBoard: GameDefinition {
         public var dice: [Int]?
         /// The space it happened on, when that isn't where `player` now stands.
         public var space: Int?
-        /// Everyone the map's trick moved.
+        /// Everyone the map's trick or gate moved.
         public var swept: [PlayerID]?
         enum CodingKeys: String, CodingKey {
             case seq = "q", moment = "m", player = "p", other = "b", title = "t", lines = "l", tone = "o", crumbs = "c",
@@ -501,14 +512,16 @@ public enum PartyBoard: GameDefinition {
         }
 
         public func seat(_ id: PlayerID) -> SeatView? { seats.first { $0.id == id } }
+        /// What this match's map calls its things.
+        public var words: BoardMap.Words { BoardMap.named(map).words }
         public var isRush: Bool { PartyBoard.isRush(round: round, of: totalRounds) }
 
         /// How many hops from `space` (going by `exit`, at a fork) to the nearest golden spoon.
         public func hopsToSpoon(from space: Int, by exit: BoardMap.Exit? = nil) -> Int? {
-            let map = BoardMap.named(self.map)
+            let map = BoardMap.named(self.map), shut = map.isShut(round: round)
             return spoons.compactMap { index in
                 let goal = map.spoonStops[index].space
-                return exit.map { map.hops(from: space, by: $0, to: goal) } ?? map.hops(from: space, to: goal)
+                return exit.map { map.hops(from: space, by: $0, to: goal, shut: shut) } ?? map.hops(from: space, to: goal, shut: shut)
             }.min()
         }
     }

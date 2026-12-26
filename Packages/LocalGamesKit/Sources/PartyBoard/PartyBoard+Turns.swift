@@ -7,7 +7,7 @@ extension PartyBoard {
     // MARK: - Setup
 
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
-        initialState(players: players, seed: seed, settings: [:])
+        initialState(players: players, seed: seed, settings: [mapSetting.id: BoardMap.counter.id])
     }
 
     public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
@@ -25,11 +25,16 @@ extension PartyBoard {
             ids.append(p.id)
             names[p.id] = p.name
         }
-        // In Learn the person goes first; otherwise the order is drawn.
-        if !GameSetting.isLesson(settings) { ids = rng.shuffled(ids) }
+        // In Learn the person goes first, on the counter; otherwise the order is drawn, and the map if they want.
+        var map = BoardMap.counter.id
+        if !GameSetting.isLesson(settings) {
+            ids = rng.shuffled(ids)
+            map = mapSetting.value(in: settings)
+            if !BoardMap.all.contains(where: { $0.id == map }) { map = rng.element(of: BoardMap.all)?.id ?? BoardMap.counter.id }
+        }
         var state = State(rng: rng, seats: ids, names: names, active: ids,
                           racers: Dictionary(uniqueKeysWithValues: ids.map { ($0, Racer()) }),
-                          mapID: BoardMap.counter.id,
+                          mapID: map,
                           totalRounds: lengthSetting.value(in: settings) == "short" ? shortRounds : fullRounds)
         state.spoons = [0]
         if ids.count < info.minPlayers {
@@ -194,7 +199,8 @@ extension PartyBoard {
     static func beginRound(_ state: inout State) -> [GameEffect] {
         state.movedThisRound = []
         for id in state.active { state.racers[id]?.side = nil }
-        return nextTurn(&state)
+        state.turn = nil
+        return turnGate(&state) ?? nextTurn(&state)
     }
 
     /// The next player who hasn't moved this round, or the minigame.
@@ -250,8 +256,8 @@ extension PartyBoard {
             }
         }
         guard state.stepsLeft > 0 else { return land(&state) }
-        let space = state.map[state.racer(me).space]
-        if space.isFork { return put(&state, .fork, space.exits.map { Ask.Option(to: $0.to) }) }
+        let ways = state.map.ways(from: state.racer(me).space, shut: state.isGateShut)
+        if ways.count > 1 { return put(&state, .fork, ways.map { Ask.Option(to: $0.to) }) }
         walk(&state, firstStep: nil)
         return []
     }
@@ -259,12 +265,13 @@ extension PartyBoard {
     /// Hops until the steps run out, a fork, or a space where something stands.
     static func walk(_ state: inout State, firstStep: Int?) {
         guard let me = state.turn else { return }
-        let map = state.map
+        let map = state.map, shut = state.isGateShut
         var at = state.racer(me).space
         var path = [at]
         var chosen = firstStep
         while state.stepsLeft > 0 {
-            guard let next = chosen ?? (map[at].isFork ? nil : map[at].exits.first?.to) else { break }
+            let ways = map.ways(from: at, shut: shut)
+            guard let next = chosen ?? (ways.count > 1 ? nil : ways.first?.to) else { break }
             chosen = nil
             at = next
             path.append(at)
@@ -336,7 +343,7 @@ extension PartyBoard {
             let map = state.map, from = state.racer(me).space
             func far(_ option: Ask.Option) -> Int {
                 guard let to = option.to, let exit = map.exit(from: from, to: to) else { return .max }
-                return state.spoons.compactMap { map.hops(from: from, by: exit, to: map.spoonStops[$0].space) }.min() ?? .max
+                return state.spoons.compactMap { map.hops(from: from, by: exit, to: map.spoonStops[$0].space, shut: state.isGateShut) }.min() ?? .max
             }
             return ask.options.min { far($0) < far($1) }
         case .spoon: return ask.options.first

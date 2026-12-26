@@ -153,7 +153,7 @@ public struct PartyBoardBot: GameBot {
 
     /// Rough worth in crumbs of going `option`'s way with the steps left.
     func value(_ option: PartyBoard.Ask.Option, _ v: PartyBoard.PublicView, _ mine: PartyBoard.SeatView) -> Double {
-        let map = BoardMap.named(v.map)
+        let map = BoardMap.named(v.map), shut = map.isShut(round: v.round)
         guard let to = option.to, let exit = map.exit(from: mine.space, to: to) else { return 0 }
         let hops = Double(v.hopsToSpoon(from: mine.space, by: exit) ?? 40)
         let rich = mine.crumbs + 4 >= PartyBoard.spoonPrice
@@ -162,7 +162,7 @@ public struct PartyBoardBot: GameBot {
         // Where the steps left end, taking the first way at any later fork.
         var at = to
         for step in 0..<max(1, v.stepsLeft) {
-            if step > 0 { at = map[at].exits[0].to }
+            if step > 0 { at = map.ways(from: at, shut: shut)[0].to }
             if v.traps.contains(where: { $0.space == at && $0.owner != me }) { worth -= Double(PartyBoard.trapCrumbs) }
         }
         switch map[at].kind {
@@ -175,7 +175,7 @@ public struct PartyBoardBot: GameBot {
         }
         // Enough for a rival's spoon, and the thief lives that way.
         if mine.crumbs >= PartyBoard.spoonTheftFee, v.seats.contains(where: { $0.id != me && $0.spoons > 0 && !$0.items.contains(.mitt) }),
-           let den = map.thieves.compactMap({ map.hops(from: mine.space, by: exit, to: $0.space) }).min() {
+           let den = map.thieves.compactMap({ map.hops(from: mine.space, by: exit, to: $0.space, shut: shut) }).min() {
             worth += 24 - 2 * Double(den)
         }
         if v.trickSet, map[at].isRisky { worth -= 8 }

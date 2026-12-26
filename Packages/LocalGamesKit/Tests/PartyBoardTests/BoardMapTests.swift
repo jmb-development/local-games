@@ -3,7 +3,7 @@ import XCTest
 
 /// What every Placemat Party map has to get right, whatever its kitchen looks like.
 final class BoardMapTests: XCTestCase {
-    private let maps = [BoardMap.counter]
+    private let maps = BoardMap.all
 
     func testEverySpaceCanBeReachedAndLeft() {
         for map in maps {

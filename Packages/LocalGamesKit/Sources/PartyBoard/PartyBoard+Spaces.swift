@@ -117,7 +117,7 @@ extension PartyBoard {
         if mittSaves(rival, &state) { return blockTheft(&state, me, rival) }
         let taken = take(state.rng.int(in: theftTake), from: rival, to: me, &state)
         state.racers[me]?.stolen += taken
-        post(&state, .theft, by: me, other: rival, "The Mouse stole \(taken) crumbs from {b}", lines: [NoteLine("{A} paid it \(theftFee)")],
+        post(&state, .theft, by: me, other: rival, "The \(state.map.words.thief) stole \(taken) crumbs from {b}", lines: [NoteLine("{A} paid it \(theftFee)")],
              tone: .good, crumbs: taken)
         show(&state, for: momentShow, then: .walk)
         return [.haptic(.heavy, players: [rival])]
@@ -129,13 +129,13 @@ extension PartyBoard {
         if mittSaves(rival, &state) { return blockTheft(&state, me, rival) }
         state.racers[rival]?.spoons -= 1
         state.racers[me]?.spoons += 1
-        post(&state, .spoonTheft, by: me, other: rival, "The Mouse stole {b's} golden spoon!", lines: [NoteLine("{A} got it")], tone: .spoon)
+        post(&state, .spoonTheft, by: me, other: rival, "The \(state.map.words.thief) stole {b's} golden spoon!", lines: [NoteLine("{A} got it")], tone: .spoon)
         show(&state, for: spoonShow, then: .walk)
         return [.haptic(.heavy, players: [rival]), .haptic(.success, players: [me])]
     }
 
     static func blockTheft(_ state: inout State, _ me: PlayerID, _ rival: PlayerID) -> [GameEffect] {
-        post(&state, .blocked, by: rival, other: me, "{A} caught the Mouse", lines: [NoteLine("The oven mitt stopped it")], tone: .good, item: .mitt)
+        post(&state, .blocked, by: rival, other: me, "{A} caught the \(state.map.words.thief)", lines: [NoteLine("The oven mitt stopped it")], tone: .good, item: .mitt)
         show(&state, for: momentShow, then: .walk)
         return [.haptic(.heavy, players: [me, rival])]
     }
@@ -204,11 +204,8 @@ extension PartyBoard {
     static func setTrick(_ state: inout State, _ me: PlayerID) -> [GameEffect] {
         let already = state.trickIn != nil
         if !already { state.trickIn = 1 }
-        switch state.map.trick {
-        case .wash:
-            post(&state, .trickSet, by: me, already ? "The tap is already gurgling" : "The tap starts to gurgle",
-                 lines: [NoteLine("It floods after the next turn. Get off the bridge")], tone: .bad)
-        }
+        let words = state.map.words
+        post(&state, .trickSet, by: me, already ? words.trickAlready : words.trickSet, lines: [NoteLine(words.trickWarning)], tone: .bad)
         show(&state, for: eventShow + 0.6, then: .endTurn)
         return already ? [] : [.haptic(.warning, players: [])]
     }
@@ -216,18 +213,31 @@ extension PartyBoard {
     /// The trick goes off between turns.
     static func trickGoesOff(_ state: inout State) -> [GameEffect] {
         state.trickIn = nil
-        let map = state.map
-        switch map.trick {
-        case let .wash(to):
-            let swept = state.active.filter { map[state.racer($0).space].isRisky }
-            for id in swept { state.racers[id]?.space = to }
-            state.traps.removeAll { map[$0.space].isRisky }
-            post(&state, .trick, by: swept.first, "The sink flooded",
-                 lines: [NoteLine(swept.isEmpty ? "Nobody was on the bridge" : "Everyone on the bridge was washed back")],
-                 tone: swept.isEmpty ? .neutral : .bad, swept: swept)
-            show(&state, for: momentShow, then: .nextTurn)
-            return [.haptic(swept.isEmpty ? .light : .heavy, players: [])]
-        }
+        let map = state.map, swept = clearRisky(&state, to: map.trick.to)
+        state.traps.removeAll { map[$0.space].isRisky }
+        post(&state, .trick, by: swept.first, map.words.trick, lines: [NoteLine(swept.isEmpty ? map.words.missed : map.words.caught)],
+             tone: swept.isEmpty ? .neutral : .bad, swept: swept)
+        show(&state, for: momentShow, then: .nextTurn)
+        return [.haptic(swept.isEmpty ? .light : .heavy, players: [])]
+    }
+
+    /// Everyone on the map's risky part goes to `to`; who they were.
+    static func clearRisky(_ state: inout State, to: Int) -> [PlayerID] {
+        let map = state.map, caught = state.active.filter { map[state.racer($0).space].isRisky }
+        for id in caught { state.racers[id]?.space = to }
+        return caught
+    }
+
+    /// The map's gate opens or shuts between rounds. Nil when it stays as it was.
+    static func turnGate(_ state: inout State) -> [GameEffect]? {
+        guard let gate = state.map.gate, state.round > 1 else { return nil }
+        let shut = state.map.isShut(round: state.round)
+        guard shut != state.map.isShut(round: state.round - 1) else { return nil }
+        let out = shut ? clearRisky(&state, to: gate.out) : []
+        post(&state, .gate, by: out.first, shut ? gate.shuts : gate.opens,
+             lines: [NoteLine(shut ? gate.closed : gate.open)] + (out.isEmpty ? [] : [NoteLine(gate.letOut)]), swept: out)
+        show(&state, for: momentShow, then: .nextTurn)
+        return [.haptic(.light, players: [])]
     }
 
     // MARK: - The rush
