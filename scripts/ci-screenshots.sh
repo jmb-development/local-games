@@ -19,14 +19,14 @@ mkdir -p "$out"
 screens=(
   "intro=intro 6"
   "home=home 6"
-  "profile=profile 6"
+  "profile=profile 20"   # its 3D player is slow to load
   "host=host 6"
   "join=join 6"
   "game-page=detail:racing 6"
   "computer-setup=computer:racing 6"
   "lobby=friends:party-board 6"
 
-  "racing=watch:racing 6=vote 45=race"
+  "racing=watch:racing 6=vote 40=race"
   "splat-pack=watch:splat-pack 11"
   "bumper=watch:bumper 10"
   "baseball=watch:baseball 12=early 27=later"
@@ -49,6 +49,7 @@ screens=(
   "who-said-it-over=over:who-said-it 12"
 )
 settle=4           # seconds a match that has been stopped for its picture gets to finish loading and drawing
+plays_within=300   # seconds a match gets to reach its next picture: racing has run at a sixth of its speed there
 opens_within=150   # seconds a screen gets to open: CI's simulators can be very slow, and a stuck app never opens it
 
 case "$device" in
@@ -87,6 +88,8 @@ xcrun simctl boot "$udid" 2>/dev/null
 xcrun simctl bootstatus "$udid" -b >/dev/null || { problem "$name didn't start"; exit 1; }
 xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --wifiBars 3 --cellularBars 4 2>/dev/null
+# A new simulator's keyboard opens with a tip about sliding from letter to letter.
+xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 # Landscape games on an iPad: the app never turns an iPad, so the simulator is turned (Xcode 27 can; older ones can't).
 turn() {   # landscapeLeft or portrait
   xcrun devicectl device orientation set --device "$udid" "$1" > "$work/turn.log" 2>&1 ||
@@ -125,7 +128,7 @@ snap() {   # $1 the picture's name, $2 the app's process
 
 # Opens the screen named $1, $target, and takes its pictures, $shots.
 visit() {
-  local screen=$1 launched pid waiting shot at name holds=
+  local screen=$1 launched pid waiting from shot at name holds=
   for shot in $shots; do holds="$holds ${shot%%=*}"; done
   ready=$(mktemp "$work/ready.XXXXXX")   # the app writes to it once the screen is open
   # The intro and the name sheet count as seen, so each launch goes straight to its screen.
@@ -147,11 +150,12 @@ visit() {
   for shot in $shots; do
     at=${shot%%=*} name=$screen
     case "$shot" in *=*) name="$screen-${shot#*=}" ;; esac
-    waiting=$SECONDS   # never more than a few minutes for a picture
-    while [ "$(clock)" -lt "$at" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$opens_within" ]; do
+    waiting=$SECONDS from=$(clock)
+    while [ "$(clock)" -lt "$at" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$plays_within" ]; do
       sleep 0.5
     done
-    [ "$(clock)" -ge "$at" ] || problem "$name: never got $at seconds in"
+    # Slow is a note, below. Stuck is a problem.
+    [ "$(clock)" -ge "$at" ] || [ "$(clock)" -gt "$from" ] || problem "$name: stuck $from seconds in"
     case "$target" in watch:*) sleep "$settle" ;; esac
     snap "$name" "$pid"
     [ "$(clock)" -eq "$at" ] || case "$target" in
