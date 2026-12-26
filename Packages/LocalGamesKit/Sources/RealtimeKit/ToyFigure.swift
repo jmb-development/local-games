@@ -5,19 +5,17 @@ import simd
 
 /// The kitchen games' miniature toy person as numbers (docs/ART_DIRECTION.md section 9): a small, chunky figure, kept
 /// platform-free so its proportions and its pose maths are unit-tested on Linux (`ToyFigureTests`).
-/// `ToyFigureLook` (AppUI) builds it in RealityKit from these sizes and `ToyFigureRig` poses it from `pose`. Spoon
-/// Ball was its first user (`SpoonBallFigure` is this type, with Spoon Ball's own poses added in Baseball).
-///
-/// The people on screen are now the tiny people (`TinyPerson`): this is the body their poses are worked out for. A game
-/// fills in a `Drive` in these proportions, and `TinyPerson.pose(game:)` does the same at the tiny person's size.
+/// Nothing draws it: the people on screen are the tiny people (`TinyPerson`), and this is the body their poses are
+/// worked out for. A game fills in a `Drive` in these proportions, and `TinyPerson.pose(game:)` does the same at the
+/// tiny person's size. Spoon Ball's own poses are added in Baseball (`SpoonBallFigure` is this type).
 ///
 /// The figure stands on y = 0 in its own frame and faces +X (its right is +Z, its left -Z), `height` (6) tall to
 /// the top of its cap. Every size here is in the figure's own units; a game draws it at its own people-to-table
-/// scale (`Placement.scale`, `ToyFigureLook.figure(palette:outfit:scale:)`). Parts, from the ground up: two rubber
+/// scale (`Placement.scale`). Parts, from the ground up: two rubber
 /// shoes pointing forward, legs (thigh and shin) in the team's deep colour, a rounded torso in the team colour
 /// (optionally with a cream band round it, a team's non-colour cue), arms (a team-colour sleeve and a bare forearm
 /// ending in a round hand), a round head with two dot eyes, and (optionally) a team cap whose deep-coloured brim
-/// points the way the figure looks. Optionally an oven mitt on one hand (`Outfit`).
+/// points the way the figure looks. Optionally an oven mitt on one hand.
 ///
 /// Everything moves by turning a few joints (`Pose`): the hips (crouch and bob), the chest (lean and twist), the
 /// head (turn), and each arm and leg, solved as a two-bone limb reaching for a target (`limb`). Nothing is ever
@@ -48,11 +46,11 @@ public enum ToyFigure {
     public static let torsoTop: Float = 1.85
     public static let torsoDepth: Float = 1.05
     public static let torsoWidth: Float = 1.55
-    /// The rounding of the torso's edges (`ToyFigureMesh`'s chest).
+    /// The rounding of the torso's edges.
     public static let torsoCorner: Float = 0.42
     /// A torso as rounded boxes in the chest's frame: each one's middle, half-sizes and the rounding of its edges.
     public typealias Torso = [(centre: SIMD3<Float>, half: SIMD3<Float>, corner: Float)]
-    /// The plain figure's torso (`Person.torso` for a person's).
+    /// The plain figure's torso (`torso(_:)` for a person's).
     public static var torso: Torso {
         [([0, (torsoTop + torsoBottom) / 2, 0], [torsoDepth / 2, (torsoTop - torsoBottom) / 2, torsoWidth / 2],
           torsoCorner)]
@@ -71,8 +69,7 @@ public enum ToyFigure {
         }
         return nearest
     }
-    /// The cream band round the torso (`Outfit.band`): its middle above the hips and its height.
-    public static let bandMiddle: Float = 0.95
+    /// The cream band round the torso: its height.
     public static let bandHeight: Float = 0.38
     /// The band's rounded edges: no more than half its height (a rounder box would not fit its own corners).
     public static var bandCorner: Float { bandHeight / 2 }
@@ -105,24 +102,13 @@ public enum ToyFigure {
     public static let brimCentre = SIMD2<Float>(1.12, 0.5)
     public static let brimSize = SIMD3<Float>(1.2, 0.14, 1.3)
     public static let brimDip: Float = 0.08
-    /// The oven mitt (`Outfit.mitt`), in its forearm's own frame (the forearm runs down its -Y from the elbow; +X is
+    /// The oven mitt, in its forearm's own frame (the forearm runs down its -Y from the elbow; +X is
     /// the way the palm faces): its middle, its half-sizes (thick, long, wide), the thumb lobe's middle and
-    /// half-sizes, and the cuff round the wrist. About the size of the hand it covers, a touch bigger (1.04 long and
-    /// 0.84 wide against the 0.6 hand; it was a 1.5 by 1.1 block, the owner's "clunky"), and joined on: the cuff
-    /// wraps the forearm snugly (just over its 0.3 radius) from halfway down it, and the palm starts inside the
-    /// cuff, so there is no step or gap between arm, cuff and mitt.
+    /// half-sizes. About the size of the hand it covers, a touch bigger (1.04 long and 0.84 wide against the 0.6 hand).
     public static let mittCentre = SIMD3<Float>(0.06, -1.36, 0)
     public static let mittHalf = SIMD3<Float>(0.28, 0.52, 0.42)
     public static let thumbCentre = SIMD3<Float>(0.13, -1.13, 0.36)
     public static let thumbHalf = SIMD3<Float>(0.13, 0.22, 0.13)
-    public static let cuffAt: Float = -0.74
-    public static let cuffRadius: Float = 0.34
-    public static let cuffHeight: Float = 0.56
-    /// The raised lip round the palm's face, so it reads as cupped toward the ball: its middle (just proud of the
-    /// palm's face), its radii along and across the palm, and its tube.
-    public static let mittLipCentre = SIMD3<Float>(0.26, -1.38, 0)
-    public static let mittLipHalf = SIMD2<Float>(0.38, 0.3)
-    public static let mittLipTube: Float = 0.07
 
     /// The figure's reach round its feet standing (shoes, arms at its sides, the mitt): what a game's foot radius
     /// means.
@@ -156,7 +142,7 @@ public enum ToyFigure {
         public var twist: Float = 0
         /// The head's turn from the chest (radians about +Y).
         public var look: Float = 0
-        /// The hand that wears the mitt (`Outfit.mitt`; the glove hand, `gloveHand`); the other is the free hand.
+        /// The hand that wears the mitt (the glove hand, `gloveHand`); the other is the free hand.
         public var gloveSide: Side = .left
         /// Where the glove (mitt) hand reaches (nil: it hangs, or swings with the run).
         public var glove: SIMD3<Float>?

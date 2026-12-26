@@ -227,10 +227,9 @@ final class FootballFigureTests: XCTestCase {
     }
 
     func testTeamsReadApartBesidesColour() {
-        XCTAssertFalse(K.outfit(team: 0).band)
-        XCTAssertTrue(K.outfit(team: 1).band)
-        XCTAssertNotEqual(K.palette(team: 0).paint, K.palette(team: 1).paint)
-        XCTAssertNotEqual(K.palette(team: 0).key, K.palette(team: 1).key)
+        XCTAssertFalse(K.kit(team: 0).band)
+        XCTAssertTrue(K.kit(team: 1).band)
+        XCTAssertNotEqual(K.kit(team: 0).shirt, K.kit(team: 1).shirt)
     }
 
     func testTheCapTopIsWhereThePointerAndStarsGo() {

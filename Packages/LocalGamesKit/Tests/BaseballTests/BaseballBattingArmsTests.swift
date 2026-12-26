@@ -15,8 +15,8 @@ final class BaseballBattingArmsTests: XCTestCase {
 
     typealias Box = ToyFigure.Torso
 
-    /// How far a point is outside the torso `box` (its rounded boxes as `ToyFigureMesh` builds them, in the chest's
-    /// frame; negative inside).
+    /// How far a point is outside the torso `box` (its rounded boxes, in the chest's frame; negative
+    /// inside).
     static func outside(_ p: SIMD3<Float>, pose: Fig.Pose, box: Box = ToyFigure.torso) -> Float {
         ToyFigure.outside(pose.chest.rotation.conjugate.act(p - pose.chest.position), torso: box)
     }
@@ -57,7 +57,7 @@ final class BaseballBattingArmsTests: XCTestCase {
     }
 
     /// Every build and shape (lean, average and stocky; straight, a round middle, broad shoulders): the arms clear
-    /// each batter's own torso (`ToyFigure.Person.torso`, which the scene passes), as well as they do the plain
+    /// each batter's own torso (`ToyFigure.torso(_:)`, which the scene passes), as well as they do the plain
     /// one, through the stance and the swing. A stocky or broad torso reaches nearly out to the shoulders, so even
     /// an arm hanging at rest presses on it: the sleeves go no more than 0.28 deeper than that (and never
     /// past their middle line on a torso the arms hang clear of). Before the arms cleared each body (they cleared
@@ -67,8 +67,8 @@ final class BaseballBattingArmsTests: XCTestCase {
         for k in 0...12 { moments.append((0, S.atTap + (1.1 - S.atTap) * Double(k) / 12)) }
         for build in 0..<AvatarLook.buildNames.count {
             for shape in 0..<AvatarLook.shapeNames.count {
-                let person = ToyFigure.Person(build: build, shape: shape)
-                let box = person.torso
+                let person = AvatarLook(build: build, shape: shape)
+                let box = ToyFigure.torso(person)
                 // An arm hanging at rest against this torso.
                 let rest = Self.sinks(Fig.standing, box: box).upper
                 var worstUpper: Float = 0, worstFore: Float = 0

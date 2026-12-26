@@ -1,4 +1,5 @@
 import XCTest
+import GameCore
 import RealtimeKit
 import AppUI
 #if canImport(simd)
@@ -6,196 +7,45 @@ import simd
 #endif
 @testable import Baseball
 
-/// What the scene draws for a toy person (`SpoonBallFigure.models` and `mesh`): ten meshes a figure in one
-/// palette material, two of them casting shadows; the meshes the same size as the figure's numbers, closed and
-/// facing out, each part in its own colour; and the team ring as one two-colour mesh.
+/// What Spoon Ball puts on and under its people: the two teams' kits, and the team ring as one two-colour mesh.
 final class BaseballFigureMeshTests: XCTestCase {
     typealias Fig = SpoonBallFigure
     typealias P = SpoonBallPieces
 
-    /// Every look a figure is built in: both teams, the mitt on either hand.
-    private var looks: [(band: Bool, glove: Fig.Side)] {
-        [(false, .left), (false, .right), (true, .left), (true, .right)]
-    }
-
-    /// The joints `SpoonBallFigureRig` turns.
-    private let joints: Set<String> = ["chest", "head", "upperLeft", "foreLeft", "upperRight", "foreRight",
-                                       "thighLeft", "shinLeft", "thighRight", "shinRight", "footLeft", "footRight"]
-
-    private func joint(_ name: String, in pose: Fig.Pose) -> Fig.Joint {
-        switch name {
-        case "chest": return pose.chest
-        case "head": return pose.head
-        case "upperLeft": return pose.upperLeft
-        case "foreLeft": return pose.foreLeft
-        case "upperRight": return pose.upperRight
-        case "foreRight": return pose.foreRight
-        case "thighLeft": return pose.thighLeft
-        case "shinLeft": return pose.shinLeft
-        case "thighRight": return pose.thighRight
-        default: return pose.shinRight
-        }
-    }
-
-    // MARK: Draws
-
-    /// A figure is twelve draws whether or not it wears the mitt (one mesh on each joint, the feet their own; the glove forearm's two
-    /// meshes take turns), and only the chest and the head cast shadows. With its contact shadow and team ring a
-    /// fielder or runner is fourteen, the pitcher, the catcher and the batter thirteen.
-    func testAFigureIsTenDrawsAndTwoShadows() {
-        for look in looks {
-            let models = SpoonBallOutfit.models(band: look.band, glove: look.glove)
-            XCTAssertLessThanOrEqual(Fig.drawn(models, mitt: true), 12, "the draw budget")
-            XCTAssertEqual(Fig.drawn(models, mitt: true), Fig.drawn(models, mitt: false), "the mitt costs no draw")
-            XCTAssertEqual(Set(models.filter(\.castsShadow).map(\.joint)), ["chest", "head"])
-            XCTAssertEqual(Set(models.map(\.joint)), joints)
-            for mitt in [false, true] {
-                let shown = models.filter { $0.showing == .always || $0.showing == (mitt ? .mitt : .bare) }
-                XCTAssertEqual(Set(shown.map(\.joint)).count, shown.count, "one mesh a joint")
-            }
-            // The mitt is on the glove forearm, and only there.
-            let mitts = models.filter { $0.parts.contains { $0.swatch == .linen } }
-            XCTAssertEqual(mitts.map(\.joint), [look.glove == .left ? "foreLeft" : "foreRight"])
-            XCTAssertEqual(mitts.first?.showing, .mitt)
-        }
-        // And cheap to draw: a few thousand triangles a figure.
-        let triangles = SpoonBallOutfit.models(band: true, glove: .left).filter { $0.showing != .bare }
-            .reduce(0) { $0 + Fig.mesh($1).triangles }
-        XCTAssertLessThan(triangles, 6000)
-    }
-
-    // MARK: Shape
-
-    /// The meshes are the figure's numbers: standing, the cap's top is 6 up and the soles on the table, and every
-    /// part's colour cell is sampled at its middle.
-    func testTheMeshesStandSixTallOnTheTable() {
-        let standing = Fig.standing
-        for look in looks {
-            var top: Float = -1, bottom: Float = 99
-            for model in SpoonBallOutfit.models(band: look.band, glove: look.glove) where model.showing != .bare {
-                let mesh = Fig.mesh(model)
-                let j = joint(model.joint, in: standing)
-                for p in mesh.positions {
-                    let y = j.point(p).y
-                    top = max(top, y)
-                    bottom = min(bottom, y)
-                }
-                for uv in mesh.uvs {
-                    let swatch = Fig.swatch(u: uv.x)
-                    XCTAssertNotNil(swatch)
-                    if let swatch { XCTAssertEqual(uv.x, Fig.paletteU(swatch), accuracy: 1e-6) }
-                }
-            }
-            XCTAssertEqual(top, Fig.height, accuracy: 0.02)
-            XCTAssertEqual(bottom, 0, accuracy: 0.03)
-        }
-    }
-
-    /// Standing, the figure's body, arms and mitt are inside its foot radius (the mitt's edge at most 0.1 past,
-    /// as `BaseballFigureTests` allows), and only the cap's brim reaches further, still well inside the contact
-    /// shadow (the kit's 1.3 to 1.5 times the foot radius); the shadow and the team ring are inside the footprint
-    /// that has to fit inside the wall clearance, so nothing of a fielder standing at the wall pokes through it.
-    func testTheFigureAndItsShadowAreInsideTheFootprint() {
-        let standing = Fig.standing
-        var body: Float = 0, head: Float = 0
-        for look in looks {
-            for model in SpoonBallOutfit.models(band: look.band, glove: look.glove) where model.showing != .bare {
-                let j = joint(model.joint, in: standing)
-                for p in Fig.mesh(model).positions {
-                    let w = j.point(p)
-                    let r = simd_length(SIMD2(w.x, w.z))
-                    if model.joint == "head" { head = max(head, r) } else { body = max(body, r) }
-                }
-            }
-        }
-        // The mesh is in the figure's own units: the piece's world radii brought into them (divided by the
-        // people's scale, exactly 1 today).
-        let k = SpoonBallProportions.figure
-        for kind in P.Kind.allCases {
-            XCTAssertLessThanOrEqual(body, P.footRadius(kind) / k + 0.1, "the body, arms and mitt round the feet")
-            let shadow = P.contactShadowScale * P.footRadius(kind)
-            XCTAssertGreaterThan(shadow / k, max(body, head) + 0.5, "the shadow shows round the whole figure")
-            XCTAssertLessThanOrEqual(shadow, P.footprint)
-        }
-        XCTAssertGreaterThanOrEqual(P.contactShadowScale, 1.3)
-        XCTAssertLessThanOrEqual(P.contactShadowScale, 1.5)
-        XCTAssertLessThanOrEqual(P.teamRingRadius + P.teamRingEdge / 2, P.footprint + 1e-4)
-    }
-
     // MARK: Telling the teams apart
 
-    /// The two teams read apart by colour and, for colour blindness, by the Basils' cream band: only the Basils
-    /// wear it (the kit the builder paints from and the 2D team style agree), it is a real stripe (at least 6% of
-    /// the figure's height, standing out past the torso all round), and from the front most of a figure is its
-    /// team's colour (team paint or deep: at least 45% of its silhouette, band and all).
+    /// The two teams read apart by colour and, for colour blindness, by the Basils' cream band: only the Basils wear it
+    /// (the kit and the 2D team style agree). The fielder's oven mitt is on the glove hand.
     func testTheTeamsReadApart() {
         for team in 0...1 {
             let kind = P.kind(team: team)
             XCTAssertEqual(TeamColor.spoonBall[team].hasCreamBand, kind.hasBand, "team \(team)")
-            let parts = SpoonBallOutfit.models(band: kind.hasBand, glove: .left).flatMap(\.parts)
-            XCTAssertEqual(parts.contains { $0.swatch == .cream }, kind == .basils)
-        }
-        XCTAssertEqual(P.Kind.allCases.filter(\.hasBand), [.basils])
-
-        let chest = SpoonBallOutfit.models(band: true, glove: .left).first { $0.joint == "chest" }?.parts ?? []
-        guard let band = chest.first(where: { $0.name == "band" }), let torso = chest.first(where: { $0.name == "torso" })
-        else { return XCTFail("the Basils' chest has a torso and a band") }
-        XCTAssertGreaterThanOrEqual(band.half.y * 2, Fig.height * 0.06)
-        XCTAssertGreaterThan(band.half.x, torso.half.x + 0.03, "proud of the torso front and back")
-        XCTAssertGreaterThan(band.half.z, torso.half.z + 0.03, "proud of the torso at the sides")
-
-        for team in 0...1 {
-            let shares = frontSilhouette(band: P.kind(team: team).hasBand)
-            let teamColour = (shares[.paint] ?? 0) + (shares[.deep] ?? 0)
-            XCTAssertGreaterThanOrEqual(teamColour, 0.45, "team \(team): \(shares)")
-            if team == 1 { XCTAssertGreaterThan(shares[.cream] ?? 0, 0.03, "the band shows from the front") }
-        }
-    }
-
-    /// What share of a standing figure seen from straight in front (looking along its -X) each colour covers: its
-    /// fielding meshes' triangles drawn nearest first into a grid a twentieth of a unit square.
-    private func frontSilhouette(band: Bool) -> [Fig.Swatch: Float] {
-        let cell: Float = 0.05
-        let across = Int(6 / cell), up = Int(6.4 / cell)
-        var depth = [Float](repeating: -.infinity, count: across * up)
-        var colour = [Fig.Swatch?](repeating: nil, count: across * up)
-        let standing = Fig.standing
-        for model in SpoonBallOutfit.models(band: band, glove: .left) where model.showing != .bare {
-            let mesh = Fig.mesh(model)
-            let j = joint(model.joint, in: standing)
-            let points = mesh.positions.map { j.point($0) }
-            for t in 0..<mesh.triangles {
-                let ia = Int(mesh.indices[3 * t]), ib = Int(mesh.indices[3 * t + 1]), ic = Int(mesh.indices[3 * t + 2])
-                let a = points[ia], b = points[ib], c = points[ic]
-                let swatch = Fig.swatch(u: mesh.uvs[ia].x)
-                // Screen: z across (from -3), y up; depth x (nearer the viewer in front is larger).
-                let pa = SIMD2(a.z + 3, a.y), pb = SIMD2(b.z + 3, b.y), pc = SIMD2(c.z + 3, c.y)
-                let area = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y)
-                guard abs(area) > 1e-9 else { continue }
-                let x0 = max(Int(min(pa.x, pb.x, pc.x) / cell), 0), x1 = min(Int(max(pa.x, pb.x, pc.x) / cell), across - 1)
-                let y0 = max(Int(min(pa.y, pb.y, pc.y) / cell), 0), y1 = min(Int(max(pa.y, pb.y, pc.y) / cell), up - 1)
-                guard x0 <= x1, y0 <= y1 else { continue }
-                for y in y0...y1 {
-                    for x in x0...x1 {
-                        let q = SIMD2((Float(x) + 0.5) * cell, (Float(y) + 0.5) * cell)
-                        let wa = ((pb.x - q.x) * (pc.y - q.y) - (pc.x - q.x) * (pb.y - q.y)) / area
-                        let wb = ((pc.x - q.x) * (pa.y - q.y) - (pa.x - q.x) * (pc.y - q.y)) / area
-                        let wc = 1 - wa - wb
-                        guard wa >= 0, wb >= 0, wc >= 0 else { continue }
-                        let d = wa * a.x + wb * b.x + wc * c.x
-                        let k = y * across + x
-                        if d > depth[k] {
-                            depth[k] = d
-                            colour[k] = swatch
-                        }
-                    }
-                }
+            for glove in [Fig.Side.left, .right] {
+                let kit = SpoonBallOutfit.kit(team: team, glove: glove)
+                XCTAssertTrue(kit.isTeam)
+                XCTAssertEqual(kit.band, kind == .basils)
+                XCTAssertEqual(kit.shirt, TeamColor.spoonBall[team].bright)
+                XCTAssertEqual(kit.mitt, glove)
             }
         }
-        let covered = colour.compactMap { $0 }
-        var shares: [Fig.Swatch: Float] = [:]
-        for swatch in covered { shares[swatch, default: 0] += 1 / Float(covered.count) }
-        return shares
+        XCTAssertEqual(P.Kind.allCases.filter(\.hasBand), [.basils])
+    }
+
+    /// The contact shadow shows round the feet, and it and the team ring are inside the footprint that has to fit inside
+    /// the wall clearance, so nothing of a fielder standing at the wall pokes through it.
+    func testTheShadowAndRingAreInsideTheFootprint() {
+        // The person drawn, standing in the team cap, against the piece's sizes brought into the figure's own units.
+        let broad = AvatarLook(head: 3, build: 2, shape: 2)
+        let model = TinyPerson.model(.init(broad, teamCap: true, band: true), .game)
+        let reach = model.posed(TinyPerson.standing).positions.map { simd_length(SIMD2($0.x, $0.z)) }.max() ?? 99
+        for kind in P.Kind.allCases {
+            XCTAssertLessThan(reach + 0.3, P.contactShadowScale * P.footRadius(kind) / SpoonBallProportions.figure,
+                              "the shadow shows round the whole person")
+            XCTAssertLessThanOrEqual(P.contactShadowScale * P.footRadius(kind), P.footprint)
+        }
+        XCTAssertGreaterThanOrEqual(P.contactShadowScale, 1.3)
+        XCTAssertLessThanOrEqual(P.contactShadowScale, 1.5)
+        XCTAssertLessThanOrEqual(P.teamRingRadius + P.teamRingEdge / 2, P.footprint + 1e-4)
     }
 
     // MARK: The team ring

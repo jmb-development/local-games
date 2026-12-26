@@ -539,7 +539,7 @@ John and a friend played; four things, and what changed (tests: `BaseballBallInP
   (0.075 at the youngest level, easing back by the middle one; it was 0.14 at the youngest). Over 100 games the
   youngest level fouls 27.5 % of contact (42 % before), strikes out far less and scores 4.9 runs a game (3.0), with
   home runs a ball in play no higher (0.066 against 0.070). The foul rules a person meets are unchanged.
-- **Bodies of every shape**: the arms clear the batter's own torso (`ToyFigure.Person.torso`: build, a round middle,
+- **Bodies of every shape**: the arms clear the batter's own torso (`ToyFigure.torso(_:)`: build, a round middle,
   broad shoulders), leaning in a little where that lets straight arms bend round a wide one.
 - **The arms no longer go through the chest** (the screenshots): see `SpoonBallFigure.cleared`. The chest now
   faces the hands with only a little of the spoon's coil (0.95 toward the hands and 0.12 of the spoon's turn, from

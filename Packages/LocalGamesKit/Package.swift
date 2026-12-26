@@ -34,7 +34,7 @@ var targets: [Target] = [
     .testTarget(name: "NetworkingTests", dependencies: ["Networking", "GameCore", "TicTacToe"]),
 
     // MARK: App shell (lobby, home, game container, shared screen template)
-    // RealtimeKit for the shared toy figure (`ToyFigure`), which AppUI/Kitchen builds in RealityKit.
+    // RealtimeKit for the shared people (`TinyPerson`, posed by `ToyFigure.Drive`), which AppUI/Kitchen builds in RealityKit.
     // Fonts/: the bundled Game Box typefaces (Bricolage Grotesque, Atkinson Hyperlegible) and their OFL licences.
     .target(name: "AppUI", dependencies: ["GameCore", "Networking", "Cards", "RealtimeKit"], resources: [.copy("Fonts")]),
     .testTarget(name: "AppUITests", dependencies: ["AppUI", "Networking"]),

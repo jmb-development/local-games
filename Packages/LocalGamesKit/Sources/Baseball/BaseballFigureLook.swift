@@ -25,7 +25,13 @@ extension SpoonBallLook {
 
     /// `mesh` as a RealityKit mesh (positions, normals, palette coordinates, triangles).
     static func meshResource(_ mesh: Fig.Mesh) -> MeshResource? {
-        ToyFigureLook.meshResource(mesh)
+        guard !mesh.positions.isEmpty, !mesh.indices.isEmpty else { return nil }
+        var descriptor = MeshDescriptor()
+        descriptor.positions = MeshBuffers.Positions(mesh.positions)
+        descriptor.normals = MeshBuffers.Normals(mesh.normals)
+        descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(mesh.uvs)
+        descriptor.primitives = .triangles(mesh.indices)
+        return try? MeshResource.generate(from: [descriptor])
     }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 
-/// A player's character, built from a few numbered parts: drawn head-and-shoulders in 2D (`AvatarPortrait`, AppUI)
-/// and as the whole toy person in the 3D games (`ToyFigure.Person`, RealtimeKit). Everything here is plain data so
+/// A player's character, built from a few numbered parts: drawn head-and-shoulders (`AvatarPortrait`, AppUI)
+/// and as the whole tiny person in the games (`TinyPerson`, RealtimeKit). Everything here is plain data so
 /// it travels with `PlayerInfo` for a few bytes.
 ///
 /// Wire format: a JSON array of small integers in `Part` order, e.g. `[1, 3, 0, 2, 4, 1, 0, 5, 0, 0, 0, 0]` (and
@@ -84,7 +84,7 @@ public struct AvatarLook: Hashable, Sendable, Codable {
     public static let facialHairNames = ["None", "Stubble", "Moustache", "Beard", "Goatee"]
     /// The cuts of each hair style (`cutNames(hair:)`); a value past a style's own cuts wraps round them.
     public static let cutCount = 4
-    /// 0 bare forearms, as before; then sleeves in colours that sit with any team (`AvatarPalettes.kitRGB`).
+    /// 0 bare forearms, as before; then sleeves in colours that sit with any team (`AvatarPalettes.undershirtRGB`).
     public static let undershirtNames = ["None", "Cream", "Grey", "Charcoal", "Navy", "Team"]
     /// 0 no socks showing (the legs' colour down to the shoe), as before.
     public static let socksNames = ["None", "White", "Cream", "Grey", "Charcoal", "Team"]

@@ -1741,7 +1741,7 @@ final class SpoonBallScene {
         // (`SpoonBallFigure.batting`).
         // The batter's own torso (a stocky build, a round middle, broad shoulders), so the arms clear the body drawn.
         let drive = Fig.eased(batterDrive, toward: Fig.batting(righty, left: left,
-                                                               torso: batterLook.map { ToyFigure.Person($0).torso }),
+                                                               torso: batterLook.map { ToyFigure.torso($0) }),
                               delta: delta)
         batterDrive = drive
         batter.figure?.pose(drive)

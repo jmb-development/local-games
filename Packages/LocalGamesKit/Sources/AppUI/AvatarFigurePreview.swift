@@ -9,7 +9,7 @@ import GameCore
 /// goes out and plays. It holds still: a horizontal drag turns it round (with a little carry when let go), and a
 /// small round button in the top corner, shown only while it is turned away, eases it back to face the front
 /// (snaps under Reduce Motion, which also drops the carry). Rebuilt as the look changes, keeping the turn the
-/// player left it at. The 2D portrait stays for the small icons.
+/// player left it at. The small icons are pictures of the same person.
 struct AvatarFigurePreview: View {
     let look: AvatarLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
