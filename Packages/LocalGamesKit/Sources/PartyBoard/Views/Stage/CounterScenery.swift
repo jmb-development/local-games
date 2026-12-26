@@ -13,6 +13,8 @@ enum CounterScenery {
     /// The sink's opening (x, z), and how far down its water stands when it is calm.
     static let sinkMin: SIMD2<Float> = [-20.5, -26.5], sinkMax: SIMD2<Float> = [20.5, 8.5]
     static let calmWater: Float = -3
+    /// Over the top of the spoon bridge.
+    static let floodWater: Float = 3.4
     /// The wall behind the counter.
     static let wallZ: Float = -78
     private static let shelf = Float(BoardMap.shelfTop)
@@ -24,6 +26,7 @@ enum CounterScenery {
         root.addChild(worktop())
         root.addChild(sink())
         root.addChild(water())
+        root.addChild(stream())
         root.addChild(front())
         root.addChild(shelfAndSlide())
         root.addChild(dressing())
@@ -91,8 +94,12 @@ enum CounterScenery {
         root.name = "water"
         root.position.y = calmWater
         let blue = HexColor(0x4FA9D6)
-        root.addChild(KitchenProps.model(KitchenMeshes.floorQuad(min: sinkMin + 0.4, max: sinkMax - 0.4),
-                                         KitchenMaterial.enamel(tint: blue), name: "surface"))
+        // A block and not a sheet, so it swells over the rim with sides to it.
+        let mid = (sinkMin + sinkMax) / 2, size = sinkMax - sinkMin - 0.8
+        let block = KitchenProps.model(.generateBox(width: size.x, height: 12, depth: size.y, cornerRadius: 1.4),
+                                       KitchenMaterial.enamel(tint: blue), name: "surface")
+        block.position = [mid.x, -6, mid.y]
+        root.addChild(block)
         var b = KitchenBatch()
         b.add("suds", KitchenMaterial.ceramic(tint: KitchenPalette.chalk)) {
             var angle: Float = 0.7
@@ -106,6 +113,19 @@ enum CounterScenery {
         root.addChild(b.entity(name: "suds"))
         KitchenProps.castsShadows(root, false)
         return root
+    }
+
+    /// Water running from the tap, only there while the trick is on.
+    private static func stream() -> Entity {
+        var b = KitchenBatch()
+        b.add("stream", KitchenMaterial.glazedFood(HexColor(0x9ED4EE))) {
+            $0.cylinder(radius: 1.1, height: 16, segments: 16, place: Place(at: [0, -8, 0]))
+        }
+        let e = b.entity(name: "stream")
+        e.position = [0, 12.4, -19.5]
+        e.isEnabled = false
+        KitchenProps.castsShadows(e, false)
+        return e
     }
 
     /// The gingham cloth, the chopping board and the wooden spoon: what the front spaces and the short cut stand on.

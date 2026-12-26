@@ -129,11 +129,6 @@ struct PartyStrip: View {
     }
 }
 
-/// A player's info (or a stand-in for someone who left).
-func partyPlayer(_ id: PlayerID, in players: [PlayerInfo]) -> PlayerInfo {
-    players.first { $0.id == id } ?? PlayerInfo(id: id, name: "Player who left", colorIndex: 0)
-}
-
 /// Seconds since a minigame went live on this phone (what `Action.mark`/`.answer` report).
 struct MiniClock {
     let start: Double

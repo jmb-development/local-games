@@ -10,11 +10,18 @@ struct MapStage {
     let root = Entity()
     let map: BoardMap
     let goldenSpoon: Entity
+    private(set) var thief: Entity?
+    /// The parts a map's trick moves (on the counter, the sink's water and the tap's stream).
+    let water: Entity?
+    let stream: Entity?
 
     init(_ map: BoardMap) {
         self.map = map
         root.name = "stage-\(map.id)"
-        root.addChild(Self.scenery(map))
+        let scenery = Self.scenery(map)
+        root.addChild(scenery)
+        water = scenery.findEntity(named: "water")
+        stream = scenery.findEntity(named: "stream")
 
         var pieces = KitchenBatch(), lines = KitchenBatch()
         for space in map.spaces {
@@ -39,6 +46,7 @@ struct MapStage {
             let mouse = MapProps.mouse()
             Self.stand(mouse, at: stop)
             root.addChild(mouse)
+            thief = mouse
         }
     }
 

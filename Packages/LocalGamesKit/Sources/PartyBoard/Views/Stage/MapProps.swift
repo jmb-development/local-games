@@ -120,6 +120,36 @@ enum MapProps {
         return b.entity(name: "mouse", shadows: true)
     }
 
+    /// A pat of butter, for buttered fingers.
+    static func butterPat() -> Entity {
+        var b = KitchenBatch()
+        b.add("butter", KitchenMaterial.glazedFood(KitchenPalette.butter)) {
+            $0.box([3.6, 1.5, 2.6], corner: 0.4, place: Place(turn: simd_quatf(angle: 0.25, axis: [0, 0, 1])))
+            for (x, y) in [(Float(-1.1), Float(-1.4)), (0.3, -1.0), (1.2, -1.5)] {
+                $0.sphere(radius: 0.42, segments: 12, rings: 8, place: Place(at: [x, y, 0.4], scale: [0.8, 1.4, 0.8]))
+            }
+        }
+        let e = b.entity(name: "butterPat")
+        KitchenProps.castsShadows(e, false)
+        return e
+    }
+
+    /// A jam trap: a sticky puddle with a little flag in the colour of whoever laid it.
+    static func jamTrap(_ colour: HexColor) -> Entity {
+        var b = KitchenBatch()
+        b.add("jam", KitchenMaterial.glazedFood(SpacePieces.Paint.jam)) {
+            $0.sphere(radius: 3.4, segments: 24, rings: 10, place: Place(at: [0, 0.2, 0], scale: [1.1, 0.16, 1]))
+            for (a, d, r) in [(Float(0.5), Float(3.5), Float(1.0)), (2.2, 3.6, 0.8), (3.9, 3.4, 1.1), (5.3, 3.7, 0.7)] {
+                $0.sphere(radius: r, segments: 14, rings: 8, place: Place(at: [cos(a) * d, 0.15, sin(a) * d], scale: [1.1, 0.3, 1]))
+            }
+        }
+        b.add("stick", KitchenMaterial.wood(.light)) { $0.cylinder(radius: 0.2, height: 5.4, segments: 10, place: Place(at: [-2.4, 2.7, -1.6])) }
+        b.add("flag", KitchenMaterial.toyPaint(colour)) {
+            $0.box([2.6, 1.7, 0.16], corner: 0.06, place: Place(at: [-1.1, 4.4, -1.6]))
+        }
+        return b.entity(name: "jamTrap", shadows: true)
+    }
+
     /// A chunky arrow lying flat, pointing along +x from the origin: a way on at a fork.
     static func arrow(length: Float = 8.5, colour: HexColor) -> Entity {
         var b = KitchenBatch()
