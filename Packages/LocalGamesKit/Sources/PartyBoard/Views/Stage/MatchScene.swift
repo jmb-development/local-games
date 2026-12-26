@@ -599,7 +599,19 @@ final class MatchScene {
             arrows[k].position = here + direction * (5.8 + 0.7 * Float(sin(time * 5))) + [0, 2.6, 0]
             arrows[k].orientation = simd_quatf(angle: atan2(-direction.z, direction.x), axis: [0, 1, 0])
             Self.show(arrows[k], true)
-            if let pose = spring.pose { ways.append(pose.project(SIMD3<Double>(here + way * 0.95), in: frame).point) }
+            if let pose = spring.pose {
+                // The card goes past the end of its way: above one that runs up the screen, over the head of whoever is choosing.
+                var point = pose.project(SIMD3<Double>(here + way * 0.95), in: frame).point
+                let feet = SIMD3<Double>(here), head = pose.project(feet + [0, StageCamera.personHeight, 0], in: frame).point
+                if point.y < pose.project(feet, in: frame).point.y - 24 {
+                    point.y -= 44
+                    if abs(point.x - head.x) < 120 { point.y = min(point.y, head.y - 34) }
+                } else {
+                    point.y += 40
+                }
+                point.y = max(point.y, frame.top + 36)
+                ways.append(point)
+            }
         }
         guard let shot, time - shot.since > 0.55 else { return }
         // Whole points, and only when they move: SwiftUI hears about this.

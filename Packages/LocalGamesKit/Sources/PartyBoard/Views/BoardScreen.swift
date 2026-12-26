@@ -293,8 +293,7 @@ private struct ForkCards: View {
                         .cardSurface()
                     }
                     .buttonStyle(.pressable)
-                    // Below the arrow it belongs to.
-                    .position(x: point.x, y: point.y + 40)
+                    .position(x: point.x, y: point.y)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
                     .accessibilityLabel(Text("\(way.title), \(way.hops) hops to the \(view.isSearching ? "nearest flowerpot" : "golden spoon")"))
                 }
