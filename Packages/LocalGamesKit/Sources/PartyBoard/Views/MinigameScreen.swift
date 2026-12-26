@@ -86,13 +86,14 @@ private struct ArenaView: View {
     }
 
     var body: some View {
-        let scene = self.scene, players = self.players, kind = panel.kind
+        let scene = self.scene, players = self.players, kind = panel.kind, up = $isUp
         RealityView { content in
             content.camera = .virtual
             await ToyFigureLook.prewarm(StagePerson.requests(players))
             scene.setUp(kind)
             content.add(scene.root)
-            scene.onUp = { isUp = true }
+            // The binding alone: this view holds the scene, and the scene mustn't hold the view.
+            scene.onUp = { up.wrappedValue = true }
             scene.subscription?.cancel()
             // Weak: the scene owns the subscription.
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in

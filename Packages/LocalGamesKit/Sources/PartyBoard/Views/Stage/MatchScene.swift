@@ -95,6 +95,7 @@ final class MatchScene {
         anchor = nil
         subscription?.cancel()
         subscription = nil
+        onUp = nil
         // The next input is a fresh look: nothing that happened meanwhile is replayed.
         input = nil
     }
