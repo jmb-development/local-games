@@ -31,7 +31,7 @@ screens=(
   "bumper=watch:bumper 10"
   "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
-  "party-board=watch:party-board 12=board 27=minigame"
+  "party-board=watch:party-board 12=board 48=minigame"
   "placemat-turn=play:party-board:turn 8"
   "placemat-fork=play:party-board:fork 8"
   "placemat-shop=play:party-board:shop 8"

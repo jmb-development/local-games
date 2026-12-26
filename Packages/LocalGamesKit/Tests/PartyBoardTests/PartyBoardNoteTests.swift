@@ -38,6 +38,21 @@ final class PartyBoardNoteTests: XCTestCase {
         XCTAssertEqual(text, "A player rolled 3, a player rolled 5")
     }
 
+    func testResultCountsGoldenSpoonsWithInformativeDetails() throws {
+        var t = Table(players: 2)
+        t.state.racers[t[0]]?.spoons = 2
+        t.state.racers[t[0]]?.minigameWins = 3
+        PB.finish(&t.state, reason: .completed)
+        let result = try XCTUnwrap(t.result)
+        XCTAssertEqual(result.scoreUnit, PB.spoonUnit)
+        let top = try XCTUnwrap(result.standings.first)
+        XCTAssertEqual(top.playerID, t[0])
+        XCTAssertEqual(top.detail, "\(PB.startingCrumbs) crumbs, 3 minigames won")
+    }
+}
+
+/// Whole matches, so in the slow tier (`scripts/test.sh`).
+final class PartyBoardNoteSoakTests: XCTestCase {
     /// Everything said in a lot of matches: no template left over, no raw ids, no "You's", and short enough to read
     /// while it shows.
     @MainActor func testEverythingSaidInAMatchReads() async throws {
@@ -64,17 +79,5 @@ final class PartyBoardNoteTests: XCTestCase {
         for (moment, text) in said.sorted(by: { $0.key.rawValue < $1.key.rawValue }) { print("\(moment): \(text)") }
         let rare: Set<PB.Moment> = [.spoonTheft, .blocked]
         XCTAssertTrue(Set(said.keys).union(rare).isSuperset(of: PB.Moment.allCases), "never seen: \(Set(PB.Moment.allCases).subtracting(said.keys))")
-    }
-
-    func testResultCountsGoldenSpoonsWithInformativeDetails() throws {
-        var t = Table(players: 2)
-        t.state.racers[t[0]]?.spoons = 2
-        t.state.racers[t[0]]?.minigameWins = 3
-        PB.finish(&t.state, reason: .completed)
-        let result = try XCTUnwrap(t.result)
-        XCTAssertEqual(result.scoreUnit, PB.spoonUnit)
-        let top = try XCTUnwrap(result.standings.first)
-        XCTAssertEqual(top.playerID, t[0])
-        XCTAssertEqual(top.detail, "\(PB.startingCrumbs) crumbs, 3 minigames won")
     }
 }
