@@ -252,9 +252,10 @@ private struct ForkCards: View {
     let pick: (Int) -> Void
 
     var body: some View {
+        let spots = Self.apart(control.ways, width: width)
         ZStack(alignment: .topLeading) {
             Color.clear
-            ForEach(Array(control.ways.enumerated()), id: \.offset) { k, point in
+            ForEach(Array(spots.enumerated()), id: \.offset) { k, point in
                 if ask.options.indices.contains(k), let to = ask.options[k].to {
                     let way = view.way(to: to)
                     Button { pick(k) } label: {
@@ -267,20 +268,35 @@ private struct ForkCards: View {
                             .foregroundStyle(AppTheme.Ink.secondary)
                         }
                         .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, AppTheme.Spacing.s)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, AppTheme.Spacing.xs)
                         .padding(.vertical, AppTheme.Spacing.xs)
+                        .frame(width: Self.cardWidth)
                         .cardSurface()
                     }
                     .buttonStyle(.pressable)
-                    // Kept on screen, and below the arrow it belongs to.
-                    .position(x: min(max(CGFloat(point.x), 82), max(width - 82, 82)), y: CGFloat(point.y) + 40)
+                    // Below the arrow it belongs to.
+                    .position(x: point.x, y: point.y + 40)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
                     .accessibilityLabel(Text("\(way.title), \(way.hops) hops to the golden spoon"))
                 }
             }
         }
         .animation(.snappy, value: control.ways.isEmpty)
+    }
+
+    private static let cardWidth: CGFloat = 168
+
+    /// Where the cards go: by their ways, on the screen and clear of each other.
+    private static func apart(_ ways: [SIMD2<Double>], width: CGFloat) -> [CGPoint] {
+        let half = cardWidth / 2 + 8, right = max(width - half, half)
+        var spots = ways.map { CGPoint(x: min(max(CGFloat($0.x), half), right), y: CGFloat($0.y)) }
+        guard spots.count == 2, abs(spots[0].x - spots[1].x) < cardWidth + 10, abs(spots[0].y - spots[1].y) < 66 else { return spots }
+        let left = spots[0].x <= spots[1].x ? 0 : 1, need = (cardWidth + 10) / 2
+        let middle = min(max((spots[0].x + spots[1].x) / 2, half + need), max(width - half - need, half + need))
+        spots[left].x = middle - need
+        spots[1 - left].x = middle + need
+        return spots
     }
 }
 #endif

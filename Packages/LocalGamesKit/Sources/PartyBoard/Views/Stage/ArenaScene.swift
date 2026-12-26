@@ -1,4 +1,5 @@
 #if os(iOS)
+import Foundation
 import GameCore
 import RealityKit
 import RealtimeKit
@@ -29,19 +30,21 @@ final class ArenaScene {
     private var panel: PartyBoard.MiniPanel?
     private var phase = PartyBoard.Phase.miniIntro
     private var frame = StageFrame(width: 390, height: 844, top: 120, bottom: 240)
-    private var camera = PerspectiveCamera()
+    private lazy var camera = PerspectiveCamera()
     private var spring = StageCameraSpring()
     private var time = 0.0
 
     private var people: [PlayerID: StagePerson] = [:]
     private var speeds: [PlayerID: SIMD2<Double>] = [:]
     private var goneAt: [PlayerID: Double] = [:]
+    /// Whose going has had its splash.
+    private var splashed: Set<PlayerID> = []
     private var needsDressing = true
     private var things: [Int: Entity] = [:]
     private var lastCounts: [PlayerID: Int] = [:]
-    private var good = StageBurst(colours: [KitchenPalette.crust], size: 0.9, count: 1)
-    private var bad = StageBurst(colours: [KitchenPalette.crust], size: 0.9, count: 1)
-    private var words = StageWords()
+    private lazy var good = StageBurst(colours: [KitchenPalette.crust], size: 0.9, count: 1)
+    private lazy var bad = StageBurst(colours: [KitchenPalette.crust], size: 0.9, count: 1)
+    private lazy var words = StageWords()
     /// Bumper Pan: the iron that is safe to stand on, and the line where its edge goes next.
     private var floor: Entity?
     private var warning: Entity?
@@ -211,7 +214,7 @@ final class ArenaScene {
                 let age = time - (goneAt[body.id] ?? time), length = max((spot.x * spot.x + spot.z * spot.z).squareRoot(), 0.1)
                 spot += SIMD3(spot.x / length, 0, spot.z / length) * min(age, 0.9) * (kind == .plateShove ? 26 : 0)
                 going = .gone(age)
-                if age < dt * 1.5 { bad.go(at: SIMD3<Float>(spot), time: time, up: 40, out: 16) }
+                if splashed.insert(body.id).inserted, age < 1 { bad.go(at: SIMD3<Float>(spot), time: time, up: 40, out: 16) }
             } else if phase == .miniResults {
                 going = panel.results.first { $0.player == body.id }?.place == 1 ? .cheering : .sulking
             } else if body.dashing {
@@ -245,7 +248,7 @@ final class ArenaScene {
             if let old = things[thing.id] {
                 entity = old
             } else {
-                entity = kind == .peaDodge ? KitchenProps.pea(unit: Float(PeaDodge.peaRadius * Self.scale) / 0.45) : Self.crumb(gold: thing.gold)
+                entity = kind == .peaDodge ? KitchenProps.pea(unit: Float(PeaDodge.peaRadius * Self.scale) / 0.45) : crumb(gold: thing.gold)
                 entity.scale = .init(repeating: 0.05)
                 entity.position = at
                 root.addChild(entity)
@@ -262,7 +265,11 @@ final class ArenaScene {
         }
     }
 
-    private static func crumb(gold: Bool) -> Entity {
+    /// The two crumbs, built once.
+    private var crumbs: [Bool: Entity] = [:]
+
+    private func crumb(gold: Bool) -> Entity {
+        if let built = crumbs[gold] { return built.clone(recursive: true) }
         var b = KitchenBatch()
         if gold {
             b.add("gold", MapProps.gold) { $0.box([3.4, 3, 3], corner: 1.1, segments: 4, place: .init(at: [0, 1.8, 0], turn: simd_quatf(angle: 0.6, axis: [0.3, 1, 0.2]))) }
@@ -272,7 +279,9 @@ final class ArenaScene {
                 $0.box([1.2, 1, 1.2], corner: 0.4, place: .init(at: [1.7, 0.5, 0.9]))
             }
         }
-        return b.entity(name: "crumb", shadows: true)
+        let e = b.entity(name: "crumb", shadows: true)
+        crumbs[gold] = e
+        return e.clone(recursive: true)
     }
 
     // MARK: Noodle Tug

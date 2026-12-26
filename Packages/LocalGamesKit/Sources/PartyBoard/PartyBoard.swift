@@ -465,14 +465,6 @@ public enum PartyBoard: GameDefinition {
         /// Ticks of play so far in a real-time game, so phones can put its snapshots on an even timeline.
         public var tick: Int?
         enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", teams = "tm", view = "v", results = "r", duration = "du", tick = "t" }
-
-        /// Seconds since play went live, from the host's whole-second countdown: `secs` changes exactly when
-        /// `duration - elapsed` crosses a whole second, so the result is exact at that moment and at most a
-        /// second early in between.
-        public func liveElapsed(secs: Int?) -> Double? {
-            guard let secs else { return nil }
-            return min(duration, max(0, duration - Double(secs)))
-        }
     }
 
     public struct PublicView: Codable, Sendable, Equatable {

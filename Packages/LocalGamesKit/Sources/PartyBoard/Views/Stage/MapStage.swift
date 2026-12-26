@@ -50,11 +50,6 @@ struct MapStage {
         }
     }
 
-    /// Where a player stands on `space`.
-    func footing(_ space: Int) -> SIMD3<Float> {
-        SIMD3<Float>(map[space].position) + SpacePieces.footing(map[space].kind)
-    }
-
     private static func stand(_ e: Entity, at stop: BoardMap.Stop) {
         e.position = SIMD3<Float>(stop.position)
         e.orientation = simd_quatf(angle: Float(stop.yaw), axis: [0, 1, 0])

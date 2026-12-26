@@ -44,13 +44,14 @@ enum MapProps {
             $0.sphere(radius: 2.35, segments: 24, rings: 14, place: Place(at: [0, 15.75, 0.62], scale: [0.84, 1.28, 0.24]))
         }
         root.addChild(spoon.entity(name: "spoon", shadows: true))
-        root.addChild(ring(radius: 6, colour: KitchenPalette.butter))
+        root.addChild(ring(radius: 6, colour: goldColour, isPainted: true))
         return root
     }
 
     /// A bright ring lying on the ground: the golden spoon, whose turn it is.
-    static func ring(radius: Float, width: Float = 0.75, colour: HexColor) -> Entity {
-        let e = KitchenProps.model(KitchenMeshes.ring(radius: radius, width: width), KitchenMaterial.unlit(colour), name: "ring")
+    static func ring(radius: Float, width: Float = 0.75, colour: HexColor, isPainted: Bool = false) -> Entity {
+        let paint = isPainted ? KitchenMaterial.toyPaint(colour) : KitchenMaterial.unlit(colour)
+        let e = KitchenProps.model(KitchenMeshes.ring(radius: radius, width: width), paint, name: "ring")
         e.position.y = 0.25
         KitchenProps.castsShadows(e, false)
         return e
@@ -151,10 +152,10 @@ enum MapProps {
     }
 
     /// A chunky arrow lying flat, pointing along +x from the origin: a way on at a fork.
-    static func arrow(length: Float = 8.5, colour: HexColor) -> Entity {
+    static func arrow(length: Float = 9.5, colour: HexColor) -> Entity {
         var b = KitchenBatch()
         let head = length * 0.62, w = length * 0.13, wing = length * 0.27
-        b.add("arrow", KitchenMaterial.unlit(colour)) {
+        b.add("arrow", KitchenMaterial.toyPaint(colour)) {
             $0.plate([[0, -w], [head, -w], [head, -wing], [length, 0], [head, wing], [head, w], [0, w]], height: 0.7)
         }
         return b.entity(name: "arrow")

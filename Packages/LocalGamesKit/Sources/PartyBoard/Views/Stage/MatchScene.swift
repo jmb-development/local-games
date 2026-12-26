@@ -1,4 +1,5 @@
 #if os(iOS)
+import Foundation
 import GameCore
 import Observation
 import RealityKit
@@ -33,7 +34,7 @@ final class MatchScene {
 
     private var map = BoardMap.counter
     private var stage: MapStage?
-    private var camera = PerspectiveCamera()
+    private lazy var camera = PerspectiveCamera()
     private var spring = StageCameraSpring()
     private var frame = StageFrame(width: 390, height: 844, top: 180, bottom: 200)
     private var input: StageInput?
@@ -43,8 +44,8 @@ final class MatchScene {
     private var needsDressing = true
     private var dice: [StageDie] = []
     private var rolledAt: Double?
-    private var good = StageBurst(colours: [KitchenPalette.crust, KitchenPalette.cookie, KitchenPalette.butter], size: 0.9, count: 1)
-    private var bad = StageBurst(colours: [SpacePieces.Paint.jam], size: 0.9, count: 1)
+    private lazy var good = StageBurst(colours: [KitchenPalette.crust, KitchenPalette.cookie, KitchenPalette.butter], size: 0.9, count: 1)
+    private lazy var bad = StageBurst(colours: [SpacePieces.Paint.jam], size: 0.9, count: 1)
 
     private var spoons: [Entity] = []
     private var spoonPlaces: [SIMD3<Float>] = []
@@ -57,7 +58,7 @@ final class MatchScene {
     /// When the flood began.
     private var floodAt: Double?
     /// "+3" and the like, on their way up.
-    private var words = StageWords()
+    private lazy var words = StageWords()
     /// When the shot last changed, and which it is.
     private var shot: (kind: StageShotKind, since: Double)?
 
@@ -119,13 +120,15 @@ final class MatchScene {
         root.addChild(bad.root)
         root.addChild(words.root)
         for _ in 0..<2 {
-            let arrow = MapProps.arrow(colour: KitchenPalette.butter)
+            let arrow = MapProps.arrow(colour: DesignTokens.Accent.boxRed.light)
             arrow.isEnabled = false
             KitchenProps.castsShadows(arrow, false)
             root.addChild(arrow)
             arrows.append(arrow)
         }
         spring.jump(to: StageCamera.overview(map, in: frame))
+        // The match may have been heard about before there was anywhere to put things.
+        if let input { placeSpoons(input) }
     }
 
     // MARK: Input
@@ -173,6 +176,8 @@ final class MatchScene {
             floodAt = nil
             placeSpoons(new)
             shot = nil
+            control.showsMap = false
+            for id in Array(people.keys) { people[id]?.mood = mood(of: id, new) }
             return
         }
         if new.turn != old.turn || new.phase == .ask { control.showsMap = false }

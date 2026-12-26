@@ -27,7 +27,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     /// How it reads when it is played two against two.
     public var teamHowTo: String {
         switch self {
-        case .crumbGrab: return "Pick up crumbs with your partner. Your two piles count together."
+        case .crumbGrab: return "Pick up crumbs with your team. All your piles count together."
         case .plateShove, .peaDodge, .noodleTug: return howTo
         }
     }
@@ -186,9 +186,13 @@ public struct Mover: Codable, Sendable, Hashable {
 
     init(p: Vec2) { self.p = p }
 
-    /// Accepts a stick input unless it is older than the last one (`seq` 0 always applies).
+    /// How many sends behind a stick input can be and still count as late rather than from a phone that came back and
+    /// started counting again.
+    static let staleWindow = 60
+
+    /// Accepts a stick input unless it is a late copy, older than the last one (`seq` 0 always applies).
     mutating func setStick(_ s: Vec2, seq newSeq: Int) {
-        if newSeq != 0 && newSeq <= seq { return }
+        if newSeq != 0, newSeq <= seq, seq - newSeq <= min(Self.staleWindow, seq / 2) { return }
         if newSeq != 0 { seq = newSeq }
         stick = s.clamped(length: 1)
     }

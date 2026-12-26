@@ -194,7 +194,7 @@ private struct MiniIntroCard: View {
     var body: some View {
         HStack(spacing: AppTheme.Spacing.m) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(isTeams && kind != .noodleTug ? "\(kind.title), two against two" : kind.title).textRole(.displaySmall)
+                Text(isTeams && kind != .noodleTug ? "\(kind.title) in teams" : kind.title).textRole(.displaySmall)
                 Text(isTeams ? kind.teamHowTo : kind.howTo)
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(AppTheme.Ink.secondary)
@@ -312,7 +312,10 @@ private struct TugPad: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .task {
-            var sent = 0
+            // Back in the middle of it: on from what the host has counted.
+            taps = max(taps, Int(context.privateView.mini?.value ?? 0))
+            scene.taps = taps
+            var sent = taps
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(NoodleTug.batchInterval))
                 if taps != sent {
@@ -372,6 +375,8 @@ private struct MiniResultsCard: View {
 
     private var headline: String {
         let winners = panel.results.filter { $0.place == 1 }.map(\.player)
+        if panel.teams != nil, Set(panel.results.map(\.place)).count == 1 { return "It's a draw" }
+        if winners.isEmpty { return "Nobody scored" }
         if winners.contains(me) { return winners.count > 1 && panel.teams != nil ? "Your team won!" : winners.count > 1 ? "You shared the win" : "You won!" }
         if panel.teams != nil { return "The other team won" }
         guard winners.count == 1, let first = winners.first else { return "Shared by \(winners.count) players" }

@@ -122,16 +122,20 @@ public enum StageCamera {
 
     /// The road ahead of someone about to roll. At a fork the ways run far apart, so it is only as much of each as leaves the
     /// person big enough to see.
-    static func road(from space: Int, on map: BoardMap) -> [SIMD3<Double>] {
+    static func road(from space: Int, spaces: Int = 4, reach: Double = 34, on map: BoardMap) -> [SIMD3<Double>] {
         let feet = map[space].position
-        return ahead(of: space, count: 4, on: map).filter { let d = $0 - feet; return d.x * d.x + d.z * d.z < 34 * 34 }
+        return ahead(of: space, count: spaces, on: map).filter { let d = $0 - feet; return d.x * d.x + d.z * d.z < reach * reach }
     }
 
     // MARK: Shots
 
     /// The whole map.
     public static func overview(_ map: BoardMap, in frame: StageFrame) -> StagePose {
-        fit(map.spaces.map(\.position) + map.spoonStops.map { $0.position + [0, 14, 0] }, azimuth: 0, elevation: 0.86, in: frame)
+        // The taller the free part of the screen, the more from above, so the map fills it instead of leaving bare counter.
+        let subject = map.spaces.map(\.position) + map.spoonStops.map { $0.position + [0, 14, 0] }
+        let poses = stride(from: 0.8, through: 1.1, by: 0.05).map { fit(subject, azimuth: 0, elevation: $0, in: frame) }
+        let near = poses.map(\.distance).min() ?? 0
+        return poses.last { $0.distance <= near * 1.03 } ?? poses[0]
     }
 
     /// Someone about to roll: them, and the road ahead of them.
@@ -149,10 +153,10 @@ public enum StageCamera {
                    nearest: 74, in: frame)
     }
 
-    /// A fork: whoever stands there and the first few spaces each way.
+    /// A fork: whoever stands there and the first spaces each way.
     public static func fork(_ space: Int, on map: BoardMap, in frame: StageFrame) -> StagePose {
         let feet = map[space].position
-        return fit(person(at: feet) + ahead(of: space, count: 3, on: map), azimuth: azimuth(for: feet, on: map), elevation: 0.7, in: frame)
+        return fit(person(at: feet) + ahead(of: space, count: 1, on: map) + road(from: space, spaces: 2, reach: 25, on: map), azimuth: azimuth(for: feet, on: map), elevation: 0.7, in: frame)
     }
 
     /// The map's trick: every space it reaches, and where it leaves people.

@@ -134,7 +134,7 @@ extension PartyBoard {
         let order = ranking(state)
         let place = order.firstIndex(of: player) ?? 0
         let behind = place * 2 >= order.count && order.count > 1 && standing(state, player) != standing(state, order[0])
-        let pool: [Item] = behind ? [.cup, .cup, .swap, .doubleDice, .doubleDice, .mitt]
+        let pool: [Item] = behind ? [.cup, .cup, .swap, .swap, .doubleDice, .mitt]
             : [.doubleDice, .trap, .trap, .butter, .butter, .mitt]
         return state.rng.element(of: pool) ?? .doubleDice
     }

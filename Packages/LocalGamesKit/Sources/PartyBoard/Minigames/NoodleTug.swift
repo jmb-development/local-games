@@ -14,11 +14,8 @@ public struct NoodleTug: Minigame {
     public static let maxRate = 16.0
     public static let hardCap = 400
     public static let batchInterval = 0.25
-    public static let teamNames = ["Tomato", "Blueberry"]
-    /// `PlayerPalette` index of each team.
-    public static let teamColors = [0, 1]
 
-    /// The two teams (views draw team 0 on the left, team 1 on the right).
+    /// The two teams (each phone draws its own nearer).
     public var teams: [[PlayerID]]
     public var taps: [PlayerID: Int] = [:]
 

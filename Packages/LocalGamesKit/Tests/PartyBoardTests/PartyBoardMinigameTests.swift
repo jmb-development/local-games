@@ -236,4 +236,14 @@ final class PartyBoardMinigameTests: XCTestCase {
             XCTAssertFalse(kind.symbol.isEmpty)
         }
     }
+
+    /// Late copies of a stick are ignored, but a phone that came back mid-game counts from one again and is heard.
+    func testAStickIsHeardAgainAfterAPhoneComesBack() {
+        var m = Mover(p: Vec2(0, 0))
+        m.setStick(Vec2(1, 0), seq: 200)
+        m.setStick(Vec2(0, 1), seq: 198)
+        XCTAssertEqual(m.stick, Vec2(1, 0))
+        m.setStick(Vec2(0, 1), seq: 1)
+        XCTAssertEqual(m.stick, Vec2(0, 1))
+    }
 }

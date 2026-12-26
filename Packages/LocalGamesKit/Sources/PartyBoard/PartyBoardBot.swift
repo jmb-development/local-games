@@ -86,15 +86,16 @@ public struct PartyBoardBot: GameBot {
         let has = { (item: Item) in mine.items.contains(item) }
         if rich {
             if hops <= PartyBoard.dieSides, has(.cup) { return .use(.cup, on: nil, number: hops) }
-            // Someone standing much nearer the spoon.
-            if has(.swap), hops > 6 {
-                let near = v.seats.filter { $0.id != me }.map { ($0.id, v.hopsToSpoon(from: $0.space) ?? 99) }.min { $0.1 < $1.1 }
-                if let near, near.1 + 4 <= hops { return .use(.swap, on: near.0, number: nil) }
-            }
             if hops > 5, has(.doubleDice) { return .use(.doubleDice, on: nil, number: nil) }
         }
         if has(.trap), map[mine.space].kind != .start, !v.traps.contains(where: { $0.space == mine.space }) {
             return .use(.trap, on: nil, number: nil)
+        }
+        // Someone standing much nearer the spoon, when it is worth being there soon.
+        if has(.swap), mine.crumbs + 6 >= PartyBoard.spoonPrice || mine.items.count == PartyBoard.maxItems {
+            let hops = v.hopsToSpoon(from: mine.space) ?? 0
+            let near = v.seats.filter { $0.id != me }.map { ($0.id, v.hopsToSpoon(from: $0.space) ?? 99) }.min { $0.1 < $1.1 }
+            if let near, near.1 + 4 <= hops { return .use(.swap, on: near.0, number: nil) }
         }
         // Full hands: something has to go before the next lunch bag.
         if mine.items.count == PartyBoard.maxItems, has(.doubleDice) { return .use(.doubleDice, on: nil, number: nil) }

@@ -237,15 +237,17 @@ extension PartyBoard {
         let free = state.map.spoonStops.indices.filter { !state.spoons.contains($0) }
         if let place = state.rng.element(of: free) { state.spoons.append(place) }
         let last = ranking(state).last
+        var gotCup = false
         if let last {
             state.racers[last]?.crumbs += rushGift
-            if state.racer(last).items.count < maxItems { state.racers[last]?.items.append(.cup) }
+            gotCup = state.racer(last).items.count < maxItems
+            if gotCup { state.racers[last]?.items.append(.cup) }
         }
         state.turn = nil
         let left = state.totalRounds - state.round + 1
         post(&state, .rush, by: last, "Last \(left) rounds!",
              lines: [NoteLine("Two golden spoons are out"), NoteLine("Cookies and spills count double"),
-                     NoteLine("{A} got \(rushGift) crumbs and a measuring cup")], tone: .spoon, crumbs: rushGift, item: .cup)
+                     NoteLine("{A} got \(rushGift) crumbs\(gotCup ? " and a measuring cup" : "")")], tone: .spoon, crumbs: rushGift, item: gotCup ? .cup : nil)
         setPhase(&state, .rush, for: rushShow)
     }
 }

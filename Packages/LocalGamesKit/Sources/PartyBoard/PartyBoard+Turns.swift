@@ -418,6 +418,7 @@ extension PartyBoard {
         guard state.phase != .finished, let index = state.active.firstIndex(of: player) else { return [] }
         state.active.remove(at: index)
         state.miniResults.removeAll { $0.player == player }
+        state.traps.removeAll { $0.owner == player }
         state.mini?.update { $0.remove(player) }
         state.teams = state.teams.map { $0.map { $0.filter { $0 != player } } }
         if state.active.count < info.minPlayers {

@@ -2,15 +2,15 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Plate Shove: everyone stands on a dinner plate that shrinks over time. Bodies slide (low friction) and bounce
-/// off each other; Dash gives a short heavy burst for ramming. Slide past the rim and you're out. Last one
-/// standing wins; when time runs out every survivor shares first place. Players who fell are ranked by how long
-/// they lasted.
+/// Bumper Pan: everyone stands on the cool middle of a hot pan, and the middle shrinks. Bodies slide (low friction) and
+/// bounce off each other; Dash gives a short heavy burst for ramming. Slide past the edge and you're out. Last one
+/// standing wins; when time runs out every survivor shares first place. Players who fell are ranked by how long they
+/// lasted.
 public struct PlateShove: Minigame {
     static let kind = MinigameKind.plateShove
     public static let startRadius = 100.0
     public static let endRadius = 44.0
-    /// The plate shrinks from `startRadius` to `endRadius` over this many seconds.
+    /// The middle shrinks from `startRadius` to `endRadius` over this many seconds.
     public static let shrinkSeconds = 18.0
     public static let bodyRadius = 10.0
     public static let maxSpeed = 58.0
@@ -114,7 +114,7 @@ public struct PlateShove: Minigame {
             if let t = fellAt[id] {
                 out[id] = MiniOutcome(score: MiniMath.hundredths(t), detail: "Fell off at \(String(format: "%.1f", t)) s")
             } else {
-                out[id] = MiniOutcome(score: 1000, detail: "Still on the plate")
+                out[id] = MiniOutcome(score: 1000, detail: "Still in the pan")
             }
         }
         return out
@@ -132,7 +132,7 @@ public struct PlateShove: Minigame {
     }
 
     public struct View: Codable, Sendable, Equatable {
-        /// Plate radius ×10.
+        /// The radius left ×10.
         public var radius: Int
         public var bodies: [Body]
         enum CodingKeys: String, CodingKey { case radius = "r", bodies = "b" }

@@ -82,7 +82,7 @@ enum ArenaScenery {
         return e
     }
 
-    /// The pan, hot all over; `PanFloor` lays the part that is safe to stand on over it.
+    /// The pan, hot all over; `ArenaScene` lays the part that is safe to stand on over it.
     private static func pan() -> Entity {
         var b = KitchenBatch()
         let iron = KitchenPalette.castIron

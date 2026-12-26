@@ -270,4 +270,11 @@ final class PartyBoardFlowTests: XCTestCase {
             XCTAssertLessThan(bytes, 1800, "\(kind) view is \(bytes) bytes")
         }
     }
+
+    func testATrapGoesWithWhoeverLaidIt() {
+        var t = Table(players: 3)
+        t.state.traps = [.init(space: 4, owner: t[1]), .init(space: 6, owner: t[2])]
+        _ = PB.playerLeft(t[1], state: &t.state)
+        XCTAssertEqual(t.state.traps.map(\.space), [6])
+    }
 }

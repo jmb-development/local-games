@@ -57,10 +57,10 @@ struct BoardTray: View {
         let view = context.publicView
         let mine = view.turn == context.me
         VStack(spacing: AppTheme.Spacing.xs) {
-            if let item = aiming, canUse(item) {
-                aim(item)
-            } else if mine, let ask = view.ask {
+            if mine, let ask = view.ask {
                 choice(ask)
+            } else if let item = aiming, canUse(item) {
+                aim(item)
             } else {
                 items(myTurn: mine && view.phase == .roll)
                 if mine && view.phase == .roll { rollButton }
@@ -71,7 +71,7 @@ struct BoardTray: View {
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: view.phase)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: aiming)
         .sensoryFeedback(.impact(weight: .heavy), trigger: rolled)
-        .onChange(of: view.phase) { _, _ in if let item = aiming, !canUse(item) { aiming = nil } }
+        .onChange(of: view.phase) { _, phase in if let item = aiming, !canUse(item) || (mine && phase == .ask) { aiming = nil } }
         .onChange(of: view.turn) { _, _ in aiming = nil }
         .onChange(of: mine && view.phase == .roll, initial: true) { _, myRoll in hints?.cue(GameHintCatalog.ID.roll, myRoll) }
     }
