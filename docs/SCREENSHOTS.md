@@ -45,11 +45,11 @@ run restarts the simulator, takes that screen again, up to twice, and leaves a `
 and so is a third stop in a row. The run's log has every crash report in short, and how much memory the app used for
 each picture.
 
-It happens just as a 3D scene opens, and what the scene is made of decides how often. Lap Dash, opened over and over
-on the iPad (Dec 26), stopped 6 times in 10 as it is, 1 in 10 without cast shadows and never in 9 with plain surfaces
+It happens just as a 3D scene opens, and what the scene is made of decides how often. Lap Dash, opened over and over on
+the iPad (Dec 26), stopped 6 times in 10 as it is, 1 in 10 without cast shadows and never in 9 with plain surfaces
 (`KitchenMaterial` at `simple`). So the last try is at the low graphics level, which has plain surfaces, no shadows and
-fewer props, and its `NOTE` says so: use that picture for where things sit, not for the look. A scene that needs that try often asks a lot of
-the graphics as it opens, so look there first if it stutters on a phone.
+fewer props, and its `NOTE` says so: use that picture for where things sit, not for the look. A scene that needs that
+try often asks a lot of the graphics as it opens, so look there first if it stutters on a phone.
 
 To see how much memory whole matches use, run it with the pattern `measure` (or `measure-racing`). It takes no pictures. A
 simulator draws in a process beside the app, so an app's memory on a phone is about the app's plus what the graphics grew
