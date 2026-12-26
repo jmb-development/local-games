@@ -72,6 +72,8 @@ struct GameOverView: View {
                 }
             }
             .padding(AppTheme.Spacing.l)
+            // The cards stop at their own widths; the page behind them never does (an iPad is wider than any card).
+            .frame(maxWidth: .infinity)
         }
         .background { AppBackground() }
         .overlay {
