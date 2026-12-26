@@ -95,14 +95,14 @@ final class LaggedTransportTests: XCTestCase {
         a.start(); b.start()
         var got = 0
         b.onEvent = { if case .message = $0 { got += 1 } }
-        // A stall from the very start (0 s after "the previous one") lasting 0.15 s.
+        // A stall from the very start (0 s after "the previous one"), so long that a busy Mac's late wake-up is still in it.
         let settings = LaggedTransport.Settings(latency: 0, jitter: 0, unreliableDrop: 0, stallEvery: 0...0,
-                                                stallLength: 0.15...0.15)
+                                                stallLength: 1.5...1.5)
         let lagged = LaggedTransport(wrapping: a, settings: settings)
         for _ in 0..<3 { lagged.broadcast(Data("s".utf8), mode: .unreliable) }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(got, 0, "held during the stall")
-        try await Task.sleep(for: .milliseconds(400))
+        for _ in 0..<100 where got < 3 { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(got, 3, "then all at once")
     }
 }
