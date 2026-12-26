@@ -16,7 +16,8 @@ bundle=com.jmb.ktg
 mkdir -p "$out"
 
 # <name>=<-LGDebugScreen value> <picture>...
-# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played),
+# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played;
+# for play:party-board:<moment>, the seconds its 3D scene has been there),
 # then "=<what it shows>" when a screen gets more than one. watch: plays the whole table, this phone's seat too, always
 # from the same start. over: is a match's results.
 screens=(
@@ -34,7 +35,24 @@ screens=(
   "bumper=watch:bumper 10"
   "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
-  "party-board=watch:party-board 12=board 27=minigame"
+  "party-board=watch:party-board 12=board 48=minigame"
+  "placemat-turn=play:party-board:turn 5"
+  "placemat-garden=play:party-board:garden 5"
+  "placemat-hose=play:party-board:hose 2"
+  "placemat-shop=play:party-board:shop 5"
+  "placemat-cookout=play:party-board:cookout 5"
+  "placemat-flare=play:party-board:flare 2"
+  "placemat-duel=play:party-board:duel 1"
+  "placemat-pan=play:party-board:pan 4"
+  "placemat-peas=play:party-board:peas 5"
+  "placemat-tug=play:party-board:tug 4"
+  "placemat-laps=play:party-board:laps 4"
+  "placemat-icing=play:party-board:icing 6"
+  "placemat-kickoff=play:party-board:kickoff 3"
+  "placemat-pin=play:party-board:pin 2"
+  "placemat-cake=play:party-board:cake 2"
+  "placemat-bonus=play:party-board:bonus 3"
+  "placemat-finale=play:party-board:finale 4"
   "chess=watch:chess 25"
   "memory-match-start=play:memory-match 5"   # its first-time hint
   "memory-match=watch:memory-match 22"

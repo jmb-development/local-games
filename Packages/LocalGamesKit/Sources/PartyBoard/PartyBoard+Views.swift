@@ -5,61 +5,45 @@ extension PartyBoard {
     public static func publicView(_ state: State) -> PublicView {
         let seats = state.active.map { id -> SeatView in
             let r = state.racer(id)
-            return SeatView(id: id, space: r.space, crumbs: r.crumbs, spoons: r.spoons, recipe: r.collected.count)
+            return SeatView(id: id, space: r.space, crumbs: r.crumbs, spoons: r.spoons, items: r.items, buttered: r.buttered, side: r.side)
         }
         var mini: MiniPanel?
         if let m = state.mini, [.miniIntro, .miniPlay, .miniResults].contains(state.phase) {
-            let elapsed = max(0, state.clock - state.miniStart)
             let view: MiniView?
             switch state.phase {
-            case .miniPlay: view = m.game.view(elapsed: elapsed, final: false)
+            // Everyone in their places behind the card.
+            case .miniIntro: view = m.game.view(elapsed: 0, final: false)
+            case .miniPlay: view = m.game.view(elapsed: max(0, state.clock - state.miniStart), final: false)
             case .miniResults: view = m.game.view(elapsed: state.miniFrozen, final: true)
             default: view = nil
             }
-            mini = MiniPanel(kind: m.kind, seq: state.miniSeq, view: view, results: state.miniResults,
-                             duration: m.game.duration)
-        }
-        var bake: BakePanel?
-        if state.phase == .bakeOff || state.phase == .bakeResults {
-            bake = BakePanel(stake: state.stake, isGrand: state.stake > bakeOffStake,
-                             bidders: state.active.filter { state.bids[$0] != nil },
-                             result: state.phase == .bakeResults ? state.bakeResult : nil)
+            mini = MiniPanel(kind: m.kind, seq: state.miniSeq, teams: state.teams, view: view, results: state.miniResults,
+                             duration: m.game.duration,
+                             tick: state.phase == .miniPlay && m.kind.isRealtime
+                                 ? Int(((state.clock - state.miniStart) * ticksPerSecond).rounded()) : nil)
         }
         return PublicView(
-            round: state.round, totalRounds: totalRounds, phase: state.phase, turn: state.turn,
-            secs: countdown(state), seats: seats, die: state.die, rollSeq: state.rollSeq, path: state.path,
-            pathSeq: state.pathSeq, forkOptions: state.phase == .fork ? forkOptions(state) : nil,
-            note: state.note?.publicVersion, jar: state.jar, mini: mini, bake: bake,
-            awards: state.phase == .awards || state.phase == .finished ? (state.awards.isEmpty ? nil : state.awards) : nil)
+            map: state.mapID, round: state.round, totalRounds: state.totalRounds, phase: state.phase, turn: state.turn,
+            secs: countdown(state), seats: seats, diceCount: state.diceCount, dice: state.dice, rollSeq: state.rollSeq,
+            stepsLeft: state.stepsLeft, usedItem: state.usedItem, path: state.path, pathSeq: state.pathSeq,
+            ask: state.phase == .ask ? state.ask : nil,
+            duel: state.phase == .duel ? state.duel.map { DuelView(challenger: $0.challenger, rival: $0.rival, isLive: state.clock >= $0.goAt, done: $0.times.keys.sorted { $0.rawValue < $1.rawValue }) } : nil,
+            note: state.note, spoons: state.spoonsInSight, pots: state.potsDown, traps: state.traps,
+            trickSet: state.trickIn != nil, mini: mini)
     }
 
-    /// Whole seconds on the visible timer: decisions (roll, fork, standoff, bid) and minigame play. Changes at
-    /// most once a second, so a quiet board is not re-sent every tick.
+    /// Whole seconds on the visible timer (choices and minigames). Changes at most once a second, so a quiet board
+    /// is not re-sent every tick.
     static func countdown(_ state: State) -> Int? {
         let left = state.deadline - state.clock
         switch state.phase {
-        case .roll, .fork, .duel, .bakeOff:
-            return wholeSeconds(left)
-        case .miniPlay:
-            let grace = state.mini?.kind.isRealtime == true ? 0 : lateInputGrace
-            return wholeSeconds(left - grace)
-        case .miniIntro:
-            return wholeSeconds(left)
-        default:
-            return nil
+        case .roll, .ask, .miniIntro: return wholeSeconds(left)
+        case .miniPlay: return wholeSeconds(left - (state.mini?.kind.isRealtime == true ? 0 : lateInputGrace))
+        default: return nil
         }
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
-        let r = state.racer(player)
-        var mini: MiniPrivate?
-        if state.phase == .miniPlay || state.phase == .miniResults {
-            mini = state.mini?.game.privateView(for: player)
-        }
-        // My own toast with its secret lines (the public one only says "collected an ingredient").
-        let note = state.note.flatMap { $0.player == player && $0.hasSecrets ? $0 : nil }
-        return PrivateView(recipe: r.recipe, collected: r.collected, crumbs: r.crumbs,
-                           myBid: state.phase == .bakeOff || state.phase == .bakeResults ? state.bids[player] : nil,
-                           mini: mini, note: note)
+        PrivateView(mini: state.phase == .miniPlay || state.phase == .miniResults ? state.mini?.game.privateView(for: player) : nil)
     }
 }

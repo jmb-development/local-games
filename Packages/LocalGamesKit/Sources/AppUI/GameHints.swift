@@ -293,7 +293,7 @@ public enum GameHintCatalog {
                      trigger: .onCue),
         ],
         "party-board": [
-            GameHint(ID.roll, "Your turn. Tap Roll the die to move.", symbol: "dice.fill", trigger: .onCue,
+            GameHint(ID.roll, "Your turn. Tap Roll to move.", symbol: "dice.fill", trigger: .onCue,
                      timeout: 12),
         ],
         "splat-pack": [

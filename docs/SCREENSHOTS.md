@@ -66,7 +66,8 @@ can land on a countdown or a pause. That is not a bug.
 ## Adding a screen
 
 The list is in `scripts/ci-screenshots.sh`: a name, what to open, and when to take each picture. That is seconds after
-the screen has opened or, for `watch:`, seconds of the match played: the match stops there until its picture is taken.
+the screen has opened (in the middle of a Placemat match, after its 3D scene is there) or, for `watch:`, seconds of the
+match played: the match stops there until its picture is taken.
 What it opens is the app's debug launch argument, which works in Xcode's scheme arguments too (test builds only, never
 the App Store build):
 
@@ -76,6 +77,7 @@ the App Store build):
 | `detail:<game>`, `computer:<game>` | the game's page, or its computer players sheet |
 | `lobby:<game>`, `friends:<game>` | the lobby, alone or with three made-up friends in it |
 | `play:<game>` | a match against the computer, waiting for you to play |
+| `play:party-board:<moment>` | Placemat Party in the middle of something: `turn`, `fork`, `shop`, `mouse`, `spoon`, `flood`, `duel`, `rush`, `cookout`, `grill`, `raccoon`, `lid`, `flare`, `garden`, `pot`, `magpie`, `hose`, `crumbs`, `pan`, `peas`, `tug`, `laps`, `icing`, `kickoff`, `pin`, `cake`, `results`, `bonus`, `finale` (`PartyBoard.Staging`) |
 | `watch:<game>` | a match that plays itself, your seat too |
 | `over:<game>` | the results of a finished match |
 

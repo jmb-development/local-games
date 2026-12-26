@@ -5,20 +5,17 @@ import GameCore
 /// can (1v1, 2v1, 2v2, 3v2, 3v3) and everyone taps to pull. A team's pull is its members' *average* tap count,
 /// so a lone player can hold off a pair. The knot slides by the difference: pull it `winMargin` taps your way to
 /// win on the spot, or be ahead when the clock runs out. Everyone on the winning team shares first place.
-/// Phones send their running total in batches like Whisk Race; the host caps it at a humanly possible rate.
+/// Phones send their running total in batches; the host caps it at a humanly possible rate.
 public struct NoodleTug: Minigame {
     static let kind = MinigameKind.noodleTug
     public static let seconds: TimeInterval = 10
     /// Average-tap lead that drags the knot over a line.
-    public static let winMargin = 20.0
-    public static let maxRate = WhiskRace.maxRate
+    public static let winMargin = 26.0
+    public static let maxRate = 16.0
     public static let hardCap = 400
-    public static let batchInterval = WhiskRace.batchInterval
-    public static let teamNames = ["Tomato", "Blueberry"]
-    /// `PlayerPalette` index of each team.
-    public static let teamColors = [0, 1]
+    public static let batchInterval = 0.25
 
-    /// The two teams (views draw team 0 on the left, team 1 on the right).
+    /// The two teams (each phone draws its own nearer).
     public var teams: [[PlayerID]]
     public var taps: [PlayerID: Int] = [:]
 
@@ -27,6 +24,9 @@ public struct NoodleTug: Minigame {
         teams = [mixed.enumerated().filter { $0.offset % 2 == 0 }.map(\.element),
                  mixed.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)]
     }
+
+    /// The teams the board set.
+    init(teams: [[PlayerID]]) { self.teams = teams }
 
     var duration: TimeInterval { Self.seconds }
     var everyone: [PlayerID] { teams.flatMap { $0 } }
@@ -109,6 +109,6 @@ public struct NoodleTug: Minigame {
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {
-        MiniPrivate(picks: [], value: Double(taps[player] ?? 0), done: false)
+        MiniPrivate(value: Double(taps[player] ?? 0), done: false)
     }
 }

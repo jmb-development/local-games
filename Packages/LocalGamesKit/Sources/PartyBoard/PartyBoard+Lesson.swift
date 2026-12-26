@@ -3,10 +3,10 @@ import GameCore
 import AppUI
 
 // Learn (`LessonCatalog.partyBoard`): what the board shows has been done, for the steps that are watched rather
-// than tapped. Rolling is reported by the Roll button itself (`BoardActionBar`).
+// than tapped. Rolling is reported by the Roll button itself (`BoardTray`).
 
 extension PartyBoard.PublicView {
-    /// The lesson steps `me` has done as of this view: my piece has landed and its space is showing, or a
+    /// The lesson steps `me` has done as of this view: I have landed and my space is showing, or a
     /// minigame has been played (its results are up). A report only counts for the step showing, so the view
     /// sends these whenever they or the step change.
     public func lessonReports(me: PlayerID) -> [String] {

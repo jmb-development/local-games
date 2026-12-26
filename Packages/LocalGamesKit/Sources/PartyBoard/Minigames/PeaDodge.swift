@@ -11,10 +11,10 @@ public struct PeaDodge: Minigame {
     public static let half = 100.0
     /// Hit radius of a character: a little under its drawn size (`drawnRadius`), so a pea that only grazes the
     /// edge of the picture doesn't cost a life (forgiving when threading between peas).
-    public static let bodyRadius = 6.0
+    public static let bodyRadius = 8.0
     /// Radius the character is drawn at.
-    public static let drawnRadius = 7.0
-    public static let peaRadius = 5.0
+    public static let drawnRadius = 9.5
+    public static let peaRadius = 6.0
     public static let maxSpeed = 72.0
     /// High enough that a character stops and turns almost at once, so small corrections land where meant.
     public static let accel = 520.0
@@ -172,6 +172,6 @@ public struct PeaDodge: Minigame {
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {
-        MiniPrivate(picks: [], value: Double(lives[player] ?? 0), done: outAt[player] != nil)
+        MiniPrivate(value: Double(lives[player] ?? 0), done: outAt[player] != nil)
     }
 }
