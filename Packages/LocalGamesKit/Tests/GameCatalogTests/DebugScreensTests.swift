@@ -48,6 +48,30 @@ final class DebugScreensSoakTests: XCTestCase {
         }
     }
 
+    /// CI's pictures need the match to stand still while one is taken, then go on.
+    func testAMatchHoldsStillForItsPicture() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        DebugScreens.readyFile = file
+        DebugScreens.holds = [2]
+        defer { DebugScreens.readyFile = nil; DebugScreens.holds = [] }
+        for id in ["bumper", "memory-match", "who-said-it"] {
+            let screen = "watch:\(id)", model = makeModel(screen)
+            XCTAssertTrue(DebugScreens.open(screen, in: model), id)
+            let host = try XCTUnwrap(model.activeSession?.host)
+            while (try? String(contentsOfFile: file, encoding: .utf8)) != "2" { try await Task.sleep(for: .milliseconds(50)) }
+            let held = host.debugStateData()
+            try await Task.sleep(for: .seconds(4))
+            XCTAssertEqual(host.debugStateData(), held, "\(id) went on")
+            XCTAssertTrue(FileManager.default.createFile(atPath: "\(file).2", contents: nil))
+            try await Task.sleep(for: .seconds(id == "who-said-it" ? 10 : 4))
+            XCTAssertNotEqual(host.debugStateData(), held, "\(id) never went on")
+            model.closeSession()
+            DebugScreens.reset()
+            try FileManager.default.removeItem(atPath: "\(file).2")
+            try FileManager.default.removeItem(atPath: file)
+        }
+    }
+
     func testEveryGameReachesResults() async throws {
         for game in games {
             let screen = "over:\(game.id)", model = makeModel(screen)

@@ -47,6 +47,7 @@ screens=(
   "sketch-over=over:sketch 6"
   "who-said-it-over=over:who-said-it 6"
 )
+settle=4           # seconds a match that has been stopped for its picture gets to finish loading and drawing
 opens_within=150   # seconds a screen gets to open: CI's simulators can be very slow, and a stuck app never opens it
 
 case "$device" in
@@ -94,7 +95,6 @@ xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit
 
 turned=no
 landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games played sideways
-late_after=8   # seconds a match may have moved on by the time its picture is saved
 work=$(mktemp -d)
 problems="$out/$device-problems.txt" notes="$out/$device-notes.txt"   # published with the pictures
 : > "$problems"; : > "$notes"
@@ -125,13 +125,15 @@ snap() {   # $1 the picture's name, $2 the app's process
   fi
 }
 
-# Opens the screen named $1, $target, and takes its pictures, $shots. Sets $late to the ones whose match had moved on.
+# Opens the screen named $1, $target, and takes its pictures, $shots.
 visit() {
-  local screen=$1 launched pid waiting shot at name
-  late=
+  local screen=$1 launched pid waiting shot at name holds=
+  for shot in $shots; do holds="$holds ${shot%%=*}"; done
   ready=$(mktemp "$work/ready.XXXXXX")   # the app writes to it once the screen is open
   # The intro and the name sheet count as seen, so each launch goes straight to its screen.
-  launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
+  # A match stands still at each of its pictures' moments (KTG_DEBUG_HOLD) until the picture is taken.
+  launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" SIMCTL_CHILD_KTG_DEBUG_HOLD="$holds" \
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
     -LocalGames.profileConfirmed YES -LocalGames.introSeenVersion 99 -LGDebugRaceTrack 0 -LGDebugScreen "$target" 2>&1)
   pid=${launched##*: } launch=$SECONDS
   while [ ! -s "$ready" ] && running "$pid" && [ $((SECONDS - launch)) -lt "$opens_within" ]; do sleep 1; done
@@ -152,10 +154,12 @@ visit() {
       sleep 0.5
     done
     [ "$(clock)" -ge "$at" ] || problem "$name: never got $at seconds in"
+    case "$target" in watch:*) sleep "$settle" ;; esac
     snap "$name" "$pid"
-    case "$target" in
-      watch:*) [ "$(clock)" -le $((at + late_after)) ] || late="$late $name ($(clock) seconds in, not $at)" ;;
+    [ "$(clock)" -eq "$at" ] || case "$target" in
+      watch:*) note "$name shows the match $(clock) seconds in, not $at" ;;
     esac
+    : > "$ready.$at"
   done
 }
 
@@ -171,11 +175,6 @@ for entry in "${screens[@]}"; do
     fi
   fi
   visit "$screen"
-  if [ -n "$late" ]; then
-    echo "   again, too late:$late"
-    visit "$screen"
-    [ -z "$late" ] || note "Taken late, so maybe not the moment its name says:$late"
-  fi
 done
 xcrun simctl shutdown "$udid"
 

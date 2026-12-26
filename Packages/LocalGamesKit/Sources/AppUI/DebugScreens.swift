@@ -29,12 +29,18 @@ public enum DebugScreens {
         return .makeDefault(using: &rng)
     }()
 
-    /// Says the screen is open, in the file `KTG_DEBUG_READY` names: how many seconds a match that plays itself has been
+    /// The file `markReady` writes and the moments a match that plays itself stops at, from the environment
+    /// `scripts/ci-screenshots.sh` launches the app with.
+    static var readyFile = ProcessInfo.processInfo.environment["KTG_DEBUG_READY"]
+    static var holds = Set((ProcessInfo.processInfo.environment["KTG_DEBUG_HOLD"] ?? "")
+        .split(separator: " ").compactMap { Int($0) })
+
+    /// Says the screen is open, in `readyFile`: how many seconds a match that plays itself has been
     /// played for, 0 for any other screen. `scripts/ci-screenshots.sh` goes by it, because a slow simulator's match falls
     /// far behind the clock on the wall.
     static func markReady(seconds: Int = 0) {
-        guard let path = ProcessInfo.processInfo.environment["KTG_DEBUG_READY"] else { return }
-        try? Data("\(seconds)".utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+        guard let readyFile else { return }
+        try? Data("\(seconds)".utf8).write(to: URL(fileURLWithPath: readyFile), options: .atomic)
     }
 
     /// Made-up friends join over this instead of the radio, on the screens that need them.
@@ -71,7 +77,10 @@ public enum DebugScreens {
             guard let host = startMatch(game, in: model) else { return false }
             pilots = ([host] + friends as [any PlaySession]).compactMap { $0.phase.runtime.flatMap(DebugPilot.init) }
             guard let mine = pilots.first else { return false }
-            mine.onSecond = { markReady(seconds: $0) }
+            mine.onSecond = { second in
+                if holds.contains(second) { hold(host, at: second) }
+                markReady(seconds: second)
+            }
         case let ("over", game?):
             guard let host = startMatch(game, in: model),
                   let runtime = host.phase.runtime as? any DebugPilotable else { return false }
@@ -87,6 +96,21 @@ public enum DebugScreens {
         }
         ready()
         return true
+    }
+
+    /// Stops the match where it is, as the host's phone going to sleep would, until its picture is taken: until there is a
+    /// file named like `readyFile` with the second after it. Taking one can take a slow simulator half a minute.
+    private static func hold(_ host: HostSession, at second: Int) {
+        guard let readyFile else { return }
+        host.enterBackground()
+        pilots.forEach { $0.isHeld = true }
+        Task {
+            while !FileManager.default.fileExists(atPath: "\(readyFile).\(second)") {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            pilots.forEach { $0.isHeld = false }
+            host.returnToForeground()
+        }
     }
 
     private static func startMatch(_ game: AnyGame, in model: AppModel) -> HostSession? {
