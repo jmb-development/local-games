@@ -207,10 +207,10 @@ class TinyPersonTests: XCTestCase {
         var low = P(repeating: 9), high = P(repeating: -9)
         for lean in [Float(0), 0.7, 1.5] {
             for turn in stride(from: Float(0), to: 2 * .pi, by: 0.35) {
-                for height in [Float(-1), 1.5, 3, 7] {
+                for height in [Float(-3), -1, 1.5, 3, 7] {
                     var drive = ToyFigure.Drive()
                     drive.lean = lean
-                    drive.crouch = height < 0 ? 1 : 0
+                    drive.crouch = height < 0 ? 1.5 : 0
                     drive.touch = [1, 1]
                     drive.glove = [cos(turn) * 9, height, sin(turn) * 9]
                     drive.hand = drive.glove

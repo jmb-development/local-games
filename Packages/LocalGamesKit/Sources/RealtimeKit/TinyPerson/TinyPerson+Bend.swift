@@ -31,7 +31,7 @@ extension TinyPerson {
 
         /// A box (in the figure's frame) that every pose stays inside, bent over with an arm at full stretch too, so it need not
         /// be measured every frame: RealityKit stops drawing a mesh whose box is out of view.
-        public static let reach: (min: SIMD3<Float>, max: SIMD3<Float>) = ([-4.75, -1.5, -4.75], [4.75, 6, 4.75])
+        public static let reach: (min: SIMD3<Float>, max: SIMD3<Float>) = ([-4.75, -2, -4.75], [4.75, 6, 4.75])
 
         public init(_ mesh: TinyMesh) {
             func pair(_ i: Int) -> Int { Int(mesh.bones[i].x) << 8 | Int(mesh.bones[i].y) }
