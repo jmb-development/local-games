@@ -122,7 +122,9 @@ public enum DebugScreens {
     private static func hostWithFriends(_ game: AnyGame, in model: AppModel) -> HostSession? {
         let host = model.host(sessionName: "", gameID: game.id)
         friends = [PlayerInfo].sample(friendCount).map { friend in
-            ClientSession(transport: room.addPeer(named: "friend-\(friend.name)"), me: friend, games: model.games)
+            // They wait out a `hold`, however slow the picture.
+            ClientSession(transport: room.addPeer(named: "friend-\(friend.name)"), me: friend, games: model.games,
+                          reconnectGrace: 3600)
         }
         return host.lobby.players.count == friendCount + 1 ? host : nil
     }

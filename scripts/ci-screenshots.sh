@@ -57,6 +57,12 @@ case "$device" in
   *) echo "iphone or ipad, not '$device'" >&2; exit 2 ;;
 esac
 
+work=$(mktemp -d)
+problems="$out/$device-problems.txt" notes="$out/$device-notes.txt"   # published with the pictures
+: > "$problems"; : > "$notes"
+problem() { echo "$1" | tee -a "$problems" >&2; }   # fails the run
+note() { echo "$1" | tee -a "$notes" >&2; }         # doesn't
+
 # The newest available simulator whose name matches the pattern $1: its UDID, then its name.
 device_for() {
   xcrun simctl list devices available -j | python3 -I -c '
@@ -73,12 +79,12 @@ if found: print(*max(found)[2:])' "$1"
 
 read -r udid name <<<"$(device_for "$model")"
 if [ -z "$udid" ]; then
-  echo "No simulator matches '$model'. This Mac has:" >&2; xcrun simctl list devices available >&2
+  problem "No simulator matches '$model'"; echo "This Mac has:" >&2; xcrun simctl list devices available >&2
   exit 1
 fi
 echo "== $name"
 xcrun simctl boot "$udid" 2>/dev/null
-xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; exit 1; }
+xcrun simctl bootstatus "$udid" -b >/dev/null || { problem "$name didn't start"; exit 1; }
 xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --wifiBars 3 --cellularBars 4 2>/dev/null
 # Landscape games on an iPad: the app never turns an iPad, so the simulator is turned (Xcode 27 can; older ones can't).
@@ -87,15 +93,10 @@ turn() {   # landscapeLeft or portrait
     note "The iPad didn't turn to $1, so games played sideways may be held upright: $(tail -1 "$work/turn.log")"
   sleep 3
 }
-xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit 1; }
+xcrun simctl install "$udid" "$app" || { problem "The app didn't install"; exit 1; }
 
-turned=no
+turned=no taken=0
 landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games played sideways
-work=$(mktemp -d)
-problems="$out/$device-problems.txt" notes="$out/$device-notes.txt"   # published with the pictures
-: > "$problems"; : > "$notes"
-problem() { echo "$1" | tee -a "$problems" >&2; }   # fails the run
-note() { echo "$1" | tee -a "$notes" >&2; }         # doesn't
 
 # A simulator's apps are ordinary processes on the Mac.
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
@@ -115,6 +116,7 @@ snap() {   # $1 the picture's name, $2 the app's process
   running "$2" || problem "$1: the app crashed"
   # Sharp enough to read, small enough that a set of them is a few megabytes.
   if sips -Z 1300 -s format jpeg -s formatOptions 65 "$work/$1.png" --out "$picture" >/dev/null 2>&1; then
+    taken=$((taken + 1))
     echo "   $1, $(clock) s in ($((SECONDS - launch)) s after launch), $(stat -f %z "$picture") bytes"
   else
     problem "$1: no picture"
@@ -174,7 +176,6 @@ for entry in "${screens[@]}"; do
 done
 xcrun simctl shutdown "$udid"
 
-taken=$(find "$out" -name "$device-*.jpg" | wc -l | tr -d ' ')
 [ "$taken" -gt 0 ] || problem "No pictures taken: does '$only' match a screen?"
 if [ -s "$problems" ]; then
   # What the crash reports say, if there are any.

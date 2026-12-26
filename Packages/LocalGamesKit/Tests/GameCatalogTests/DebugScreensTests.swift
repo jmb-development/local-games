@@ -58,7 +58,11 @@ final class DebugScreensSoakTests: XCTestCase {
             let screen = "watch:\(id)", model = makeModel(screen)
             XCTAssertTrue(DebugScreens.open(screen, in: model), id)
             let host = try XCTUnwrap(model.activeSession?.host)
-            while (try? String(contentsOfFile: file, encoding: .utf8)) != "2" { try await Task.sleep(for: .milliseconds(50)) }
+            let deadline = Date.now.addingTimeInterval(60)
+            while (try? String(contentsOfFile: file, encoding: .utf8)) != "2", Date.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(try? String(contentsOfFile: file, encoding: .utf8), "2", id)
             let held = host.debugStateData()
             try await Task.sleep(for: .seconds(4))
             XCTAssertEqual(host.debugStateData(), held, "\(id) went on")
