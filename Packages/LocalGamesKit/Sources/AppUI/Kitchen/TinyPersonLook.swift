@@ -61,14 +61,14 @@ public enum TinyPersonLook {
             let mitt = ModelEntity(mesh: mesh, materials: skin.model?.materials ?? [])
             mitt.name = hand == .left ? "mittLeft" : "mittRight"
             mitt.components.set(DynamicLightShadowComponent(castsShadow: false))
+            mitt.transform = TinyPersonRig.transform(hand == .left ? .foreLeft : .foreRight, TinyPerson.standing)
             body.addChild(mitt)
-            TinyPersonRig(figure).apply(TinyPerson.standing)
         }
         return figure
     }
 
     /// Builds the people a game is about to show before it shows them, off the main thread, so that putting a team on
-    /// the field only clones. Those already built are skipped.
+    /// the field only copies them. Those already built are skipped.
     public static func prewarm(_ requests: [Request]) async {
         var seen = Set<Request>()
         let todo = requests.filter { seen.insert($0).inserted }
@@ -85,13 +85,14 @@ public enum TinyPersonLook {
                 }
             }
             for request in todo[start..<min(start + 3, todo.count)] {
-                _ = figure(request)
+                _ = prototype(request.kit.person(request.look), request.kit.colours(request.look), request.detail,
+                              scale: request.scale)
                 await Task.yield()
             }
         }
     }
 
-    /// Whether `request`'s person is built, so that `figure` only clones.
+    /// Whether `request`'s person is built, so that `figure` only copies them.
     public static func isReady(_ request: Request) -> Bool { figures[key(request)] != nil }
 
     /// What `request`'s person is kept under in `figures`.
@@ -119,17 +120,23 @@ public enum TinyPersonLook {
     /// child, "body" (lean, bob and tip that; it carries `scale`), which holds the body ("skin") and "head".
     static func figure(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
                        scale: Float = 1) -> Entity {
+        prototype(person, colours, detail, scale: scale).map(copy) ?? Entity()
+    }
+
+    /// The one everyone who looks like this is copied from, built if it isn't here yet.
+    private static func prototype(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours, _ detail: TinyPerson.Detail,
+                                  scale: Float) -> Prototype? {
         let (shape, paint) = keys(person, colours, detail), key = "\(paint)-\(scale)"
         if let proto = figures[key] {
             use(key, detail)
-            return copy(proto)
+            return proto
         }
+        guard let mesh = mesh(person, detail, key: shape) else { return nil }
         let root = Entity(), body = Entity()
         root.name = "figure"
         body.name = "body"
         body.scale = SIMD3(repeating: scale)
         root.addChild(body)
-        guard let mesh = mesh(person, detail, key: shape) else { return root }
         let look = material(person.look, colours, light: mesh.light, detail, key: paint)
         let skin = ModelEntity()
         skin.name = "skin"
@@ -148,7 +155,7 @@ public enum TinyPersonLook {
             if !made[detail]!.contains(where: { $0.paint == old.paint }) { materials[old.paint] = nil }
             if !made[detail]!.contains(where: { $0.shape == old.shape }) { meshes[old.shape] = nil }
         }
-        return copy(proto)
+        return proto
     }
 
     /// A person of their own from `proto`, standing at ease.
@@ -298,6 +305,11 @@ struct TinyPersonBody: Component {
     let bend: TinyPerson.Bend
     let mesh: LowLevelMesh
     let resource: MeshResource
+    /// The pose last drawn, so that a rig made later for the same person doesn't draw it over again.
+    final class Shown { var pose: TinyPerson.Pose? }
+    let shown = Shown()
+
+    @MainActor private static let registered: Void = TinyPersonBody.registerComponent()
 
     /// Which of the mesh's buffers holds what. The first two are new in every pose, the texture coordinates never change.
     private enum Buffer { static let places = 0, facings = 1, uvs = 2 }
@@ -306,6 +318,7 @@ struct TinyPersonBody: Component {
     @MainActor
     init?(_ bend: TinyPerson.Bend) {
         guard bend.count > 0, !bend.indices.isEmpty else { return nil }
+        _ = Self.registered
         let three = 3 * MemoryLayout<Float>.stride
         let shape = LowLevelMesh.Descriptor(
             vertexCapacity: bend.count,
@@ -353,12 +366,11 @@ public struct TinyPersonRig {
     private let head: Entity?
     private let mitt: Entity?
     private let mittBone: TinyPerson.Bone
-    /// The pose last given to RealityKit.
-    private final class Shown { var pose: TinyPerson.Pose? }
-    private let shown = Shown()
+    private let shown: TinyPersonBody.Shown
 
     public init(_ figure: Entity) {
         body = figure.findEntity(named: "skin")?.components[TinyPersonBody.self]
+        shown = body?.shown ?? TinyPersonBody.Shown()
         head = figure.findEntity(named: "head")
         let left = figure.findEntity(named: "mittLeft")
         mitt = left ?? figure.findEntity(named: "mittRight")
@@ -380,7 +392,7 @@ public struct TinyPersonRig {
         if let mitt, mitt.isEnabled != on { mitt.isEnabled = on }
     }
 
-    private static func transform(_ bone: TinyPerson.Bone, _ pose: TinyPerson.Pose) -> Transform {
+    static func transform(_ bone: TinyPerson.Bone, _ pose: TinyPerson.Pose) -> Transform {
         var t = Transform(pose[bone])
         t.scale.y = pose.stretch(bone)
         return t

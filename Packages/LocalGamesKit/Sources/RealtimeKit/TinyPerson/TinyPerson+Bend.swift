@@ -29,8 +29,9 @@ extension TinyPerson {
         /// Six numbers a vertex: the way it faces by its weight on each bone.
         private let facings: [Float]
 
-        /// No pose puts any part of a body outside this box (in the figure's frame), so it need not be measured every frame.
-        public static let reach: (min: SIMD3<Float>, max: SIMD3<Float>) = ([-3.5, -1.5, -3.5], [3.5, 5.5, 3.5])
+        /// A box (in the figure's frame) that every pose stays inside, bent over with an arm at full stretch too, so it need not
+        /// be measured every frame: RealityKit stops drawing a mesh whose box is out of view.
+        public static let reach: (min: SIMD3<Float>, max: SIMD3<Float>) = ([-4.75, -1.5, -4.75], [4.75, 6, 4.75])
 
         public init(_ mesh: TinyMesh) {
             func pair(_ i: Int) -> Int { Int(mesh.bones[i].x) << 8 | Int(mesh.bones[i].y) }
@@ -68,8 +69,8 @@ extension TinyPerson {
             }
         }
 
-        /// The way every vertex faces in `pose`, three numbers each, into `out` (room for `count * 3`). A little short of
-        /// length one where two bones share a vertex; the phone's shading evens that out.
+        /// The way every vertex faces in `pose`, three numbers each, into `out` (room for `count * 3`). Shorter
+        /// than one where two bones that turn apart share a vertex, so only its direction counts.
         public func facings(in pose: Pose, into out: UnsafeMutablePointer<Float>) {
             let turns = Self.turns(pose)
             for run in runs {

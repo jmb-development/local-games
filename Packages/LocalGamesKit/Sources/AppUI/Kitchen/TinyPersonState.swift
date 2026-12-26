@@ -5,8 +5,8 @@ import RealtimeKit
 import simd
 
 /// A figure in the scene: its rig, and what it carries from frame to frame (where it stood, its stride and turn,
-/// the drive last applied and where that put the mitt hand). All values; nothing is allocated per frame, and the
-/// joints are only turned again when the drive changes. `scale` is the people-to-table scale the figure was built
+/// the drive last applied and where that put the mitt hand). All values, and the body is only bent
+/// again when the drive changes. `scale` is the people-to-table scale the figure was built
 /// at (`TinyPersonLook.figure`), which its "body" carries.
 @MainActor
 public struct TinyPersonState {

@@ -161,6 +161,7 @@ class TinyPersonTests: XCTestCase {
     func testBendIsThePosedMesh() {
         var reach = ToyFigure.Drive(), run = ToyFigure.Drive(), low = ToyFigure.Drive()
         reach.hand = [1.4, 4.6, 1.4]
+        reach.glove = [0.4, 1.2, -4]
         reach.touch = [1, 1]
         reach.twist = 0.6
         run.run = 1
@@ -173,6 +174,8 @@ class TinyPersonTests: XCTestCase {
             XCTAssertEqual(bend.count, model.body.positions.count)
             XCTAssertEqual(bend.indices.count, model.body.indices.count)
             XCTAssertLessThan(bend.runs.count, 60, "too many small runs to be quick")
+            XCTAssertGreaterThan(poses[2].stretchLeft, 1.2)
+            XCTAssertGreaterThan(poses[2].stretchRight, 1)
             XCTAssertEqual(bend.runs.map(\.count).reduce(0, +), bend.count)
             for (i, pose) in poses.enumerated() {
                 let posed = model.posed(pose)
@@ -196,6 +199,31 @@ class TinyPersonTests: XCTestCase {
                 XCTAssertLessThanOrEqual(out, 0, "pose \(i)")
             }
         }
+    }
+
+    /// Bent over as far as anyone goes and at full stretch every way, everything stays in the box.
+    func testNobodyReachesOutOfTheBox() {
+        let model = TinyPerson.model(.init(AvatarLook(build: 3)), .game), box = TinyPerson.Bend.reach
+        var low = P(repeating: 9), high = P(repeating: -9)
+        for lean in [Float(0), 0.7, 1.5] {
+            for turn in stride(from: Float(0), to: 2 * .pi, by: 0.35) {
+                for height in [Float(-1), 1.5, 3, 7] {
+                    var drive = ToyFigure.Drive()
+                    drive.lean = lean
+                    drive.crouch = height < 0 ? 1 : 0
+                    drive.touch = [1, 1]
+                    drive.glove = [cos(turn) * 9, height, sin(turn) * 9]
+                    drive.hand = drive.glove
+                    let posed = model.posed(TinyPerson.pose(game: drive))
+                    for p in posed.positions.prefix(model.body.positions.count) {
+                        low = pointwiseMin(low, p)
+                        high = pointwiseMax(high, p)
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan((low - box.min).min(), 0, "\(low)")
+        XCTAssertGreaterThan((box.max - high).min(), 0, "\(high)")
     }
 
     /// A breath too small to see isn't posed again; a step is.

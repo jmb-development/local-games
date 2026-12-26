@@ -34,7 +34,7 @@ typealias SpoonBallFigureRig = TinyPersonRig
 
 /// A figure in the scene: the tiny people's state (`TinyPersonState`: its rig, stride, turn, footing and
 /// drive, at the people's scale) and whether it has the ball and when it let it go (`watch`, Spoon Ball's own).
-/// All values; nothing is allocated per frame.
+/// All values.
 @MainActor
 struct SpoonBallFigureState {
     typealias Fig = SpoonBallFigure
