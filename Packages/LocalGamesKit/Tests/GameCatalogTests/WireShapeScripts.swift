@@ -30,8 +30,8 @@ enum WireShapeScripts {
             happen(&state, state.active[0], state.active[1])
             return (try GameCoding.encoder.encode(P.publicView(state)), "public")
         }
-        return [
-            try note { s, _, _ in _ = P.land(&s) },
+        return try [
+            note { s, _, _ in _ = P.land(&s) },
             try note { s, me, rival in
                 s.traps = [P.Trap(space: 24, owner: rival)]
                 _ = P.springTrap(&s, me)
@@ -42,6 +42,18 @@ enum WireShapeScripts {
                 s.racers[me]?.itemsUsed = 1
                 s.bonuses = [.items]
                 _ = P.nextBonus(&s)
+            },
+            // What can be picked at the shop and from the thief.
+            try note { s, me, _ in
+                s.racers[me]?.crumbs = 50
+                s.meets = [.shop]
+                _ = P.carryOn(&s)
+            },
+            try note { s, me, rival in
+                s.racers[me]?.crumbs = 50
+                s.racers[rival]?.spoons = 1
+                s.meets = [.thief]
+                _ = P.carryOn(&s)
             },
             // The garden, where the spoon hides.
             try note { s, me, _ in
@@ -59,7 +71,12 @@ enum WireShapeScripts {
                 P.startMinigamePlay(&s)
                 _ = P.endMinigame(&s)
             },
-        ]
+        ] + (MinigameKind.pool.map { kind in
+            try note { s, _, _ in
+                P.begin(kind, &s, intro: 1)
+                P.startMinigamePlay(&s)
+            }
+        })
     }
 
     /// Splat Pack with four at the table: a round on a map's wider cut (`wd`), with a splat on the floor (`k`). The

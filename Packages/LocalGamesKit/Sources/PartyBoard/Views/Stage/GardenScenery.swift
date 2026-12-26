@@ -287,7 +287,7 @@ enum GardenScenery {
         pumpkin(at: [-52, 0, -18], size: 5, to: &b)
         pumpkin(at: [-61, 0, -10], size: 3.6, to: &b)
         b.add("spare", KitchenMaterial.toyPaint(Paint.pot)) {
-            for (x, z, y) in [(Float(53), Float(16), Float(0)), (62, 21, 0), (53, 16, 5)] {
+            for (x, z, y) in [(Float(70), Float(24), Float(0)), (79, 30, 0), (70, 24, 5)] {
                 $0.lathe([[0, 0], [3.6, 0], [4.8, 8], [5.5, 8], [5.5, 10.4], [4.6, 10.4], [4.3, 8.6], [0, 8.2]], segments: 26, place: Place(at: [x, y, z]))
             }
         }
