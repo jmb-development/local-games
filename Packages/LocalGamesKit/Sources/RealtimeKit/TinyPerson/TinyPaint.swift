@@ -63,7 +63,7 @@ public enum TinyPaint {
     /// How a colour looks at `light`: in the open as it is, in a corner darker and warmer.
     static func shaded(_ c: RGB, _ light: Float) -> RGB {
         let t = min(max(light, 0), 1)
-        return c * (RGB(0.40, 0.34, 0.36) * (1 - t) + RGB(repeating: 1) * t)
+        return c * (RGB(0.52, 0.45, 0.46) * (1 - t) + RGB(repeating: 1) * t)
     }
 
     /// The shading of the face square, worked out on a coarse grid and smoothed between.
@@ -241,6 +241,7 @@ public enum TinyPaint {
                            [s * (eye.x + 0.23), eye.y + 0.32 + up + slant * 0.6], middle: wide, ends: wide * 0.45)
                 }
             }
+            if isDark { oval(skin * 0.80 + 0.18, [0, my], [0.27, 0.15], soft: 0.18, most: 0.5) }
             mouth(look.mouth, my, lip: isDark ? [0.17, 0.045, 0.05] : [0.42, 0.12, 0.11])
             if look.extra == 8 {   // A plaster across the nose.
                 let c = V(0, -0.25), turn = V(cos(0.12), sin(0.12))
@@ -261,8 +262,8 @@ public enum TinyPaint {
         private mutating func eyes(_ kind: Int, _ s: Float, _ eye: V, _ ink: RGB, isDark: Bool) {
             let c = V(s * eye.x, eye.y)
             if kind == 5 { return }   // Shades cover them.
-            // A little light round dark eyes on dark skin, so they read from across a table.
-            if isDark { oval(skin * 0.75 + 0.25, c + V(0, -0.03), [0.20, 0.25], soft: 0.14, most: 0.55) }
+            // A little light round open eyes on dark skin, so they read from across a table.
+            if isDark, kind != 1, !(kind == 4 && s < 0) { oval(skin * 0.75 + 0.25, c + V(0, -0.03), [0.20, 0.25], soft: 0.14, most: 0.55) }
             if kind == 1 || (kind == 4 && s < 0) {   // Smiling shut, or the wink.
                 arc(ink, c + V(0, -0.09), [0.155, 0.15], 12, 168, 0.092)
                 return

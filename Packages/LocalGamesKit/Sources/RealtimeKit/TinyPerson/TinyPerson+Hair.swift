@@ -213,7 +213,6 @@ extension TinyPerson.HeadBuilder {
             }
             sidesAndBack()
             for phi in [Float(96), 140, 184, 228, 268] { lock([(6, phi - 20, 0.10), (32, phi, 0.23), (56, phi + 6, 0.20), (74, phi + 8, 0.10)], wide: [0.16, 0.31, 0.24, 0.04]) }
-            if !isUnderHat { lock([(12, 150, 0.12), (12, 40, 0.28), (26, -20, 0.40)], wide: [0.20, 0.15, 0.04]) }
         default:  // Short: brushed up and over at the front, neat round the sides.
             shell(front: 0.54, side: -0.16, back: -0.60, thick: 0.10, comb: (20, 0.012, -10))
             for (i, phi) in [Float(-54), -30, -6, 18, 42].enumerated() {

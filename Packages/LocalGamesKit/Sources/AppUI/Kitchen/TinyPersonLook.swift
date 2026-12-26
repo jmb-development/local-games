@@ -110,11 +110,11 @@ public enum TinyPersonLook {
         return material
     }
 
-    /// Matte cloth and rubber, soft skin, a gloss on hair and glasses.
+    /// Matte cloth and rubber, soft skin, a sheen on hair (any glossier and it looks like plastic), a gloss on glasses.
     private nonisolated static func roughness(_ s: TinyPerson.Swatch) -> Float {
         switch s {
-        case .skin: return 0.50
-        case .hair: return 0.44
+        case .skin: return 0.58
+        case .hair: return 0.62
         case .buzz: return 0.70
         case .shoe: return 0.45
         case .sole: return 0.60
@@ -125,8 +125,8 @@ public enum TinyPersonLook {
     }
     private nonisolated static func clearcoat(_ s: TinyPerson.Swatch) -> Float {
         switch s {
-        case .skin: return 0.15
-        case .hair: return 0.28
+        case .skin: return 0.05
+        case .hair: return 0.06
         case .shoe: return 0.30
         case .dark, .gold: return 0.60
         default: return 0
