@@ -162,7 +162,7 @@ final class AvatarFigureStage {
         building?.cancel()
         building = Task { [weak self] in
             let fresh = await TinyPersonLook.made(TinyPerson.Person(look),
-                                                  colours: .person(look, paint: AvatarPalettes.shirt(look.shirt)), detail: .close)
+                                                  colours: .person(look, paint: AvatarPalettes.shirt(look.shirt), inScene: true), detail: .close)
             // The old one stays until the new one is ready; a quicker tap has already asked for another.
             guard let self, !Task.isCancelled else { return }
             self.figure?.removeFromParent()

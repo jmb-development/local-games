@@ -217,11 +217,11 @@ public enum KitchenMaterial {
     /// clearcoat's roughness toy paint's 0.2. On the simple quality the colours alone. `key` names it in the cache,
     /// or nil keeps it out (for a caller that lets go of old ones).
     public static func palette(_ colours: TextureResource, roughness: TextureResource? = nil,
-                               clearcoat: TextureResource? = nil, key: String?) -> any RealityKit.Material {
-        let fullKey = key.map { "q\(quality.rawValue)-palette-\($0)" }
+                               clearcoat: TextureResource? = nil, glow: Float = 0, key: String?) -> any RealityKit.Material {
+        let fullKey = key.map { "q\(quality.rawValue)-palette-\($0)-\(glow)" }
         if let fullKey, let hit = cache[fullKey] { return hit }
         let material: any RealityKit.Material
-        if quality == .simple {
+        if quality == .simple, glow == 0 {
             var m = SimpleMaterial()
             m.color = .init(tint: .white, texture: .init(colours))
             m.roughness = .float(0.55)
@@ -230,18 +230,27 @@ public enum KitchenMaterial {
         } else {
             var m = PhysicallyBasedMaterial()
             m.baseColor = .init(tint: .white, texture: .init(colours))
-            if let roughness {
+            if quality == .simple {
+                m.roughness = .init(floatLiteral: 0.55)
+            } else if let roughness {
                 m.roughness = PhysicallyBasedMaterial.Roughness(scale: 1, texture: .init(roughness))
             } else {
                 m.roughness = .init(floatLiteral: 0.5)
             }
             m.metallic = .init(floatLiteral: 0)
-            if let clearcoat {
+            if quality == .simple {
+                m.clearcoat = .init(floatLiteral: 0)
+            } else if let clearcoat {
                 m.clearcoat = PhysicallyBasedMaterial.Clearcoat(scale: 1, texture: .init(clearcoat))
             } else {
                 m.clearcoat = .init(floatLiteral: 0.6)
             }
             m.clearcoatRoughness = .init(floatLiteral: 0.2)
+            if glow > 0 {
+                // The colour here adds to the texture's, so black: only its own colours shine.
+                m.emissiveColor = .init(color: .black, texture: .init(colours))
+                m.emissiveIntensity = glow
+            }
             material = m
         }
         if let fullKey { cache[fullKey] = material }

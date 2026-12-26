@@ -10,9 +10,10 @@ import GameCore
 /// - `-LGDebugScreen tiny-hair`: every cut of hair, as light and as small as the games draw them
 /// - `-LGDebugScreen tiny-poses`: standing, running, batting and waving at a game's size and angle; the front row bent by
 ///   `TinyPersonRig` as in a game, the back row built bent by `TinyPerson.Model.posed`, so the two rows should match
+/// - `-LGDebugScreen tiny-tones`: every tone of skin on two people, beside its swatch and portrait, which it should match
 struct TinyPeopleSheet: View {
     enum Page: String, Identifiable {
-        case people = "tiny-people", hair = "tiny-hair", poses = "tiny-poses"
+        case people = "tiny-people", hair = "tiny-hair", poses = "tiny-poses", tones = "tiny-tones"
         var id: String { rawValue }
     }
     let page: Page
@@ -28,11 +29,13 @@ struct TinyPeopleSheet: View {
             case .people: Self.people(root, camera)
             case .hair: Self.hair(root, camera)
             case .poses: Self.poses(root, camera)
+            case .tones: Self.tones(root, camera)
             }
             root.addChild(camera)
             content.add(root)
         }
         .background(KitchenPalette.wall.color)
+        .overlay(alignment: .leading) { if page == .tones { swatches } }
         .ignoresSafeArea()
         .overlay(alignment: .topTrailing) {
             Button("Close", systemImage: "xmark") { dismiss() }
@@ -55,7 +58,7 @@ struct TinyPeopleSheet: View {
 
     private static func figure(_ look: AvatarLook, _ detail: TinyPerson.Detail, mark: Int?) -> Entity {
         TinyPersonLook.figure(TinyPerson.Person(look, mark: mark),
-                              colours: .person(look, paint: AvatarPalettes.shirt(look.shirt)), detail: detail)
+                              colours: .person(look, paint: AvatarPalettes.shirt(look.shirt), inScene: true), detail: detail)
     }
 
     private static func floor(_ root: Entity) {
@@ -111,6 +114,39 @@ struct TinyPeopleSheet: View {
         KitchenLighting.install(on: root, unit: 0.1, focus: [0, 0, 0], span: 60, cameraYaw: 0)
     }
 
+    private static func tones(_ root: Entity, _ camera: PerspectiveCamera) {
+        for tone in 0..<AvatarLook.skinCount {
+            for (i, look) in toned(tone).enumerated() {
+                let person = figure(look, .game, mark: nil)
+                person.position = [0, (3.5 - Float(tone)) * 7.1 - 3, 1.5 - Float(i) * 5]
+                root.addChild(person)
+            }
+        }
+        camera.camera.fieldOfViewInDegrees = 30
+        camera.look(at: [0, 0, 0], from: [106, 0, 0], relativeTo: nil)
+        KitchenLighting.install(on: root, unit: 0.1, focus: [0, 0, 0], span: 60, cameraYaw: 0)
+    }
+
+    /// Two people with skin of `tone`: one with nothing over their face, one with some of everything.
+    private static func toned(_ tone: Int) -> [AvatarLook] {
+        [AvatarLook(head: 0, skin: tone, hair: 0, shirt: tone),
+         AvatarLook(head: tone % 4, skin: tone, eyes: tone % 3 * 3, mouth: 1, hair: 1 + tone % 5, hairColor: (tone + 1) % 5, shirt: (tone + 3) % 8, brows: 1)]
+    }
+
+    /// Beside them, the swatch that a player taps for each tone, and the round portrait.
+    private var swatches: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<AvatarLook.skinCount, id: \.self) { tone in
+                HStack(spacing: AppTheme.Spacing.s) {
+                    Circle().fill(AvatarPalettes.skin(tone).color).frame(width: 48, height: 48)
+                    AvatarPortrait(look: Self.toned(tone)[1], colorIndex: tone).frame(width: 60, height: 60)
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .padding(.leading, AppTheme.Spacing.s)
+    }
+
     private static func poses(_ root: Entity, _ camera: PerspectiveCamera) {
         floor(root)
         var run = ToyFigure.Drive(), bat = ToyFigure.Drive(), wave = ToyFigure.Drive()
@@ -122,7 +158,7 @@ struct TinyPeopleSheet: View {
         wave.hand = [0.35, 4.3, 1.75]
         for (i, drive) in [ToyFigure.Drive(), run, bat, wave].enumerated() {
             let look = six[i + 1], person = TinyPerson.Person(look, teamCap: i == 2, mark: nil), pose = TinyPerson.pose(drive)
-            let colours = TinyPaint.Colours.person(look, paint: AvatarPalettes.shirt(look.shirt))
+            let colours = TinyPaint.Colours.person(look, paint: AvatarPalettes.shirt(look.shirt), inScene: true)
             let z = (1.5 - Float(i)) * 3.6
             let moved = TinyPersonLook.figure(person, colours: colours, detail: .game)
             moved.position = [3.5, 0, z]

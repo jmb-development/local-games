@@ -239,6 +239,10 @@ public enum TinyPersonLook {
 
     // MARK: Paint
 
+    /// How brightly a person shines by themselves, in their own colours: enough to lift them out of the kitchen's half-light,
+    /// so that skin and clothes are the colours their player picked.
+    private static let glow: Float = 0.3
+
     static func material(_ look: AvatarLook, _ colours: TinyPaint.Colours, light: TinyPaint.FaceLight,
                          _ detail: TinyPerson.Detail, key: String) -> any RealityKit.Material {
         if let hit = materials[key] { return hit }
@@ -252,7 +256,7 @@ public enum TinyPersonLook {
             return KitchenMaterial.toyPaint(KitchenPalette.linen)
         }
         let material = KitchenMaterial.palette(texture, roughness: numbers("rough", roughness),
-                                               clearcoat: numbers("coat", clearcoat), key: nil)
+                                               clearcoat: numbers("coat", clearcoat), glow: glow, key: nil)
         materials[key] = material
         return material
     }

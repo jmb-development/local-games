@@ -8,8 +8,8 @@ final class TinyPersonFaceTests: XCTestCase {
     /// A shaved head or a mohawk's sides show against the skin, in every hair colour.
     func testCroppedHairShowsOnEverySkin() {
         for skin in 0..<AvatarLook.skinCount {
-            for hair in 0..<AvatarLook.hairColorCount {
-                let colours = TinyPaint.Colours.person(AvatarLook(skin: skin, hairColor: hair), paint: AvatarPalettes.shirt(0))
+            for (hair, inScene) in (0..<AvatarLook.hairColorCount).flatMap({ [($0, false), ($0, true)] }) {
+                let colours = TinyPaint.Colours.person(AvatarLook(skin: skin, hairColor: hair), paint: AvatarPalettes.shirt(0), inScene: inScene)
                 let a = colours[.buzz], b = colours[.skin]
                 let apart = max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z))
                 XCTAssertGreaterThan(apart, 0.09, "skin \(skin) hair \(hair)")
@@ -21,10 +21,10 @@ final class TinyPersonFaceTests: XCTestCase {
         // A face about 40 pixels across, as in a game.
         let size = 64
         for skin in 0..<AvatarLook.skinCount {
-            for hair in [0, 1, 4, 8] {
+            for (hair, inScene) in [0, 1, 4, 8].flatMap({ [($0, false), ($0, true)] }) {
                 for eyes in 0..<AvatarLook.eyesNames.count where eyes != 5 {
                     let look = AvatarLook(skin: skin, eyes: eyes, mouth: (eyes + hair) % 6, hairColor: hair, brows: 1 + hair % 3)
-                    let colours = TinyPaint.Colours.person(look, paint: AvatarPalettes.shirt(0))
+                    let colours = TinyPaint.Colours.person(look, paint: AvatarPalettes.shirt(0), inScene: inScene)
                     let bitmap = TinyPaint.bitmap(look, colours, light: .open, size: size)
                     /// The lightest pixel over the darkest, in a part of the face square (0...1 from its lower left).
                     func contrast(_ x: ClosedRange<Double>, _ y: ClosedRange<Double>) -> Double {

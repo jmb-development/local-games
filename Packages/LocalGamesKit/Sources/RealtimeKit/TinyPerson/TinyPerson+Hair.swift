@@ -169,7 +169,21 @@ extension TinyPerson.HeadBuilder {
         case 4: bun(cut)
         case 5: mohawk(cut)
         case 6: spiky(cut)
-        default: if cut == 1 { shell(front: 0.64, side: -0.10, back: -0.55, thick: 0.018, .buzz) }
+        default: if cut == 1 { cropped(back: -0.55, proud: 0.4) }
+        }
+    }
+
+    /// Hair clipped close to the head. All that shows of it under a cap is a band round the back, where smooth it would look
+    /// like part of the cap, so there it is short hair with an edge of tips; in the hair's own colour when there is
+    /// longer hair on top. `proud` is how far those locks stand off the head, 1 for a finger's width.
+    private mutating func cropped(front: Float = 0.64, side: Float = -0.10, back: Float, thick: Float = 0.018, under: TinyPerson.Swatch = .buzz,
+                                  proud: Float = 1) {
+        guard isUnderHat else { return shell(front: front, side: side, back: back, thick: thick, .buzz) }
+        shell(front: 0.56, side: side, back: back + 0.06, thick: 0.05 * proud, wide: 1.22, under, comb: (26, 0.014, 6))
+        for (i, phi) in stride(from: Float(66), through: 294, by: 15.2).enumerated() {
+            let edge = hairline(phi, front: 0.56, side: side, back: back + 0.06, wide: 1.22)
+            lock([(edge - 34, phi - 3, 0.03 * proud), (edge - 15, phi, 0.085 * proud), (edge + (i % 2 == 0 ? Float(5) : 9) * proud, phi + 4, 0.02 * proud)],
+                 wide: [0.09, 0.145, 0.03], thick: [0.05 * proud, 0.075 * proud, 0.025 * proud], under)
         }
     }
 
@@ -250,7 +264,7 @@ extension TinyPerson.HeadBuilder {
                  ? [(5, 2, 0.20, 0.15), (18, 7, 0.20, 0.15), (31, 12, 0.20, 0.15), (44, 16, 0.20, 0.15), (57, 19, 0.195, 0.14), (70, 21, 0.19, 0.13), (83, 21, 0.185, 0.12), (96, 20, 0.18, 0.10), (108, 18, 0.16, 0.07)]
                  : [(6, 1, 0.26, 0.12), (24, 6, 0.26, 0.12), (42, 10, 0.26, 0.12), (60, 13, 0.25, 0.11), (78, 13, 0.24, 0.10), (96, 13, 0.22, 0.07)], open: face)
         case 3:   // Curls on top, the sides cropped close.
-            shell(front: 0.58, side: -0.10, back: -0.55, thick: 0.02, .buzz)
+            cropped(front: 0.58, back: -0.55, thick: 0.02, under: .hair)
             shell(front: 0.52, side: 0.42, back: 0.34, thick: 0.16)
             rows([(6, 1, 0.36, 0.22), (26, 7, 0.35, 0.22), (47, 12, 0.31, 0.17), (60, 13, 0.24, 0.10)], open: { _ in 0 })
         case 1:   // Big curls.
@@ -375,7 +389,7 @@ extension TinyPerson.HeadBuilder {
                 knot((38, s * 82, 0.40), 0.40)
             }
         case 2:   // A top knot over cropped sides.
-            shell(front: 0.60, side: -0.10, back: -0.55, thick: 0.02, .buzz)
+            cropped(front: 0.60, back: -0.55, thick: 0.02, under: .hair)
             shell(front: 0.54, side: 0.44, back: 0.36, thick: 0.10)
             for phi in stride(from: Float(-160), through: 180, by: 30) {
                 let edge = hairline(phi, front: 0.54, side: 0.44, back: 0.36)
@@ -392,7 +406,7 @@ extension TinyPerson.HeadBuilder {
     }
 
     private mutating func mohawk(_ cut: Int) {
-        shell(front: 0.64, side: -0.08, back: -0.52, thick: 0.018, .buzz)
+        cropped(side: -0.08, back: -0.52, under: .hair)
         if isUnderHat { return }
         // A crest of overlapping locks from the brow over to the nape, each leaning forward.
         let tall: Float = cut == 0 ? 1.0 : 0.62

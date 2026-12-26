@@ -7,8 +7,9 @@ import simd
 
 /// The colours of a tiny person: the ones the player picked, in the shades cloth and hair have in the kitchen.
 extension TinyPaint.Colours {
-    /// `paint` is the shirt's colour: the player's own, or in a team game the team's, which its trousers follow.
-    static func person(_ look: AvatarLook, paint: HexColor, team: Bool = false) -> TinyPaint.Colours {
+    /// `paint` is the shirt's colour: the player's own, or in a team game the team's, which its trousers follow. `inScene`, the
+    /// skin is painted for a 3D scene's lights; otherwise it is the very tone the player picked, for a drawn picture.
+    static func person(_ look: AvatarLook, paint: HexColor, team: Bool = false, inScene: Bool = false) -> TinyPaint.Colours {
         typealias RGB = TinyPaint.RGB
         func rgb(_ c: HexColor) -> RGB { [Float(c.red), Float(c.green), Float(c.blue)] }
         func pick(_ list: [AvatarPalettes.RGB], _ i: Int) -> RGB {
@@ -17,9 +18,7 @@ extension TinyPaint.Colours {
         }
         func mix(_ a: RGB, _ b: RGB, _ t: Float) -> RGB { a * (1 - t) + b * t }
         let ink = RGB(0.17, 0.14, 0.14), cream = RGB(0.97, 0.94, 0.87)
-        // The darkest skins a little lighter than their swatch, because the kitchen's light draws them darker than it.
-        let tone = pick(AvatarPalettes.skinRGB, look.skin), deep = min(max((1.35 - (tone.x + tone.y + tone.z)) / 0.5, 0), 1)
-        let skin = mix(tone, tone * 1.25 + RGB(0.03, 0.02, 0.01), deep)
+        let skin = pick(inScene ? AvatarPalettes.skinInSceneRGB : AvatarPalettes.skinRGB, look.skin)
         let hair = pick(AvatarPalettes.hairRGB, look.hairColor), shirt = rgb(paint)
         let hat = pick(AvatarPalettes.shirtRGB, AvatarPalettes.hatIndex(look))
         let sole = pick([AvatarPalettes.soleRGB], 0)

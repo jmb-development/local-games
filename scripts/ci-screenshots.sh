@@ -32,6 +32,7 @@ screens=(
   "tiny-people=tiny-people 25"   # the characters, up close; 3D, so slow to load
   "tiny-hair=tiny-hair 25"
   "tiny-poses=tiny-poses 25"
+  "tiny-tones=tiny-tones 25"
 
   "racing=watch:racing 6=vote 40=race"
   "splat-pack=watch:splat-pack 11"
