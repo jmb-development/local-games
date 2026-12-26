@@ -297,6 +297,27 @@ if [[ "$only" == measure* ]]; then
   screens=()
 fi
 
+# Temporary: which effect makes the simulator stop as a 3D scene opens.
+if [[ "$only" == trial* ]]; then
+  if [ "$device" = ipad ]; then target=play:party-board:laps seconds=14; else target=watch:racing seconds=35; fi
+  for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    for off in none shadows reflections haze materials; do
+      [ "$SECONDS" -lt "$ends_within" ] || break 2
+      tries=0
+      if ! launch "trial" "" -KTGGraphicsTier high -KTGOff "$off"; then echo "TRIAL without $off $round: stopped while opening"; restart; continue; fi
+      began=$SECONDS
+      while [ "$(clock)" -lt "$seconds" ] && running "$pid" && [ $((SECONDS - began)) -lt 240 ]; do sleep 1; done
+      now=$(clock)
+      if running "$pid"; then
+        echo "TRIAL without $off $round: fine, $now s in, $((SECONDS - launch)) s after launch"; taken=$((taken + 1))
+      else
+        echo "TRIAL without $off $round: STOPPED, $now s in, $((SECONDS - launch)) s after launch"; restart
+      fi
+    done
+  done
+  screens=()
+fi
+
 for entry in ${screens[@]+"${screens[@]}"}; do
   screen=${entry%%=*}
   [[ "$screen" =~ $only ]] || continue
