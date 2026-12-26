@@ -243,6 +243,7 @@ final class Bumper3DScene {
         let built = BumperLook.pan()
         surface = built.surface
         heat = built.pan.findEntity(named: "heat")
+        heat?.isEnabled = false
         root.addChild(built.pan)
         edgeGlow = BumperLook.edgeGlow()
         edgeGlow.position.y = Self.edgeGlowY
