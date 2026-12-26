@@ -13,7 +13,7 @@ final class TinyPortraitTests: XCTestCase {
     func testEveryoneFitsInTheirPicture() {
         for hair in AvatarLook.hairNames.indices {
             for height in 0..<AvatarLook.heightNames.count {
-                let p = picture(AvatarLook(head: 3, hair: hair, extra: hair == 3 ? 4 : 0, height: height)), n = p.size
+                let p = picture(AvatarLook(head: 3, hair: hair, extra: hair == 3 ? 4 : 0, height: height)), n = p.width
                 func solid(_ x: Int, _ y: Int) -> Bool { p.rgba[(y * n + x) * 4 + 3] > 0 }
                 let what = "hair \(hair) height \(height)"
                 XCTAssertTrue(solid(n / 2, n / 2), what)
@@ -23,6 +23,37 @@ final class TinyPortraitTests: XCTestCase {
                 XCTAssertLessThan((0..<n).filter { solid($0, 0) }.count, n / 5, "\(what): cut off at the top")
             }
         }
+    }
+
+    /// Splat Pack's fighters and the garage's drivers: nobody is cut off by the edge of their picture.
+    func testEveryoneFitsInTheirSidePictures() {
+        func edges(_ p: TinyPortrait.Picture) -> Int {
+            func solid(_ x: Int, _ y: Int) -> Bool { p.rgba[(y * p.width + x) * 4 + 3] > 0 }
+            let top = (0..<p.width).filter { solid($0, 0) }.count
+            let sides = (0..<p.height).filter { solid(0, $0) || solid(p.width - 1, $0) }.count
+            return top + sides
+        }
+        for hair in AvatarLook.hairNames.indices {
+            let look = AvatarLook(head: 3, hair: hair, extra: hair == 3 ? 4 : 0, height: AvatarLook.heightNames.count - 1)
+            let colours = TinyPaint.Colours.person(look, paint: AvatarPalettes.shirt(look.shirt))
+            let sprites = TinyPortrait.sprites(look, colours, mark: 1, scale: 6)
+            XCTAssertEqual(sprites.count, TinyPortrait.Frame.count)
+            for (k, p) in sprites.enumerated() {
+                XCTAssertLessThan(edges(p), 3, "hair \(hair) frame \(k)")
+            }
+            let standing = sprites[TinyPortrait.Frame.standing], row = (standing.height - 3) * standing.width
+            let feet = (0..<standing.width).contains { standing.rgba[(row + $0) * 4 + 3] > 0 }
+            XCTAssertTrue(feet, "hair \(hair): the feet reach the ground")
+            for hands: SIMD2<Float>? in [nil, [1.48, 1.06]] {
+                XCTAssertLessThan(edges(TinyPortrait.driver(look, colours, mark: 1, hands: hands, scale: 6)), 3, "hair \(hair) driving")
+            }
+        }
+    }
+
+    func testAStrideGoesRoundTheSteps() {
+        XCTAssertEqual(TinyPortrait.Frame.step(0), TinyPortrait.Frame.firstStep)
+        XCTAssertEqual(TinyPortrait.Frame.step(-0.01), TinyPortrait.Frame.count - 1)
+        XCTAssertEqual(TinyPortrait.Frame.step(1e6), TinyPortrait.Frame.step(1e6 + 2 * .pi))
     }
 
     func testWhatShowsIsInTheKey() {

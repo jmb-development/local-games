@@ -30,7 +30,7 @@ struct KartGarage: View {
     var body: some View {
         let build = KartBuild(code: savedBuild) ?? .standard
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: false)
+            KartGarageSummary(build: build, driver: context.player(context.me), showsTitle: false)
             KartGarageOptions(context: context, savedBuild: $savedBuild, showsGrid: showsGrid, edgeInset: edgeInset)
         }
     }
@@ -43,9 +43,11 @@ struct KartGarage: View {
 /// (a 96 pt picture, 12, 142 pt of bars); the picture gives up width first.
 struct KartGarageSummary: View {
     let build: KartBuild
-    let colorIndex: Int
+    let driver: PlayerInfo?
     /// Show "Garage" above the picture (off where a navigation title already says it).
     var showsTitle = true
+
+    private var colorIndex: Int { driver?.colorIndex ?? 1 }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
@@ -56,7 +58,7 @@ struct KartGarageSummary: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                KartPreview(build: build, colorIndex: colorIndex)
+                KartPreview(build: build, colorIndex: colorIndex, look: driver?.displayLook)
                     .frame(minWidth: 72, maxWidth: 112)
                     .frame(height: showsTitle ? 56 : 70)
                     .accessibilityHidden(true)
@@ -174,7 +176,7 @@ struct KartGarageOptions: View {
                             if let player = context.player(car.id) {
                                 VStack(spacing: 2) {
                                     ZStack(alignment: .topLeading) {
-                                        KartPreview(build: car.kartBuild, colorIndex: player.colorIndex)
+                                        KartPreview(build: car.kartBuild, colorIndex: player.colorIndex, look: player.displayLook)
                                             .frame(width: 64, height: 40)
                                         PlayerAvatarView(player: player, size: 20)
                                             .offset(x: -4, y: -6)
@@ -321,25 +323,31 @@ struct KartStatBars: View {
 /// A side-on drawing of a kart (facing right) in a player's colours, drawn from the same parts as the 3D kart
 /// (`KartModel`) in its own units: the deep-colour tray with rubber bumpers, a steel exhaust and the cream mark plate
 /// at the back; rubber-tyred wheels (radius 4, axles at x = +-8.5) with the wheel part's hub, or the food itself as
-/// the tyre; the kitchen body in lacquered toy paint (`toyFill`) with deep trims; the peg driver in a deep suit and a
-/// cream helmet with a stripe of their colour behind a steering wheel; and the topping where the 3D kart has it
+/// the tyre; the kitchen body in lacquered toy paint (`toyFill`) with deep trims; the driver behind a steering
+/// wheel, a picture of the person who drives it in the race (`TinyPortrait.driver`); and the topping where the 3D kart has it
 /// (cherry on the bonnet, spoon or whisk at the back, pot lid on the nose). Only shapes big enough to read at 40 pt.
 ///
-/// The drawing box is the kart's own side elevation: height 0 (the ground) to 22.5 (the toast and spoon tops),
+/// The drawing box is the kart's own side elevation: height 0 (the ground) to 26 (the tallest hair in a toaster),
 /// length from the back of the bumper (-16, or -21.5 with the whisk's loops) to the nose (15.5, or 18 with the pot
 /// lid or the gravy boat's spout). It is scaled to fit and centred, so every build sits on the same ground line.
 struct KartPreview: View {
     let build: KartBuild
     let colorIndex: Int
+    /// Who drives it.
+    let look: AvatarLook?
+    @State private var driver: CGImage?
 
     var body: some View {
+        let look = look ?? AvatarLook()
+        let key = KartDriverPictures.key(look, colorIndex: colorIndex, hasWheel: build.body != 1)
+        let driver = KartDriverPictures.kept(key) ?? driver
         let paint = Color(paletteIndex: colorIndex)
         let deep = Color(buttonPaletteIndex: colorIndex)
         let build = self.build
         Canvas { ctx, size in
             let x0: Double = build.topping == 2 ? -21.5 : -16
             let x1: Double = build.topping == 3 || build.body == 3 ? 18 : 15.5
-            let y0 = -1.0, y1 = 22.5
+            let y0 = -1.0, y1 = 26.0
             let w = Double(size.width), h = Double(size.height)
             let s = min(w / (x1 - x0), h / (y1 - y0))
             let ox = (w - (x1 - x0) * s) / 2, oy = (h - (y1 - y0) * s) / 2
@@ -452,19 +460,13 @@ struct KartPreview: View {
             default: break
             }
 
-            // The peg driver: deep suit and shoulders, arms to the wheel, face under a cream helmet whose top is
-            // striped in their colour.
-            ctx.fill(rbox(cx, hip + 2.2, 4.6, 4.4, 0.6), with: deepInk)
-            ctx.fill(oval(cx, hip + 4.4, 2.3, 1.6), with: deepInk)
-            if hasWheel {
-                rod(line([(cx + 0.3, hip + 4.3), (cx + 2.6, hip + 3.4), (cx + 4.0, hip + 4.6)]), deepInk, 1.5)
+            // The driver, at the size and height of the 3D one (`KartDriver`).
+            if let driver {
+                let k = Double(KartDriver.scale), up = hip + Double(KartDriver.seatLift)
+                let top = Double(TinyPortrait.driverTop) * k, seat = Double(TinyPortrait.driverSeat) * k
+                ctx.draw(Image(decorative: driver, scale: 1),
+                         in: box(cx, up + (top - seat) / 2, 2 * Double(TinyPortrait.driverHalfWidth) * k, top + seat))
             }
-            ctx.fill(disc(cx + 0.35, hip + 6.6, 1.9), with: .color(KitchenPalette.skin.color))
-            let helmet = oval(cx - 0.25, hip + 7.0, 2.15, 1.98)
-            solid(helmet, chalk)
-            var stripe = ctx
-            stripe.clip(to: helmet)
-            stripe.fill(Path(box(cx - 0.25, hip + 8.6, 5, 1.0)), with: .color(paint))
             if hasWheel {
                 // The ring faces up and back toward the driver: side-on it is a short tilted bar.
                 let c = (cx + 4.6, hip + 4.9)
@@ -576,6 +578,41 @@ struct KartPreview: View {
                 ctx.stroke(disc(x, y, 4), with: outline, lineWidth: hairline)
             }
         }
+        .task(id: key) {
+            let hasWheel = build.body != 1
+            if let made = await KartDriverPictures.picture(look, colorIndex: colorIndex, hasWheel: hasWheel), !Task.isCancelled {
+                self.driver = made
+            }
+        }
+    }
+}
+
+/// The pictures of drivers for `KartPreview`, the most recent ones kept.
+@MainActor
+enum KartDriverPictures {
+    private static var pictures: [String: CGImage] = [:]
+
+    static func key(_ look: AvatarLook, colorIndex: Int, hasWheel: Bool) -> String {
+        TinyPortrait.key(look) + "-p\(colorIndex)" + (hasWheel ? "-wheel" : "")
+    }
+
+    static func kept(_ key: String) -> CGImage? { pictures[key] }
+
+    /// `look` in the player's colour, drawn off the main thread if it hasn't been.
+    static func picture(_ look: AvatarLook, colorIndex: Int, hasWheel: Bool) async -> CGImage? {
+        let key = key(look, colorIndex: colorIndex, hasWheel: hasWheel)
+        if let hit = pictures[key] { return hit }
+        let kit = TinyPersonKit.player(colorIndex: colorIndex, isSeated: true)
+        let colours = kit.colours(look), mark = kit.mark
+        // Both hands on the wheel, where `KartPreview` draws it.
+        let hands = hasWheel ? SIMD2<Float>(4.6, 4.9 - KartDriver.seatLift) / KartDriver.scale : nil
+        let drawn = await Task.detached(priority: .userInitiated) {
+            TinyPortrait.driver(look, colours, mark: mark, hands: hands, scale: 28)
+        }.value
+        guard let made = AvatarPictures.image(drawn) else { return nil }
+        if pictures.count >= 24 { pictures.removeAll() }
+        pictures[key] = made
+        return made
     }
 }
 #endif
