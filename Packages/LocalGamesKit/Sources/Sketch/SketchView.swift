@@ -43,6 +43,10 @@ struct SketchView: View {
     /// First-time hints (drawing, Said it), on this phone's first match only.
     @Environment(\.gameHints) private var hints
 
+    /// A two-line hint's height, growing with the text size as it does.
+    @ScaledMetric(relativeTo: .subheadline) private var hintHeight: CGFloat = 54
+
+    private var drawerHintUp: Bool { isDrawing && hints?.isLesson != true && hints?.current != nil }
     private var view: Sketch.PublicView { context.publicView }
     private var me: Sketch.PrivateView { context.privateView }
     private var isDrawing: Bool { view.phase == .drawing && me.isDrawer }
@@ -155,7 +159,12 @@ struct SketchView: View {
                     .accessibilityLabel(Text(view.drawer.map { "\(context.name($0))'s drawing" } ?? "The drawing"))
                     .accessibilityValue(Text("\(page.strokes.count) lines"))
             }
+            // The drawer's first-time hint stands on the tray, where the guesses are: they rise over the paper's edge
+            // meanwhile, and let the pen through.
             SketchFeed(entries: view.feed, name: context.name)
+                .offset(y: drawerHintUp ? -hintHeight : 0)
+                .allowsHitTesting(!drawerHintUp)
+                .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: drawerHintUp)
         }
     }
 

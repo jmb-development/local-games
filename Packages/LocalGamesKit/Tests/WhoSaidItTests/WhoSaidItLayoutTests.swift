@@ -21,4 +21,15 @@ final class WhoSaidItLayoutTests: XCTestCase {
         // A narrow Split View column is phone-sized and folds like a phone.
         XCTAssertTrue(WhoSaidIt.compactsWhileTyping(typing: true, width: 320, height: 1000))
     }
+
+    func testFourPlayersGoSideBySideInARevealOnAPhone() {
+        for phone in [375.0, 390, 402, 440] {
+            let room = phone - 2 * 16 - 2 * 16   // the screen's margins, then the plate's
+            let tile = Double(WhoSaidIt.tallyTileWidth(players: 4))
+            XCTAssertLessThanOrEqual(4 * tile + 3 * 8, room, "\(phone)")
+            // Up to three small picks (22 pt, overlapping by 7) fit in it.
+            XCTAssertGreaterThanOrEqual(tile - 2 * 6, 3 * 22 - 2 * 7)
+        }
+        XCTAssertEqual(WhoSaidIt.tallyTileWidth(players: 5), 92, "more picks a tile: they need the width")
+    }
 }

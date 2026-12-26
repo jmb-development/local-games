@@ -37,6 +37,10 @@ public enum GameHintPlacement: Sendable, Equatable {
     case above
     /// Centred on the slot's view (a place the game keeps for its own short lines).
     case center
+    /// Level with the slot's top edge, growing down: a one-line place with something of the game's right above it.
+    case fromTop
+    /// Level with the slot's bottom edge, growing up: a one-line place at the bottom of the screen.
+    case fromBottom
 }
 
 /// Where a game wants its hint: next to a view it marks, and whether something of its own is there now.
@@ -76,12 +80,21 @@ public struct GameHintPlacesKey: PreferenceKey {
 public extension View {
     /// Marks where the game's first-time hint goes: under this view (`.below`) or on top of it (`.above`), centred
     /// on it and at least a readable width. Pick a place clear of the thumbs' corners and of the control the hints
-    /// describe. While `busy` (the game's own line is there), the hint waits. Without a slot the hint goes in the
-    /// game's toast slot (as a toast would, and the game steps its banners aside the same way), else at the top.
+    /// describe, and of what the game itself says: its score, whose turn it is, a clock. While `busy` (the game's own
+    /// line is there), the hint waits. Without a slot the hint goes in the game's toast slot (as a toast would, and
+    /// the game steps its banners aside the same way), else at the top.
     func gameHintSlot(_ placement: GameHintPlacement = .below, busy: Bool = false) -> some View {
         transformAnchorPreference(key: GameHintPlacesKey.self, value: .bounds) { places, anchor in
             places.slot = GameHintSlot(bounds: anchor, placement: placement, busy: busy)
         }
+    }
+
+    /// Lends this row to the first-time hint `id`: the hint shows in it and the row's own line steps aside meanwhile.
+    /// For a game with no free place beside its controls. The room is kept for the whole match while hints are on, so
+    /// nothing moves under a thumb as the hint comes and goes; it is taken only then. A Learn lesson's coach card
+    /// needs a place of its own (`lessonHintSlot`).
+    func firstHintRow(_ id: String) -> some View {
+        modifier(FirstHintRow(id: id))
     }
 
     /// Keeps a Learn lesson's coach card off the screen while `hidden`: for a moment that fills the screen and
@@ -90,6 +103,26 @@ public extension View {
     func lessonCoachHidden(_ hidden: Bool) -> some View {
         transformPreference(GameHintPlacesKey.self) { places in
             if hidden { places.coachHidden = true }
+        }
+    }
+}
+
+private struct FirstHintRow: ViewModifier {
+    let id: String
+    /// Two lines of the hint, growing with the text as it does.
+    @ScaledMetric(relativeTo: .subheadline) private var twoLines: CGFloat = 54
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.gameHints) private var hints
+
+    func body(content: Content) -> some View {
+        if let hints, hints.lesson == nil, hints.isOn {
+            content
+                .opacity(hints.current?.id == id ? 0 : 1)
+                // The hint stops growing at the first accessibility size, where it takes three lines.
+                .frame(maxWidth: .infinity, minHeight: textSize.isAccessibilitySize ? 110 : twoLines)
+                .gameHintSlot(.center)
+        } else {
+            content
         }
     }
 }
@@ -175,12 +208,12 @@ struct GameHintOverlay: View {
     private var transition: AnyTransition {
         guard !reduceMotion else { return .opacity }
         // Comes in from its slot's side: down from above a slot along the top, up from below one over the controls.
-        return .opacity.combined(with: .offset(y: place == .slot(slotRect, .above) ? 6 : -6))
+        return .opacity.combined(with: .offset(y: comesFromBelow ? 6 : -6))
     }
 
-    private var slotRect: CGRect {
-        if case let .slot(rect, _) = place { return rect }
-        return .zero
+    private var comesFromBelow: Bool {
+        if case let .slot(_, placement) = place { return placement == .above || placement == .fromBottom }
+        return false
     }
 
     /// The width of a card in `place` (the coach card passes its own limits).
@@ -208,6 +241,8 @@ struct GameHintOverlay: View {
         case let .slot(rect, .below): return rect.maxY + gap
         case let .slot(rect, .above): return rect.minY - gap - height
         case let .slot(rect, .center): return rect.midY - height / 2
+        case let .slot(rect, .fromTop): return rect.minY
+        case let .slot(rect, .fromBottom): return rect.maxY - height
         case let .toastSlot(rect): return rect.midY - height / 2
         case .top: return 4
         }

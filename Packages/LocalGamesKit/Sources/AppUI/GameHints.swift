@@ -171,6 +171,9 @@ public final class GameHints {
     }
 
     public var current: GameHint? { sequence.current }
+    /// Hints are on in this match (this phone's first of the game, or "Show hints again"), shown already or not: a
+    /// game that makes room for its hint keeps it all match, so nothing moves under a thumb when the hint goes.
+    public var isOn: Bool { sequence.isActive }
     /// The game has hints to show again.
     public var hasHints: Bool { !sequence.steps.isEmpty }
 
@@ -256,7 +259,6 @@ public enum GameHintCatalog {
         public static let power = "power"
         // Who Said It?
         public static let answer = "answer"
-        public static let guess = "guess"
         // Sketch
         public static let draw = "draw"
         public static let award = "award"
@@ -310,10 +312,9 @@ public enum GameHintCatalog {
             GameHint(ID.power, "Tap Power for a bigger hit. It is harder to time.", symbol: "bolt.fill",
                      trigger: .onCue),
         ],
+        // How to guess is on the status line all along ("Tap who you think wrote each answer").
         "who-said-it": [
             GameHint(ID.answer, "Nobody sees who wrote what until the guessing.", symbol: "eye.slash.fill",
-                     trigger: .onCue, timeout: 10),
-            GameHint(ID.guess, "Tap a name under each answer to say who wrote it.", symbol: "hand.tap.fill",
                      trigger: .onCue, timeout: 10),
         ],
         "sketch": [

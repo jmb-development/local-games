@@ -75,6 +75,10 @@ public extension WhoSaidIt {
         return waiting.count == 1 ? "Waiting for 1 player\u{2026}" : "Waiting for \(waiting.count) players\u{2026}"
     }
 
+    /// The narrowest a player's tile may be in a reveal. Up to four players go side by side on a phone, so who wrote
+    /// it and the talking point fit above Next; more players mean more picks on a tile, which need the width.
+    static func tallyTileWidth(players: Int) -> CGFloat { players <= 4 ? 70 : 92 }
+
     /// The SF Symbol for the banner in each phase.
     static func phaseSymbol(_ phase: Phase) -> String {
         switch phase {

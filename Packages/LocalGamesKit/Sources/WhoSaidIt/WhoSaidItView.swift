@@ -35,7 +35,7 @@ struct WhoSaidItView: View {
     /// while typing (`compactsWhileTyping`).
     @State private var space: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// First-time hints (answers are anonymous, how to guess), on this phone's first match only.
+    /// First-time hints (answers are anonymous), on this phone's first match only.
     @Environment(\.gameHints) private var hints
 
     var body: some View {
@@ -48,13 +48,15 @@ struct WhoSaidItView: View {
         } table: {
             // Always scrollable: at large text sizes the stage is taller than the space above the answer box,
             // and nothing may sit under the bottom bar. It only bounces when it actually overflows.
-            ScrollView {
-                paddedStage(view.phase)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    paddedStage(view.phase, scroll: scroll)
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .background { WhoTableBackground() }
             }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
-            .background { WhoTableBackground() }
         } hand: {
             actionBar(view: view, me: me)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -89,14 +91,11 @@ struct WhoSaidItView: View {
             for pick in picks where pendingPicks[pick.answer] == pick.writer { pendingPicks[pick.answer] = nil }
         }
         .onChange(of: context.lastError) { _, error in if error != nil { pendingPicks = [:] } }
-        // First-time hints: while I write my first answer, and when the guessing first comes.
+        // The first-time hint, while I write my first answer.
         .onChange(of: view.phase == .writing && me.isPlaying && me.myAnswer == nil && !me.passed, initial: true) { _, writing in
             hints?.cue(GameHintCatalog.ID.answer, writing)
         }
         .onChange(of: me.myAnswer != nil) { _, sent in hints?.complete(GameHintCatalog.ID.answer, when: sent) }
-        .onChange(of: view.phase == .guessing && me.isPlaying, initial: true) { _, guessing in
-            hints?.cue(GameHintCatalog.ID.guess, guessing)
-        }
         .releasesPending($pending, error: context.lastError)
         .sensoryFeedback(.selection, trigger: pendingPicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: me.myAnswer) { old, new in old == nil && new != nil }
@@ -118,8 +117,8 @@ struct WhoSaidItView: View {
         context.send(action)
     }
 
-    private func paddedStage(_ phase: WhoSaidIt.Phase) -> some View {
-        stage(phase)
+    private func paddedStage(_ phase: WhoSaidIt.Phase, scroll: ScrollViewProxy) -> some View {
+        stage(phase, scroll: scroll)
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.m)
             // The cards and the player tiles keep to a card's width on an iPad (phones are narrower).
@@ -128,7 +127,7 @@ struct WhoSaidItView: View {
     }
 
     @ViewBuilder
-    private func stage(_ phase: WhoSaidIt.Phase) -> some View {
+    private func stage(_ phase: WhoSaidIt.Phase, scroll: ScrollViewProxy) -> some View {
         switch phase {
         case .packVote:
             PackVoteStage(context: context, isSending: isSending) { send(.votePack($0)) }
@@ -143,12 +142,11 @@ struct WhoSaidItView: View {
                 // Picks on different answers go straight out (each one only sets that answer's pick), so quick taps
                 // down the list are never swallowed while an earlier one is on its way.
                 pendingPicks[answer] = writer
-                hints?.complete(GameHintCatalog.ID.guess)
                 context.send(.guess(answer: answer, writer: writer))
             }
             .transition(.opacity)
         case .reveal:
-            reveals
+            reveals(scroll: scroll)
                 .transition(.opacity)
         case .roundEnd, .gameOver:
             ScoresStage(context: context)
@@ -158,11 +156,11 @@ struct WhoSaidItView: View {
 
     /// The reveals, each a card of its own: the next one is set down as the last one goes, instead of its words
     /// changing in place. In a stack so the two overlap while they swap.
-    private var reveals: some View {
+    private func reveals(scroll: ScrollViewProxy) -> some View {
         let view = context.publicView
         let serial = view.phaseSerial
         return ZStack(alignment: .top) {
-            RevealStage(context: context, view: view) { writerShownAt = serial }
+            RevealStage(context: context, view: view, scroll: scroll) { writerShownAt = serial }
                 .id(serial)
                 .transition(reduceMotion ? AnyTransition.opacity
                                          : AnyTransition.asymmetric(insertion: .offset(y: 40).combined(with: .opacity),
@@ -186,8 +184,9 @@ struct WhoSaidItView: View {
                 case .writing:
                     writingControls(me: me)
                         .readableColumn(maxWidth: ScreenLayout.sheetWidth)
-                        // Learn's coach card stands on the answer box, clear of the prompt.
-                        .lessonHintSlot(.above)
+                        // The first-time hint and Learn's coach card stand on the answer box, clear of the prompt,
+                        // the clock and the players.
+                        .gameHintSlot(.above)
                 case .reveal, .roundEnd:
                     nextButton(view: view, me: me)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
@@ -199,6 +198,10 @@ struct WhoSaidItView: View {
         }
         .padding(.top, AppTheme.Spacing.xs)
         .padding(.bottom, AppTheme.Spacing.xxs)
+        // The stage scrolls under Next: solid, so a card that is longer than the screen ends at it.
+        .background {
+            if view.phase == .reveal || view.phase == .roundEnd { AppBackground() }
+        }
         .animation(AppTheme.Motion.state, value: me.myAnswer)
         .animation(AppTheme.Motion.state, value: me.passed)
     }

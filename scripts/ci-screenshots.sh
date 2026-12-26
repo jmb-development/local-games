@@ -33,6 +33,7 @@ screens=(
   "football=watch:football 12"
   "party-board=watch:party-board 12=board 27=minigame"
   "chess=watch:chess 25"
+  "memory-match-start=play:memory-match 5"   # its first-time hint
   "memory-match=watch:memory-match 22"
   "sketch=watch:sketch 13=drawing 43=guessing"
   "who-said-it=watch:who-said-it 6=writing 16=guessing 27=reveal"

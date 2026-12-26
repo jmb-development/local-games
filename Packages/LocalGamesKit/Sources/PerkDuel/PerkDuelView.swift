@@ -275,8 +275,10 @@ struct PerkDuelView: View {
             }
             .frame(width: CGFloat(noticeBox.max.x - noticeBox.min.x),
                    height: CGFloat(noticeBox.max.y - noticeBox.min.y))
-            // First-time hints go in the notice's place, one line at a time: they wait while a notice is up.
-            .modifier(HintSlotUnlessLesson(isLesson: isLessonMatch, busy: notice != nil))
+            // First-time hints go in the notice's place, one at a time: they wait while a notice is up. A hint can take
+            // two lines and the place is one tall, so it grows away from the score capsule (or the screen's edge).
+            .modifier(HintSlotUnlessLesson(isLesson: isLessonMatch, busy: notice != nil,
+                                           placement: hud.cover.noticeGoesLow ? .fromBottom : .fromTop))
             .position(center(noticeBox))
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: notice?.text)
@@ -460,12 +462,13 @@ struct PerkDuelView: View {
 private struct HintSlotUnlessLesson: ViewModifier {
     let isLesson: Bool
     let busy: Bool
+    let placement: GameHintPlacement
 
     func body(content: Content) -> some View {
         if isLesson {
             content
         } else {
-            content.gameHintSlot(.center, busy: busy)
+            content.gameHintSlot(placement, busy: busy)
         }
     }
 }

@@ -112,6 +112,8 @@ struct MemoryMatchView: View {
                            tint: myTint, systemImage: banner.systemImage, tapsWhenMine: !context.isSolo)
             eventLine(view)
                 .frame(maxWidth: ScreenLayout.readableWidth) // iPad: not one line across 1000 pt
+                // Not over the turn line above it, or the cards.
+                .firstHintRow(GameHintCatalog.ID.flip)
             if DeviceKind.current == .pad {
                 // iPad: the cards stop at `maxCardSide`, so the towel hugs the grid (plus its usual margin) in the
                 // middle of the space instead of stretching across it (`towelSize`).
@@ -130,10 +132,10 @@ struct MemoryMatchView: View {
                 // The wooden table still fills the space; only the towel hugs the cards.
                 .background { MemoryTableTop(towel: false) }
                 // Learn's coach card stands on top of the table, over the players and the turn line.
-                .gameHintSlot(.above)
+                .lessonHintSlot(.above)
             } else {
                 towelGrid(view)
-                    .gameHintSlot(.above)
+                    .lessonHintSlot(.above)
             }
         }
         .padding(.horizontal, AppTheme.Spacing.xs)
