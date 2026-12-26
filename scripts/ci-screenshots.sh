@@ -107,7 +107,7 @@ running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
 # How many seconds in the screen is.
 clock() {
   case "$target" in
-    watch:*) cat "$ready" ;;
+    watch:*) local seconds; seconds=$(cat "$ready"); echo "${seconds:-0}" ;;
     *) echo $((SECONDS - opened)) ;;
   esac
 }
