@@ -24,8 +24,11 @@ public struct DuelDetail: Hashable, Sendable {
     public let tier: GraphicsTier
     /// The tier's knobs (particle scale, texture cap, transparency).
     public let profile: GraphicsProfile
-    /// Pixels per world unit of the static terrain and sprite bitmaps (before the texture cap).
+    /// Pixels per world unit of the sprite bitmaps (before the texture cap).
     public let pixelsPerUnit: Double
+    /// Pixels per world unit of the static terrain bitmap (before its own cap, `terrainBitmapCap`). It fills the
+    /// screen: the camera shows up to 1.5 points a unit on a small phone and more on a larger one, 4 to 5 pixels.
+    public let terrainPixelsPerUnit: Double
     /// Pixels per world unit of the backdrop (it is far away and drawn soft on purpose).
     public let backdropPixelsPerUnit: Double
     /// Backdrop bitmaps: 1 (wall and far kitchen together) or 2 (a separate far-kitchen layer at its own parallax).
@@ -56,6 +59,7 @@ public struct DuelDetail: Hashable, Sendable {
         switch tier {
         case .low:
             pixelsPerUnit = 1
+            terrainPixelsPerUnit = 1
             backdropPixelsPerUnit = 0.5
             backdropLayers = 1
             softBackdrop = false
@@ -64,6 +68,7 @@ public struct DuelDetail: Hashable, Sendable {
             splatLobes = 5
         case .standard:
             pixelsPerUnit = 2
+            terrainPixelsPerUnit = 3
             backdropPixelsPerUnit = 0.75
             backdropLayers = 1
             softBackdrop = true
@@ -72,6 +77,7 @@ public struct DuelDetail: Hashable, Sendable {
             splatLobes = 7
         case .high:
             pixelsPerUnit = 3
+            terrainPixelsPerUnit = 4
             backdropPixelsPerUnit = 1
             backdropLayers = 2
             softBackdrop = true
@@ -90,14 +96,18 @@ public struct DuelDetail: Hashable, Sendable {
     /// Particles for an effect whose full count is `full` (half on low, three quarters on standard).
     public func particles(_ full: Int) -> Int { profile.particles(full) }
 
-    /// Longest side, in pixels, of any one bitmap.
+    /// Longest side, in pixels, of any one bitmap but the terrain's.
     public var bitmapCap: Int { profile.detailTextureSize * 4 }
 
-    /// Pixels per unit for a bitmap covering `size` world units: `pixelsPerUnit`, lowered so the longest side
-    /// stays within `bitmapCap`.
-    public func pixelsPerUnit(covering size: Vec2) -> Double {
-        let longest = max(size.x, size.y, 1)
-        return min(pixelsPerUnit, Double(bitmapCap) / longest)
+    /// Longest side, in pixels, of the terrain bitmap: a texture every phone takes, and 512 as before on low.
+    public var terrainBitmapCap: Int { tier == .low ? bitmapCap : 4096 }
+
+    /// The terrain bitmap covering `size` world units: its pixels per unit (`terrainPixelsPerUnit`, lowered so the
+    /// longest side stays within `terrainBitmapCap`) and its size in whole pixels, 4 bytes each.
+    public func terrainBitmap(covering size: Vec2) -> (pixelsPerUnit: Double, width: Int, height: Int) {
+        let ppu = min(terrainPixelsPerUnit, Double(terrainBitmapCap) / max(size.x, size.y, 1))
+        func pixels(_ side: Double) -> Int { min(max(Int((side * ppu).rounded(.up)), 1), terrainBitmapCap) }
+        return (ppu, pixels(size.x), pixels(size.y))
     }
 }
 

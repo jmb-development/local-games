@@ -32,6 +32,9 @@ struct ChessView: View {
     @State private var confirmingDraw = false
     /// First-time hints (how to move), on this phone's first match only.
     @Environment(\.gameHints) private var hints
+    /// Room for the hint's two lines under my card, growing with the text size as the hint does.
+    @ScaledMetric(relativeTo: .subheadline) private var firstHintLines: CGFloat = 54
+    @Environment(\.dynamicTypeSize) private var textSize
 
     struct PromotionRequest: Equatable {
         var from: Square
@@ -83,10 +86,14 @@ struct ChessView: View {
                     board(position)
                         .layoutPriority(1)
                         // Learn's coach card stands on top of the board, never over it or the buttons.
-                        .gameHintSlot(.above)
-                    playerBar(myColor ?? .white, position: position)
+                        .lessonHintSlot(.above)
+                    myBar(position)
                     moveHint
+                    // The first-time hint takes the move list's row (there is next to nothing in it yet), so it
+                    // covers neither player's card, the board nor the buttons.
                     ChessMoveList(san: view.sanMoves, vertical: false)
+                        .opacity(firstHintUp ? 0 : 1)
+                        .frame(minHeight: firstHintUp ? firstHintRoom : nil)
                     controls
                     Spacer(minLength: 0)
                 }
@@ -140,8 +147,11 @@ struct ChessView: View {
         }
         .onChange(of: view.outcome) { _, outcome in
             if outcome != nil {
+                // Nothing may cover the final position while it is up.
                 confirmingResign = false
                 confirmingDraw = false
+                selected = nil
+                promotion = nil
             }
         }
         .sensoryFeedback(.selection, trigger: selected)
@@ -172,11 +182,28 @@ struct ChessView: View {
                              tint: view.inCheck && myTurn ? AppTheme.Accent.tomato : myTint, systemImage: symbol)
     }
 
+    /// My card in the upright layout. In a match the first-time hint hangs just under it, where the move list is.
+    @ViewBuilder
+    private func myBar(_ position: Position) -> some View {
+        if hints?.lesson == nil {
+            playerBar(myColor ?? .white, position: position)
+                .gameHintSlot(.below)
+        } else {
+            playerBar(myColor ?? .white, position: position)
+        }
+    }
+
+    /// The hint stops growing at the first accessibility size, where it takes three lines.
+    private var firstHintRoom: CGFloat { textSize.isAccessibilitySize ? 110 : firstHintLines }
+
+    /// The first-time hint is on (or about to be).
+    private var firstHintUp: Bool { hints?.current?.id == GameHintCatalog.ID.chessMove }
+
     /// "Tap a piece to see where it can go" for the first few moves, swapped in place as the step changes.
     @ViewBuilder
     private var moveHint: some View {
         // Not while the first-time hint or a Learn lesson says it (one instruction at a time).
-        if hints?.current?.id != GameHintCatalog.ID.chessMove, hints?.isLesson != true,
+        if !firstHintUp, hints?.isLesson != true,
            let hint = ChessPresentation.moveHint(movesPlayed: view.sanMoves.count, canMove: canMove,
                                                  hasSelection: selected != nil) {
             Label(hint, systemImage: selected == nil ? "hand.tap.fill" : "circle.fill")
@@ -195,6 +222,7 @@ struct ChessView: View {
         return ChessBoardView(position: position, flipped: myColor == .black, myColor: myColor,
                               interactive: canMove, selected: selected, targets: canMove ? targets : [],
                               lastMove: shownMove ?? view.lastMove,
+                              lostKing: ChessPresentation.lostKing(view, in: position),
                               onTap: tap, onDrop: drop, onDragBegan: { selected = $0 })
     }
 
@@ -212,9 +240,7 @@ struct ChessView: View {
 
     @ViewBuilder
     private var controls: some View {
-        if view.outcome != nil {
-            EmptyView()
-        } else if let offer = view.drawOfferBy, offer != context.me, myColor != nil {
+        if let offer = view.drawOfferBy, offer != context.me, myColor != nil {
             VStack(spacing: AppTheme.Spacing.xs) {
                 Label("\(context.name(offer)) offers a draw", systemImage: "equal.circle.fill")
                     .textRole(.cardTitle)
@@ -234,6 +260,10 @@ struct ChessView: View {
                 HStack(spacing: AppTheme.Spacing.s) { resignAndDraw }
                 VStack(spacing: AppTheme.Spacing.xs) { resignAndDraw }
             }
+            // Over the final position the buttons are gone but keep their room, so the board stays where it is.
+            .opacity(view.outcome == nil ? 1 : 0)
+            .disabled(view.outcome != nil)
+            .accessibilityHidden(view.outcome != nil)
         }
     }
 

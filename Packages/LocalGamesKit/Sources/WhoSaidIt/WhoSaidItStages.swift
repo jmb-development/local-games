@@ -277,16 +277,19 @@ struct WriterChips: View {
 
 /// The talk-about-it moment. First everyone's picks land on the players they picked, so the table sees how the
 /// guessing went; then the writer's tile lifts with a butter outline and "Wrote it", the rest fade back, and the
-/// headline, points and a question to talk about follow.
+/// headline, points and a question to talk about follow. One view per reveal (`WhoSaidItView.reveals`).
 struct RevealStage: View {
     let context: GameViewContext<WhoSaidIt>
+    /// This reveal's view, handed in rather than read from `context`, so a card on its way out keeps its own words.
+    let view: WhoSaidIt.PublicView
+    /// The writer is on screen: the points may show.
+    let onWriterShown: () -> Void
     /// 0: picks landing, 1: writer shown, 2: talk.
     @State private var step = 0
     @State private var confettiSeed: UInt64 = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let view = context.publicView
         VStack(spacing: AppTheme.Spacing.m) {
             if let reveal = view.reveal {
                 IndexCard(header: view.prompt, tilt: reduceMotion ? 0 : -0.6) {
@@ -340,21 +343,29 @@ struct RevealStage: View {
                     .id(confettiSeed)
             }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: step) { _, new in new == 1 }
-        .task(id: view.phaseSerial) {
-            confettiSeed = 0
-            if reduceMotion {
-                step = 2
-                return
+        .sensoryFeedback(trigger: step >= 1) { _, shown in
+            guard shown, let reveal = view.reveal else { return nil }
+            return WhoSaidIt.revealHaptic(reveal, me: context.me) == .success
+                ? SensoryFeedback.success : SensoryFeedback.impact(weight: .medium)
+        }
+        .task {
+            // Runs again if the stage comes back on screen: it goes on from where it was.
+            if step == 0 {
+                if reduceMotion {
+                    step = 2
+                    onWriterShown()
+                    return
+                }
+                // Long enough for every pick to land and for the table to say "who was it?" on the call.
+                try? await Task.sleep(for: .milliseconds(1300))
+                guard !Task.isCancelled else { return }
+                withAnimation(AppTheme.Motion.setDown) { step = 1 }
+                onWriterShown()
+                if let reveal = view.reveal, reveal.fooledCount >= 2 || reveal.correctGuessers.count >= 2 {
+                    confettiSeed = UInt64(truncatingIfNeeded: view.phaseSerial) &+ 1
+                }
             }
-            step = 0
-            // Long enough for every pick to land and for the table to say "who was it?" on the call.
-            try? await Task.sleep(for: .milliseconds(1300))
-            guard !Task.isCancelled else { return }
-            withAnimation(AppTheme.Motion.setDown) { step = 1 }
-            if let reveal = context.publicView.reveal, reveal.fooledCount >= 2 || reveal.correctGuessers.count >= 2 {
-                confettiSeed = UInt64(truncatingIfNeeded: context.publicView.phaseSerial) &+ 1
-            }
+            guard step == 1 else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
             withAnimation(AppTheme.Motion.setDown) { step = 2 }

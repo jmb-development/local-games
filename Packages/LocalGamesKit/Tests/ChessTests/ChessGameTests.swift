@@ -12,6 +12,21 @@ final class ChessGameTests: XCTestCase {
         try sim.send(.move(Move(uci: uci)!), as: player)
     }
 
+    /// The final position is up (no result yet, and one on its way); then the results come.
+    private func waitForResults(_ sim: inout GameSimulator<Chess>, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertNil(sim.result, "results wait for the final position", file: file, line: line)
+        XCTAssertEqual(sim.scheduledTick, Chess.finalPositionDelay, file: file, line: line)
+        try sim.fireScheduledTick()
+        XCTAssertNotNil(sim.result, file: file, line: line)
+    }
+
+    /// A match ended by 1. f3 e5 2. g4 Qh4#.
+    private func mated() throws -> (sim: GameSimulator<Chess>, white: PlayerID, black: PlayerID) {
+        var (sim, white, black) = setup()
+        for (uci, p) in [("f2f3", white), ("e7e5", black), ("g2g4", white), ("d8h4", black)] { try send(&sim, uci, p) }
+        return (sim, white, black)
+    }
+
     func testInitialView() {
         let (sim, white, black) = setup()
         let view = sim.publicView()
@@ -45,11 +60,51 @@ final class ChessGameTests: XCTestCase {
         XCTAssertNil(view.currentPlayer)
         XCTAssertTrue(view.inCheck)
         XCTAssertEqual(view.lastMove, Move(uci: "d8h4"))
+        try waitForResults(&sim)
         XCTAssertEqual(sim.result?.winners, [black])
         XCTAssertTrue(sim.result?.headline.hasSuffix("wins by checkmate") ?? false)
         XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [black])))
         XCTAssertThrowsError(try send(&sim, "a2a3", white))
         XCTAssertThrowsError(try sim.send(.resign, as: white))
+    }
+
+    func testNothingCanBeDoneWhileTheFinalPositionIsUp() throws {
+        var (sim, white, black) = try mated()
+        let before = sim.publicView()
+        for p in [white, black] {
+            for action in [Chess.Action.move(Move(uci: "a2a3")!), .move(Move(uci: "a7a6")!), .resign, .offerDraw,
+                           .acceptDraw, .declineDraw] {
+                XCTAssertThrowsError(try sim.send(action, as: p)) { XCTAssertEqual($0 as? GameError, .gameOver) }
+            }
+        }
+        XCTAssertEqual(sim.publicView(), before)
+        XCTAssertEqual(before.canOfferDraw.values.filter { $0 }.count, 0)
+        try waitForResults(&sim)
+        XCTAssertEqual(sim.publicView(), before, "the same position is still up when the results come")
+    }
+
+    func testLeavingDuringTheFinalPositionBringsTheRealResultAtOnce() throws {
+        // The loser leaving isn't what won it, and the winner leaving doesn't lose it.
+        for leaversAreWinners in [[false], [true], [false, true]] {
+            var (sim, white, black) = try mated()
+            try sim.playerLeft(PlayerID("nobody"))
+            XCTAssertNil(sim.result, "not one of the players")
+            for winner in leaversAreWinners {
+                try sim.playerLeft(winner ? black : white)
+                // At once, or the host would make a winner of whoever is still there.
+                XCTAssertEqual(sim.result?.winners, [black])
+                XCTAssertTrue(sim.result?.headline.hasSuffix("wins by checkmate") ?? false)
+            }
+            XCTAssertEqual(sim.publicView().outcome, .checkmate(winner: .black))
+        }
+    }
+
+    func testTheFinalPositionSurvivesAHandover() throws {
+        let (sim, _, black) = try mated()
+        var state = try sim.codableRoundTrip()
+        XCTAssertNil(Chess.result(state))
+        _ = try Chess.reduce(&state, .tick(elapsed: 0.5))
+        XCTAssertEqual(Chess.result(state)?.winners, [black])
     }
 
     func testRejectsIllegalActions() throws {
@@ -95,6 +150,7 @@ final class ChessGameTests: XCTestCase {
         var (sim, white, black) = setup()
         try sim.send(.resign, as: black)
         XCTAssertEqual(sim.publicView().outcome, .resignation(winner: .white))
+        try waitForResults(&sim)
         XCTAssertEqual(sim.result?.winners, [white])
         XCTAssertEqual(sim.result?.standings.first { $0.playerID == white }?.detail, "White")
     }
@@ -124,6 +180,7 @@ final class ChessGameTests: XCTestCase {
         try sim.send(.offerDraw, as: white)
         try sim.send(.acceptDraw, as: black)
         XCTAssertEqual(sim.publicView().outcome, .agreement)
+        try waitForResults(&sim)
         XCTAssertEqual(sim.result?.standings.map(\.rank), [1, 1])
         XCTAssertEqual(sim.result?.headline, "Draw agreed")
     }
@@ -142,6 +199,7 @@ final class ChessGameTests: XCTestCase {
         let cycle = [("g1f3", white), ("g8f6", black), ("f3g1", white), ("f6g8", black)]
         for (uci, p) in cycle + cycle { try send(&sim, uci, p) }
         XCTAssertEqual(sim.publicView().outcome, .threefoldRepetition)
+        try waitForResults(&sim)
         XCTAssertEqual(sim.result?.headline, "Draw by repetition")
     }
 
@@ -151,8 +209,10 @@ final class ChessGameTests: XCTestCase {
         let white = state.seats[0], black = state.seats[1]
 
         state.position = try Position(fen: "7k/8/6K1/8/8/8/8/5Q2 w - - 0 1")
-        _ = try Chess.reduce(&state, .action(.move(Move(uci: "f1f7")!), from: white))
+        var effects = try Chess.reduce(&state, .action(.move(Move(uci: "f1f7")!), from: white))
         XCTAssertEqual(state.outcome, .stalemate)
+        XCTAssertNil(Chess.result(state), "the drawn position is looked at first")
+        XCTAssertTrue(effects.contains(.scheduleTick(after: Chess.finalPositionDelay)))
 
         state = Chess.initialState(players: players, seed: 1)
         state.position = try Position(fen: "4k3/8/8/8/8/8/3r4/3BK3 w - - 0 1")
@@ -161,9 +221,12 @@ final class ChessGameTests: XCTestCase {
 
         state = Chess.initialState(players: players, seed: 1)
         state.position = try Position(fen: "4k3/8/8/8/8/8/8/R3K3 b - - 99 80")
-        _ = try Chess.reduce(&state, .action(.move(Move(uci: "e8d8")!), from: black))
+        effects = try Chess.reduce(&state, .action(.move(Move(uci: "e8d8")!), from: black))
         XCTAssertEqual(state.outcome, .fiftyMoveRule)
-        XCTAssertNotNil(Chess.result(state))
+        XCTAssertNil(Chess.result(state))
+        XCTAssertTrue(effects.contains(.scheduleTick(after: Chess.finalPositionDelay)))
+        _ = try Chess.reduce(&state, .tick(elapsed: Chess.finalPositionDelay))
+        XCTAssertEqual(Chess.result(state)?.headline, "Draw by the fifty-move rule")
     }
 
     func testPlayerLeftForfeits() throws {
@@ -171,7 +234,7 @@ final class ChessGameTests: XCTestCase {
         try send(&sim, "e2e4", white)
         try sim.playerLeft(white)
         XCTAssertEqual(sim.publicView().outcome, .forfeit(winner: .black))
-        XCTAssertEqual(sim.result?.winners, [black])
+        XCTAssertEqual(sim.result?.winners, [black], "nothing to look at: the result is at once")
         XCTAssertTrue(sim.result?.headline.hasSuffix("wins by forfeit") ?? false)
         // A second departure changes nothing.
         try sim.playerLeft(black)

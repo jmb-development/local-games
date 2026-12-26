@@ -519,7 +519,8 @@ private struct ThrowMeterRing: View {
 
 /// The bases a throw can go to, marked on the field for everyone (the thrower picks on the pad): a quiet chalk ring
 /// round each live base with its name, projected through the camera where it is this frame
-/// (`BaseballClient.cameraShot`), so the rings stay on the bases while it glides to the throw's shot. Once the
+/// (`BaseballClient.cameraShot`), at the display's rate, so the rings stay on the bases while it glides to the
+/// throw's shot. Only up while there is a throw to pick (`SpoonBallControlSet.throwPick`). Once the
 /// throw is picked, only that base stays marked, in my team's colour if it was mine. Never touchable.
 struct ThrowMarkers: View {
     let client: BaseballClient
@@ -528,22 +529,23 @@ struct ThrowMarkers: View {
     let tint: HexColor
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
-            let now = clock.now()
-            let bases = client.throwTargets(at: now)
-            GeometryReader { geo in
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
+                let bases = client.throwTargets(at: clock.now())
                 let shot = client.cameraShot ?? SpoonBallFraming.throwShot(for: choice).shot
-                ForEach(bases, id: \.self) { base in
-                    if let p = SpoonBallFraming.throwTargetPoint(base, in: shot, width: Float(geo.size.width),
-                                                                 height: Float(geo.size.height)) {
-                        ThrowMarker(base: base, tint: tint,
-                                    isPicked: client.myThrow?.base == base,
-                                    isBest: client.showsThrowPad && client.myThrow == nil
-                                        && client.recommendedThrow == base)
-                            .position(x: CGFloat(p.x), y: CGFloat(p.y))
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                let best = client.showsThrowPad && client.myThrow == nil ? client.recommendedThrow : nil
+                ZStack {
+                    ForEach(bases, id: \.self) { base in
+                        if let p = SpoonBallFraming.throwTargetPoint(base, in: shot, width: Float(geo.size.width),
+                                                                     height: Float(geo.size.height)) {
+                            ThrowMarker(base: base, tint: tint, isPicked: client.myThrow?.base == base,
+                                        isBest: best == base)
+                                .position(x: CGFloat(p.x), y: CGFloat(p.y))
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
                     }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
         .ignoresSafeArea()

@@ -13,6 +13,10 @@ public struct BumperInputSender: Sendable {
     /// precise movement: a 15% push is only about 0.02 long and would otherwise round to nothing.
     public static let fineQuantum: Double = 0.01
     public static let fineBelow: Double = 0.25
+    /// The least time between two sends for a plain stick movement (0: none). The host's own phone uses one step: its
+    /// input lands in the next step anyway, and every send makes the host send its views again. Bonk, and the stick
+    /// starting or stopping, still go at once.
+    public var throttle: Double = 0
 
     public private(set) var seq = 0
     /// Bonk presses so far (never decreases).
@@ -40,7 +44,9 @@ public struct BumperInputSender: Sendable {
         let wire = Self.wireStick(stick)
         if dash { dashCount += 1 }
         let changed = lastStick.map { $0 != wire } ?? true
-        guard dash || changed || now - lastTime >= Self.heartbeat else { return nil }
+        let urgent = dash || lastStick.map { ($0 == .zero) != (wire == .zero) } ?? true
+        let since = now - lastTime
+        guard urgent || (changed && since >= throttle) || since >= Self.heartbeat else { return nil }
         lastStick = wire
         lastTime = now
         seq += 1
@@ -119,13 +125,15 @@ public enum BumperInterpolation {
     }
 }
 
-/// Client-side prediction of the local player's puck so the stick feels immediate over FaceTime (50–150 ms).
+/// Client-side prediction of the local player's puck so the stick feels immediate over FaceTime (50–150 ms), and of
+/// the bumps it is about to have, so a hit lands on screen the moment the toys touch.
 ///
 /// Every input the phone sends is recorded with its local time. A snapshot shows the host's puck as it was with
 /// inputs up to about one round trip ago, so on each snapshot the predictor re-runs `BumperPhysics.move` (the
 /// host's own single-puck motion) over the last RTT with the inputs held then, plus any Bonk the host has not
-/// processed yet (from the private view's `dashAck`). Hits from other pucks are not predicted: they arrive with
-/// the next snapshot, and the jump is blended out (or snapped, when large).
+/// processed yet (from the private view's `dashAck`). The others are carried on beside it (`Rival`), and my puck
+/// bounces off them with the host's own collision; the next snapshots show what really happened, and the difference
+/// is blended out (or snapped, when large).
 public struct PuckPredictor {
     struct Sent: Hashable, Sendable {
         var seq: Int
@@ -140,39 +148,92 @@ public struct PuckPredictor {
         var predicted: Bool
     }
 
+    /// Another toy as my phone pictures it right now: the host's newest snapshot of it, carried on with the push its
+    /// player seemed to be giving it.
+    public struct Rival: Sendable, Equatable {
+        public var id: PlayerID
+        public var position: Vec2
+        public var velocity: Vec2
+        /// The stick its player seems to hold.
+        public var stick: Vec2
+        public var effect: Bumper.PickupKind?
+        /// Seconds of its Bonk still to go.
+        public var dashing: Double
+        /// It comes before me in the host's list (the order the host resolves a bump in).
+        public var isFirst: Bool
+    }
+
+    /// A bump my prediction ran into: when (local time) and how hard it threw each of us (units/s).
+    public struct Bump: Sendable, Equatable {
+        public var rival: PlayerID
+        public var time: Double
+        public var mine: Double
+        public var theirs: Double
+    }
+
+    /// My puck and the others at one moment of the prediction.
+    private struct Motion {
+        var position: Vec2
+        var velocity: Vec2
+        var dashingUntil: Double = -.infinity
+        var rivals: [Rival] = []
+        var bumps: [Bump] = []
+    }
+
     /// Longest re-simulation window (seconds).
     public static let maxLead: Double = 0.3
     public static let defaultRTT: Double = 0.1
     /// Visual corrections larger than this snap instead of blending (a big hit landed).
-    public static let snapDistance: Double = 90
+    public static let snapDistance: Double = 200
     /// Rate (1/s) at which a visual correction blends out.
-    public static let correctionRate: Double = 12
+    public static let correctionRate: Double = 9
     public static let historySpan: Double = 1.5
+    /// Rivals stop where they are pictured this long after the snapshot they came from, on top of the round trip:
+    /// nobody knows what they did since.
+    public static let rivalMaxAge: Double = 0.2
 
     private(set) var history: [Sent] = []
     private(set) var presses: [Press] = []
     public private(set) var rtt: Double = PuckPredictor.defaultRTT
     private var rttSamples: [Double] = []
     private var lastAck = 0
-    /// Predicted puck at `stateTime`.
-    public private(set) var position: Vec2?
-    public private(set) var velocity: Vec2 = .zero
+    /// Predicted puck (and the others) at `stateTime`.
+    private var motion: Motion?
     public private(set) var stateTime: Double = 0
     /// Visual correction still to blend out.
     public private(set) var offset: Vec2 = .zero
     private var lastDecay: Double?
     private var butter: Vec2 = Vec2(1e6, 1e6)
-    private var heavy = false
+    private var effect: Bumper.PickupKind?
     /// The live pan radius from the latest snapshot (for rim grip).
     private var radius: Double = .infinity
+    /// When the rivals' snapshot arrived.
+    private var rivalsAt: Double = -.infinity
+    /// The round's clock: the latest snapshot's fight step and the local time my prediction starts it at (for the
+    /// cold rim). Nil: no cold rim.
+    private var fight: (step: Double, at: Double)?
+
+    /// How cold the pan is at the predicted time `t`.
+    private func cold(at t: Double) -> Double {
+        guard let fight else { return 0 }
+        return BumperPhysics.cold(atFightStep: fight.step + (t - fight.at) / Bumper.dt)
+    }
 
     public init() {}
 
-    public var isActive: Bool { position != nil }
+    public var position: Vec2? { motion?.position }
+    public var velocity: Vec2 { motion?.velocity ?? .zero }
+    public var isActive: Bool { motion != nil }
+    /// The others as pictured at `stateTime`.
+    public var rivals: [Rival] { motion?.rivals ?? [] }
+    /// Bumps of the last moments (`Bump.time`), newest last.
+    public var bumps: [Bump] { motion?.bumps ?? [] }
+
+    /// Whether my Bonk is under way at `time`.
+    public func isDashing(at time: Double) -> Bool { time < (motion?.dashingUntil ?? -.infinity) }
 
     public mutating func reset() {
-        position = nil
-        velocity = .zero
+        motion = nil
         offset = .zero
         lastDecay = nil
         presses.removeAll()
@@ -208,9 +269,8 @@ public struct PuckPredictor {
         history.last(where: { $0.time <= time })?.stick ?? .zero
     }
 
-    /// Runs the puck from `t0` to `t1` with the recorded sticks; applies predicted presses in `dashes` on the way.
-    private func simulate(_ p: inout Vec2, _ v: inout Vec2, from t0: Double, to t1: Double, dashes: [Press],
-                          dashingUntil: inout Double) {
+    /// Runs the pucks from `t0` to `t1` with the recorded sticks; applies predicted presses in `dashes` on the way.
+    private func simulate(_ m: inout Motion, from t0: Double, to t1: Double, dashes: [Press]) {
         var t = t0
         var pending = dashes.sorted { $0.time < $1.time }
         var guardSteps = 0
@@ -220,101 +280,195 @@ public struct PuckPredictor {
             let s = stick(at: t)
             while let first = pending.first, first.time <= t + h {
                 pending.removeFirst()
-                let dir = BumperPhysics.dashDirection(stick: s, velocity: v, heading: v.angle)
-                v += dir * Bumper.dashBoost
-                dashingUntil = max(t, first.time) + Double(Bumper.dashSteps) * Bumper.dt
+                let dir = BumperPhysics.dashDirection(stick: s, velocity: m.velocity, heading: m.velocity.angle)
+                m.velocity += dir * Bumper.dashBoost
+                m.dashingUntil = max(t, first.time) + Double(Bumper.dashSteps) * Bumper.dt
             }
-            let c = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(p, butter: butter), heavy: heavy,
-                                             dashing: t < dashingUntil, radius: radius)
-            BumperPhysics.move(position: &p, velocity: &v, stick: s, conditions: c, dt: h)
+            var c = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(m.position, butter: butter),
+                                             heavy: effect == .iron, dashing: t < m.dashingUntil, radius: radius,
+                                             cold: cold(at: t))
+            BumperPhysics.move(position: &m.position, velocity: &m.velocity, stick: s, conditions: c, dt: h)
+            if !m.rivals.isEmpty {
+                carryRivals(&m, cold: c.cold, dt: h)
+                bump(&m, dashing: t < m.dashingUntil, at: t + h)
+                c.dashing = false
+                BumperPhysics.holdOnColdPan(position: &m.position, velocity: &m.velocity, conditions: c)
+            }
             t += h
         }
     }
 
-    private var dashingUntil: Double = -.infinity
+    private func carryRivals(_ m: inout Motion, cold: Double, dt: Double) {
+        for i in m.rivals.indices {
+            var r = m.rivals[i]
+            let c = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(r.position, butter: butter),
+                                             heavy: r.effect == .iron, dashing: r.dashing > 0, radius: radius, cold: cold)
+            BumperPhysics.move(position: &r.position, velocity: &r.velocity, stick: r.stick, conditions: c, dt: dt)
+            r.dashing = max(0, r.dashing - dt)
+            m.rivals[i] = r
+        }
+    }
+
+    /// Every pair that touches, as the host's `BumperSimulation.collide` has it: my puck against the others, and the
+    /// others against each other (their bumps are only for the picture; they show with the host's word).
+    private func bump(_ m: inout Motion, dashing: Bool, at time: Double) {
+        var mine = Rival(id: PlayerID(""), position: m.position, velocity: m.velocity, stick: .zero, effect: effect,
+                         dashing: dashing ? 1 : 0, isFirst: false)
+        for i in m.rivals.indices {
+            var r = m.rivals[i]
+            let hit = r.isFirst ? meet(&r, &mine).map { (mine: $0.b, theirs: $0.a, closing: $0.closing) }
+                : meet(&mine, &r).map { (mine: $0.a, theirs: $0.b, closing: $0.closing) }
+            m.rivals[i] = r
+            if let hit, hit.closing >= Bumper.feltHitSpeed {
+                m.bumps.append(Bump(rival: r.id, time: time, mine: hit.mine, theirs: hit.theirs))
+            }
+        }
+        for i in m.rivals.indices {
+            for j in m.rivals.indices where j > i {
+                var a = m.rivals[i], b = m.rivals[j]
+                _ = meet(&a, &b)
+                m.rivals[i] = a
+                m.rivals[j] = b
+            }
+        }
+        m.position = mine.position
+        m.velocity = mine.velocity
+    }
+
+    /// Separates and bounces two toys that touch; how fast they came together and how hard each was thrown, if they
+    /// were still closing.
+    private func meet(_ a: inout Rival, _ b: inout Rival) -> (a: Double, b: Double, closing: Double)? {
+        // One on its way off the pan is out of it.
+        guard a.position.length <= radius, b.position.length <= radius else { return nil }
+        let massA = a.effect == .iron ? Bumper.heavyMass : 1, massB = b.effect == .iron ? Bumper.heavyMass : 1
+        guard let contact = Collision.resolveCircles(&a.position, radiusA: Bumper.puckRadius, massA: massA,
+                                                     &b.position, radiusB: Bumper.puckRadius, massB: massB) else { return nil }
+        let closing = (a.velocity - b.velocity).dot(contact.normal)
+        guard closing > 0 else { return nil }
+        let hit = BumperPhysics.hitImpulses(closing: closing, massA: massA, massB: massB, aDashing: a.dashing > 0,
+                                            bDashing: b.dashing > 0, aJelly: a.effect == .jelly, bJelly: b.effect == .jelly)
+        a.velocity = (a.velocity - contact.normal * hit.deltaA).clamped(length: Bumper.maxSpeed)
+        b.velocity = (b.velocity + contact.normal * hit.deltaB).clamped(length: Bumper.maxSpeed)
+        // Just hit: taken to coast.
+        a.stick = .zero
+        b.stick = .zero
+        return (hit.deltaA, hit.deltaB, closing)
+    }
 
     /// A snapshot of my puck arrived at `time`: re-predict from it.
     public mutating func reconcile(position server: Vec2, velocity serverVelocity: Vec2, dashAck: Int, butter: Vec2,
-                                   heavy: Bool, radius: Double = .infinity, at time: Double) {
+                                   effect: Bumper.PickupKind? = nil, radius: Double = .infinity, fightStep: Int? = nil,
+                                   rivals: [Rival] = [], at time: Double) {
         self.butter = butter
-        self.heavy = heavy
+        self.effect = effect
         self.radius = radius
+        rivalsAt = time
         let start = time - rtt
-        var p = server, v = serverVelocity
+        fight = fightStep.map { (Double($0), start) }
+        var m = Motion(position: server, velocity: serverVelocity, rivals: rivals)
         // Presses the host has not processed yet, fired where they happened (or at the window start if older).
         let unapplied = presses.filter { $0.count > dashAck && $0.predicted }.map { press -> Press in
             var copy = press
             copy.time = max(press.time, start)
             return copy
         }
-        presses.removeAll { $0.count <= dashAck }
-        var until = -Double.infinity
-        simulate(&p, &v, from: start, to: time, dashes: unapplied, dashingUntil: &until)
-        if let old = position {
+        // The snapshot may show my Bonk under way already: its time left is counted from the press I remember.
+        if let last = presses.last(where: { $0.count <= dashAck && $0.predicted }) {
+            m.dashingUntil = last.time + Double(Bumper.dashSteps) * Bumper.dt
+        }
+        presses.removeAll { $0.count <= dashAck && $0.time < start - 0.5 }
+        simulate(&m, from: start, to: time, dashes: unapplied)
+        if var old = motion {
             // Bring the old prediction to the same moment, then keep its drawn position for continuity.
-            var oldP = old, oldV = velocity, oldUntil = dashingUntil
-            if stateTime < time { simulate(&oldP, &oldV, from: stateTime, to: time, dashes: [], dashingUntil: &oldUntil) }
-            let jump = oldP + offset - p
+            if stateTime < time { simulate(&old, from: stateTime, to: time, dashes: []) }
+            let jump = old.position + offset - m.position
             offset = jump.length > Self.snapDistance ? .zero : jump
+            // What was bumped before stays bumped: the replay only covers the last round trip.
+            m.bumps = old.bumps.filter { b in
+                b.time > time - 1 && !m.bumps.contains { $0.rival == b.rival && abs($0.time - b.time) < 0.25 }
+            } + m.bumps
         } else {
             offset = .zero
         }
-        position = p
-        velocity = v
-        dashingUntil = until
+        motion = m
         stateTime = time
         // A press made after the snapshot's window is already in flight: it stays in `presses` for the next one.
     }
 
     /// A local Bonk the player just pressed: show it at once (if predicted).
     public mutating func applyPress(at time: Double) {
-        guard var p = position else { return }
-        var v = velocity
-        var until = dashingUntil
-        if stateTime < time { simulate(&p, &v, from: stateTime, to: time, dashes: [], dashingUntil: &until) }
-        let dir = BumperPhysics.dashDirection(stick: stick(at: time), velocity: v, heading: v.angle)
-        v += dir * Bumper.dashBoost
-        position = p
-        velocity = v
-        dashingUntil = time + Double(Bumper.dashSteps) * Bumper.dt
+        guard var m = motion else { return }
+        if stateTime < time { simulate(&m, from: stateTime, to: time, dashes: []) }
+        let dir = BumperPhysics.dashDirection(stick: stick(at: time), velocity: m.velocity, heading: m.velocity.angle)
+        m.velocity += dir * Bumper.dashBoost
+        m.dashingUntil = time + Double(Bumper.dashSteps) * Bumper.dt
+        motion = m
         stateTime = max(stateTime, time)
     }
 
     /// Moves the prediction forward to `time` and returns where to draw my puck.
     public mutating func render(at time: Double) -> Vec2? {
-        guard var p = position else { return nil }
+        guard var m = motion else { return nil }
         if time > stateTime {
-            var v = velocity, until = dashingUntil
-            simulate(&p, &v, from: stateTime, to: time, dashes: [], dashingUntil: &until)
-            position = p
-            velocity = v
-            dashingUntil = until
+            if time - rivalsAt > Self.rivalMaxAge {
+                for i in m.rivals.indices {
+                    m.rivals[i].velocity = .zero
+                    m.rivals[i].stick = .zero
+                }
+            }
+            simulate(&m, from: stateTime, to: time, dashes: [])
+            motion = m
             stateTime = time
         }
         let dt = min(max(time - (lastDecay ?? time), 0), 0.1)
         lastDecay = time
         offset *= exp(-Self.correctionRate * dt)
-        return p + offset
+        // Frames are drawn at evenly paced times (`RenderClock`), which can sit a hair before the last snapshot came.
+        let early = max(min(time - stateTime, 0), -RenderClock.snapError)
+        return m.position + m.velocity * early + offset
     }
 }
 
 /// What to draw this frame.
 public struct BumperFrame {
-    /// Snapshot to draw: others interpolated ~100 ms behind, my puck predicted at "now".
+    /// Snapshot to draw: my puck predicted at "now", the others near it on the same timeline (so a hit lands when we
+    /// touch), and everyone else interpolated a little behind.
     public var view: Bumper.PublicView
     /// The newest snapshot (HUD numbers that should never lag).
     public var latest: Bumper.PublicView
     /// Bonk recharge still to go: 1 just used … 0 ready.
     public var cooldown: Double
+    /// The latest hit to show on each puck. A new `serial` is a new hit.
+    public var hits: [PlayerID: Hit] = [:]
+
+    public struct Hit: Sendable, Equatable {
+        public var serial: Int
+        /// How hard it threw the puck (units/s).
+        public var speed: Double
+    }
 }
 
 /// Everything the arena screen keeps between frames: snapshot buffer, my puck's prediction, input sending and
 /// the Bonk cooldown. A plain class (not observable) so the 3D scene can read it from
 /// RealityKit's update event every frame without triggering SwiftUI updates. Feed it with one clock for receiving, sending and drawing.
 public final class BumperClient {
+    /// How far behind "now" a phone draws the others, at least: 100 ms covers FaceTime jitter, and the buffer draws
+    /// further behind (adaptive, up to 0.3 s) on a link that delivers in bursts.
+    public static let networkDelay = 0.1
+    /// On the host's own phone the snapshots come straight from its own steps: one step plus a display frame of slack
+    /// is enough, up to 80 ms while steps come late (as in Table Kickabout, `FootballClient.hostDelay`).
+    public static let hostDelay = Bumper.dt + 0.017
+    /// A rival this close to my puck is drawn where my prediction has it, on my own puck's timeline; further away than
+    /// `farRival` it is drawn from the snapshots; between, part of the way.
+    public static let nearRival = 130.0
+    public static let farRival = 260.0
+    /// About how long (seconds) a drawn rival takes to move from one to the other, or to a corrected picture.
+    static let leadTime = 0.06
+
     public let me: PlayerID
-    /// Others drawn at least 100 ms behind, more on a link that delivers in bursts (adaptive, up to 0.3 s).
-    public private(set) var buffer = SnapshotBuffer<Bumper.PublicView>(capacity: 32, delay: 0.1,
+    /// True on the phone that runs the match.
+    public let isHost: Bool
+    public private(set) var buffer = SnapshotBuffer<Bumper.PublicView>(capacity: 32, delay: BumperClient.networkDelay,
                                                                         tickInterval: Bumper.dt, adaptive: .standard)
     public private(set) var predictor = PuckPredictor()
     public private(set) var sender = BumperInputSender()
@@ -324,7 +478,44 @@ public final class BumperClient {
     private var trustLocalCooldownUntil: Double = 0
     private var latestStick: Vec2 = .zero
 
-    public init(me: PlayerID) { self.me = me }
+    private var renderClock = RenderClock()
+    /// When the latest snapshot came, and how long after the one before.
+    private var latestArrival = 0.0
+    private var arrivalGap = 0.0
+
+    /// One rival's drawing between the snapshots and my prediction.
+    private struct Lead {
+        /// Drawn position minus the interpolated snapshots' position.
+        var shift = Vec2.zero
+        var speed = Vec2.zero
+        /// 1 on my timeline, 0 on the snapshots'.
+        var weight = 0.0
+        /// The snapshots showed it hit on the last frame.
+        var wasHit = false
+        /// The last time it was drawn on my timeline rather than theirs.
+        var ledAt = -Double.infinity
+    }
+    private var leads: [PlayerID: Lead] = [:]
+    private var lastLeadTime: Double?
+    /// The last hit shown on each puck: when, how hard, and whether it is my prediction's, still without the host's word.
+    private struct ShownHit {
+        var hit: BumperFrame.Hit
+        var time: Double
+        var awaitsHost: Bool
+    }
+    private var shownHits: [PlayerID: ShownHit] = [:]
+    /// How hard the latest snapshot's hits threw each puck, from its change of speed.
+    private var hitSpeeds: [PlayerID: Double] = [:]
+
+    public init(me: PlayerID, isHost: Bool = false) {
+        self.me = me
+        self.isHost = isHost
+        if isHost {
+            buffer.delay = Self.hostDelay
+            buffer.adaptive = .hostPhone
+            sender.throttle = Bumper.dt * 0.9   // a little under a step: the controls' own loop runs at one
+        }
+    }
 
     public static var cooldownSeconds: Double { Double(Bumper.dashCooldownSteps) * Bumper.dt }
 
@@ -338,13 +529,44 @@ public final class BumperClient {
         if time >= trustLocalCooldownUntil || priv.cooldown > 0 {
             cooldownEnd = time + priv.cooldown
         }
+        let previous = buffer.latest
         guard buffer.insert(view, tick: view.tick, receivedAt: time) else { return }
+        arrivalGap = min(time - latestArrival, 0.5)
+        latestArrival = time
+        for puck in view.pucks where puck.hit == true {
+            guard let before = previous?.snapshot.puck(puck.id) else { continue }
+            let thrown = (puck.velocity - before.velocity).length
+            if before.hit != true || thrown > hitSpeeds[puck.id] ?? 0 { hitSpeeds[puck.id] = thrown }
+            // Mine, and those drawn on my timeline, show at once: unless my prediction has shown this one already.
+            if before.hit != true, puck.isActive, puck.id == me || (leads[puck.id]?.weight ?? 0) > 0.5 {
+                hostHit(puck.id, speed: thrown, at: time)
+            }
+        }
         if view.phase == .fight, let mine = view.puck(me), mine.isActive {
             predictor.reconcile(position: mine.position, velocity: mine.velocity, dashAck: priv.dashAck,
-                                butter: view.butter, heavy: mine.effect == .iron, radius: view.radius,
+                                butter: view.butter, effect: mine.effect, radius: view.radius,
+                                fightStep: view.fightStep,
+                                rivals: rivals(in: view, after: previous?.snapshot, steps: view.tick - (previous?.tick ?? 0)),
                                 at: time)
         } else {
             predictor.reset()
+        }
+    }
+
+    /// The others still in play, each with the stick its player seems to hold: what, on top of the grip, would have
+    /// changed its speed the way the last two snapshots show. A toy that was just hit is taken to coast.
+    private func rivals(in view: Bumper.PublicView, after before: Bumper.PublicView?, steps: Int) -> [PuckPredictor.Rival] {
+        let mine = view.pucks.firstIndex { $0.id == me } ?? 0
+        return view.pucks.enumerated().compactMap { i, p in
+            guard i != mine, p.isActive else { return nil }
+            var stick = Vec2.zero
+            if let old = before?.puck(p.id), old.isActive, (1...4).contains(steps), p.hit != true, !p.isDashing, !old.isDashing {
+                let push = Bumper.accel * (p.effect == .iron ? Bumper.heavyControl : 1)
+                let change = (p.velocity - old.velocity) / (Double(steps) * Bumper.dt)
+                stick = ((change + p.velocity * Bumper.friction) / push).clamped(length: 1)
+            }
+            return PuckPredictor.Rival(id: p.id, position: p.position, velocity: p.velocity, stick: stick, effect: p.effect,
+                                       dashing: p.isDashing ? Double(Bumper.dashSteps) * Bumper.dt / 2 : 0, isFirst: i < mine)
         }
     }
 
@@ -382,6 +604,12 @@ public final class BumperClient {
         min(max((cooldownEnd - time) / Self.cooldownSeconds, 0), 1)
     }
 
+    /// The time to draw a frame at, evenly paced (`RenderClock`): `wall` is the clock read while drawing, `frameDelta`
+    /// the display's interval since the last frame. Pass it to `frame(at:)`.
+    public func renderTime(wall: Double, frameDelta: Double?) -> Double {
+        renderClock.time(wall: wall, frameDelta: frameDelta)
+    }
+
     /// The frame to draw at local time `time`.
     public func frame(at time: Double) -> BumperFrame? {
         guard let latest = buffer.latestSnapshot else { return nil }
@@ -397,10 +625,11 @@ public final class BumperClient {
                 view.pucks[i].vx = predictor.velocity.x
                 view.pucks[i].vy = predictor.velocity.y
                 if latestStick.length > BumperPhysics.steerThreshold { view.pucks[i].heading = latestStick.angle }
+                view.pucks[i].dashing = predictor.isDashing(at: time) ? true : nil
                 predicted = true
             } else {
                 if let mine = latest.puck(me) {
-                    view.pucks[i] = mine   // no prediction: the freshest snapshot, never the delayed one
+                    view.pucks[i] = falling(mine, at: time) ?? mine   // no prediction: the freshest snapshot, never the delayed one
                 }
                 predicted = false
             }
@@ -410,7 +639,114 @@ public final class BumperClient {
         } else {
             lastDrawnMine = nil
         }
-        return BumperFrame(view: view, latest: latest, cooldown: cooldownFraction(at: time))
+        showPredictedBumps()
+        leadRivals(&view, latest: latest, at: time)
+        return BumperFrame(view: view, latest: latest, cooldown: cooldownFraction(at: time), hits: shownHits.mapValues(\.hit))
+    }
+
+    // MARK: Hits
+
+    /// The host's word of a predicted hit comes within a round trip and this long (seconds).
+    static let hostWord = 0.15
+
+    private func show(_ id: PlayerID, speed: Double, at time: Double, awaitsHost: Bool) {
+        let serial = (shownHits[id]?.hit.serial ?? 0) + 1
+        shownHits[id] = ShownHit(hit: .init(serial: serial, speed: speed), time: time, awaitsHost: awaitsHost)
+    }
+
+    /// The host says `id` was hit. Shown now, unless my prediction ran into it first.
+    private func hostHit(_ id: PlayerID, speed: Double, at time: Double) {
+        if let last = shownHits[id], last.awaitsHost, time - last.time < predictor.rtt + Self.hostWord + arrivalGap {
+            shownHits[id]?.awaitsHost = false
+        } else {
+            show(id, speed: speed, at: time, awaitsHost: false)
+        }
+    }
+
+    /// Shows the bumps my prediction ran into, each once: a snapshot's replay runs into the same one again, a little
+    /// earlier or later.
+    private func showPredictedBumps() {
+        for bump in predictor.bumps {
+            for (id, speed) in [(me, bump.mine), (bump.rival, bump.theirs)] {
+                if let last = shownHits[id], bump.time < last.time + 0.12 { continue }
+                show(id, speed: speed, at: bump.time, awaitsHost: true)
+            }
+        }
+    }
+
+    /// A puck the newest snapshot shows on its way off the pan, as it is by now on my timeline: carried on over the
+    /// edge the way the host carries it. Nil when it isn't falling.
+    private func falling(_ puck: Bumper.PuckView, at time: Double) -> Bumper.PuckView? {
+        guard puck.status == .falling else { return nil }
+        let steps = max(time - latestArrival + predictor.rtt, 0) / Bumper.dt
+        var p = puck
+        // The host's own fall: each step a slide of `velocity * dt`, then a tenth of the speed gone.
+        let slid = puck.position + puck.velocity * (Bumper.dt * (1 - pow(0.9, steps)) / 0.1)
+        p.x = slid.x
+        p.y = slid.y
+        let fall = (puck.fall ?? 0) + steps / Double(Bumper.fallSteps)
+        p.fall = min(fall, 1)
+        if fall >= 1 { p.status = .out }
+        return p
+    }
+
+    /// `puck` as it is by now, when the newest snapshot has it on its way off the pan or gone.
+    private func fallen(_ puck: Bumper.PuckView?, at time: Double) -> Bumper.PuckView? {
+        guard let puck else { return nil }
+        return puck.status == .out ? puck : falling(puck, at: time)
+    }
+
+    /// Draws the rivals near my puck where my prediction has them, so that what I see touch is what bumps. They ease
+    /// over from the snapshots' timeline as we get closer, and back.
+    private func leadRivals(_ view: inout Bumper.PublicView, latest: Bumper.PublicView, at time: Double) {
+        let dt = min(max(time - (lastLeadTime ?? time), 0), 0.1)
+        lastLeadTime = time
+        let mine = predictor.position
+        for i in view.pucks.indices where view.pucks[i].id != me {
+            view.pucks[i] = led(view.pucks[i], in: view.phase, now: latest.puck(view.pucks[i].id), near: mine, dt: dt, at: time)
+        }
+    }
+
+    /// One rival to draw: `puck` is the snapshots' (a little behind), `now` the newest one's.
+    private func led(_ puck: Bumper.PuckView, in phase: Bumper.Phase, now: Bumper.PuckView?, near mine: Vec2?, dt: Double,
+                     at time: Double) -> Bumper.PuckView {
+        var drawn = puck
+        var lead = leads[puck.id] ?? Lead()
+        if phase == .countdown {
+            (lead.shift, lead.speed, lead.weight) = (.zero, .zero, 0)   // a new round's line-up: nothing to ease
+        } else {
+            var goal = Vec2.zero, weight = 0.0
+            if let fallen = fallen(now, at: time) {
+                // Knocked off near me, it goes over the edge on my timeline too, however the round went on: back on
+                // the snapshots' it would slide back onto the pan first.
+                weight = lead.weight
+                goal = lead.shift
+                if fallen.status == .falling { goal = (fallen.position - puck.position) * weight }
+                if weight > 0.5 {
+                    drawn.status = fallen.status
+                    drawn.fall = fallen.fall
+                }
+            } else if let mine, let rival = predictor.rivals.first(where: { $0.id == puck.id }) {
+                let away = rival.position.distance(to: mine)
+                weight = min(max((Self.farRival - away) / (Self.farRival - Self.nearRival), 0), 1)
+                goal = (rival.position - puck.position) * weight
+            }
+            lead.shift = SmoothFollow.smoothDamp(current: lead.shift, target: goal, velocity: &lead.speed,
+                                                 smoothTime: Self.leadTime, dt: dt)
+            lead.weight += (weight - lead.weight) * (1 - exp(-dt / Self.leadTime))
+        }
+        drawn.x += lead.shift.x
+        drawn.y += lead.shift.y
+        // Drawn with the snapshots, it shows its hits with them: but none twice when it has just come over.
+        let hit = puck.hit == true && puck.isActive
+        if lead.weight > 0.5 { lead.ledAt = time }
+        if hit, !lead.wasHit, lead.weight <= 0.5,
+           time - lead.ledAt > 0.5 || time - (shownHits[puck.id]?.time ?? -.infinity) > 0.5 {
+            show(puck.id, speed: hitSpeeds[puck.id] ?? 0, at: time, awaitsHost: false)
+        }
+        lead.wasHit = hit
+        leads[puck.id] = lead
+        return drawn
     }
 
     // MARK: Handoff between prediction and snapshots

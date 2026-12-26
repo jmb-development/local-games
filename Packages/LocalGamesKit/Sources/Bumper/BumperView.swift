@@ -36,7 +36,7 @@ struct BumperView: View {
 
     init(context: GameViewContext<Bumper>) {
         self.context = context
-        _client = State(initialValue: BumperClient(me: context.me))
+        _client = State(initialValue: BumperClient(me: context.me, isHost: context.isHost))
     }
 
     var body: some View {

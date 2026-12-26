@@ -32,8 +32,13 @@ struct FootballWorld3DView: View {
 
     var body: some View {
         let scene = self.scene, client = self.client, clock = self.clock
+        let players = self.players
         RealityView { [scene] content in
             content.camera = .virtual
+            // Everyone on the board built ahead (meshes off the main thread), so putting them on it only clones.
+            await ToyFigureLook.prewarm(Football3DScene.requests(players))
+            // Before the set-up, so each figurine is made as its person at once.
+            scene.players = players
             scene.setUp()
             content.add(scene.root)
             // Weak: the scene owns the subscription. Driven by RealityKit's own render loop.
@@ -41,7 +46,8 @@ struct FootballWorld3DView: View {
                 let delta = event.deltaTime
                 MainActor.assumeIsolated {
                     guard let scene else { return }
-                    scene.update(frame: client.frame(at: clock.now()), delta: delta)
+                    scene.displayTime += delta
+                    scene.update(frame: client.frame(wall: clock.now(), displayTime: scene.displayTime), delta: delta)
                 }
             }
         } update: { _ in
@@ -161,6 +167,8 @@ final class Football3DScene {
         }
     }
     var subscription: EventSubscription?
+    /// Sum of RealityKit's frame intervals: the display's own clock, for `FootballClient.frame(wall:displayTime:)`.
+    var displayTime: Double = 0
 
     private lazy var camera = PerspectiveCamera()
     private var isSetUp = false
@@ -240,9 +248,9 @@ final class Football3DScene {
     /// One player and its decorations.
     private struct FigureRig {
         let root: Entity
-        /// The toy figure (its person swapped in by `dressPeople`) and the person it is (nil: not yet dressed).
+        /// The toy figure and the person it is (`dressPeople` swaps both when who is on the board changes).
         var figure: Entity
-        var person: AvatarLook?
+        var person: AvatarLook
         /// The toy figure's "body" (it carries `KickaboutFigure.scale`): moved and tipped for a slide or a dive,
         /// rolled by a lean into a turn and the dizzy wobble.
         var body: Entity
@@ -304,13 +312,12 @@ final class Football3DScene {
         makeSprinkles()
         makeCrumbs()
 
-        for f in 0..<4 {
-            let rig = makeFigure(team: Football.team(ofFigure: f))
+        for (f, look) in KickaboutFigure.people(players).enumerated() {
+            let rig = makeFigure(team: Football.team(ofFigure: f), look: look)
             rig.marker.position.y += Float(f) * Self.markerLift
             root.addChild(rig.root)
             figures.append(rig)
         }
-        dressPeople()
 
         // The cherry tomato (its centre on the ball's origin) and its soft shadow.
         let fruit = KitchenProps.cherryTomato(unit: Self.tomatoUnit)
@@ -411,14 +418,17 @@ final class Football3DScene {
             lastSliding = view.figures.map(\.isSliding)
             lastLunging = view.figures.map(\.isLunging)
         }
+        for kick in frame.kicks where kick.figure < figures.count {
+            figures[kick.figure].animator.kick(reduceMotion: reduceMotion)
+            figures[kick.figure].motion.kick(ballIn: kick.ballIn)
+        }
         for f in figures.indices where f < view.figures.count {
             let fig = view.figures[f]
             let mineInvolved = f == frame.mine
             // The ball just left this figurine's feet, and not because it was tackled (the victim goes dizzy):
-            // a pass or a shot. A puff at its foot, and a kick of the camera that grows with the strike.
+            // a pass or a shot. A puff at its foot, and a kick of the camera that grows with the strike. (Its kick
+            // pose is `frame.kicks`' business: mine has started already.)
             if let last = lastOwner, last == f, owner != f, !fig.isStunned {
-                figures[f].animator.kick(reduceMotion: reduceMotion)
-                figures[f].motion.kick()
                 let speed = view.ball.velocity.length + abs(view.ball.vz)
                 let hard = min(max((speed - 300) / 500, 0), 1)
                 puff(at: Self.world(view.ball.position, y: 2), count: 4 + Int(hard * 6), strength: 0.6 + Float(hard) * 0.6)
@@ -864,14 +874,25 @@ final class Football3DScene {
 
     // MARK: Figurines
 
-    /// A team's toy player (`KickaboutFigure`: the shared toy figure in the team's colours, Mustard with the cream
-    /// band) with its soft contact shadow, an anchor for the controller's ring and mark on the board, my pointer,
-    /// dizzy stars and a name-sign anchor.
-    private func makeFigure(team: Int) -> FigureRig {
+    /// The people a match shows, for `ToyFigureLook.prewarm`.
+    static func requests(_ players: [PlayerInfo]) -> [ToyFigureLook.Request] {
+        KickaboutFigure.people(players).enumerated().map { f, look in
+            let team = Football.team(ofFigure: f)
+            return ToyFigureLook.Request(palette: KickaboutFigure.palette(team: team),
+                                         outfit: KickaboutFigure.outfit(team: team), scale: KickaboutFigure.scale,
+                                         look: look)
+        }
+    }
+
+    /// A team's toy player (`KickaboutFigure`: the shared toy figure as `look` in the team's colours, Mustard with
+    /// the cream band) with its soft contact shadow, an anchor for the controller's ring and mark on the board, my
+    /// pointer, dizzy stars and a name-sign anchor.
+    private func makeFigure(team: Int, look: AvatarLook) -> FigureRig {
         let foot = KickaboutFigure.footRadius
         let root = Entity()
         let figure = ToyFigureLook.figure(palette: KickaboutFigure.palette(team: team),
-                                          outfit: KickaboutFigure.outfit(team: team), scale: KickaboutFigure.scale)
+                                          outfit: KickaboutFigure.outfit(team: team),
+                                          scale: KickaboutFigure.scale, look: look)
         root.addChild(figure)
         let body = figure.findEntity(named: "body") ?? figure
         let joints = ToyFigureRig(figure)
@@ -910,41 +931,28 @@ final class Football3DScene {
         badge.position = [0, Self.badgeY, 0]
         badge.isEnabled = false
         root.addChild(badge)
-        return FigureRig(root: root, figure: figure, body: body, joints: joints, footRadius: foot, pointerTip: pointerTip,
-                         marker: marker,
+        return FigureRig(root: root, figure: figure, person: look, body: body, joints: joints, footRadius: foot,
+                         pointerTip: pointerTip, marker: marker,
                          pointer: pointer, stars: stars, badge: badge, shadow: shadow)
     }
 
-    /// Puts each figurine's person on it: a player's own character on the figurine they start on (seat order:
-    /// alternate teams, two a team, as `Football.initialState` hands them out), and on the rest teammates
-    /// generated from the team and who is on it (`AvatarLook.lineup`), the same on every phone. A figurine whose
-    /// person changed is rebuilt in place (same root, ring, pointer and shadow) and posed afresh.
+    /// Puts each figurine's person on it (`KickaboutFigure.people`). A figurine whose person changed is rebuilt in
+    /// place (same root, ring, pointer and shadow) and posed afresh; the others are left alone.
     private func dressPeople() {
         guard figures.count == 4 else { return }
-        var own: [[AvatarLook]] = [[], []]
-        var ids: [[String]] = [[], []]
-        for (seat, player) in players.enumerated() {
-            ids[seat % 2].append(player.id.rawValue)
-            if own[seat % 2].count < 2 { own[seat % 2].append(player.displayLook) }
-        }
-        for team in 0...1 {
-            let seed = "kickabout-\(team)-" + ids[team].sorted().joined(separator: ",")
-            let people = own[team] + AvatarLook.lineup(seed: seed, count: 2, avoiding: own[team])
-            for slot in 0..<2 {
-                let f = 2 * team + slot, look = people[slot]
-                guard figures[f].person != look else { continue }
-                let figure = ToyFigureLook.figure(palette: KickaboutFigure.palette(team: team),
-                                                  outfit: KickaboutFigure.outfit(team: team),
-                                                  scale: KickaboutFigure.scale, look: look)
-                figure.transform = figures[f].figure.transform
-                figures[f].figure.removeFromParent()
-                figures[f].root.addChild(figure)
-                figures[f].figure = figure
-                figures[f].body = figure.findEntity(named: "body") ?? figure
-                figures[f].joints = ToyFigureRig(figure)
-                figures[f].person = look
-                figures[f].posed = nil
-            }
+        for (f, look) in KickaboutFigure.people(players).enumerated() where figures[f].person != look {
+            let team = Football.team(ofFigure: f)
+            let figure = ToyFigureLook.figure(palette: KickaboutFigure.palette(team: team),
+                                              outfit: KickaboutFigure.outfit(team: team),
+                                              scale: KickaboutFigure.scale, look: look)
+            figure.transform = figures[f].figure.transform
+            figures[f].figure.removeFromParent()
+            figures[f].root.addChild(figure)
+            figures[f].figure = figure
+            figures[f].body = figure.findEntity(named: "body") ?? figure
+            figures[f].joints = ToyFigureRig(figure)
+            figures[f].person = look
+            figures[f].posed = nil
         }
     }
 

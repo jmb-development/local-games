@@ -30,11 +30,20 @@ struct MemoryMatchView: View {
     @State private var nudges = 0
     @State private var bestMoves: Int?
     @State private var isNewBest = false
+    /// Holds a second card's outcome back until the card has turned over. Everything drawn comes from `hold.shown`;
+    /// what may be tapped comes from the live view.
+    @State private var hold: MemoryOutcomeHold
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// First-time hints (flip two cards), on this phone's first match only.
     @Environment(\.gameHints) private var hints
 
+    init(context: GameViewContext<MemoryMatch>) {
+        _context = Bindable(wrappedValue: context)
+        _hold = State(initialValue: MemoryOutcomeHold(context.publicView))
+    }
+
     var body: some View {
-        let view = context.publicView
+        let view = hold.shown
         GameScaffold {
             PlayerStrip(players: context.players, current: view.currentPlayer,
                         badges: MemoryMatchPresentation.badges(view), me: context.me)
@@ -46,6 +55,22 @@ struct MemoryMatchView: View {
         .background { AppBackground() }
         .overlay { celebration(view) }
         .sensoryFeedback(.selection, trigger: tapCount)
+        .onChange(of: context.publicView) { _, new in hold.receive(new) }
+        // The second card lands: its outcome shows.
+        .task(id: hold.flips) {
+            guard hold.isHolding else { return }
+            try? await Task.sleep(for: .seconds(reduceMotion ? AppTheme.Motion.reducedDuration
+                                                             : MemoryMatchPresentation.cardFlipDuration))
+            guard !Task.isCancelled else { return }
+            hold.land()
+        }
+        .sensoryFeedback(trigger: hold.landed) { _, landed in
+            switch landed.flatMap({ MemoryMatchPresentation.outcomeHaptic($0, me: context.me) }) {
+            case .success: return SensoryFeedback.success
+            case .light: return SensoryFeedback.impact(weight: .light)
+            default: return nil
+            }
+        }
         .onChange(of: context.updateCount) { _, _ in
             // Drop the taps the host has answered; keep the ones still on their way (no third card).
             inFlight = MemoryMatchPresentation.unconfirmed(inFlight, in: context.publicView, me: context.me)
@@ -118,12 +143,13 @@ struct MemoryMatchView: View {
 
     /// The tiles on the tea towel, with the towel's margin round them (the grid fills whatever space it is given).
     private func towelGrid(_ view: MemoryMatch.PublicView, wood: Bool = true) -> some View {
-        MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
+        MemoryGridView(view: view, live: context.publicView, players: context.players, me: context.me,
+                       inFlight: inFlight) { index in
             flip(index)
         }
         // The cards are disabled then, so without this a tap would do nothing at all.
         .simultaneousGesture(TapGesture().onEnded { nudges += 1 },
-                             isEnabled: MemoryMatchPresentation.isWaitingForFlipBack(view, me: context.me))
+                             isEnabled: MemoryMatchPresentation.isWaitingForFlipBack(context.publicView, me: context.me))
         .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: nudges)
         // Room for the towel round the tiles, and for a tile's lift and shadow (`towelSize` uses the same margins).
         .padding(.horizontal, AppTheme.Spacing.s)

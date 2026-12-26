@@ -150,7 +150,7 @@ struct PitchingControls: View {
             }
         }
         // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
-        .onChange(of: client.pitchStick == nil) { _, up in
+        .spoonBallOnChange(of: { client.pitchStick == nil }) { up in
             if up {
                 stickOrigin = nil
                 stickPoint = nil
@@ -171,12 +171,7 @@ struct PitchingControls: View {
     private var leftCluster: some View {
         HStack(alignment: .bottom, spacing: L.stickToChips) {
             VStack(alignment: .leading, spacing: L.aimHintGap) {
-                SpoonBallKit.HintPill(text: "Aim", systemImage: "scope", tint: tint.color)
-                    .frame(height: L.aimHintSize.height)
-                    .frame(maxWidth: L.aimHintSize.width, alignment: .leading)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .opacity(showsAimHint ? 1 : 0)
-                    .accessibilityHidden(true)
+                TargetHint(client: client, tint: tint, stickDown: stickOrigin != nil)
                 SpoonBallKit.ThumbStickFace(value: .zero, isActive: false, tint: tint.color,
                                             diameter: SpoonBallLayout.padSide)
                     .opacity(stickOrigin == nil ? 1 : 0)
@@ -199,45 +194,20 @@ struct PitchingControls: View {
         }
         .padding(.leading, SpoonBallLayout.sideMargin)
         .padding(.bottom, SpoonBallLayout.padBottom)
-        .animation(AppTheme.Motion.state, value: showsAimHint)
         .animation(AppTheme.Motion.state, value: stickOrigin == nil)
         .spoonBallThumbReach(.bottomLeading)
     }
-
-    /// The "Aim" label shows until the target has left the middle (or a thumb is on the stick).
-    private var showsAimHint: Bool { client.aimTarget == .zero && client.pitchStick == nil && stickOrigin == nil }
 
     /// Winding up or drawing: the pitch can't change now.
     private var busy: Bool { client.windStart != nil || !stroke.isEmpty }
 
     /// The left half: the floating aim stick. It appears where the thumb lands and moves the target the way it is
-    /// pushed; the view's loop moves the target on between touches (`BaseballClient.stepPitchAim`).
+    /// pushed; the scene and the view's loop move the target on between touches (`BaseballClient.stepPitchAim`).
     private var aimSurface: some View {
-        Rectangle()
-            .fill(.clear)
-            .contentShape(.rect)
-            .overlay(alignment: .topLeading) { floatingStick }
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .updating($aimTouching) { _, down, _ in down = true }
-                    .onChanged { value in
-                        guard !clock.isPaused else { return }   // paused: touches don't count
-                        let origin = stickOrigin ?? value.startLocation
-                        stickOrigin = origin
-                        stickPoint = value.location
-                        let push = SpoonBallAimStick.vector(from: Vec2(origin), to: Vec2(value.location))
-                        client.pitchStickMoved(push, mirrored: mirrored, at: clock.now())
-                    }
-                    .onEnded { _ in releaseStick() }
-            )
-            // Lifted or cancelled by the system: the stick lets go either way.
-            .onChange(of: aimTouching) { _, down in
-                if !down { releaseStick() }
-            }
-            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+        SpokenValue(words: { [client, mirrored] in Self.targetDescription(client.aimTarget ?? .zero, mirrored: mirrored) },
+                    content: aimTouches
             .accessibilityElement()
-            .accessibilityLabel(Text("Target"))
-            .accessibilityValue(Text(targetDescription))
+            .accessibilityLabel(Text("Target")))
             .accessibilityHint(Text("Swipe up or down to aim higher or lower. "
                                     + "Use the actions to aim left, right, or back to the middle."))
             .accessibilityAdjustableAction { direction in
@@ -253,6 +223,31 @@ struct PitchingControls: View {
             .accessibilityAction(named: Text("Back to the middle")) { client.placeTarget(.zero, at: clock.now()) }
     }
 
+    private var aimTouches: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .overlay(alignment: .topLeading) { FloatingAimStick(origin: stickOrigin, point: $stickPoint, tint: tint) }
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .updating($aimTouching) { _, down, _ in down = true }
+                    .onChanged { value in
+                        guard !clock.isPaused else { return }   // paused: touches don't count
+                        let origin = stickOrigin ?? value.startLocation
+                        if stickOrigin != origin { stickOrigin = origin }
+                        stickPoint = value.location
+                        let push = SpoonBallAimStick.vector(from: Vec2(origin), to: Vec2(value.location))
+                        client.pitchStickMoved(push, mirrored: mirrored, at: clock.now())
+                    }
+                    .onEnded { _ in releaseStick() }
+            )
+            // Lifted or cancelled by the system: the stick lets go either way.
+            .onChange(of: aimTouching) { _, down in
+                if !down { releaseStick() }
+            }
+            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+    }
+
     private func releaseStick() {
         guard stickOrigin != nil else { return }
         stickOrigin = nil
@@ -260,23 +255,8 @@ struct PitchingControls: View {
         client.pitchStickReleased(at: clock.now())
     }
 
-    /// The stick under the thumb: the kit's stick face where the thumb landed, its knob toward the thumb.
-    @ViewBuilder private var floatingStick: some View {
-        if let origin = stickOrigin, let point = stickPoint {
-            let radius = CGFloat(SpoonBallAimStick.radius)
-            let knob = SpoonBallAimStick.knob(from: Vec2(origin), to: Vec2(point))
-            SpoonBallKit.ThumbStickFace(value: CGPoint(x: (CGFloat(knob.x) - origin.x) / radius,
-                                                       y: (CGFloat(knob.y) - origin.y) / radius),
-                                        isActive: true, tint: tint.color, diameter: SpoonBallLayout.padSide)
-                .position(origin)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
     /// Where the target is, in words, as the pitcher sees it.
-    private var targetDescription: String {
-        let a = client.aimTarget ?? .zero
+    private static func targetDescription(_ a: Vec2, mirrored: Bool) -> String {
         let height = a.y > 1 ? "above the zone" : a.y > 0.33 ? "high" : a.y < -1 ? "below the zone"
             : a.y < -0.33 ? "low" : "middle"
         let x = mirrored ? -a.x : a.x
@@ -592,4 +572,25 @@ struct PitchingControls: View {
     }
 }
 
+
+/// The pitching stick's "Aim" label: up until the target has left the middle (or a thumb is on the stick). A view of
+/// its own because the target moves every frame while it is aimed.
+private struct TargetHint: View {
+    let client: BaseballClient
+    let tint: HexColor
+    let stickDown: Bool
+
+    typealias L = SpoonBallPitchingLayout
+
+    var body: some View {
+        let shows = !stickDown && client.aimTarget == .zero && client.pitchStick == nil
+        SpoonBallKit.HintPill(text: "Aim", systemImage: "scope", tint: tint.color)
+            .frame(height: L.aimHintSize.height)
+            .frame(maxWidth: L.aimHintSize.width, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .opacity(shows ? 1 : 0)
+            .animation(AppTheme.Motion.state, value: shows)
+            .accessibilityHidden(true)
+    }
+}
 #endif

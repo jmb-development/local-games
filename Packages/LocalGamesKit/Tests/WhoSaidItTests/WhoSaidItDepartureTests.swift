@@ -255,6 +255,29 @@ final class WhoSaidItDepartureTests: XCTestCase {
         XCTAssertEqual(sim.result?.headline, result?.headline)
     }
 
+    func testLeavingOverTheFinalScoresKeepsThemAndTheResults() throws {
+        var sim = Sim(playerCount: 4)
+        var played = sim
+        try played.playToEnd()
+        while sim.state.phase != .gameOver {
+            switch sim.state.phase {
+            case .packVote: try sim.voteAll(.catchUp)
+            case .writing: try sim.answerAll()
+            case .guessing: try sim.guessAll()
+            default: try sim.readyAll()
+            }
+        }
+        try sim.playerLeft(sim[0])
+        XCTAssertNil(sim.result, "the three still here go on looking")
+        for p in [sim[1], sim[2]] {
+            try sim.playerLeft(p)
+            // At once, or the host would make a winner of whoever is still there.
+            XCTAssertFalse(sim.state.endedEarly)
+            XCTAssertEqual(sim.result?.headline, played.result?.headline)
+            XCTAssertEqual(sim.result?.winners, played.result?.winners)
+        }
+    }
+
     func testLeavingTwiceOrAsAStrangerIsIgnored() throws {
         var sim = Sim(playerCount: 4)
         try sim.playerLeft(sim[0])
@@ -288,7 +311,7 @@ final class WhoSaidItDepartureTests: XCTestCase {
             try sim.playerLeft(sim[1])
             XCTAssertEqual(sim.state.phase, .gameOver, "\(phase)")
             XCTAssertTrue(sim.state.endedEarly)
-            XCTAssertNotNil(sim.result)
+            XCTAssertNotNil(sim.result, "at once: nobody waits over a match that broke off")
             _ = try sim.codableRoundTrip()
         }
     }

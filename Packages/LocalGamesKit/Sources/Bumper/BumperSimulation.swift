@@ -12,9 +12,13 @@ public enum BumperPhysics {
         public var dashing: Bool
         /// The live pan radius (rim grip works within `Bumper.rimBand` of it); infinite means no rim.
         public var radius: Double
+        /// How cold the pan still is (1 at the start of a round, 0 once it is hot): the cold rim holds on to toys.
+        public var cold: Double
 
-        public init(onButter: Bool = false, heavy: Bool = false, dashing: Bool = false, radius: Double = .infinity) {
+        public init(onButter: Bool = false, heavy: Bool = false, dashing: Bool = false, radius: Double = .infinity,
+                    cold: Double = 0) {
             self.onButter = onButter; self.heavy = heavy; self.dashing = dashing; self.radius = radius
+            self.cold = cold
         }
     }
 
@@ -24,11 +28,19 @@ public enum BumperPhysics {
         var push = Bumper.accel
         if c.onButter { push *= Bumper.butterControl }
         if c.heavy { push *= Bumper.heavyControl }
+        // On a cold pan's rim the stick doesn't push further out either.
+        var stick = stick
+        if onColdRim(position, c) {
+            let out = position.normalized
+            stick -= out * (max(stick.dot(out), 0) * min(c.cold, 1))
+        }
         velocity += stick * (push * dt)
         let grip = c.dashing ? Bumper.dashFriction : (c.onButter ? Bumper.butterFriction : Bumper.friction)
         velocity *= exp(-grip * dt)
         // Rim grip: near the edge, pulling back toward the middle bites into the outward slide.
-        let extra = rimGrip(position: position, stick: stick, conditions: c)
+        // A cold pan's rim does it by itself.
+        let extra = max(rimGrip(position: position, stick: stick, conditions: c),
+                        coldGrip(position: position, conditions: c))
         if extra > 0 {
             let out = position.normalized
             let outward = velocity.dot(out)
@@ -36,6 +48,7 @@ public enum BumperPhysics {
         }
         velocity = velocity.clamped(length: Bumper.maxSpeed)
         position += velocity * dt
+        holdOnColdPan(position: &position, velocity: &velocity, conditions: c)
         if !position.isFinite || !velocity.isFinite {
             position = .zero
             velocity = .zero
@@ -52,6 +65,35 @@ public enum BumperPhysics {
         let inward = -stick.dot(position / d)
         guard inward > 0 else { return 0 }
         return Bumper.rimGrip * min(inward, 1)
+    }
+
+    /// The cold rim's grip (per second) against sliding outward for a puck at `position`: `Bumper.coldGrip` within
+    /// `Bumper.coldBand` of the live rim while the pan is cold, whatever the player does.
+    public static func coldGrip(position: Vec2, conditions c: Conditions) -> Double {
+        onColdRim(position, c) ? Bumper.coldGrip * min(c.cold, 1) : 0
+    }
+
+    private static func onColdRim(_ position: Vec2, _ c: Conditions) -> Bool {
+        c.cold > 0 && c.radius.isFinite && position.length > c.radius - Bumper.coldBand
+    }
+
+    /// While the pan is all cold nobody goes over its edge at all, however hard they are pushed: a toy stops at it.
+    /// As it warms up it stops only slower and slower ones (`Bumper.coldHold`), so a toy leaned on at the rim has the
+    /// time to get away, and a good Bonk already counts.
+    public static func holdOnColdPan(position: inout Vec2, velocity: inout Vec2, conditions c: Conditions) {
+        let limit = c.radius - 1
+        guard c.cold > 0, limit.isFinite, limit > 0, position.length > limit else { return }
+        let out = position.normalized
+        let outward = max(velocity.dot(out), 0)
+        guard c.cold >= 1 || outward < Bumper.coldHold * c.cold else { return }
+        position = out * limit
+        velocity -= out * outward
+    }
+
+    /// How cold the pan still is `steps` fight steps into a round: 1 for `Bumper.coldSteps`, then down to 0 over
+    /// `Bumper.coldFadeSteps`. (Not whole steps on a phone, which predicts between them.)
+    public static func cold(atFightStep steps: Double) -> Double {
+        min(max(1 - (steps - Double(Bumper.coldSteps)) / Double(Bumper.coldFadeSteps), 0), 1)
     }
 
     /// A stick at least this long counts as pointing somewhere (Bonk goes that way, the face turns to it). Low,
@@ -124,6 +166,14 @@ enum BumperSimulation {
             move(&s, steer: true, effects: &effects)
             collide(&s, effects: &effects)
             pickups(&s, effects: &effects)
+            // Held in a lesson, or shoved by another toy while the pan is cold: stopped at the rim.
+            let conditions = BumperPhysics.Conditions(radius: s.radius,
+                                                      cold: BumperPhysics.cold(atFightStep: Double(s.fightSteps)))
+            for i in s.pucks.indices where s.pucks[i].isActive {
+                var p = s.pucks[i]
+                BumperPhysics.holdOnColdPan(position: &p.position, velocity: &p.velocity, conditions: conditions)
+                s.pucks[i] = p
+            }
             if held { keepOnPan(&s) } else { edges(&s, effects: &effects) }
             checkRoundEnd(&s, effects: &effects)
         case .roundOver:
@@ -263,7 +313,8 @@ enum BumperSimulation {
             }
             let conditions = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(p.position, butter: s.butter),
                                                       heavy: p.effect == .iron, dashing: p.dashing > 0,
-                                                      radius: s.radius)
+                                                      radius: s.radius,
+                                                      cold: BumperPhysics.cold(atFightStep: Double(s.fightSteps)))
             BumperPhysics.move(position: &p.position, velocity: &p.velocity, stick: stick, conditions: conditions,
                                dt: Bumper.dt)
             // The face turns toward the stick (or the slide) quickly but not instantly.

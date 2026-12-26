@@ -69,7 +69,8 @@ public enum MemoryMatchPresentation {
         if view.faceUpCount == 0, let event = view.lastEvent, event.kind == .match, event.player == me {
             return .goAgain(solo: isSolo)
         }
-        return .myTurn(firstCardUp: view.faceUpCount == 1, solo: isSolo)
+        // Two up without a mismatch: the second is still turning over (`MemoryOutcomeHold`), so the line stays.
+        return .myTurn(firstCardUp: view.faceUpCount >= 1, solo: isSolo)
     }
 
     /// "What just happened", or `nil` before anything has.
@@ -121,6 +122,14 @@ public enum MemoryMatchPresentation {
     /// `event` is `player` finding a pair.
     public static func isPair(_ event: MemoryMatch.Event?, by player: PlayerID) -> Bool {
         event?.kind == .match && event?.player == player
+    }
+
+    /// The tap `me` feels as an outcome shows: a success for my pair (for everyone when the board is cleared), a light
+    /// one for my miss, nothing for other people's turns.
+    public static func outcomeHaptic(_ landed: MemoryOutcomeHold.Landed, me: PlayerID) -> HapticKind? {
+        if landed.clearedBoard { return .success }
+        guard landed.event.player == me else { return nil }
+        return landed.event.kind == .match ? .success : .light
     }
 
     /// True while a mismatch locks `me` out of a turn that is theirs, so a tap can at least get a nudge.

@@ -61,7 +61,16 @@ extension GameSimulator where G == WhoSaidIt {
         }
     }
 
-    /// Plays the whole match with everyone acting promptly and guessing right.
+    /// The final scores are up (no result yet, and one on its way); then the results come.
+    mutating func seeFinalScores(file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertEqual(state.phase, .gameOver, file: file, line: line)
+        XCTAssertNil(result, "results wait for the final scores", file: file, line: line)
+        XCTAssertEqual(scheduledTick, WhoSaidIt.Timing.finalScores, file: file, line: line)
+        try fireScheduledTick()
+        XCTAssertNotNil(result, file: file, line: line)
+    }
+
+    /// Plays the whole match, results included, with everyone acting promptly and guessing right.
     mutating func playToEnd(pack: WhoSaidIt.Pack = .catchUp, maxSteps: Int = 500) throws {
         var steps = 0
         while state.phase != .gameOver && steps < maxSteps {
@@ -74,6 +83,7 @@ extension GameSimulator where G == WhoSaidIt {
             case .gameOver: break
             }
         }
+        try seeFinalScores()
     }
 
     /// The writer of the answer being revealed.

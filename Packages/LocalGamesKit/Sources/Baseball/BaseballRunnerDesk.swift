@@ -870,6 +870,9 @@ public struct DrawnRunner: Sendable, Hashable {
     public var fade = 1.0
     /// Put out on this play: standing still as he fades is the out, not a runner stuck between bases.
     public var out = false
+    /// How much of a runner who has got home is drawn: 1 until they are on the plate, then down to 0 as they step
+    /// off the field having scored (`Baseball.homeFade`, `BaseballClient.followedRunners`).
+    public var homeFade = 1.0
     /// Which way they are running along the base path (bases a second, from the follower: negative going back to a
     /// bag). The figure faces the way it runs (`Baseball.runnerFacing`), never backpedalling.
     public var pace = 0.0
@@ -928,6 +931,15 @@ extension Baseball {
     public static func outFade(_ outFor: Double?) -> Double {
         guard let outFor else { return 1 }
         return 1 - Easing.easeInOut(Easing.clamp01((outFor - outFadeHold) / outFadeSeconds))
+    }
+
+    /// A runner who scores fades off the plate over this long (play seconds) once they are on it, rather than
+    /// vanishing as they touch it: quicker than an out, since the run is already in.
+    public static let homeFadeSeconds = 0.4
+
+    /// How much of a runner is drawn, `since` seconds after they got home: 1, then down to 0.
+    public static func homeFade(_ since: Double) -> Double {
+        1 - Easing.easeInOut(Easing.clamp01(since / homeFadeSeconds))
     }
 }
 

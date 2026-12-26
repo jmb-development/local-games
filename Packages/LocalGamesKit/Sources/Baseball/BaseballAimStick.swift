@@ -109,9 +109,13 @@ public enum SpoonBallAimStick {
         return stick * (topSpeed * pow(push, curve) / length)
     }
 
+    /// The step the speed stick's feel was tuned at: the view's loop, every 20 ms.
+    static let tunedStep = 0.02
+
     /// One step of `dt` seconds: the ring's speed eases toward the stick's (`ramp`, or `stop` when let go) and the
     /// ring moves on, kept inside the aim range (`limit` either way); at an edge it stops there rather than
-    /// pressing on.
+    /// pressing on. However the time is cut into steps (`longestStep` at most each), the ring ends up in the same
+    /// place: where steps of `tunedStep` put it, so the feel is the same at any frame rate.
     public static func step(aim: Vec2, velocity: Vec2, stick: Vec2, dt: Double,
                             limit: Double = Baseball.batLimit) -> (aim: Vec2, velocity: Vec2) {
         guard dt > 0, dt.isFinite, aim.isFinite, velocity.isFinite else { return (aim, velocity.isFinite ? velocity : .zero) }
@@ -119,9 +123,16 @@ public enum SpoonBallAimStick {
         let letGo = target == .zero
         // The speed eases over the whole time gone by (a late step still finds the ring stopped); the ring moves
         // at most one short step's worth.
-        var v = velocity + (target - velocity) * (1 - exp(-dt / (letGo ? stop : ramp)))
+        let ease = letGo ? stop : ramp
+        let left = exp(-dt / ease)
+        var v = target + (velocity - target) * left
+        // What the speed still to be lost (or gained) moves the ring by, over the step: its sum over steps of
+        // `tunedStep`, whatever this step is.
+        let tuned = exp(-tunedStep / ease)
+        let carry = tunedStep * tuned / (1 - tuned)
+        let moved = dt <= longestStep ? target * dt + (velocity - target) * (carry * (1 - left)) : v * longestStep
         if letGo, v.length < 0.01 { v = .zero }
-        var a = aim + v * min(dt, longestStep)
+        var a = aim + moved
         if a.x > limit { a.x = limit; v.x = min(v.x, 0) }
         if a.x < -limit { a.x = -limit; v.x = max(v.x, 0) }
         if a.y > limit { a.y = limit; v.y = min(v.y, 0) }

@@ -93,10 +93,10 @@ public enum DuelTerrainArt {
     // MARK: Painting
 
     #if canImport(CoreGraphics)
-    /// The static terrain bitmap for `map` at the tier's resolution (capped by `DuelDetail.bitmapCap`).
+    /// The static terrain bitmap for `map` at the tier's resolution (`DuelDetail.terrainBitmap`).
     public static func render(map: MapBuild, detail: DuelDetail) -> DuelBitmap? {
         let area = bounds(map)
-        let ppu = detail.pixelsPerUnit(covering: area.size)
+        let ppu = detail.terrainBitmap(covering: area.size).pixelsPerUnit
         return DuelPaint.render(area, pixelsPerUnit: ppu) { p in paint(p, map: map, area: area) }
     }
 

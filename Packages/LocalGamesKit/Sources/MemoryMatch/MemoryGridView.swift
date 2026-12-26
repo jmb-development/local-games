@@ -7,7 +7,10 @@ import AppUI
 /// given. Each card is `.equatable()`: when one card turns, only the cards whose inputs changed redraw.
 /// Positions never move (cells are row-major and fixed for the game), so the index is a stable identity.
 struct MemoryGridView: View {
+    /// What to draw (an outcome may still be waiting for its card to land, `MemoryOutcomeHold`).
     let view: MemoryMatch.PublicView
+    /// The host's newest view, which says what may be tapped.
+    let live: MemoryMatch.PublicView
     let players: [PlayerInfo]
     let me: PlayerID
     /// Cards tapped but not yet confirmed by the host.
@@ -50,7 +53,7 @@ struct MemoryGridView: View {
             showsMatcherBadge: players.count > 1,
             // Only a card turned up this turn wears the turner's colour, so a new turn redraws just those.
             flipperIndex: look == .faceUp ? currentPlayerIndex : nil,
-            isEnabled: MemoryMatchPresentation.canFlip(view, index: index, me: me, inFlight: inFlight),
+            isEnabled: MemoryMatchPresentation.canFlip(live, index: index, me: me, inFlight: inFlight),
             isPending: inFlight.contains(index),
             waveDelay: MemoryMatchPresentation.waveDelay(index: index, columns: view.columns),
             celebrate: view.isComplete,

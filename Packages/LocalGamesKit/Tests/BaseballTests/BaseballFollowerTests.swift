@@ -101,6 +101,89 @@ final class BaseballFollowerTests: XCTestCase {
         XCTAssertEqual(f.position.x, spot + 3.9, accuracy: 1e-9)
     }
 
+    /// A runner who scores is seen on the plate for a moment, fading (never brighter again, never moving off it), and
+    /// is then gone for good, whether the play is still on or the next pitch has come up meanwhile. Nobody on the way
+    /// home just vanishes, however the phone's frames fall (the soak, `BaseballMotionFeelSoakTests`, plays more).
+    func testAScorerFadesOffThePlate() throws {
+        try Self.checkScorersFade(rates: [60, 47], seeds: 1...8)
+    }
+
+    static func checkScorersFade(rates: [Double], seeds: ClosedRange<UInt64>) throws {
+        for rate in rates {
+            var scorers = 0
+            for seed in seeds {
+                let label = "seed \(seed) at \(Int(rate)) a second"
+                // Each runner figure drawn on the plate: when they got there, and how much of them was last drawn.
+                var home: [Int: (at: Double, fade: Double, last: Double)] = [:]
+                var ran = Set<Int>()
+                // Everyone drawn last frame: where, and how much of them.
+                var before: [Int: (s: Double, fade: Double)] = [:]
+                _ = try MotionProbe.play(seed: seed, bases: 7, computerRuns: true, frameRate: rate, watch: { phone, now in
+                    var shown: [Int: (s: Double, fade: Double)] = [:]
+                    var over = Set<Int>()   // out, or waiting on the plate
+                    for runner in phone.followedRunners(at: now) {
+                        if runner.out || runner.staysHome { over.insert(runner.id) }
+                        guard runner.visible, !runner.out, !runner.staysHome else { continue }
+                        if runner.homeFade > 0 { shown[runner.id] = (runner.s, runner.homeFade) }
+                        if runner.s < 3.99 {
+                            XCTAssertEqual(runner.homeFade, 1, "all there until home, \(label)")
+                            XCTAssertNil(home[runner.id], "back on the bases after scoring, \(label)")
+                            ran.insert(runner.id)
+                        } else if runner.homeFade > 0, runner.homeFade < 1 {
+                            XCTAssertTrue(ran.contains(runner.id), "faded in from nowhere, \(label)")
+                            let was = home[runner.id] ?? (now, 1, now)
+                            XCTAssertLessThanOrEqual(runner.homeFade, was.fade, label)
+                            XCTAssertLessThan(now - was.last, 0.05, "gone and back, \(label)")
+                            home[runner.id] = (was.at, runner.homeFade, now)
+                        }
+                    }
+                    // The field is cleared between sides and at the end of the game; nobody on it is a scorer then.
+                    if phone.view?.phase != .switchSides, phone.view?.phase != .over {
+                        for (id, was) in before where was.s > 3.5 && shown[id] == nil && !over.contains(id) {
+                            XCTAssertLessThan(was.fade, 0.15, "vanished at \(was.s), \(label)")
+                        }
+                    }
+                    before = shown
+                })
+                for (_, seen) in home where seen.fade < 0.1 {
+                    scorers += 1
+                    XCTAssertGreaterThan(seen.last - seen.at, 0.2, "long enough to see, \(label)")
+                    XCTAssertLessThan(seen.last - seen.at, 1, label)
+                }
+            }
+            XCTAssertGreaterThan(scorers, 3, "\(rate)")
+        }
+    }
+
+    /// The follower alone: whichever of the drawn runner and the play's spot is on the plate first, the runner is drawn
+    /// in full and then fades; one already home when first seen, or put there from across the field, is never drawn.
+    func testTheFadeStartsWheneverTheRunnerWasOnTheBases() {
+        // The runner over the plate a frame before the spot is: the spot crawls the last of the way.
+        for crawl in [0.0005, 0.002, 0.01] {
+            var f = Follower(at: Vec2(3, 0))
+            var spot = 3.0, now = 0.0, fades: [Double] = [], wasAhead = false
+            while now < 4 {
+                now += 1.0 / 47
+                spot = min(spot + (spot > 3.98 ? crawl : B.runnerSpeed / 47), 4)
+                f.step(to: Vec2(spot, 0), dt: 1.0 / 47, limits: Follower.runner)
+                if f.position.x >= Follower.home, spot < Follower.home { wasAhead = true }
+                fades.append(f.homeFade(at: now))
+            }
+            for (a, b) in zip(fades, fades.dropFirst()) {
+                XCTAssertLessThanOrEqual(b, a + 1e-9, "crawl \(crawl)")
+                XCTAssertLessThan(a - b, 0.25, "faded, not gone, crawl \(crawl) \(wasAhead)")
+            }
+            XCTAssertEqual(fades.last, 0)
+        }
+        var there = Follower(at: Vec2(4, 0))
+        there.step(to: Vec2(4, 0), dt: 1.0 / 60, limits: Follower.runner)
+        XCTAssertEqual(there.homeFade(at: 1), 0, "home when first seen")
+        var put = Follower(at: Vec2(0, 0))
+        XCTAssertEqual(put.homeFade(at: 1), 1)
+        put.step(to: Vec2(4, 0), dt: 1.0 / 60, limits: Follower.runner)
+        XCTAssertEqual(put.homeFade(at: 1.02), 0, "put there by a jump")
+    }
+
     /// Runner on second, a fly someone can catch: the pad says to wait at second (no way "back"), the runner is
     /// drawn on or by the bag waiting, then after the catch says where to go; dropped, it says they're running.
     func testThePadOnAFlyWithARunnerOnSecond() throws {

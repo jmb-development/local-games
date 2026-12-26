@@ -70,6 +70,8 @@ public enum Chess: GameDefinition {
         public var lastOfferPly: [PlayerID: Int] = [:]
         /// Display names, so headlines never show raw IDs.
         public var names: [PlayerID: String] = [:]
+        /// The final position has been up long enough (or there was none to look at): the result appears then.
+        public var finished = false
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -115,6 +117,9 @@ public enum Chess: GameDefinition {
         /// The side this player plays, or nil for an onlooker.
         public var color: PieceColor?
     }
+
+    /// How long the final position (checkmate, the winner's confetti) shows before the results screen.
+    public static let finalPositionDelay: TimeInterval = 2.0
 
     public static let info = GameInfo(
         id: "chess",
@@ -163,7 +168,7 @@ public enum Chess: GameDefinition {
             case .resign:
                 state.outcome = .resignation(winner: color.opponent)
                 state.drawOfferBy = nil
-                return [.announce("\(name(player, state)) resigned")]
+                return [.announce("\(name(player, state)) resigned"), .scheduleTick(after: finalPositionDelay)]
             case .offerDraw:
                 guard state.drawOfferBy == nil else {
                     throw GameError(state.drawOfferBy == player ? "You've already offered a draw" : "Answer their draw offer first")
@@ -179,7 +184,7 @@ public enum Chess: GameDefinition {
                 guard let offer = state.drawOfferBy, offer != player else { throw GameError("There's no draw offer to accept") }
                 state.outcome = .agreement
                 state.drawOfferBy = nil
-                return []
+                return [.scheduleTick(after: finalPositionDelay)]
             case .declineDraw:
                 guard let offer = state.drawOfferBy, offer != player else { throw GameError("There's no draw offer to decline") }
                 state.drawOfferBy = nil
@@ -187,10 +192,17 @@ public enum Chess: GameDefinition {
             }
 
         case .tick:
+            // The end of the look at the final position. Any other tick is a stray one.
+            if state.outcome != nil { state.finished = true }
             return []
 
         case let .playerLeft(player):
-            guard state.outcome == nil, let seat = state.seats.firstIndex(of: player) else { return [] }
+            guard let seat = state.seats.firstIndex(of: player) else { return [] }
+            // The results come at once: after a forfeit nothing ended on the board, so there is nothing to look at
+            // first. A game already decided keeps its outcome, and its result must be out before the host sees one
+            // player left and calls them the winner (`HostSession.playerLeftMatch`).
+            state.finished = true
+            guard state.outcome == nil else { return [] }
             state.outcome = .forfeit(winner: seat == 0 ? .black : .white)
             state.drawOfferBy = nil
             return [.announce("\(name(player, state)) left the game")]
@@ -237,8 +249,9 @@ public enum Chess: GameDefinition {
         if state.outcome != nil { state.drawOfferBy = nil }
 
         if case .checkmate = state.outcome { return [.haptic(.success, players: [player]),
-                                                     .haptic(.error, players: state.seats.filter { $0 != player })] }
-        if state.outcome != nil { return [.haptic(.warning, players: [])] }
+                                                     .haptic(.error, players: state.seats.filter { $0 != player }),
+                                                     .scheduleTick(after: finalPositionDelay)] }
+        if state.outcome != nil { return [.haptic(.warning, players: []), .scheduleTick(after: finalPositionDelay)] }
         if p.isInCheck { return [.haptic(.heavy, players: [])] }
         return [.haptic(isCapture ? .medium : .light, players: [])]
     }
@@ -260,8 +273,9 @@ public enum Chess: GameDefinition {
         return PrivateView(color: seat == 0 ? .white : .black)
     }
 
+    /// Non-nil once the final position has been seen (at once when a player leaves, during that look too).
     public static func result(_ state: State) -> GameResult? {
-        guard let outcome = state.outcome else { return nil }
+        guard state.finished, let outcome = state.outcome else { return nil }
         let detail = { (seat: Int) in seat == 0 ? "White" : "Black" }
         if let winnerColor = outcome.winner {
             let winner = state.seats[winnerColor.rawValue]
