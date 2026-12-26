@@ -65,22 +65,23 @@ public enum TinyPortrait {
         }
     }
     /// What a sprite shows, in the figure's units: from its feet up, and either side of them.
-    public static let spriteHalfWidth: Float = 2.2, spriteTop: Float = 6.4, spriteFoot: Float = 0.2
+    public static let spriteHalfWidth: Float = 2.2, spriteTop: Float = 6.4, spriteFoot: Float = 0.42
     /// Where the arm that is left out joins the body in a sprite: across and up from the feet.
     public static var spriteShoulder: SIMD2<Float> {
         [-TinyPerson.shoulderHalf * cos(sideways), TinyPerson.hipY + TinyPerson.shoulderUp]
     }
     /// How far the figure is turned from facing the viewer, toward the viewer's right.
     static let sideways: Float = 0.9
+    static let spriteTurn = Quat(angle: 0.10, axis: [0, 0, 1]) * Quat(angle: sideways, axis: [0, 1, 0])
 
     /// `look` in `colours` going to the viewer's right, `scale` pixels to the figure's unit, one picture for each `Frame`.
-    /// The near arm is left out: the game draws it itself, wherever it points.
+    /// The near arm is left out: the game draws it itself, wherever it points. The frames are drawn on every core at once,
+    /// so call it off the main thread.
     public static func sprites(_ look: AvatarLook, _ colours: TinyPaint.Colours, mark: Int?, scale: Float) -> [Picture] {
         let model = TinyPerson.model(.init(look, mark: mark), .game)
         let paint = TinyPaint.bitmap(look, colours, light: model.faceLight, size: 512)
-        let turn = Quat(angle: 0.10, axis: [0, 0, 1]) * Quat(angle: sideways, axis: [0, 1, 0])
         let near = [TinyPerson.Bone.upperRight, .foreRight].map { UInt8($0.rawValue) }
-        return (0..<Frame.count).map { frame in
+        func sprite(_ frame: Int) -> Picture {
             var drive = ToyFigure.Drive()
             // The face a little toward the viewer.
             drive.look = -0.35
@@ -100,9 +101,16 @@ public enum TinyPortrait {
                 return i < model.body.bones.count && near.contains(model.body.bones[i].x) ? [] : Array(mesh.indices[t..<(t + 3)])
             }
             let high = (spriteTop + spriteFoot)
-            return draw(mesh, paint, turn: turn, middle: [0, high / 2 - spriteFoot, 0], width: Int(spriteHalfWidth * 2 * scale),
+            return draw(mesh, paint, turn: spriteTurn, middle: [0, high / 2 - spriteFoot, 0], width: Int(spriteHalfWidth * 2 * scale),
                         height: Int(high * scale), scale: scale)
         }
+        var pictures = [Picture?](repeating: nil, count: Frame.count)
+        pictures.withUnsafeMutableBufferPointer { made in
+            // Each turn writes its own place.
+            nonisolated(unsafe) let made = made
+            DispatchQueue.concurrentPerform(iterations: Frame.count) { made[$0] = sprite($0) }
+        }
+        return pictures.compactMap { $0 }
     }
 
     // MARK: At the wheel

@@ -6,10 +6,10 @@ import RealtimeKit
 
 // The figures (spec 7.4): the player's own character, a tiny person seen from the side, about 20 x 28 u, in their colour
 // with their mark on the chest (a computer player wears the look generated from its name). They are pictures of the very
-// person the 3D games use (`TinySpriteSheet`: standing, in the air and a stride of eight steps), drawn before the match and
-// turned round to face the aim. The near arm is drawn here, holding a wooden spoon out along the aim that snaps forward on
-// a flick. They squash on landing, stretch when fast, lean into a run, turn over in a roll and tilt back when stunned
-// (`DuelMotion.pose`). Statuses are drawn on the figure so colour is never the only cue: a frost block, flames, syrup
+// person the 3D games use (`TinySpriteSheet`: standing, in the air and a stride of eight steps), drawn while the first round
+// counts in and turned round to face the aim. The near arm is drawn here, holding a wooden spoon out along the aim that
+// snaps forward on a flick. They squash on landing, stretch when fast, lean into a run, turn over in a roll and tilt back
+// when stunned (`DuelMotion.pose`). Statuses are drawn on the figure so colour is never the only cue: a frost block, flames, syrup
 // drips, a soap bubble, a napkin, a pepper puff. Health bars, reload rings, name tags and my chevron are drawn afterwards
 // in screen points (my peas sit by my right thumb).
 

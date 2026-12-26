@@ -60,28 +60,16 @@ struct DuelArenaView: View {
         }
         .onDisappear { DuelAssets.shared.arenaDisappeared(renderer) }
         .task(id: players) {
-            // Everyone's pictures, made while the round counts in: mine first, then the others two at a time.
+            // Everyone's pictures, made while the round counts in: mine first, then the others.
             let todo = players.filter { renderer.dressed[$0.id] != $0 }
-            await dress(todo.filter { $0.id == me })
-            let others = todo.filter { $0.id != me }
-            for start in stride(from: 0, to: others.count, by: 2) {
-                await dress(Array(others[start..<min(start + 2, others.count)]))
+            for player in todo.filter({ $0.id == me }) + todo.filter({ $0.id != me }) {
+                let sheet = await TinySpriteSheet.make(player.displayLook, kit: .player(player, isBright: true), scale: 30)
+                if Task.isCancelled { return }
+                renderer.sheets[player.id] = sheet
+                renderer.dressed[player.id] = player
             }
         }
         .accessibilityLabel(Text("Arena"))
-    }
-
-    /// Makes the pictures of `some`, all at the same time.
-    private func dress(_ some: [PlayerInfo]) async {
-        let making = some.map { player in
-            (player, Task { await TinySpriteSheet.make(player.displayLook, kit: .player(player, isBright: true), scale: 30) })
-        }
-        for (player, sheet) in making {
-            let sheet = await sheet.value
-            if Task.isCancelled { return }
-            renderer.sheets[player.id] = sheet
-            renderer.dressed[player.id] = player
-        }
     }
 }
 
