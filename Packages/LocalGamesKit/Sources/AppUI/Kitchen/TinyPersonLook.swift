@@ -16,7 +16,9 @@ public enum TinyPersonLook {
     private static var materials: [String: any RealityKit.Material] = [:]
     private static var values: [String: TextureResource] = [:]
     private static var mitts: [String: MeshResource] = [:]
-    /// The ones made so far, oldest first. Each has a texture of a megabyte or more, a player trying on hats makes a new
+    /// The people being worked out off the main thread now, so that two games' worth of asking builds each once.
+    private static var preparing: [String: Task<Void, Never>] = [:]
+    /// The ones made so far, the least lately used first. Each has a texture of a megabyte or more, a player trying on hats makes a new
     /// one with every tap and every match brings new teammates, so only the last few are kept (one that is on screen
     /// stays until its game lets go of it).
     private static var made: [TinyPerson.Detail: [(figure: String, shape: String, paint: String)]] = [:]
@@ -59,6 +61,8 @@ public enum TinyPersonLook {
     public static func prewarm(_ requests: [Request]) async {
         var seen = Set<Request>()
         let todo = requests.filter { seen.insert($0).inserted }
+        // Those already here are wanted again, so making the others lets go of someone else.
+        for request in todo { use(key(request), .game) }
         // A few at a time, so a team is ready soon but the game's own work still gets a turn.
         for start in stride(from: 0, to: todo.count, by: 3) {
             if Task.isCancelled { return }
@@ -76,6 +80,18 @@ public enum TinyPersonLook {
         }
     }
 
+    /// What `request`'s person is kept under in `figures`.
+    private static func key(_ request: Request) -> String {
+        "\(keys(request.kit.person(request.look), request.kit.colours(request.look), .game).paint)-\(request.scale)"
+    }
+
+    /// Notes that the person kept under `key` is wanted now, so they are let go of last.
+    private static func use(_ key: String, _ detail: TinyPerson.Detail) {
+        guard let at = made[detail]?.lastIndex(where: { $0.figure == key }), at != made[detail]!.count - 1 else { return }
+        let person = made[detail]!.remove(at: at)
+        made[detail]!.append(person)
+    }
+
     private static func mitt(_ side: ToyFigure.Side) -> MeshResource? {
         let key = "\(side)"
         if let hit = mitts[key] { return hit }
@@ -90,7 +106,10 @@ public enum TinyPersonLook {
     static func figure(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
                        scale: Float = 1) -> Entity {
         let (shape, paint) = keys(person, colours, detail), key = "\(paint)-\(scale)"
-        if let proto = figures[key] { return proto.clone(recursive: true) }
+        if let proto = figures[key] {
+            use(key, detail)
+            return proto.clone(recursive: true)
+        }
         let root = Entity(), body = Entity()
         root.name = "figure"
         body.name = "body"
@@ -129,6 +148,15 @@ public enum TinyPersonLook {
     private static func prepare(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours, _ detail: TinyPerson.Detail) async {
         let (shape, paint) = keys(person, colours, detail)
         guard meshes[shape] == nil || materials[paint] == nil else { return }
+        if let running = preparing[paint] { return await running.value }
+        let task = Task { await build(person, colours, detail, shape: shape, paint: paint) }
+        preparing[paint] = task
+        await task.value
+        preparing[paint] = nil
+    }
+
+    private static func build(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours, _ detail: TinyPerson.Detail,
+                              shape: String, paint: String) async {
         let light = meshes[shape]?.light
         let (model, bitmap) = await Task.detached(priority: .userInitiated) {
             let model = light == nil ? TinyPerson.model(person, detail) : nil

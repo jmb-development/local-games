@@ -436,7 +436,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     hands, with only a little of the spoon's coil, and each elbow bends the way that keeps its arm clear
     (`SpoonBallFigure.cleared`, `clearElbows`; the shared rig's `Drive.elbows`, nil for every other game). The
     forearms and hands never enter the torso's rounded box and the sleeves' middle lines stay outside it
-    (`BaseballBattingArmsTests`); both hands stay on the handle (`BaseballTinyPersonTests` for the tiny people).
+    (`BaseballBattingArmsTests`); both hands stay on the handle. A tiny person has a
+    bigger head on lower shoulders, so it also tips its head, leans and steps back from hands held up beside its face
+    (`TinyPerson.headroom`, `BaseballTinyPersonTests`).
   - Left and right hands (`AvatarLook.bats`, `.throwing`, each person's choice in the Body tab; generated teammates
     and computers about three in ten bat left and one in four throw left). A left-handed batter stands in the left
     batter's box (both boxes are chalked) and is drawn as the exact mirror of a right-handed one swinging at the

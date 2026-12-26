@@ -12,7 +12,8 @@ import simd
 ///
 /// Sizes, at the toy's collision size (the scene draws it `BumperStage.toyDrawScale` larger): at `scale` 7.5 the person is
 /// about 12 across the shirt, inside the tub's well (28 across, `BumperLook.wellRadius`), with a head 17 across. The hips
-/// sit on the well's seat (`seat`, 15), so the top of the head is at about 15 + 3.7 x 7.5 = 43 (`BumperStage.toyHeight`).
+/// sit on the well's seat (`seat`, 15), so the top of an ordinary head is at about 15 + 3.7 x 7.5 = 43, and of the tallest,
+/// curls or a bobble hat and all, at 50 (`BumperStage.toyHeight`).
 ///
 /// The shirt is the player's deep colour (the tub is their bright, so the two read as one player and the rider apart from
 /// the car) with their mark on it. The legs are inside the tub and not built: two draws a rider, casting shadows where the

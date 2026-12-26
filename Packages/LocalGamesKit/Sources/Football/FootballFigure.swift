@@ -6,9 +6,9 @@ import AppUI
 import simd
 #endif
 
-/// Table Kickabout's players: the kitchen games' shared miniature toy person (`ToyFigure`, RealtimeKit; built by
-/// `ToyFigureLook`, AppUI) in Kickabout's team colours, with Kickabout's own football poses on top of the shared
-/// stand, run and lean. Platform-free, so every pose is checked on Linux (`FootballFigureTests`); the scene
+/// Table Kickabout's players: the kitchen games' tiny people (`TinyPerson`, RealtimeKit; built by `TinyPersonLook`,
+/// AppUI) in Kickabout's team colours, with Kickabout's own football poses, worked out in the proportions the games share
+/// (`ToyFigure`), on top of the shared stand, run and lean. Platform-free, so every pose is checked on Linux (`FootballFigureTests`); the scene
 /// (`Football3DScene`) builds the figure, places it and turns its joints from what `Motion.update` returns.
 ///
 /// What a player does, as drawn (each eased in and out by its own weight, so nothing snaps):

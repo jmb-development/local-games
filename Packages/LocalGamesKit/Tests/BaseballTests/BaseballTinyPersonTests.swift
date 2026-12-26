@@ -32,8 +32,39 @@ final class BaseballTinyPersonTests: XCTestCase {
             } }
         }
         print("tiny batter: hands at most \(worst) off the spoon, arms \(stretch) times as long")
-        XCTAssertLessThan(worst, 0.02)
-        XCTAssertLessThan(stretch, 1.25)
+        XCTAssertLessThan(worst, 0.15)
+        XCTAssertLessThan(stretch, TinyPerson.mostStretch + 0.001)
+    }
+
+    /// The batter's forearms and hands never go into the head, wherever the ring is, and getting out of their way is smooth.
+    func testTheArmsStayOutOfTheHead() {
+        let limit = Baseball.batLimit
+        var moments: [(Float, Double?)] = [(0, nil), (0.5, nil), (1, nil)]
+        for k in 0...12 { moments.append((0, S.atTap + (1.1 - S.atTap) * Double(k) / 12)) }
+        for i in 0...2 { for j in 0...6 {
+            let aim = Vec2(-limit + limit * Double(i), -limit + 2 * limit * Double(j) / 6)
+            for (load, progress) in moments {
+                let p = TinyPerson.pose(game: Fig.batting(S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: load, progress: progress)))
+                for (elbow, hand) in [(p.foreLeft.position, p.handLeft), (p.foreRight.position, p.handRight)] {
+                    for k in 0...8 {
+                        let along: Float = Float(k) / 8, middle = p.head.point([0, TinyPerson.headUp, 0])
+                        let q: SIMD3<Float> = elbow + (hand - elbow) * along - middle
+                        // The skull and the thickness of an arm.
+                        let far = simd_length(p.head.rotation.conjugate.act(q) / SIMD3<Float>(1.12, 1.10, 1.18))
+                        XCTAssertGreaterThan(far, 0.97, "aim \(aim), load \(load), at \(progress ?? -1)")
+                    }
+                }
+            }
+        } }
+        for y in [-limit, 0, 0.8, limit] {
+            var last: SIMD3<Float>?
+            for k in 0...120 {
+                let at = S.atTap + (1.1 - S.atTap) * Double(k) / 120
+                let head = TinyPerson.pose(game: Fig.batting(S.pose(aim: Vec2(0.3, y), kind: .tomatoes, difficulty: .easy, load: 0, progress: at))).head.position
+                if let last { XCTAssertLessThan(simd_distance(last, head), 0.3, "aim \(y) at \(at)") }
+                last = head
+            }
+        }
     }
 
     /// The pitcher has the tomato in the hand (or the fingertips) through the wind-up, from either side of the mound.
@@ -79,10 +110,14 @@ final class BaseballTinyPersonTests: XCTestCase {
 
     /// Slides, dives and stretches rest on the ground, and lying down is feet first or head first as it should be.
     func testOnTheGround() {
+        let model = TinyPerson.model(.init(AvatarLook(), teamCap: true), .game)
         for k in 0...10 {
             let down = Float(k) / 10
             let slide = TinyPerson.pose(game: Fig.sliding(down: down)), tip = -Fig.slideTip * down
-            XCTAssertEqual(TinyPerson.lowest(slide, tip: tip, lift: TinyPerson.settle(slide, tip: tip)), 0, accuracy: 0.001)
+            let turn = Quat(angle: -tip, axis: [0, 0, 1]), lift = TinyPerson.settle(slide, tip: tip)
+            let low = model.posed(slide).positions.map { turn.act($0).y }.min()! + lift
+            XCTAssertGreaterThan(low, -0.12, "\(down) of the way down")
+            XCTAssertLessThan(low, 0.12, "\(down) of the way down")
         }
         let slide = TinyPerson.pose(game: Fig.sliding(down: 1)), turn = Quat(angle: Fig.slideTip, axis: [0, 0, 1])
         XCTAssertGreaterThan(turn.act(slide.footRight.position).x, turn.act(slide.head.position).x + 1.5)

@@ -70,9 +70,55 @@ extension TinyPerson {
             shift.y = min(max(shift.y, -mostShift.y), 0)
         }
         shift.y = max(shift.y, ankleY + 0.3 - chest.position.y)
-        let pose = solve(d, shift: shift, step: SIMD3(shift.x, 0, shift.z) * stepShare,
-                         stretch: 1 + (mostStretch - 1) * (reaches.map(\.2).max() ?? 0))
+        let stretch = 1 + (mostStretch - 1) * (reaches.map(\.2).max() ?? 0)
+        var pose = solve(d, shift: shift, step: SIMD3(shift.x, 0, shift.z) * stepShare, stretch: stretch)
+        if drive.grip != nil {
+            // Hands up beside a big head: it tips, leans and steps back until the arms pass in front of it.
+            // The feet go all of that way, so the legs stay under the shirt.
+            let reached = shift
+            var tipped = SIMD2<Float>.zero
+            for _ in 0..<12 {
+                let away = headroom(pose)
+                guard simd_length_squared(away) > 1e-5 else { break }
+                let ahead = Quat(angle: d.twist, axis: [0, 1, 0]).act([1, 0, 0]), back = -simd_dot(away, ahead)
+                d.lean = max(d.lean - back * 0.5 / (neckUp + headUp), drive.lean - mostLeanBack)
+                shift += away - ahead * (-back * 0.5)
+                shift.y = min(shift.y, max(d.crouch, 0))
+                let flat = simd_length(SIMD2(shift.x, shift.z))
+                if flat > mostDuck { shift *= SIMD3(mostDuck / flat, 1, mostDuck / flat) }
+                tipped += SIMD2(away.x, away.z) * 0.4 / headUp
+                tipped *= min(1, mostTip / max(simd_length(tipped), 1e-4))
+                let step = reached * stepShare + shift - reached
+                pose = solve(d, shift: shift, step: SIMD3(step.x, 0, step.z), stretch: stretch)
+                if simd_length(tipped) > 1e-4 {
+                    let axis = simd_normalize(SIMD3(tipped.y, 0, -tipped.x))
+                    pose.head.rotation = Quat(angle: simd_length(tipped), axis: axis) * pose.head.rotation
+                }
+            }
+        }
         return drive.mirrored ? pose.mirrored : pose
+    }
+
+    /// How far a batter leans back and steps away from hands that would be in its face.
+    static let mostLeanBack: Float = 0.5, mostDuck: Float = 0.95, mostTip: Float = 0.38
+
+    /// Which way, and how far, the head has to go for the forearms to be clear of it.
+    static func headroom(_ pose: Pose) -> SIMD3<Float> {
+        let centre = pose.head.point([0, headUp, 0]), half = SIMD3<Float>(1.18, 1.14, 1.24)
+        var sum = SIMD3<Float>.zero, weight: Float = 0, most: Float = 0
+        for (elbow, hand) in [(pose.foreLeft.position, pose.handLeft), (pose.foreRight.position, pose.handRight)] {
+            for k in 0...6 {
+                let q = pose.head.rotation.conjugate.act(elbow + (hand - elbow) * Float(k) / 6 - centre) / half
+                let far = simd_length(q)
+                guard far < 1 else { continue }
+                let out = half * (far > 1e-3 ? q / far : SIMD3(1, 0, 0)) - q * half
+                sum -= pose.head.rotation.act(out) * (1 - far)
+                weight += 1 - far
+                most = max(most, simd_length(out))
+            }
+        }
+        guard weight > 1e-4, simd_length(sum) > 1e-5 else { return .zero }
+        return simd_normalize(sum) * most
     }
 
     /// Where the toy person's `ankle` goes on these legs.
@@ -120,6 +166,8 @@ extension TinyPerson {
             low = min(low, y(foot.point([-0.30, 0.14 - ankleY, 0]), 0.14), y(foot.point([0.68, 0.16 - ankleY, 0]), 0.16))
         }
         low = min(low, y(pose.handLeft, 0.22), y(pose.handRight, 0.22), y(pose.hips.point([0, -0.08, 0]), 0.42))
+        // The shirt's hem, in front and behind (it hangs from the hips more than the chest).
+        for x: Float in [-0.60, 0.60] { low = min(low, y(pose.hips.point([x, -0.27, 0]), 0.09)) }
         low = min(low, y(pose.chest.point([-0.05, 0.3, 0]), 0.56), y(pose.chest.point([0, 0.95, 0]), 0.45))
         return min(low, y(pose.head.point([0, headUp, 0]), 1.12)) + lift
     }

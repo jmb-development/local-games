@@ -59,6 +59,8 @@ struct BaseballWorld3DView: View {
             await SpoonBallLook.prewarmSurfaces()
             // Both teams' people built before the first frame, so the field fills without a hitch.
             scene.players = players
+            // The match may be a moment behind the screen.
+            for _ in 0..<40 where client.view == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(25)) }
             if let view = client.view { await TinyPersonLook.prewarm(scene.peopleRequests(view: view)) }
             scene.setUp()
             content.add(scene.root)
@@ -1059,6 +1061,8 @@ final class SpoonBallScene {
             for look in lineup(team: t, view: view) {
                 requests.append(SpoonBallLook.request(team: t, glove: .left, look: look))
             }
+            // And the plain teammate a spot starts out as (`makeFigures`).
+            requests.append(SpoonBallLook.request(team: t, glove: .left, look: AvatarLook()))
         }
         return requests
     }

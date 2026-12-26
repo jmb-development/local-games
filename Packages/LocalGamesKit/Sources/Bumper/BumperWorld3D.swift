@@ -72,7 +72,7 @@ final class Bumper3DScene {
     /// Dashes in the "edge goes here next" line.
     static let dashCount = 40
     /// The pointer floating over my toy: its tip (9 under its middle) clear of the rider's head, which tops out
-    /// at 46 x 1.18 = 54 over the surface (`BumperStage.toyHeight`, `toyDrawScale`).
+    /// at 50 x 1.18 = 59 over the surface (`BumperStage.toyHeight`, `toyDrawScale`).
     static let pointerHeight: Float = 68
     /// The drawn toy's scale over its collision size.
     static let drawScale = Float(BumperStage.toyDrawScale)

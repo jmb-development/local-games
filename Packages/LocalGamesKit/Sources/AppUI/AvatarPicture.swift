@@ -59,6 +59,11 @@ public enum AvatarPictures {
         return cache
     }()
     private static var drawing: [String: Task<TinyPortrait.Picture, Never>] = [:]
+    /// How many are drawn at once, and those waiting for their turn: a tap in the avatar maker changes every option's
+    /// picture, and the person on the turntable has to come first.
+    private static let atOnce = 2
+    private static var busy = 0
+    private static var waiting: [CheckedContinuation<Void, Never>] = []
 
     nonisolated static func key(_ look: AvatarLook, isLarge: Bool) -> String { TinyPortrait.key(look) + (isLarge ? "-large" : "") }
 
@@ -80,10 +85,21 @@ public enum AvatarPictures {
         return made
     }
 
-    /// `look`'s picture, drawn soon if it hasn't been. Asked for twice at once, it is drawn once.
+    /// `look`'s picture, drawn soon if it hasn't been; nil when the view that asked went away meanwhile. Asked for twice at
+    /// once, it is drawn once.
     static func picture(_ look: AvatarLook, isLarge: Bool) async -> CGImage? {
         let key = key(look, isLarge: isLarge)
         if let hit = kept(key) { return hit }
+        let takesTurn = drawing[key] == nil
+        if takesTurn {
+            if busy < atOnce { busy += 1 } else { await withCheckedContinuation { waiting.append($0) } }
+        }
+        defer {
+            // The turn goes to whoever asked last: the screen has changed since the others did.
+            if takesTurn { if let next = waiting.popLast() { next.resume() } else { busy -= 1 } }
+        }
+        if let hit = kept(key) { return hit }
+        if Task.isCancelled { return nil }
         let colours = colours(look), size = isLarge ? 288 : 192
         let task = drawing[key] ?? Task.detached(priority: .userInitiated) { TinyPortrait.picture(look, colours, size: size) }
         drawing[key] = task

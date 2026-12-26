@@ -218,10 +218,16 @@ extension TinyPerson {
     }
 
     private static func jeans(_ m: inout TinyMesh, _ f: BodyFields, _ detail: Detail) {
-        let b = f.b, hips = rest.hips.position, X = P(1, 0, 0), Z = P(0, 0, 1)
+        let b = f.b, hips = rest.hips.position, X = P(1, 0, 0), Z = P(0, 0, 1), seat = m.positions.count
         m.loft([Float(0.16), 0, -0.16, -0.32, -0.44].map { y in
             TinyMesh.Ring(c: hips + P(0, y, 0), u: X, v: Z, r: SIMD2(0.5, 0.6) * b, grow: 0.12)
         }, sides: detail(22, 14), .trousers, .to(.hips), field: f.jeans, capEnd: true)
+        // The seat is drawn in under the shirt: the two turn apart when the chest twists.
+        let drawnIn = P(0.92, 1, 0.84)
+        for i in seat..<m.positions.count {
+            m.positions[i] = hips + (m.positions[i] - hips) * drawnIn
+            m.normals[i] = simd_normalize(m.normals[i] / drawnIn)
+        }
         for side in [ToyFigure.Side.left, .right] {
             let thighJoint = rest[.thigh(side)], shinJoint = rest[.shin(side)]
             let u = thighJoint.rotation.act([1, 0, 0]), v = thighJoint.rotation.act([0, 0, 1])
@@ -237,7 +243,12 @@ extension TinyPerson {
             // The top two rows follow the hips a little, so a raised knee keeps the seat of the jeans whole.
             for i in first..<(first + detail(16, 10) * 2) {
                 m.bones[i] = [UInt8(Bone.thigh(side).rawValue), UInt8(Bone.hips.rawValue)]
-                m.weights[i] = i < first + detail(16, 10) ? 0.55 : 0.85
+                let isTop = i < first + detail(16, 10), d = isTop ? steps[0] : steps[1]
+                m.weights[i] = isTop ? 0.55 : 0.85
+                // And they are drawn in, so a leg set wide or a turn of the hips keeps them under the shirt.
+                let c = shinJoint.point([0, -d, 0])
+                m.positions[i] = c + (m.positions[i] - c) * (isTop ? 0.76 : 0.86)
+                m.normals[i] = simd_normalize(m.normals[i] + thighJoint.rotation.act([0, 0.35, 0]))
             }
             let toShin = TinyMesh.Bind.to(.shin(side))
             let cuff = around(detail(18, 11)) { a in

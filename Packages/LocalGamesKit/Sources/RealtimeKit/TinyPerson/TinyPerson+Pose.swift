@@ -97,6 +97,8 @@ extension TinyPerson {
         let head = Joint(chest.point([0, neckUp, 0]), Quat(angle: drive.twist + drive.look, axis: [0, 1, 0])
             * Quat(angle: -lean * 0.25, axis: [0, 0, 1]))
 
+        // Standing, the feet come round with the hips most of the way.
+        let stance = drive.ankles == nil ? drive.twist * 0.35 * (1 - run) : 0
         func leg(_ side: ToyFigure.Side) -> (Joint, Joint, Joint) {
             let phase = drive.stride + (side == .left ? 0 : .pi)
             let hip = hips.point([0, -0.02, side.sign * hipHalf])
@@ -104,13 +106,14 @@ extension TinyPerson {
             var ankle = SIMD3<Float>(run * 0.62 * drive.strideReach * sin(phase) + still * 0.02,
                                      ankleY + run * 0.40 * drive.strideReach * max(0, cos(phase)),
                                      side.sign * (hipHalf + 0.04 + still * 0.07))
+            if stance != 0 { ankle = Quat(angle: stance, axis: [0, 1, 0]).act(ankle) }
             if let set = drive.ankles { ankle = side == .left ? set.left : set.right }
             ankle += step
             let (knee, end) = ToyFigure.limb(from: hip, to: ankle, upper: thigh, lower: shin,
                                              bend: hips.rotation.act([1, 0, side.sign * 0.15]))
             let thighJoint = Joint(hip, ToyFigure.frame(down: knee - hip, forward: [1, 0, 0]))
             let shinJoint = Joint(knee, ToyFigure.frame(down: end - knee, forward: [1, 0, 0]))
-            return (thighJoint, shinJoint, foot(at: end, shin: shinJoint, toe: side.sign * still * 0.16))
+            return (thighJoint, shinJoint, foot(at: end, shin: shinJoint, toe: side.sign * still * 0.16 - stance))
         }
         func arm(_ side: ToyFigure.Side) -> (Joint, Joint, SIMD3<Float>, Float) {
             var shoulder = chest.point([0, shoulderUp, side.sign * shoulderHalf])

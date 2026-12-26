@@ -148,6 +148,12 @@ class TinyPersonTests: XCTestCase {
             XCTAssertLessThan(simd_distance(model.body.positions[i], same.positions[i]), 1e-3)
         }
         XCTAssertTrue(model.body.weights.allSatisfy { $0 >= 0 && $0 <= 1 })
+        var drive = ToyFigure.Drive()
+        drive.hand = [0.6, 3.6, 1.2]
+        drive.twist = 0.4
+        let pose = TinyPerson.pose(drive), mirrored = pose.mirrored
+        XCTAssertLessThan(simd_distance(mirrored.handLeft, pose.handRight * SIMD3(1, 1, -1)), 1e-4)
+        XCTAssertLessThan(simd_distance(mirrored.mirrored.head.position, pose.head.position), 1e-4)
     }
 
     func testRunningShoesStayOutOfTheTable() {

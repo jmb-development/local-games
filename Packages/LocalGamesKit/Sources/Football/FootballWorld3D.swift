@@ -10,8 +10,8 @@ import RealtimeKit
 /// update event, so the figurines and the ball move at the display rate, not the 30 Hz step rate). Everything is
 /// built once from the shared kitchen kit (`AppUI/Kitchen`) and `FootballLook`: warm key light with soft
 /// shadows, a glazed-tile court in a wooden frame on a butcher-block counter in a kitchen (`KitchenRoom`: tiled
-/// backsplash, wall cabinets, a window, a soft haze), wire fry baskets for goals, the kitchen games' miniature toy
-/// people for the players (`KickaboutFigure`: the shared `ToyFigure` in Mint and Mustard, built by `ToyFigureLook`)
+/// backsplash, wall cabinets, a window, a soft haze), wire fry baskets for goals, the kitchen games' tiny
+/// people for the players (`KickaboutFigure`: `TinyPersonLook` in Mint and Mustard)
 /// and a cherry tomato; jars, a utensil crock and crockery stand along the backsplash behind the far touchline, out
 /// of the way of the play. The players' facing and lean come from `FigureAnimator`, and their football poses (run,
 /// kick, the poke and the slide tackle, the dive, dizzy) from `KickaboutFigure.Motion`, posed by turning the

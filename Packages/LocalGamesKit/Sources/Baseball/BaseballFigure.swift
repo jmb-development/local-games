@@ -4,9 +4,9 @@ import RealtimeKit
 import simd
 #endif
 
-/// Spoon Ball's players as numbers: the kitchen games' shared toy person (`ToyFigure`, RealtimeKit:
-/// docs/ART_DIRECTION.md section 9), with Spoon Ball's own poses added here, kept platform-free so they are
-/// unit-tested (`BaseballFigureTests`). `SpoonBallLook.figure` builds it in RealityKit through `ToyFigureLook`.
+/// Spoon Ball's players as numbers: poses in the proportions the kitchen games share (`ToyFigure`, RealtimeKit:
+/// docs/ART_DIRECTION.md section 9), drawn on the tiny people (`TinyPerson.pose(game:)`), with Spoon Ball's own poses added here, kept platform-free so they are
+/// unit-tested (`BaseballFigureTests`). `SpoonBallLook.figure` builds them in RealityKit through `TinyPersonLook`.
 ///
 /// `SpoonBallFigure` is `ToyFigure`: the proportions, `Pose`, `Drive`, the run and `Placement` are the shared
 /// figure's. What only baseball uses is here: throwing and the ball watch, the glove reach, the batter's grip on
