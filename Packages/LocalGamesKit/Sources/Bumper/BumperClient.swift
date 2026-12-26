@@ -690,6 +690,12 @@ public final class BumperClient {
         return p
     }
 
+    /// `puck` as it is by now, when the newest snapshot has it on its way off the pan or gone.
+    private func fallen(_ puck: Bumper.PuckView?, at time: Double) -> Bumper.PuckView? {
+        guard let puck else { return nil }
+        return puck.status == .out ? puck : falling(puck, at: time)
+    }
+
     /// Draws the rivals near my puck where my prediction has them, so that what I see touch is what bumps. They ease
     /// over from the snapshots' timeline as we get closer, and back.
     private func leadRivals(_ view: inout Bumper.PublicView, latest: Bumper.PublicView, at time: Double) {
@@ -697,44 +703,50 @@ public final class BumperClient {
         lastLeadTime = time
         let mine = predictor.position
         for i in view.pucks.indices where view.pucks[i].id != me {
-            let puck = view.pucks[i]
-            var lead = leads[puck.id] ?? Lead()
+            view.pucks[i] = led(view.pucks[i], in: view.phase, now: latest.puck(view.pucks[i].id), near: mine, dt: dt, at: time)
+        }
+    }
+
+    /// One rival to draw: `puck` is the snapshots' (a little behind), `now` the newest one's.
+    private func led(_ puck: Bumper.PuckView, in phase: Bumper.Phase, now: Bumper.PuckView?, near mine: Vec2?, dt: Double,
+                     at time: Double) -> Bumper.PuckView {
+        var drawn = puck
+        var lead = leads[puck.id] ?? Lead()
+        if phase == .countdown {
+            (lead.shift, lead.speed, lead.weight) = (.zero, .zero, 0)   // a new round's line-up: nothing to ease
+        } else {
             var goal = Vec2.zero, weight = 0.0
-            if let mine, let rival = predictor.rivals.first(where: { $0.id == puck.id }) {
+            if let fallen = fallen(now, at: time) {
+                // Knocked off near me, it goes over the edge on my timeline too, however the round went on: back on
+                // the snapshots' it would slide back onto the pan first.
+                weight = lead.weight
+                goal = lead.shift
+                if fallen.status == .falling { goal = (fallen.position - puck.position) * weight }
+                if weight > 0.5 {
+                    drawn.status = fallen.status
+                    drawn.fall = fallen.fall
+                }
+            } else if let mine, let rival = predictor.rivals.first(where: { $0.id == puck.id }) {
                 let away = rival.position.distance(to: mine)
                 weight = min(max((Self.farRival - away) / (Self.farRival - Self.nearRival), 0), 1)
                 goal = (rival.position - puck.position) * weight
             }
-            // Knocked off near me, it goes over the edge on my timeline too, however the round went on: back on the
-            // snapshots' it would slide back onto the pan first.
-            let fallen = latest.puck(puck.id).flatMap { $0.status == .out ? $0 : falling($0, at: time) }
-            if let fallen, view.phase != .countdown {
-                weight = lead.weight
-                if lead.weight > 0.5 {
-                    view.pucks[i].status = fallen.status
-                    view.pucks[i].fall = fallen.fall
-                }
-                goal = fallen.status == .falling ? (fallen.position - puck.position) * weight : lead.shift
-            }
-            if view.phase == .countdown {
-                (lead.shift, lead.speed, lead.weight) = (.zero, .zero, 0)   // a new round's line-up: nothing to ease
-            } else {
-                lead.shift = SmoothFollow.smoothDamp(current: lead.shift, target: goal, velocity: &lead.speed,
-                                                     smoothTime: Self.leadTime, dt: dt)
-                lead.weight += (weight - lead.weight) * (1 - exp(-dt / Self.leadTime))
-            }
-            view.pucks[i].x += lead.shift.x
-            view.pucks[i].y += lead.shift.y
-            // Drawn with the snapshots, it shows its hits with them: but none twice when it has just come over.
-            let hit = puck.hit == true && puck.isActive
-            if lead.weight > 0.5 { lead.ledAt = time }
-            if hit, !lead.wasHit, lead.weight <= 0.5,
-               time - lead.ledAt > 0.5 || time - (shownHits[puck.id]?.time ?? -.infinity) > 0.5 {
-                show(puck.id, speed: hitSpeeds[puck.id] ?? 0, at: time, awaitsHost: false)
-            }
-            lead.wasHit = hit
-            leads[puck.id] = lead
+            lead.shift = SmoothFollow.smoothDamp(current: lead.shift, target: goal, velocity: &lead.speed,
+                                                 smoothTime: Self.leadTime, dt: dt)
+            lead.weight += (weight - lead.weight) * (1 - exp(-dt / Self.leadTime))
         }
+        drawn.x += lead.shift.x
+        drawn.y += lead.shift.y
+        // Drawn with the snapshots, it shows its hits with them: but none twice when it has just come over.
+        let hit = puck.hit == true && puck.isActive
+        if lead.weight > 0.5 { lead.ledAt = time }
+        if hit, !lead.wasHit, lead.weight <= 0.5,
+           time - lead.ledAt > 0.5 || time - (shownHits[puck.id]?.time ?? -.infinity) > 0.5 {
+            show(puck.id, speed: hitSpeeds[puck.id] ?? 0, at: time, awaitsHost: false)
+        }
+        lead.wasHit = hit
+        leads[puck.id] = lead
+        return drawn
     }
 
     // MARK: Handoff between prediction and snapshots
