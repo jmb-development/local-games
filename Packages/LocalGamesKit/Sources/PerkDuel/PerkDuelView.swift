@@ -340,7 +340,8 @@ struct PerkDuelView: View {
         if view.phase == .combat, let drawn = client.drawnCamera {
             let standing = view.fighters.filter(\.alive).map(\.position)
             let boxes = DuelControlsLayout.figureBoxes(standing, camera: drawn.camera, screen: drawn.screen, safe: drawn.safe)
-            next.cover = DuelControlsLayout(screen: drawn.screen, safe: drawn.safe).cover(boxes)
+            next.cover = DuelControlsLayout(screen: drawn.screen, safe: drawn.safe)
+                .cover(boxes, hintUp: !isLessonMatch && hints?.current != nil)
         }
         if next != hud { hud = next }
         if client.myHits != myHits { myHits = client.myHits }

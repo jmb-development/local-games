@@ -22,14 +22,25 @@ final class WhoSaidItLayoutTests: XCTestCase {
         XCTAssertTrue(WhoSaidIt.compactsWhileTyping(typing: true, width: 320, height: 1000))
     }
 
-    func testFourPlayersGoSideBySideInARevealOnAPhone() {
-        for phone in [375.0, 390, 402, 440] {
-            let room = phone - 2 * 16 - 2 * 16   // the screen's margins, then the plate's
-            let tile = Double(WhoSaidIt.tallyTileWidth(players: 4))
-            XCTAssertLessThanOrEqual(4 * tile + 3 * 8, room, "\(phone)")
-            // Up to three small picks (22 pt, overlapping by 7) fit in it.
-            XCTAssertGreaterThanOrEqual(tile - 2 * 6, 3 * 22 - 2 * 7)
+    func testUpToFourPlayersGoSideBySideInAReveal() {
+        for players in [3, 4] { XCTAssertEqual(WhoSaidIt.tallyColumns(players: players, largeText: false), players) }
+        XCTAssertNil(WhoSaidIt.tallyColumns(players: 4, largeText: true), "names need the width")
+        XCTAssertNil(WhoSaidIt.tallyColumns(players: 5, largeText: false), "more picks on a tile")
+        // On the smallest phone, up to three small picks (22 pt, overlapping by 7) still fit in one of four tiles.
+        let margins: Double = 32 + 32, gaps: Double = 3 * 8, picks: Double = 3 * 22 - 2 * 7
+        let tile: Double = (375 - margins - gaps) / 4
+        XCTAssertGreaterThanOrEqual(tile - 12, picks)
+    }
+
+    func testTheHintWaitsWhereThePromptNeedsTheRoom() {
+        // iPhone SE and iPad mini sideways, then a usual iPhone and a big iPad.
+        for height in [603.0, 674] {
+            XCTAssertTrue(WhoSaidIt.hintWaitsWhileTyping(typing: true, height: height, largeText: false))
+            XCTAssertFalse(WhoSaidIt.hintWaitsWhileTyping(typing: false, height: height, largeText: false))
         }
-        XCTAssertEqual(WhoSaidIt.tallyTileWidth(players: 5), 92, "more picks a tile: they need the width")
+        for height in [719.0, 1300] {
+            XCTAssertFalse(WhoSaidIt.hintWaitsWhileTyping(typing: true, height: height, largeText: false))
+        }
+        XCTAssertTrue(WhoSaidIt.hintWaitsWhileTyping(typing: true, height: 760, largeText: true))
     }
 }

@@ -385,8 +385,18 @@ public struct DuelControlsLayout: Hashable, Sendable {
 
     static func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
 
-    /// Which HUD pieces have a figure under them, from the figures' on-screen boxes (`figureBoxes`).
-    public func cover(_ figures: [AABB]) -> DuelHUDCover {
+    /// The height of a first-time hint, which takes the notice line's place on two lines: down from the top of
+    /// `notice`, up from the bottom of `noticeLow`.
+    static let hintHeight: Double = 56
+
+    /// Which HUD pieces have a figure under them, from the figures' on-screen boxes (`figureBoxes`). `hintUp`: a
+    /// first-time hint is in the notice line's place.
+    public func cover(_ figures: [AABB], hintUp: Bool = false) -> DuelHUDCover {
+        var notice = notice, noticeLow = noticeLow
+        if hintUp {
+            notice.max.y = notice.min.y + Self.hintHeight
+            noticeLow.min.y = noticeLow.max.y - Self.hintHeight
+        }
         func hit(_ box: AABB) -> Bool {
             figures.contains { f in f.min.x < box.max.x && f.max.x > box.min.x && f.min.y < box.max.y && f.max.y > box.min.y }
         }

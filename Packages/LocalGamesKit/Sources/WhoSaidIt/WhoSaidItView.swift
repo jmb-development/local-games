@@ -37,6 +37,15 @@ struct WhoSaidItView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// First-time hints (answers are anonymous), on this phone's first match only.
     @Environment(\.gameHints) private var hints
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private static let stageID = "stage"
+
+    /// No room for the first-time hint above the keyboard. Never holds up Learn's coach card, which has its own round.
+    private var hintWaits: Bool {
+        hints?.lesson == nil && WhoSaidIt.hintWaitsWhileTyping(typing: composerFocused, height: Double(space.height),
+                                                               largeText: textSize.isAccessibilitySize)
+    }
 
     var body: some View {
         let view = context.publicView
@@ -51,7 +60,10 @@ struct WhoSaidItView: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     paddedStage(view.phase, scroll: scroll)
+                        .id(Self.stageID)
                 }
+                // Each phase and each reveal starts at its top, wherever the last one was left.
+                .onChange(of: view.phaseSerial) { _, _ in scroll.scrollTo(Self.stageID, anchor: .top) }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
@@ -186,7 +198,7 @@ struct WhoSaidItView: View {
                         .readableColumn(maxWidth: ScreenLayout.sheetWidth)
                         // The first-time hint and Learn's coach card stand on the answer box, clear of the prompt,
                         // the clock and the players.
-                        .gameHintSlot(.above)
+                        .gameHintSlot(.above, busy: hintWaits)
                 case .reveal, .roundEnd:
                     nextButton(view: view, me: me)
                         .padding(.horizontal, AppTheme.Spacing.gutter)

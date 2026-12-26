@@ -13,6 +13,12 @@ public extension WhoSaidIt {
         typing && !ScreenLayout.isBig(width: width, height: height)
     }
 
+    /// True while the first-time hint has to wait for the keyboard to go: on a small phone, an iPad mini held sideways
+    /// or a phone with large text, the prompt is all that fits between the clock and the answer box.
+    static func hintWaitsWhileTyping(typing: Bool, height: Double, largeText: Bool) -> Bool {
+        typing && height < (largeText ? 900 : 700)
+    }
+
     /// Small caps title above the banner.
     static func phaseTitle(_ view: PublicView) -> String {
         switch view.phase {
@@ -75,9 +81,10 @@ public extension WhoSaidIt {
         return waiting.count == 1 ? "Waiting for 1 player\u{2026}" : "Waiting for \(waiting.count) players\u{2026}"
     }
 
-    /// The narrowest a player's tile may be in a reveal. Up to four players go side by side on a phone, so who wrote
-    /// it and the talking point fit above Next; more players mean more picks on a tile, which need the width.
-    static func tallyTileWidth(players: Int) -> CGFloat { players <= 4 ? 70 : 92 }
+    /// How many players go side by side in a reveal, nil for as many as fit. Up to four do on a phone, so who wrote it
+    /// and the talking point fit above Next. More players mean more picks on a tile, and large text longer names:
+    /// both need the width.
+    static func tallyColumns(players: Int, largeText: Bool) -> Int? { players <= 4 && !largeText ? players : nil }
 
     /// The SF Symbol for the banner in each phase.
     static func phaseSymbol(_ phase: Phase) -> String {

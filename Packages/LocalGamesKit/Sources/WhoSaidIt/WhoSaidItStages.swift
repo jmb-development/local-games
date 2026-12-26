@@ -290,6 +290,7 @@ struct RevealStage: View {
     @State private var step = 0
     @State private var confettiSeed: UInt64 = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.m) {
@@ -387,9 +388,10 @@ struct RevealStage: View {
     /// Every player still in the game, with the picks they got.
     private func tally(_ reveal: WhoSaidIt.Reveal, view: WhoSaidIt.PublicView) -> some View {
         let picks = WhoSaidIt.picks(reveal, candidates: context.players.map(\.id).filter { view.active.contains($0) })
-        let tile = GridItem(.adaptive(minimum: WhoSaidIt.tallyTileWidth(players: picks.count)),
-                            spacing: AppTheme.Spacing.xs)
-        return LazyVGrid(columns: [tile], spacing: AppTheme.Spacing.s) {
+        let columns = WhoSaidIt.tallyColumns(players: picks.count, largeText: textSize.isAccessibilitySize)
+            .map { Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.xs), count: $0) }
+            ?? [GridItem(.adaptive(minimum: 92), spacing: AppTheme.Spacing.xs)]
+        return LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
             ForEach(picks, id: \.player) { entry in
                 if let player = context.player(entry.player) {
                     TallyTile(player: player, pickers: entry.pickedBy.compactMap { context.player($0) },
