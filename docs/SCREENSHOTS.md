@@ -47,8 +47,8 @@ each picture.
 
 It happens just as a 3D scene opens, and what the scene is made of decides how often. Lap Dash, opened over and over
 on the iPad (Dec 26), stopped 6 times in 10 as it is, 1 in 10 without cast shadows and never in 9 with plain surfaces
-(`KitchenMaterial` at `simple`). So the last try is at the low graphics level, which has plain surfaces and no shadows,
-and its `NOTE` says so: use that picture for the layout, not the look. A scene that needs that try often asks a lot of
+(`KitchenMaterial` at `simple`). So the last try is at the low graphics level, which has plain surfaces, no shadows and
+fewer props, and its `NOTE` says so: use that picture for where things sit, not for the look. A scene that needs that try often asks a lot of
 the graphics as it opens, so look there first if it stutters on a phone.
 
 To see how much memory whole matches use, run it with the pattern `measure` (or `measure-racing`). It takes no pictures. A
