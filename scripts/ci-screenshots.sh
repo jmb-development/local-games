@@ -122,6 +122,13 @@ landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games p
 # A simulator's apps are ordinary processes on the Mac.
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
 
+# A problem, and the last things the app or the simulator said about it.
+crashed() {
+  problem "$1"
+  xcrun simctl spawn "$udid" log show --last 1m --style compact \
+    --predicate 'process == "LocalGames" AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -15 | cut -c1-400
+}
+
 # How many seconds in the screen is.
 clock() {
   case "$target" in
@@ -134,7 +141,7 @@ snap() {   # $1 the picture's name, $2 the app's process
   local picture="$out/$device-$1.jpg"
   xcrun simctl io "$udid" screenshot --type=png "$work/$1.png" >/dev/null 2>&1
   # Checked after the picture, so it is a picture of the app.
-  running "$2" || problem "$1: the app crashed"
+  running "$2" || crashed "$1: the app crashed"
   # Sharp enough to read, small enough that a set of them is a few megabytes.
   if sips -Z 1300 -s format jpeg -s formatOptions 65 "$work/$1.png" --out "$picture" >/dev/null 2>&1; then
     taken=$((taken + 1))
@@ -160,7 +167,7 @@ visit() {
     if running "$pid"; then
       problem "$screen: didn't open in $opens_within seconds"
     else
-      problem "$screen: crashed while opening ($launched)"
+      crashed "$screen: crashed while opening ($launched)"
     fi
     return
   fi
@@ -200,9 +207,12 @@ xcrun simctl shutdown "$udid"
 
 [ "$taken" -gt 0 ] || problem "No pictures taken: does '$only' match a screen?"
 if [ -s "$problems" ]; then
-  # What the crash reports say, if there are any.
+  # What the crash reports say, if there are any: macOS takes a moment to write one.
+  sleep 10
   for report in "$HOME"/Library/Logs/DiagnosticReports/LocalGames*.ips; do
-    [ -e "$report" ] && cp "$report" "$out/"
+    [ -e "$report" ] || continue
+    cp "$report" "$out/"
+    python3 -I "$(dirname "$0")/ci-crash-report.py" "$report"
   done
 fi
 echo "$taken pictures, $(du -sh "$out" | cut -f1)"
