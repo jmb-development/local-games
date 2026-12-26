@@ -28,6 +28,8 @@ public struct PartyBoardBot: GameBot {
     var drawKey: String?
     var drawSeen: TimeInterval?
     var drawAfter = 0.0
+    /// When it will jump before the word, if it is going to.
+    var jumpAt: TimeInterval?
     /// Memory for the current minigame.
     var mini = MiniMemory()
 
@@ -73,10 +75,12 @@ public struct PartyBoardBot: GameBot {
         guard sentKey != key else { return .wait }
         if !duel.isLive {
             // Thought about once, when they face up.
-            guard drawKey != key else { return .wait }
-            drawKey = key
-            drawSeen = nil
-            guard skill.blunders(&rng, weakest: 0.16, strongest: 0.02) else { return .wait }
+            if drawKey != key {
+                drawKey = key
+                drawSeen = nil
+                jumpAt = skill.blunders(&rng, weakest: 0.16, strongest: 0.02) ? now + PartyBoard.duelSettle + Double.random(in: 0.3...1.4, using: &rng) : nil
+            }
+            guard let jumpAt, now >= jumpAt else { return .wait }
             sentKey = key
             return .play(.draw(nil))
         }

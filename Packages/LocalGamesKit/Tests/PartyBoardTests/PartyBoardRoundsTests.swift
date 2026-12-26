@@ -150,9 +150,54 @@ final class PartyBoardRoundsTests: XCTestCase {
         XCTAssertNil(now.slipUntil[t[1]])
         XCTAssertNotNil(now.slipUntil[t[2]])
         XCTAssertGreaterThan(now.covered(0), 14)
-        // Partners share a colour, so they share the result.
-        t.advance(until: { $0.phase == .miniResults }, limit: 30)
-        XCTAssertEqual(Set(t.state.miniResults.filter { [t[0], t[1]].contains($0.player) }.map(\.place)).count, 1)
+        // Partners share a colour, and it is worth as much with one of them gone.
+        t.leave(t[1])
+        guard case var .icingSplat(last)? = t.state.mini else { return XCTFail() }
+        last.patches = Array(repeating: 1, count: 140) + Array(repeating: 2, count: last.patches.count - 140)
+        t.state.mini = .icingSplat(last)
+        XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 30))
+        XCTAssertEqual(t.state.miniResults.filter { $0.place == 1 }.map(\.player), [t[0]])
+        XCTAssertEqual(t.state.miniResults.count, 3)
+    }
+
+    func testASideWithNobodyLeftEndsIt() {
+        for kind in [MinigameKind.icingSplat, .kickOff] {
+            var t = table(kind, players: 4, teams: true)
+            t.advance(1.2)
+            t.leave(t[0])
+            t.advance(0.2)
+            XCTAssertEqual(t.state.phase, .miniPlay, "\(kind): one of them can play on alone")
+            t.leave(t[1])
+            XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 0.5), "\(kind)")
+            XCTAssertEqual(t.state.miniResults.map(\.place), [1, 1], "\(kind)")
+        }
+    }
+
+    /// Ramming the tin in front gets nobody further than they are.
+    func testABumpCountsForHowFarEachHasCome() throws {
+        var t = table(.lapDash, players: 2)
+        guard case var .lapDash(g)? = t.state.mini else { return XCTFail() }
+        g.butter = []
+        g.peppers = []
+        g.bodies[t[0]]?.p = LapDash.spot(at: 40, off: 0)
+        g.bodies[t[1]]?.p = LapDash.spot(at: 40 - LapDash.bodyRadius * 2, off: 0)
+        g.driven = [t[0]: 40, t[1]: 40 - LapDash.bodyRadius * 2]
+        t.state.mini = .lapDash(g)
+        for _ in 0..<240 {
+            guard let now = t.game(LapDash.self), now.homeAt.isEmpty else { break }
+            for (k, id) in [t[0], t[1]].enumerated() {
+                guard let p = now.bodies[id]?.p else { continue }
+                // The one behind goes flat out and the one in front doesn't.
+                let way = (LapDash.spot(at: LapDash.place(of: p).s + 40, off: 0) - p).normalized * (k == 0 ? 0.7 : 1)
+                try t.send(.stick(x: way.x, y: way.y, seq: 0), as: id)
+            }
+            t.tick()
+            guard let next = t.game(LapDash.self) else { return XCTFail() }
+            for id in [t[0], t[1]] {
+                let s = LapDash.place(of: next.bodies[id]?.p ?? .zero).s
+                XCTAssertEqual(LapDash.along(from: next.driven[id] ?? 0, to: s), 0, accuracy: 0.01)
+            }
+        }
     }
 
     // MARK: Kick-Off
@@ -219,18 +264,6 @@ final class PartyBoardRoundsTests: XCTestCase {
         for n in 2...6 { XCTAssertTrue(Set(PB.openGames(players: n)).isSuperset(of: [.lapDash, .icingSplat]), "\(n)") }
     }
 
-    func testAWholeSideLeavingEndsIt() {
-        var t = kickOff { _ in }
-        t.advance(1.5)
-        t.leave(t[1])
-        XCTAssertTrue(t.isOver || t.advance(until: { $0.phase != .miniPlay }, limit: 1))
-        var u = kickOff(4) { _ in }
-        u.advance(1.5)
-        u.leave(u[2])
-        u.leave(u[3])
-        XCTAssertTrue(u.advance(until: { $0.phase == .miniResults }, limit: 1))
-    }
-
     // MARK: Rolling Pin
 
     private func pin(_ body: (inout RollingPin) -> Void = { _ in }) -> Table {
@@ -258,6 +291,9 @@ final class PartyBoardRoundsTests: XCTestCase {
         XCTAssertEqual(slid, Vec2(RollingPin.halfWidth - RollingPin.halfSpan, RollingPin.line))
         try t.send(.dash, as: t[2])
         XCTAssertEqual(t.game(RollingPin.self)?.move, .shivering, "a warning first")
+        guard case let .rollingPin(v)? = t.view.mini?.view else { return XCTFail() }
+        XCTAssertFalse(v.ready)
+        XCTAssertEqual(v.most, RollingPin.startHearts(runners: 3))
         t.advance(RollingPin.windup + 0.1)
         XCTAssertEqual(t.game(RollingPin.self)?.move, .rolling)
         t.advance(1.3)
@@ -353,5 +389,42 @@ final class PartyBoardRoundsTests: XCTestCase {
             for j in 0..<3 { drawn = match.frame(at: at + Double(j) * 0.016, dt: 0.016, me: me, stick: .zero)?.things.first?.p ?? drawn }
         }
         XCTAssertEqual(drawn.y, -100 * (29 * 0.05 + 0.032) + 60, accuracy: 5)
+    }
+
+    /// Everyone running from the pin sees it where it is, with whoever is on it.
+    func testThePinIsDrawnWhereItIsNow() {
+        let me = PlayerID("me"), solo = PlayerID("solo")
+        var motion = MiniMotion(.rollingPin), drawn = Vec2.zero, rider = Vec2.zero
+        for k in 0..<16 {
+            let at = Double(k) * 0.05, pin = Vec2(0, 90 - 176 * max(0, at - 0.2))
+            var frame = MiniFrame(bodies: [.init(id: me, p: Vec2(60, 0)), .init(id: solo, p: pin)], things: [.init(id: 0, p: pin)])
+            frame.rider = solo
+            motion.insert(frame, tick: k, at: at)
+            for j in 0..<3 {
+                guard let now = motion.frame(at: at + Double(j) * 0.016, dt: 0.016, me: me, stick: .zero) else { continue }
+                (drawn, rider) = (now.things[0].p, now.body(solo)?.p ?? .zero)
+            }
+        }
+        XCTAssertEqual(drawn.y, 90 - 176 * (15 * 0.05 + 0.032 - 0.2), accuracy: 9)
+        XCTAssertEqual(rider, drawn)
+    }
+
+    /// While they cheer a goal my thumb counts for nothing here either, and I line up with everyone else.
+    func testMyThumbRestsWhileTheyCheer() {
+        let me = PlayerID("me")
+        var motion = MiniMotion(.kickOff), p = Vec2.zero
+        func play(_ ticks: Range<Int>, at spot: Vec2, isStopped: Bool) {
+            for k in ticks {
+                var frame = MiniFrame(bodies: [.init(id: me, p: spot)], things: [.init(id: 0, p: .zero)])
+                frame.isStopped = isStopped
+                motion.insert(frame, tick: k, at: Double(k) * 0.05)
+                for j in 0..<3 { p = motion.frame(at: Double(k) * 0.05 + Double(j) * 0.016, dt: 0.016, me: me, stick: Vec2(1, 0))?.body(me)?.p ?? p }
+            }
+        }
+        play(0..<20, at: Vec2(20, 0), isStopped: true)
+        XCTAssertEqual(p.distance(to: Vec2(20, 0)), 0, accuracy: 1)
+        XCTAssertFalse(motion.dash(stick: .zero, at: 1))
+        play(20..<21, at: Vec2(0, 30), isStopped: false)
+        XCTAssertLessThan(p.distance(to: Vec2(0, 30)), 6)
     }
 }

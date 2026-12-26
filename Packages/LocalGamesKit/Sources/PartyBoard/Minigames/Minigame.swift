@@ -37,7 +37,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .noodleTug: return "Two teams, one noodle. Tap fast to pull the knot over your line."
         case .lapDash: return "Three laps round the loaf. Peppers make you fast and butter makes you spin. First one home wins."
         case .icingSplat: return "Ice the biscuit in your colour, over everyone else's. Splat throws a dollop that trips up rivals. Most icing wins."
-        case .kickOff: return "Get the tomato into the far goal. Kick when you're close to it. First to three goals wins."
+        case .kickOff: return "Get the tomato into the far goal. Kick when you're close to it. First to three goals wins, or whoever is ahead when time is up."
         case .rollingPin: return "Run round the rolling pin or hop over it. If anyone has a heart left at the end, all of you win."
         case .cakeClimb: return "Race to the top and hop over the cherries. First one up wins a golden spoon. If you're behind, you start higher."
         }
@@ -50,7 +50,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     public var teamHowTo: String {
         switch self {
         case .crumbGrab: return "Pick up crumbs with your team. All your piles count together."
-        case .icingSplat: return "Ice the biscuit with your partner, over the other team's. Splat throws a dollop that trips them up. Most icing wins."
+        case .icingSplat: return "Ice the biscuit with your team, over the other team's. Splat throws a dollop that trips them up. Most icing wins."
         case .plateShove, .peaDodge, .noodleTug, .cakeClimb, .lapDash, .kickOff, .rollingPin: return howTo
         }
     }
@@ -75,7 +75,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     }
 
     /// The one the others play against has another.
-    var soloButton: Button? { self == .rollingPin ? Button(title: "Roll", symbol: "arrow.up.arrow.down", cooldown: RollingPin.windup + RollingPin.rest) : button }
+    var soloButton: Button? { self == .rollingPin ? Button(title: "Roll", symbol: "arrow.up.arrow.down", cooldown: 0.3) : button }
 
     var button: Button? {
         switch self {

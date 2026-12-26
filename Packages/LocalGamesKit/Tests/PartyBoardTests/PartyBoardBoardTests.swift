@@ -192,12 +192,19 @@ final class PartyBoardBoardTests: XCTestCase {
         }
     }
 
-    func testATapTooSoonLosesAndNobodyCanSayTheyWereFasterThanTheyWere() throws {
+    func testATapTooSoonLosesAndNobodyIsFasterThanAPersonCanBe() throws {
         var t = try duel()
+        // The finger that picked the rival may still be there.
+        try t.send(.draw(nil), as: t[0])
+        try t.send(.draw(nil), as: t[1])
+        XCTAssertEqual(t.state.phase, .duel)
+        XCTAssertEqual(t.state.duel?.times, [:])
+        t.advance(PB.duelSettle + 0.05)
         try t.send(.draw(nil), as: t[0])
         XCTAssertEqual(t.state.note?.title, "{A} tapped too soon")
         XCTAssertEqual(t.state.racer(t[0]).crumbs, 0)
         t = try duel()
+        t.advance(PB.duelSettle + 0.05)
         try t.send(.draw(250), as: t[1])
         XCTAssertEqual(t.state.note?.title, "{B} tapped too soon", "no word yet, whatever the phone says")
         t = try duel()
@@ -469,12 +476,18 @@ final class PartyBoardBoardTests: XCTestCase {
         let ids = ["a", "b", "c", "d"].map { PlayerID($0) }
         func out(_ s: Double) -> MiniOutcome { MiniOutcome(score: s, detail: "", failed: s == 0) }
         let lines = PB.rank([ids[0]: out(9), ids[1]: out(5), ids[2]: out(0), ids[3]: out(6)],
-                            teams: [[ids[0], ids[2]], [ids[1], ids[3]]])
+                            teams: [[ids[0], ids[2]], [ids[1], ids[3]]], addsUp: true)
         XCTAssertEqual(lines.map(\.player), [ids[1], ids[3], ids[0], ids[2]])
         XCTAssertEqual(lines.map(\.place), [1, 1, 2, 2])
         XCTAssertEqual(lines.map(\.crumbs), [10, 10, 3, 3])
-        let draw = PB.rank([ids[0]: out(4), ids[1]: out(4)], teams: [[ids[0]], [ids[1]]])
+        let draw = PB.rank([ids[0]: out(4), ids[1]: out(4)], teams: [[ids[0]], [ids[1]]], addsUp: true)
         XCTAssertEqual(draw.map(\.crumbs), [6, 6])
+        // A side's own score counts the same with one of them gone, and a side with nobody left loses.
+        let short = PB.rank([ids[0]: out(3), ids[1]: out(2), ids[3]: out(2)], teams: [[ids[0], ids[2]], [ids[1], ids[3]]], addsUp: false)
+        XCTAssertEqual(short.map(\.player), [ids[0], ids[1], ids[3]])
+        XCTAssertEqual(short.map(\.place), [1, 2, 2])
+        let alone = PB.rank([ids[0]: out(0), ids[2]: out(0)], teams: [[ids[0], ids[2]], [ids[1], ids[3]]], addsUp: false)
+        XCTAssertEqual(alone.map(\.place), [1, 1])
     }
 
     func testMinigamesTakeTurns() {

@@ -22,7 +22,7 @@ struct StagePerson {
     private var figure: Entity?
     private var state: ToyFigureState?
     private var look: AvatarLook?
-    private let ring: Entity
+    private var ring: Entity
     private let shadow: Entity
     /// Butter on their hands, while Butterfingers is on them.
     private let butter: Entity
@@ -50,6 +50,15 @@ struct StagePerson {
         butter.isEnabled = false
         root.name = "person"
         for e in [ring, shadow, body, butter] { root.addChild(e) }
+    }
+
+    /// Puts a ring in another colour at their feet: their team's.
+    mutating func wear(_ colour: HexColor) {
+        let new = MapProps.ring(radius: 3.5, width: 0.7, colour: colour)
+        (new.position, new.scale, new.isEnabled) = (ring.position, ring.scale, ring.isEnabled)
+        ring.removeFromParent()
+        root.addChild(new)
+        ring = new
     }
 
     static func palette(_ player: PlayerInfo) -> ToyFigurePalette {

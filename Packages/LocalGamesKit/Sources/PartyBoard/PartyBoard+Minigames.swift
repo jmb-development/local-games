@@ -129,7 +129,7 @@ extension PartyBoard {
             return []
         }
         let outcomes = mini.game.outcomes()
-        state.miniResults = state.teams.map { rank(outcomes, teams: $0) } ?? rank(outcomes, order: state.active)
+        state.miniResults = state.teams.map { rank(outcomes, teams: $0, addsUp: mini.kind == .crumbGrab) } ?? rank(outcomes, order: state.active)
         for line in state.miniResults {
             state.racers[line.player]?.crumbs += line.crumbs
             if line.place == 1 { state.racers[line.player]?.minigameWins += 1 }   // a non-score never places 1st
@@ -173,9 +173,12 @@ extension PartyBoard {
         return lines
     }
 
-    /// Two teams: their members' scores added up decide, and everyone on a team is paid the same.
-    static func rank(_ outcomes: [PlayerID: MiniOutcome], teams: [[PlayerID]]) -> [MiniResultLine] {
-        let totals = teams.map { $0.reduce(0) { $0 + (outcomes[$1].map { $0.failed ? 0 : $0.score } ?? 0) } }
+    /// Two teams: everyone on one is paid the same. Their members' own scores are added up (`addsUp`), or each already has the
+    /// whole team's, which doesn't count for less when one of them has left. A team with nobody left loses.
+    static func rank(_ outcomes: [PlayerID: MiniOutcome], teams: [[PlayerID]], addsUp: Bool) -> [MiniResultLine] {
+        let scores = teams.map { $0.compactMap { outcomes[$0] }.map { $0.failed ? 0 : $0.score } }
+        let isAlone = scores.filter { !$0.isEmpty }.count == 1
+        let totals = scores.map { isAlone ? ($0.isEmpty ? 0 : 1) : addsUp ? $0.reduce(0, +) : $0.max() ?? 0 }
         let best = totals.max() ?? 0
         let draw = Set(totals).count == 1, pay = teamPayout
         return teams.indices.sorted { totals[$0] > totals[$1] }.flatMap { t in

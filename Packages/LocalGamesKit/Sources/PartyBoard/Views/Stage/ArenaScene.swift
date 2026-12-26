@@ -28,7 +28,9 @@ final class ArenaScene {
     /// Scene units to the host's.
     static let scale = 0.5
 
+    /// Known from the first thing heard, which can be before `setUp`.
     private var kind: MinigameKind?
+    private var isBuilt = false
     private var motion = MiniMotion(.noodleTug)
     private var panel: PartyBoard.MiniPanel?
     private var phase = PartyBoard.Phase.miniIntro
@@ -55,9 +57,12 @@ final class ArenaScene {
     private var floor: Entity?
     private var warning: Entity?
     /// Icing Splat: what is on each patch and since when, and each side's colour.
-    private var icing: [(side: Int, holder: Entity?, since: Double)] = []
+    private var icing: [(side: Int, since: Double)] = []
     private var colours: [Int: HexColor] = [:]
-    private var icingModels: [Int: Entity] = [:]
+    /// Each side's icing, one patch drawn in many places at once; nil where it couldn't be made.
+    private var coats: [Int: LowLevelInstanceData?] = [:]
+    /// The teams whose colours people have at their feet.
+    private var teams: [[PlayerID]] = []
     /// Lap Dash: which way each tin was last heading.
     private var headings: [PlayerID: Double] = [:]
     /// Kick-Off: drawn turned round for the side whose goal is at the back, the score so far, and who is cheering.
@@ -74,9 +79,9 @@ final class ArenaScene {
     // MARK: Building
 
     func setUp(_ kind: MinigameKind) {
-        guard self.kind == nil else { return }
-        self.kind = kind
-        motion = MiniMotion(kind)
+        guard !isBuilt else { return }
+        isBuilt = true
+        play(kind)
         root.addChild(KitchenProps.skyDome(radius: 2400))
         KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 170, cameraYaw: 0)
         root.addChild(ArenaScenery.build(kind))
@@ -105,6 +110,15 @@ final class ArenaScene {
         if kind == .noodleTug { layNoodle() }
         spring.jump(to: view(of: nil))
     }
+
+    private func play(_ kind: MinigameKind) {
+        guard self.kind == nil else { return }
+        self.kind = kind
+        motion = MiniMotion(kind)
+    }
+
+    /// The strip's two colours (`MiniStrip`).
+    static func colour(ofTeam k: Int) -> HexColor { (k == 0 ? DesignTokens.Accent.tomato : DesignTokens.Accent.duckEgg).light }
 
     private func layFloor() {
         let iron = KitchenPalette.castIron
@@ -158,6 +172,7 @@ final class ArenaScene {
     func apply(_ panel: PartyBoard.MiniPanel, phase: PartyBoard.Phase) {
         self.panel = panel
         self.phase = phase
+        play(panel.kind)
         guard let view = panel.view else { return }
         if case let .noodleTug(v) = view {
             seat(v.teams.flatMap { $0 })
@@ -170,13 +185,23 @@ final class ArenaScene {
             if let count = body.count, let before = lastCounts[body.id], count != before, phase == .miniPlay { counted(body.id, count, before) }
             lastCounts[body.id] = body.count
         }
-        if case let .kickOff(v) = view { goals(v) }
+        var sides = panel.kind == .rollingPin ? [] : panel.teams ?? []
+        if case let .kickOff(v) = view {
+            goals(v)
+            sides = v.teams
+        }
+        if sides != teams {
+            teams = sides
+            for (k, side) in sides.enumerated() { for id in side { people[id]?.wear(Self.colour(ofTeam: k)) } }
+        }
         if case let .rollingPin(v) = view {
             solo = v.solo
             if solo != nil, solo == me { motion.isSolo = true }
         }
         if case let .icingSplat(v) = view, colours.isEmpty {
-            for body in v.bodies where colours[body.side] == nil { colours[body.side] = PlayerTint(index: partyPlayer(body.id, in: players).colorIndex).hex }
+            for body in v.bodies where colours[body.side] == nil {
+                colours[body.side] = panel.teams == nil ? PlayerTint(index: partyPlayer(body.id, in: players).colorIndex).hex : Self.colour(ofTeam: body.side - 1)
+            }
         }
     }
 
@@ -206,6 +231,7 @@ final class ArenaScene {
         for id in ids where people[id] == nil {
             var person = StagePerson(partyPlayer(id, in: players), at: .zero)
             if kind == .lapDash { person.ride(RoundScenery.tin(PlayerTint(index: partyPlayer(id, in: players).colorIndex).hex)) }
+            if let k = teams.firstIndex(where: { $0.contains(id) }) { person.wear(Self.colour(ofTeam: k)) }
             people[id] = person
             root.addChild(person.root)
             needsDressing = true
@@ -233,7 +259,7 @@ final class ArenaScene {
     // MARK: Each frame
 
     func update(delta: Double) {
-        guard kind != nil else { return }
+        guard isBuilt else { return }
         let dt = min(max(delta, 0), 0.1)
         time += dt
         guard let panel, let view = panel.view else { return }
@@ -274,6 +300,8 @@ final class ArenaScene {
             }
             var spot = SIMD3<Double>(body.p.x * across, 0, body.p.y * across)
             let before = person.position
+            // Home: from where I am now back to a tenth of a second ago, like the others, without a jump.
+            if live != nil, kind == .lapDash, body.id == me, body.place > 0, speeds[body.id] != nil { spot = before + (spot - before) * (1 - exp(-6 * dt)) }
             if live == nil, speeds[body.id] != nil { spot = before + (spot - before) * (1 - exp(-8 * dt)); spot.y = 0 }
             var v = speeds[body.id] ?? .zero
             if dt > 0, speeds[body.id] != nil {
@@ -304,7 +332,12 @@ final class ArenaScene {
             } else if body.hit {
                 going = .dazed
             }
-            let ground = kind == .rollingPin ? overPin(body, &spot) : 0
+            var ground = kind == .rollingPin ? overPin(body, &spot) : 0
+            if kind == .icingSplat {
+                // On the icing, so the ring at their feet shows.
+                ground = 0.85
+                spot.y += ground
+            }
             let floor = kind == .cakeClimb ? climb(body, &spot, from: before, isNew: speeds[body.id] == nil, dt: dt) : 0
             speeds[body.id] = v
             people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me, ground: floor + ground)
@@ -391,30 +424,52 @@ final class ArenaScene {
         return min(max(turn * 0.55, -0.3), 0.3)
     }
 
+    /// A patch without this side's icing has it far under the counter.
+    private static let nowhere = Transform(scale: SIMD3<Float>(repeating: 0.001), rotation: simd_quatf(angle: 0, axis: [0, 1, 0]), translation: [0, -400, 0]).matrix
+
     /// Icing goes on with a little swell, over whatever was there.
     private func updateIcing(_ now: MiniFrame) {
         let marks = now.patches.utf8, side = IcingSplat.side
         guard marks.count == side * side else { return }
-        if icing.isEmpty { icing = Array(repeating: (0, nil, -10), count: side * side) }
+        if icing.isEmpty { icing = Array(repeating: (0, -10), count: side * side) }
+        var changes: [Int: [(patch: Int, place: simd_float4x4)]] = [:]
         for (k, mark) in marks.enumerated() {
             let owner = Int(mark) - 48
             if owner != icing[k].side {
-                icing[k].holder?.removeFromParent()
-                let model = icingModels[owner] ?? RoundScenery.icing((colours[owner] ?? KitchenPalette.chalk).mixed(with: KitchenPalette.chalk, amount: 0.12))
-                icingModels[owner] = model
-                let e = model.clone(recursive: true), p = IcingSplat.middle(k)
-                // Never two at one height, so they don't flicker where they meet.
-                e.position = [Float(p.x * Self.scale), Float((k * 7) % 11) * 0.012, Float(p.y * Self.scale)]
-                e.orientation = simd_quatf(angle: Float(k), axis: [0, 1, 0])
-                root.addChild(e)
-                icing[k] = (owner, e, time)
+                if icing[k].side > 0 { changes[icing[k].side, default: []].append((k, Self.nowhere)) }
+                icing[k] = (owner, time)
             }
             let age = time - icing[k].since
-            if age < 0.4, let e = icing[k].holder {
-                let t = Float(min(age / 0.22, 1)), wide = 0.35 + 0.65 * t + 0.18 * sin(t * .pi)
-                e.scale = [wide, 0.5 + 0.5 * t + 0.6 * sin(t * .pi), wide]
+            guard owner > 0, age < 0.4 else { continue }
+            let t = Float(min(age / 0.22, 1)), swell = sin(t * .pi), wide = 0.35 + 0.65 * t + 0.18 * swell, p = IcingSplat.middle(k)
+            // Never two at one height, so they don't flicker where they meet.
+            let at = SIMD3<Float>(Float(p.x * Self.scale), Float((k * 7) % 11) * 0.012, Float(p.y * Self.scale))
+            let place = Transform(scale: [wide, 0.5 + 0.5 * t + 0.6 * swell, wide], rotation: simd_quatf(angle: Float(k), axis: [0, 1, 0]), translation: at)
+            changes[owner, default: []].append((k, place.matrix))
+        }
+        for (owner, list) in changes {
+            coat(owner)?.withMutableTransforms { all in
+                for change in list { all[change.patch] = change.place }
             }
         }
+    }
+
+    /// One side's icing: a place for every patch, all of them nowhere to begin with.
+    private func coat(_ owner: Int) -> LowLevelInstanceData? {
+        if let made = coats[owner] { return made }
+        coats[owner] = .some(nil)
+        let count = IcingSplat.side * IcingSplat.side, half = Float(IcingSplat.half * Self.scale) + 6
+        let model = RoundScenery.icing((colours[owner] ?? KitchenPalette.chalk).mixed(with: KitchenPalette.chalk, amount: 0.12))
+        guard let patch = model.children.first as? ModelEntity, let mesh = patch.model?.mesh, let data = try? LowLevelInstanceData(instanceCount: count) else { return nil }
+        data.withMutableTransforms { all in
+            for k in 0..<count { all[k] = Self.nowhere }
+        }
+        let bounds = BoundingBox(min: [-half, -1, -half], max: [half, 4, half])
+        guard let many = try? MeshInstancesComponent(mesh: mesh, modelID: mesh.contents.models.first?.id, instances: data, bounds: bounds) else { return nil }
+        patch.components.set(many)
+        root.addChild(model)
+        coats[owner] = data
+        return data
     }
 
     private func updateThings(_ now: MiniFrame, dt: Double) {

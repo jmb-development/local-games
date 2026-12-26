@@ -170,6 +170,8 @@ private struct MiniStrip: View {
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
     }
 
+    private var mostHearts: Int { if case let .rollingPin(v)? = panel.view { v.most } else { PeaDodge.lives } }
+
     private func side(_ v: KickOff.View, _ team: Int, _ frame: MiniFrame?) -> some View {
         HStack(spacing: 4) {
             ForEach(v.teams[team], id: \.self) { id in cell(id, frame?.body(id)) }
@@ -201,7 +203,7 @@ private struct MiniStrip: View {
                 Text("\(body?.count ?? 0)%").font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             } else if panel.kind == .peaDodge || panel.kind == .plateShove || panel.kind == .rollingPin, body?.count != nil {
                 HStack(spacing: 1) {
-                    ForEach(0..<(panel.kind == .rollingPin ? RollingPin.startHearts(runners: players.count - 1) : PeaDodge.lives), id: \.self) { k in
+                    ForEach(0..<(panel.kind == .rollingPin ? mostHearts : PeaDodge.lives), id: \.self) { k in
                         Image(systemName: k < (body?.count ?? 0) ? "heart.fill" : "heart")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(AppTheme.Accent.tomato)
@@ -303,7 +305,7 @@ private struct MiniControls: View {
                         .fontDesign(.rounded)
                     }
                     .buttonStyle(.hudControl(fill: tint, size: AppTheme.HUD.mainActionSize, surface: .solid))
-                    .opacity(recovering ? 0.5 : 1)
+                    .opacity(recovering || !isReady ? 0.5 : 1)
                     .frame(maxWidth: .infinity)
                 }
             }
@@ -314,8 +316,11 @@ private struct MiniControls: View {
 
     private var isSolo: Bool { if case let .rollingPin(v)? = panel.view { v.solo == context.me } else { false } }
 
+    /// The pin is lying there to be sent off. Everyone else's button only has its own rest.
+    private var isReady: Bool { if case let .rollingPin(v)? = panel.view, v.solo == context.me { v.ready } else { true } }
+
     private func press(_ button: MinigameKind.Button) {
-        guard scene.dash() else { return }
+        guard isReady, scene.dash() else { return }
         dashes += 1
         context.send(.dash)
         withAnimation(.easeOut(duration: 0.1)) { recovering = true }
@@ -430,7 +435,7 @@ private struct MiniResultsCard: View {
         if panel.teams != nil, Set(panel.results.map(\.place)).count == 1 { return "It's a draw" }
         if winners.isEmpty { return "Nobody scored" }
         if winners.contains(me) { return winners.count > 1 && panel.teams != nil ? "Your team won!" : winners.count > 1 ? "You shared the win" : "You won!" }
-        if panel.teams != nil { return "The other team won" }
+        if panel.teams != nil, winners.count > 1 { return panel.kind == .rollingPin ? "The others won" : "The other team won" }
         guard winners.count == 1, let first = winners.first else { return "Shared by \(winners.count) players" }
         return "\(partyPlayer(first, in: players).name) won"
     }

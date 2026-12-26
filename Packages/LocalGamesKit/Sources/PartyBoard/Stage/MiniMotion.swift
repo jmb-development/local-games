@@ -39,6 +39,10 @@ public struct MiniFrame: Equatable, Sendable {
     public var radius = 100.0
     /// Icing Splat: a digit for each patch.
     public var patches = ""
+    /// Kick-Off: they are cheering a goal, and nobody's thumb counts.
+    public var isStopped = false
+    /// Rolling Pin: who is on it.
+    public var rider: PlayerID?
 
     public init(bodies: [Body] = [], things: [Thing] = [], radius: Double = 100, patches: String = "") {
         self.bodies = bodies
@@ -76,11 +80,13 @@ public struct MiniFrame: Equatable, Sendable {
         case let .kickOff(v):
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), dashing: $0.kick) },
                       things: v.ball.count == 2 ? [Thing(id: 0, p: at(v.ball[0], v.ball[1]))] : [])
+            isStopped = v.goal != nil
         case let .rollingPin(v):
             let pin = at(v.x, v.y)
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), out: $0.hearts <= 0, hit: $0.safe && !$0.down, dashing: $0.hop, down: $0.down, count: $0.hearts) }
                         + (v.solo.map { [Body(id: $0, p: pin, dashing: v.move != .lying)] } ?? []),
                       things: [Thing(id: 0, p: pin, gold: v.move == .shivering)])
+            rider = v.solo
         case .noodleTug: return nil
         }
     }
@@ -131,14 +137,17 @@ public struct MiniMotion: Sendable {
     public var isSolo = false {
         didSet { if isSolo, let own = soloLegs { (legs, soloLegs) = (own, nil) } }
     }
+    /// I have just sent the pin off: it stays put until the host has it going.
+    private var stillUntil = -10.0
     private var buffer = SnapshotBuffer<MiniFrame>(capacity: 24, delay: 0.1, tickInterval: 1 / PartyBoard.ticksPerSecond, adaptive: .standard)
     private var mine: Mover?
     /// Where my character has been drawn lately, oldest first.
     private var trail: [Vec2] = []
     private var dashed = -10.0
-    private var isDown = false
-    /// Kick-Off's tomato, drawn where it is now like I am, not where it was: where it was last drawn.
-    private var chasesBall = false
+    private var isDown = false, wasStopped = false
+    /// The one thing everyone goes by, Kick-Off's tomato or the rolling pin: drawn where it is now like I am, not where it was.
+    /// How far it can go in a second, and where it was last drawn.
+    private var chase: Double?
     private var ball: Vec2?
 
     public init(_ kind: MinigameKind) {
@@ -156,10 +165,11 @@ public struct MiniMotion: Sendable {
         case .kickOff:
             legs = Legs(maxSpeed: KickOff.maxSpeed, accel: KickOff.accel, hold: { KickOff.hold(&$0, radius: KickOff.bodyRadius, bounce: 0) },
                         cooldown: KickOff.cooldown, burst: 0.3)
-            chasesBall = true
+            chase = KickOff.power
         case .rollingPin:
             legs = Legs(maxSpeed: RollingPin.maxSpeed, accel: RollingPin.accel, hold: RollingPin.holdRunner, cooldown: RollingPin.hopCooldown, burst: RollingPin.hopSeconds)
             soloLegs = Legs(maxSpeed: RollingPin.slideSpeed, accel: RollingPin.slideAccel, hold: RollingPin.holdPin, cooldown: 0.3, burst: 0)
+            chase = RollingPin.rollSpeed * (1 + RollingPin.hurry)
         case .noodleTug: legs = nil
         }
     }
@@ -171,8 +181,9 @@ public struct MiniMotion: Sendable {
     /// Bumper Pan's Dash, the Cake Climb's Hop, Icing Splat's Splat and Kick-Off's Kick, felt at once; the host decides what it hits. False while it is still
     /// recovering.
     public mutating func dash(stick: Vec2, at time: Double) -> Bool {
-        guard let legs, time - dashed >= legs.cooldown, let m = mine, !isDown else { return false }
+        guard let legs, time - dashed >= legs.cooldown, let m = mine, !isDown, !wasStopped else { return false }
         dashed = time
+        if isSolo { stillUntil = time + 0.5 }
         if legs.lunges { mine?.v = PlateShove.dashed(m.v, stick: stick, at: m.p) }
         return true
     }
@@ -190,15 +201,30 @@ public struct MiniMotion: Sendable {
         frame.bodies[k].place = latest.place
         frame.bodies[k].down = latest.down
         isDown = latest.down
-        if chasesBall { drawBall(&frame, dt: dt) }
+        if let chase, !isSolo {
+            drawBall(&frame, top: chase, dt: dt)
+            if let rider = frame.rider, let p = ball {
+                // Whoever is on it goes with it, and whoever it rolls over is under it when it does.
+                for i in frame.bodies.indices {
+                    if frame.bodies[i].id == rider { frame.bodies[i].p = p } else if let now = buffer.latestSnapshot?.body(frame.bodies[i].id) { frame.bodies[i].down = now.down }
+                }
+            }
+        }
+        let isStopped = buffer.latestSnapshot?.isStopped ?? false
+        if wasStopped, !isStopped {
+            // Everyone has lined up again.
+            mine = nil
+            trail = []
+        }
+        wasStopped = isStopped
         guard !latest.out, latest.place == 0 else {
             mine = nil
             trail = []
             return frame
         }
         var m = mine ?? Mover(p: latest.p)
-        if latest.down {
-            // Knocked down: I go where the host has me going, whatever my thumb says.
+        if latest.down || isStopped {
+            // Knocked down, or a goal: I go where the host has me going, whatever my thumb says.
             m.v = velocity(of: me)
             m.p += m.v * dt
         } else {
@@ -208,6 +234,7 @@ public struct MiniMotion: Sendable {
         }
         m.v *= max(0, 1 - legs.drag * dt)
         if isSolo {
+            if time < stillUntil { (m.p, m.v) = (mine?.p ?? m.p, .zero) }
             m.p.y = frame.bodies[k].p.y
             if latest.dashing {
                 m.p.x = latest.p.x
@@ -243,14 +270,14 @@ public struct MiniMotion: Sendable {
         return frame
     }
 
-    /// Carries the tomato on from the tenth-of-a-second-old moment the others are drawn at to now, easing over its bounces.
-    private mutating func drawBall(_ frame: inout MiniFrame, dt: Double) {
+    /// Carries the tomato or the pin on from the tenth-of-a-second-old moment the others are drawn at to now, easing over its bounces.
+    private mutating func drawBall(_ frame: inout MiniFrame, top: Double, dt: Double) {
         let last = buffer.entries.suffix(2)
         guard let i = frame.things.indices.first, last.count == 2, let a = last.first, let b = last.last, b.tick > a.tick,
               let from = a.snapshot.things.first?.p, let to = b.snapshot.things.first?.p else { return ball = nil }
         let v = (to - from) / (Double(b.tick - a.tick) / PartyBoard.ticksPerSecond)
         // Back on the spot after a goal: straight there.
-        guard v.length < KickOff.power * 1.5 else { return ball = to }
+        guard v.length < top * 1.5 else { return ball = to }
         let goal = to + v * 0.03, was = ball ?? goal
         ball = was.distance(to: goal) > 60 ? goal : was + v * dt + (goal - was - v * dt) * (1 - exp(-16 * dt))
         if let ball { frame.things[i].p = ball }

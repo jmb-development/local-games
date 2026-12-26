@@ -36,6 +36,8 @@ public struct RollingPin: Minigame {
     public var pin: Mover
     /// Which end it lies at or is making for: 1 is the near one (+y).
     public var end = 1.0
+    /// The hearts they started with.
+    public var most = 3
     public var move = Move.lying
     /// When what it is doing began.
     public var since = 0.0
@@ -55,9 +57,10 @@ public struct RollingPin: Minigame {
         self.solo = solo
         self.runners = runners
         pin = Mover(p: Vec2(0, Self.line))
+        most = Self.startHearts(runners: runners.count)
         for (k, id) in runners.enumerated() {
             bodies[id] = Mover(p: Vec2((Double(k) - Double(runners.count - 1) / 2) * 30, -20 - Double(k % 2) * 24))
-            hearts[id] = Self.startHearts(runners: runners.count)
+            hearts[id] = most
         }
     }
 
@@ -76,7 +79,7 @@ public struct RollingPin: Minigame {
         if player == solo {
             switch input {
             case let .stick(s, seq): pin.setStick(s, seq: seq)
-            case .dash: if move == .lying, elapsed >= since + Self.rest / Self.pace(at: elapsed) { set(.shivering, elapsed) }
+            case .dash: if isReady(elapsed) { set(.shivering, elapsed) }
             default: throw GameError("Use the stick and Roll")
             }
             return
@@ -92,6 +95,9 @@ public struct RollingPin: Minigame {
         default: throw GameError("Use the stick and Hop")
         }
     }
+
+    /// It can be sent off again.
+    private func isReady(_ elapsed: Double) -> Bool { move == .lying && elapsed >= since + Self.rest / Self.pace(at: elapsed) }
 
     private mutating func set(_ move: Move, _ elapsed: Double) {
         self.move = move
@@ -204,7 +210,11 @@ public struct RollingPin: Minigame {
         public var x: Int
         public var y: Int
         public var move: Move
-        enum CodingKeys: String, CodingKey { case solo = "o", bodies = "b", x, y, move = "m" }
+        /// The pin can be sent off.
+        public var ready: Bool
+        /// The hearts everyone started with.
+        public var most: Int
+        enum CodingKeys: String, CodingKey { case solo = "o", bodies = "b", x, y, move = "m", ready = "r", most = "n" }
     }
 
     func view(elapsed: TimeInterval, final: Bool) -> MiniView {
@@ -216,7 +226,7 @@ public struct RollingPin: Minigame {
                          down: elapsed < (downUntil[id] ?? -1), safe: elapsed < (safeUntil[id] ?? -1))
                 }
             },
-            x: MiniMath.q(pin.p.x), y: MiniMath.q(pin.p.y), move: move))
+            x: MiniMath.q(pin.p.x), y: MiniMath.q(pin.p.y), move: move, ready: isReady(elapsed), most: most))
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? { MiniPrivate(value: nil, done: outAt[player] != nil) }

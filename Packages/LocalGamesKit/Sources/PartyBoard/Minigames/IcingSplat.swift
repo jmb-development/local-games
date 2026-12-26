@@ -133,7 +133,7 @@ public struct IcingSplat: Minigame {
         dollops.removeAll { $0.by == player }
     }
 
-    func isFinished(elapsed: TimeInterval) -> Bool { order.count < 2 && elapsed > 1 }
+    func isFinished(elapsed: TimeInterval) -> Bool { sides.filter { !$0.isEmpty }.count < 2 && elapsed > 1 }
 
     /// How much of the biscuit each side has, in patches.
     func covered(_ team: Int) -> Int { patches.reduce(0) { $0 + ($1 == team + 1 ? 1 : 0) } }

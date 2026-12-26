@@ -126,12 +126,12 @@ public struct LapDash: Minigame {
     }
 
     mutating func tick(dt: TimeInterval, elapsed: TimeInterval, rng: inout GameRNG) {
+        let live = racing, before = bodies.mapValues { Self.place(of: $0.p).s }
         for id in order {
             guard var m = bodies[id] else { continue }
-            let before = Self.place(of: m.p).s
             if homeAt[id] != nil {
                 // Rolls on round by itself, out of everyone's way.
-                let ahead = Self.spot(at: before + 26, off: -Self.width / 2 + Self.bodyRadius) - m.p
+                let ahead = Self.spot(at: (before[id] ?? 0) + 26, off: -Self.width / 2 + Self.bodyRadius) - m.p
                 m.v += (ahead.normalized * 52 - m.v) * min(1, 4 * dt)
                 m.p += m.v * dt
                 Self.hold(&m)
@@ -147,17 +147,7 @@ public struct LapDash: Minigame {
             }
             Self.hold(&m)
             bodies[id] = m
-            let step = Self.along(from: before, to: Self.place(of: m.p).s), was = driven[id] ?? 0
-            driven[id] = was + step
-            let finish = Self.length * Double(Self.laps)
-            if was + step >= finish {
-                // By when they crossed the line, never two at once: only one can win.
-                var when = elapsed - (step > 0 ? dt * (was + step - finish) / step : 0)
-                while homeAt.values.contains(when) { when += 1e-6 }
-                homeAt[id] = when
-            }
         }
-        let live = racing
         for i in live.indices {
             for j in live.indices.dropFirst(i + 1) {
                 guard var a = bodies[live[i]], var b = bodies[live[j]] else { continue }
@@ -171,7 +161,16 @@ public struct LapDash: Minigame {
             guard var m = bodies[id] else { continue }
             Self.hold(&m)
             bodies[id] = m
-            let p = m.p
+            // How far it has come this tick, shoves and all: whoever is ahead on the tray is ahead in the race.
+            let p = m.p, step = Self.along(from: before[id] ?? 0, to: Self.place(of: p).s), was = driven[id] ?? 0, finish = Self.length * Double(Self.laps)
+            driven[id] = was + step
+            if was + step >= finish {
+                // By when they crossed the line, never two at once: only one can win.
+                var when = elapsed - (step > 0 ? dt * (was + step - finish) / step : 0)
+                while homeAt.values.contains(when) { when += 1e-6 }
+                homeAt[id] = when
+                continue
+            }
             if elapsed >= (safeUntil[id] ?? 0), butter.contains(where: { $0.distance(to: p) < Self.bodyRadius + Self.butterRadius }) {
                 spinUntil[id] = elapsed + Self.spinSeconds
                 safeUntil[id] = elapsed + Self.safeSeconds
