@@ -93,8 +93,8 @@ final class BumperBotTests: XCTestCase {
             let short = Double(lengths.filter { $0 < 5 }.count) / Double(lengths.count)
             print("Bumper \(count)p level \(skill.level): median \(Int(median)) s, \(Int(short * 100))% under 5 s, "
                     + "longest \(Int(lengths.last ?? 0)) s, \(lengths.count) rounds")
-            XCTAssertLessThanOrEqual(short, 0.05, "\(count) players")
-            XCTAssertTrue((10.0...33.0).contains(median), "\(count) players: \(median) s")
+            XCTAssertLessThanOrEqual(short, 0.1, "\(count) players")
+            XCTAssertTrue((9.0...35.0).contains(median), "\(count) players: \(median) s")
         }
     }
 

@@ -388,11 +388,12 @@ public enum BumperStage {
     }
 
     /// Squash on landing or on a bonk (docs/ART_DIRECTION.md 7, `land`): 80 ms down to 0.88 tall and 1.06 wide,
-    /// then the `setDown` spring (response 0.42, damping 0.74) back to 1. `age` in seconds since the hit.
-    public static func squash(age: Double) -> (horizontal: Double, vertical: Double) {
+    /// then the `setDown` spring (response 0.42, damping 0.74) back to 1. `age` in seconds since the hit; `strength`
+    /// scales it (`hitStrength`).
+    public static func squash(age: Double, strength: Double = 1) -> (horizontal: Double, vertical: Double) {
         guard age.isFinite, age >= 0 else { return (1, 1) }
         let down = 0.08
-        let amount: Double
+        var amount: Double
         if age < down {
             amount = age / down
         } else {
@@ -401,7 +402,15 @@ public enum BumperStage {
             let damped = omega * (1 - zeta * zeta).squareRoot()
             amount = exp(-zeta * omega * t) * cos(damped * t)
         }
+        amount *= strength
         return (1 + 0.06 * amount, 1 - 0.12 * amount)
+    }
+
+    /// How strongly a hit shows (its squash, its ring, the nudge of the camera) for a toy thrown at `speed` units a
+    /// second: half for a nudge, 1 for two toys meeting at a run, up to 1.8 for a full Bonk.
+    public static func hitStrength(speed: Double) -> Double {
+        guard speed.isFinite else { return 1 }
+        return min(max(speed / 400, 0.5), 1.8)
     }
 
     /// How long a squash plays before the scene stops updating it.

@@ -38,7 +38,8 @@ struct BumperWorld3DView: View {
                 let delta = event.deltaTime
                 MainActor.assumeIsolated {
                     guard let scene else { return }
-                    scene.update(frame: client.frame(at: clock.now()), delta: delta)
+                    let now = client.renderTime(wall: clock.now(), frameDelta: delta)
+                    scene.update(frame: client.frame(at: now), delta: delta)
                 }
             }
         } update: { _ in
@@ -145,6 +146,8 @@ final class Bumper3DScene {
         var velocity: SIMD3<Float> = .zero
         var age: Double = 0
         var life: Double = 0
+        /// How far a bump ring widens.
+        var reach: Double = 0
         var alive = false
     }
 
@@ -177,9 +180,11 @@ final class Bumper3DScene {
         var shownHeading: Double = 0
         var keyAngle: Float = 0
         var lastPosition: Vec2?
-        var wasHit = false
+        /// The last hit it showed (`BumperFrame.Hit.serial`).
+        var hitSerial = 0
         var wasActive = true
         var squashStarted: Double?
+        var squashStrength = 1.0
         var dropStarted: Double?
         var shadowHeight: Float = -1
         var seen = 0
@@ -415,7 +420,7 @@ final class Bumper3DScene {
         for puck in view.pucks {
             guard let rig = toy(for: puck.id, heading: puck.heading) else { continue }
             rig.seen = frameIndex
-            updateToy(rig, puck, latest: frame.latest, dt: dt)
+            updateToy(rig, puck, frame: frame, dt: dt)
         }
         for rig in toys.values where rig.seen != frameIndex { hide(rig) }
         updateTags(view, dt: dt)
@@ -484,7 +489,8 @@ final class Bumper3DScene {
     }
 
     /// Places, turns, tips and squashes one toy, and fires its bump, knock-out and landing moments.
-    private func updateToy(_ rig: ToyRig, _ puck: Bumper.PuckView, latest: Bumper.PublicView, dt: Double) {
+    private func updateToy(_ rig: ToyRig, _ puck: Bumper.PuckView, frame: BumperFrame, dt: Double) {
+        let latest = frame.latest
         let p = puck.position
         // A new round's line-up moved it a long way: set it down from above.
         if let last = rig.lastPosition, last.distance(to: p) > BumperInterpolation.teleportDistance, puck.isActive,
@@ -505,13 +511,17 @@ final class Bumper3DScene {
         }
         rig.wasActive = puck.isActive
         // A hard bump: squash, a chalk ring, and a nudge when it is mine.
-        let hit = puck.hit == true && puck.isActive
-        if hit && !rig.wasHit {
-            if !reduceMotion { rig.squashStarted = time }
-            spawnRing(at: p)
-            if rig.isMine { startShake(degrees: 0.3) }
+        let hit = frame.hits[puck.id]
+        if let hit, hit.serial != rig.hitSerial, puck.isActive {
+            let strength = BumperStage.hitStrength(speed: hit.speed)
+            if !reduceMotion {
+                rig.squashStarted = time
+                rig.squashStrength = strength
+            }
+            spawnRing(at: p, strength: strength)
+            if rig.isMine { startShake(degrees: 0.3 * Float(strength)) }
         }
-        rig.wasHit = hit
+        rig.hitSerial = hit?.serial ?? rig.hitSerial
 
         var position = p
         var height = 0.0, tilt = 0.0, scale = 1.0
@@ -533,7 +543,10 @@ final class Bumper3DScene {
                     height = BumperStage.dropIn(age: age)
                 } else {
                     rig.dropStarted = nil
-                    if !reduceMotion { rig.squashStarted = time }
+                    if !reduceMotion {
+                        rig.squashStarted = time
+                        rig.squashStrength = 1
+                    }
                 }
             }
             if puck.isDashing, speed > 1 {
@@ -561,7 +574,7 @@ final class Bumper3DScene {
         if let started = rig.squashStarted {
             let age = time - started
             if age < BumperStage.squashDuration {
-                let squash = BumperStage.squash(age: age)
+                let squash = BumperStage.squash(age: age, strength: rig.squashStrength)
                 sx = squash.horizontal
                 sy = squash.vertical
             } else {
@@ -659,11 +672,12 @@ final class Bumper3DScene {
         }
     }
 
-    private func spawnRing(at p: Vec2) {
+    private func spawnRing(at p: Vec2, strength: Double) {
         guard let i = rings.firstIndex(where: { !$0.alive }) else { return }
         rings[i].position = Self.world(p, y: Self.ringY)
         rings[i].age = 0
         rings[i].life = 0.32
+        rings[i].reach = 28 * strength
         rings[i].alive = true
         rings[i].entity.position = rings[i].position
         rings[i].entity.scale = SIMD3<Float>(repeating: Float(Bumper.puckRadius) * Self.drawScale + 2)
@@ -683,7 +697,8 @@ final class Bumper3DScene {
             let e = pool[i].entity
             if ring {
                 let grow = 1 - (1 - k) * (1 - k)
-                e.scale = SIMD3<Float>(repeating: Float(Bumper.puckRadius * BumperStage.toyDrawScale + 2 + 28 * grow))
+                e.scale = SIMD3<Float>(repeating: Float(Bumper.puckRadius * BumperStage.toyDrawScale + 2
+                                                         + pool[i].reach * grow))
             } else {
                 pool[i].velocity *= Float(exp(-1.6 * dt))
                 pool[i].position += pool[i].velocity * Float(dt)

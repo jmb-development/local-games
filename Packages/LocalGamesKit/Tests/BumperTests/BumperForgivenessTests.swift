@@ -66,7 +66,7 @@ final class BumperForgivenessTests: XCTestCase {
         predictor.record(stick: Vec2(-1, 0), seq: 1, at: 0)
         let start = Vec2(Bumper.panRadius - Bumper.rimBand / 2, 0)
         predictor.reconcile(position: start, velocity: Vec2(topSpeed, 0), dashAck: 0, butter: Vec2(1e6, 0),
-                            heavy: false, radius: Bumper.panRadius, at: 0.3)
+                            radius: Bumper.panRadius, at: 0.3)
         var p = start, v = Vec2(topSpeed, 0)
         var t = 0.3 - predictor.rtt
         while t < 0.3 - 1e-9 {
@@ -151,7 +151,7 @@ final class BumperForgivenessTests: XCTestCase {
             var predictor = PuckPredictor()
             predictor.record(stick: Vec2(1, 0), seq: 1, at: 0)
             let start = Vec2(Bumper.panRadius - Bumper.coldBand, 0)
-            predictor.reconcile(position: start, velocity: Vec2(200, 0), dashAck: 0, butter: Vec2(1e6, 0), heavy: false,
+            predictor.reconcile(position: start, velocity: Vec2(200, 0), dashAck: 0, butter: Vec2(1e6, 0),
                                 radius: Bumper.panRadius, fightStep: step, at: 0.3)
             var p = start, v = Vec2(200, 0)
             let lead = predictor.rtt
