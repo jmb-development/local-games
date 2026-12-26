@@ -108,13 +108,13 @@ public enum AvatarPictures {
         return kept(key) ?? keep(drawn, key)
     }
 
-    /// `picture` for the screen.
-    public static func image(_ picture: TinyPortrait.Picture) -> CGImage? {
+    private static func image(_ picture: TinyPortrait.Picture) -> CGImage? {
         var bytes = picture.rgba
+        let n = picture.size
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return bytes.withUnsafeMutableBytes { pixels in
-            CGContext(data: pixels.baseAddress, width: picture.width, height: picture.height, bitsPerComponent: 8,
-                      bytesPerRow: picture.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+            CGContext(data: pixels.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
         }
     }
 }
