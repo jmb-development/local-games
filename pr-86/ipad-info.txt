@@ -1,0 +1,15 @@
+commit d4c08d3b3808c5f4d7d470be4ded610effb3e2bc, 2026-12-26 10:59 UTC, https://github.com/jmb-development/local-games/actions/runs/51927921142
+PROBLEM racing-race: the app crashed
+PROBLEM football: the app crashed
+PROBLEM placemat-hose: the app crashed
+PROBLEM placemat-duel: the app crashed
+PROBLEM placemat-pan: didn't open in 150 seconds
+PROBLEM placemat-peas: didn't open in 150 seconds
+PROBLEM placemat-icing: didn't open in 150 seconds
+PROBLEM placemat-kickoff: didn't open in 150 seconds
+PROBLEM placemat-pin: didn't open in 150 seconds
+PROBLEM placemat-finale: the app crashed
+PROBLEM chess: stuck 0 seconds in
+NOTE racing-race shows the match 31 seconds in, not 40
+NOTE football shows the match 1 seconds in, not 12
+NOTE chess shows the match 0 seconds in, not 25

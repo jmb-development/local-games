@@ -1,0 +1,13 @@
+commit d4c08d3b3808c5f4d7d470be4ded610effb3e2bc, 2026-12-26 10:59 UTC, https://github.com/jmb-development/local-games/actions/runs/51927921142
+PROBLEM party-board-board: stuck 0 seconds in
+PROBLEM party-board-board: the app crashed
+PROBLEM party-board-minigame: stuck 0 seconds in
+PROBLEM party-board-minigame: the app crashed
+PROBLEM placemat-turn: the app crashed
+PROBLEM placemat-garden: the app crashed
+PROBLEM placemat-shop: the app crashed
+PROBLEM placemat-cookout: the app crashed
+PROBLEM placemat-laps: the app crashed
+PROBLEM placemat-cake: didn't open in 150 seconds
+NOTE party-board-board shows the match 0 seconds in, not 12
+NOTE party-board-minigame shows the match 0 seconds in, not 48

@@ -1,0 +1,5 @@
+commit c1b7f988d48b584a1f79c9a061df9fc7beaaa557, 2026-12-26 11:36 UTC, https://github.com/jmb-development/local-games/actions/runs/51931853926
+PROBLEM placemat-laps: the app crashed
+NOTE placemat-laps: the app crashed, because the simulator's graphics driver stopped: tried again
+NOTE placemat-laps: the app crashed, because the simulator's graphics driver stopped: tried again
+NOTE placemat-finale: the app crashed, because the simulator's graphics driver stopped: tried again

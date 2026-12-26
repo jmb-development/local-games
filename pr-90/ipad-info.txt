@@ -1,0 +1,4 @@
+commit 187e0cde390028d2183463546a491465fa30e16d, 2026-12-26 12:05 UTC, https://github.com/jmb-development/local-games/actions/runs/51937094083
+PROBLEM placemat-turn: the app crashed
+NOTE placemat-garden: the app crashed, because the simulator's graphics driver stopped: tried again
+NOTE placemat-pin: the app crashed, because the simulator's graphics driver stopped: tried again
