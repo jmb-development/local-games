@@ -59,6 +59,8 @@ struct ScorePair: View {
         }
         .font((compact ? Font.caption2 : Font.caption).weight(.bold))
         .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(spoons) golden \(spoons == 1 ? "spoon" : "spoons"), \(crumbs) crumbs"))
     }

@@ -37,8 +37,6 @@ final class ArenaScene {
     private var people: [PlayerID: StagePerson] = [:]
     private var speeds: [PlayerID: SIMD2<Double>] = [:]
     private var goneAt: [PlayerID: Double] = [:]
-    /// Whose going has had its splash.
-    private var splashed: Set<PlayerID> = []
     private var needsDressing = true
     private var things: [Int: Entity] = [:]
     private var lastCounts: [PlayerID: Int] = [:]
@@ -132,7 +130,6 @@ final class ArenaScene {
     func set(_ frame: StageFrame) { self.frame = frame }
 
     func apply(_ panel: PartyBoard.MiniPanel, phase: PartyBoard.Phase) {
-        let isNew = self.panel == nil
         self.panel = panel
         self.phase = phase
         guard let view = panel.view else { return }
@@ -144,13 +141,6 @@ final class ArenaScene {
         seat(now.bodies.map(\.id))
         if phase == .miniPlay, let tick = panel.tick { motion.insert(now, tick: tick, at: time) }
         for body in now.bodies {
-            if body.out, goneAt[body.id] == nil { goneAt[body.id] = isNew ? -10 : time }
-            if !body.out, goneAt[body.id] != nil {
-                // Back in.
-                goneAt[body.id] = nil
-                splashed.remove(body.id)
-                speeds[body.id] = nil
-            }
             if let count = body.count, let before = lastCounts[body.id], count != before, phase == .miniPlay { scored(body.id, count - before) }
             lastCounts[body.id] = body.count
         }
@@ -208,6 +198,14 @@ final class ArenaScene {
         guard let now = live ?? MiniFrame(view) else { return }
         for body in now.bodies {
             guard let person = people[body.id] else { continue }
+            // Going and coming back by what is drawn, which runs a little behind the host's word.
+            if body.out, goneAt[body.id] == nil {
+                goneAt[body.id] = speeds[body.id] == nil ? -10 : time
+                if speeds[body.id] != nil { bad.go(at: SIMD3<Float>(person.position), time: time, up: 40, out: 16) }
+            } else if !body.out, goneAt[body.id] != nil {
+                goneAt[body.id] = nil
+                speeds[body.id] = nil
+            }
             var spot = SIMD3<Double>(body.p.x * Self.scale, 0, body.p.y * Self.scale)
             let before = person.position
             if live == nil, speeds[body.id] != nil { spot = before + (spot - before) * (1 - exp(-8 * dt)); spot.y = 0 }
@@ -220,7 +218,6 @@ final class ArenaScene {
                 let age = time - (goneAt[body.id] ?? time), length = max((spot.x * spot.x + spot.z * spot.z).squareRoot(), 0.1)
                 spot += SIMD3(spot.x / length, 0, spot.z / length) * min(age, 0.9) * (kind == .plateShove ? 26 : 0)
                 going = .gone(age)
-                if splashed.insert(body.id).inserted, age < 1 { bad.go(at: SIMD3<Float>(spot), time: time, up: 40, out: 16) }
             } else if phase == .miniResults {
                 going = panel.results.first { $0.player == body.id }?.place == 1 ? .cheering : .sulking
             } else if body.dashing {

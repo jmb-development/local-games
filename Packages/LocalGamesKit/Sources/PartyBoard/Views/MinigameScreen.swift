@@ -158,7 +158,9 @@ private struct MiniStrip: View {
 
     private func cell(_ id: PlayerID, _ body: MiniFrame.Body?) -> some View {
         let player = partyPlayer(id, in: players), isOut = body.map { $0.out && ($0.count ?? 0) <= 0 } ?? false
-        return HStack(spacing: 3) {
+        // One over the other when the table is full.
+        let layout = players.count > 4 ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 3))
+        return layout {
             PlayerAvatarView(player: player, size: 28, isHighlighted: id == me)
                 .saturation(isOut ? 0.1 : 1)
                 .opacity(isOut ? 0.5 : 1)

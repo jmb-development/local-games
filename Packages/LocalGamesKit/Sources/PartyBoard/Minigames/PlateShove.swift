@@ -78,13 +78,15 @@ public struct PlateShove: Minigame {
         }
     }
 
+    /// Where someone drops back in: near the middle, a little apart from anyone else landing.
+    private func landing(_ id: PlayerID) -> Vec2 { Vec2(angle: Double(order.firstIndex(of: id) ?? 0) * 2.4, length: 14) }
+
     mutating func tick(dt: TimeInterval, elapsed: TimeInterval, rng: inout GameRNG) {
         for (id, time) in backAt where elapsed >= time {
-            // Back in near the middle, a little apart from anyone else landing.
             backAt[id] = nil
             safeUntil[id] = elapsed + Self.safeSeconds
-            let seat = order.firstIndex(of: id) ?? 0
-            bodies[id]?.p = Vec2(angle: Double(seat) * 2.4, length: 14)
+            let spot = landing(id)
+            bodies[id]?.p = spot
             bodies[id]?.v = Vec2(0, 0)
         }
         let alive = standing.filter { backAt[$0] == nil }
@@ -167,7 +169,9 @@ public struct PlateShove: Minigame {
     func view(elapsed: TimeInterval, final: Bool) -> MiniView {
         .plateShove(View(radius: MiniMath.q(Self.radius(at: elapsed)), bodies: order.compactMap { id in
             bodies[id].map {
-                Body(id: id, x: MiniMath.q($0.p.x), y: MiniMath.q($0.p.y), out: fellAt[id] != nil || backAt[id] != nil,
+                // Time ran out with someone on their way back: they are in.
+                let isBack = final && backAt[id] != nil, p = isBack ? landing(id) : $0.p
+                return Body(id: id, x: MiniMath.q(p.x), y: MiniMath.q(p.y), out: fellAt[id] != nil || backAt[id] != nil && !final,
                      dashing: elapsed < (heavyUntil[id] ?? -1), lives: lives[id] ?? 0, safe: elapsed < (safeUntil[id] ?? -1))
             }
         }))

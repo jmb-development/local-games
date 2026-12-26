@@ -154,12 +154,19 @@ private struct SeatCell: View {
     var body: some View {
         let name = isMe ? "You" : player.name
         VStack(spacing: 2) {
-            HStack(spacing: 3) {
-                PlayerAvatarView(player: player, size: crowded ? 20 : 26)
-                VStack(alignment: .leading, spacing: 0) {
-                    if !crowded {
-                        Text(name).font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            // Side by side where there is room (an iPad, a table of two or three), else one over the other.
+            ViewThatFits(in: .horizontal) {
+                if !crowded {
+                    HStack(spacing: 4) {
+                        PlayerAvatarView(player: player, size: 28)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(name).font(.caption2.weight(.bold)).lineLimit(1)
+                            ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
+                        }
                     }
+                }
+                VStack(spacing: 1) {
+                    PlayerAvatarView(player: player, size: 22)
                     ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
                 }
             }

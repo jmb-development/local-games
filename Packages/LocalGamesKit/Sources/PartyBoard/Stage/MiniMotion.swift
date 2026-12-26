@@ -57,7 +57,8 @@ public struct MiniFrame: Equatable, Sendable {
     static func between(_ a: MiniFrame, _ b: MiniFrame, _ t: Double) -> MiniFrame {
         var out = b
         for i in out.bodies.indices {
-            if let from = a.body(out.bodies[i].id) { out.bodies[i].p = from.p.lerp(to: out.bodies[i].p, t) }
+            // Nobody glides in from where they went over the edge.
+            if let from = a.body(out.bodies[i].id), from.out == out.bodies[i].out { out.bodies[i].p = from.p.lerp(to: out.bodies[i].p, t) }
         }
         for i in out.things.indices {
             if let from = a.things.first(where: { $0.id == out.things[i].id }) { out.things[i].p = from.p.lerp(to: out.things[i].p, t) }
@@ -109,9 +110,17 @@ public struct MiniMotion: Sendable {
     /// Everything as it should be drawn at `time`, my own character led by `stick`.
     public mutating func frame(at time: Double, dt: Double, me: PlayerID?, stick: Vec2) -> MiniFrame? {
         guard var frame = buffer.sample(renderTime: time, interpolate: MiniFrame.between) else { return nil }
-        guard let me, let legs, let latest = buffer.latestSnapshot?.body(me), !latest.out,
+        guard let me, let legs, let latest = buffer.latestSnapshot?.body(me),
               let k = frame.bodies.firstIndex(where: { $0.id == me }) else {
             mine = nil
+            return frame
+        }
+        // Mine is drawn as it is now, not a tenth of a second ago.
+        frame.bodies[k].out = latest.out
+        guard !latest.out else {
+            frame.bodies[k].p = latest.p
+            mine = nil
+            trail = []
             return frame
         }
         var m = mine ?? Mover(p: latest.p)

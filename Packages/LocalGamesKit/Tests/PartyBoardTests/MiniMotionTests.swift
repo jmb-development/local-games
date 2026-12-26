@@ -81,3 +81,22 @@ final class MiniMotionTests: XCTestCase {
         XCTAssertEqual(a.things[0].p.y, 18, accuracy: 1.2)
     }
 }
+
+extension MiniMotionTests {
+    /// Someone who slid off drops back in where the host puts them, without streaking across the pan.
+    func testComingBackIsNoGlide() {
+        let rival = PlayerID("rival"), me = PlayerID("mine")
+        var motion = MiniMotion(.plateShove)
+        for k in 0..<12 {
+            let back = k >= 6, p = back ? Vec2(14, 0) : Vec2(0, 100)
+            motion.insert(MiniFrame(bodies: [.init(id: rival, p: p, out: !back), .init(id: me, p: p, out: !back)]), tick: k, at: Double(k) / 20)
+        }
+        for f in 0..<24 {
+            let frame = motion.frame(at: 0.3 + Double(f) / 60, dt: 1 / 60, me: me, stick: Vec2(0, 0))!
+            let r = frame.body(rival)!, m = frame.body(me)!
+            XCTAssertEqual(r.p, r.out ? Vec2(0, 100) : Vec2(14, 0))
+            XCTAssertFalse(m.out)
+            XCTAssertLessThan((m.p - Vec2(14, 0)).length, 1)
+        }
+    }
+}
