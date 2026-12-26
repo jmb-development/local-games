@@ -8,8 +8,8 @@ import RealtimeKit
 public struct CrumbGrab: Minigame {
     static let kind = MinigameKind.crumbGrab
     public static let plateRadius = 100.0
-    public static let bodyRadius = 7.0
-    public static let crumbRadius = 4.0
+    public static let bodyRadius = 9.5
+    public static let crumbRadius = 5.0
     public static let maxSpeed = 62.0
     public static let accel = 240.0
     public static let maxCrumbs = 9

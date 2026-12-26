@@ -1,323 +1,443 @@
 #if os(iOS)
-import SwiftUI
 import GameCore
+import RealityKit
+import RealtimeKit
+import SwiftUI
 import AppUI
 
-/// The minigame phases: the intro card (name, how to play, symbol, a 3-2-1), the game itself, and the results
-/// (placement and crumbs won). The play clock starts on this phone the moment play goes live here, so taps
-/// carry the time this phone measured (`Action.mark` / `.answer`). A phone that arrives mid-game (rejoined, or
-/// missed the intro) doesn't restart the clock at zero: it reads how long play has been live from the host's
-/// countdown (`MiniPanel.liveElapsed`) and re-anchors exactly on the countdown's next whole-second tick.
+/// A minigame, from its card to its results: the arena fills the screen the whole time, with what to do and the 3-2-1 over
+/// it first, then the clock, everyone's count and the controls, then who won what.
 struct MinigameScreen: View {
     let context: GameViewContext<PartyBoard>
-    @State private var clock = MiniClock(start: MiniClock.uptime())
-    /// The clock was estimated mid-game; re-anchor it when `secs` next changes.
-    @State private var calibrating = false
-    @Environment(\.gameOrientation) private var appliedOrientation
+    let panel: PartyBoard.MiniPanel
+    @State private var scene = ArenaScene()
+    @State private var sceneFrame: CGRect = .zero
+    @State private var topFrame: CGRect = .zero
+
+    /// The lower part of the screen the thumbs have.
+    private static let controls: CGFloat = 220
 
     var body: some View {
         let view = context.publicView
-        Group {
-            if let panel = view.mini {
-                switch view.phase {
-                case .miniIntro:
-                    MinigameIntroCard(kind: panel.kind, number: panel.seq, secs: view.secs ?? 0)
-                        .padding(16)
-                        // Landscape: clear of the app's Leave capsule in the top-leading corner.
-                        // (The applied orientation, not the size class: an iPad is never vertically compact.)
-                        .padding(.top, appliedOrientation.isLandscape ? GameChrome.landscapeCorner.height - 16 : 0)
-                case .miniPlay:
-                    if panel.kind.prefersLandscape {
-                        play(panel)
-                    } else {
-                        // The upright games were laid out for a phone's width: on an iPad they keep to a readable
-                        // column (pads, buttons and score rows don't stretch across 1000 pt; no change on a phone).
-                        play(panel)
-                            .readableColumn()
+        let isPlaying = view.phase == .miniPlay
+        ZStack {
+            ArenaView(scene: scene, panel: panel, phase: view.phase, players: context.players, me: context.me, frame: frame)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sceneFrame = $0 }
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                VStack(spacing: BoardHUD.gap) {
+                    MiniHeader(kind: panel.kind, secs: isPlaying ? view.secs : nil)
+                    if panel.kind != .noodleTug || panel.teams != nil {
+                        MiniStrip(panel: panel, players: context.players, me: context.me)
                     }
-                case .miniResults:
-                    MinigameResults(panel: panel, players: context.players, me: context.me)
-                        .padding(.horizontal, 16)
-                default:
-                    EmptyView()
                 }
+                .padding(.top, BoardHUD.topPadding)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .frame(maxWidth: BoardHUD.maxWidth)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { topFrame = $0 }
+                Spacer(minLength: 0)
+                Group {
+                    switch view.phase {
+                    case .miniIntro:
+                        MiniIntroCard(kind: panel.kind, isTeams: panel.teams != nil, isSolo: isSolo(panel), secs: view.secs ?? 0)
+                    case .miniResults:
+                        MiniResultsCard(panel: panel, players: context.players, me: context.me)
+                    default:
+                        MiniControls(context: context, panel: panel, scene: scene).frame(height: Self.controls)
+                    }
+                }
+                .frame(maxWidth: BoardHUD.maxWidth)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.bottom, AppTheme.Spacing.xs)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .onChange(of: liveKey(view), initial: true) { old, new in startClock(from: old, to: new) }
-        .onChange(of: view.secs) { _, secs in calibrate(secs) }
+        .animation(.snappy, value: view.phase)
+        .toolbarBackground(AppTheme.Surface.base, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
     }
 
-    private func startClock(from old: String, to new: String) {
-        let view = context.publicView
-        guard view.phase == .miniPlay, let panel = view.mini else { return }
-        if old != new && old == "\(panel.seq)-\(PartyBoard.Phase.miniIntro.rawValue)" {
-            // This phone watched the intro: play went live just now.
-            clock = MiniClock(start: MiniClock.uptime())
-            calibrating = false
-        } else {
-            // Mid-game: the countdown says how long play has been live, to within a second (take the middle).
-            let elapsed = panel.liveElapsed(secs: view.secs).map { min($0 + 0.5, panel.duration ?? $0) } ?? 0
-            clock = MiniClock(start: MiniClock.uptime() - elapsed)
-            calibrating = true
-        }
-    }
+    /// Everyone is against me.
+    private func isSolo(_ panel: PartyBoard.MiniPanel) -> Bool { if case let .rollingPin(v)? = panel.view { v.solo == context.me } else { false } }
 
-    /// The host's countdown just ticked: at this moment play has been live for exactly `duration - secs`.
-    private func calibrate(_ secs: Int?) {
-        guard calibrating, context.publicView.phase == .miniPlay, let panel = context.publicView.mini,
-              let elapsed = panel.liveElapsed(secs: secs) else { return }
-        clock = MiniClock(start: MiniClock.uptime() - elapsed)
-        calibrating = false
-    }
-
-    private func liveKey(_ view: PartyBoard.PublicView) -> String {
-        "\(view.mini?.seq ?? 0)-\(view.phase.rawValue)"
-    }
-
-    @ViewBuilder
-    private func play(_ panel: PartyBoard.MiniPanel) -> some View {
-        let mine = context.privateView.mini
-        let send: (PartyBoard.Action) -> Void = { context.send($0) }
-        let everyone = context.publicView.seats.map(\.id)
-        switch panel.view {
-        case let .crumbGrab(v)?:
-            CrumbGrabView(view: v, players: context.players, me: context.me, send: send)
-        case let .plateShove(v)?:
-            PlateShoveView(view: v, players: context.players, me: context.me, send: send)
-        case let .peaDodge(v)?:
-            PeaDodgeView(view: v, players: context.players, me: context.me, send: send)
-        case let .pancakeFlip(v)?:
-            PancakeFlipView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
-        case let .eggTimer(v)?:
-            EggTimerView(view: v, mine: mine, everyone: everyone, players: context.players, me: context.me,
-                         clock: clock, send: send)
-        case let .iceCubeCurl(v)?:
-            IceCubeCurlView(view: v, mine: mine, everyone: everyone, players: context.players, me: context.me, clock: clock,
-                            send: send)
-        case let .sprinkleCount(v)?:
-            SprinkleCountView(view: v, mine: mine, everyone: everyone, players: context.players, me: context.me,
-                              clock: clock, send: send)
-        case let .shoppingList(v)?:
-            ShoppingListView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
-        case let .whiskRace(v)?:
-            WhiskRaceView(view: v, players: context.players, me: context.me, clock: clock, send: send)
-        case let .bubbleGum(v)?:
-            BubbleGumView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
-        case let .noodleTug(v)?:
-            NoodleTugView(view: v, players: context.players, me: context.me, clock: clock, send: send)
-        case let .cookieFlick(v)?:
-            CookieFlickView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
-        case let .icingTrace(v)?:
-            IcingTraceView(view: v, mine: mine, players: context.players, me: context.me, send: send)
-        case let .popcornPop(v)?:
-            PopcornPopView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
-        case let .spiceRack(v)?:
-            SpiceRackView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
-        case nil:
-            ProgressView().controlSize(.large)
-        }
+    /// The same all the way through, so the arena never moves under the players as cards come and go.
+    private var frame: StageFrame {
+        guard sceneFrame.height > 0 else { return StageFrame(width: 390, height: 844, top: 170, bottom: 230) }
+        let top = topFrame.height > 0 ? topFrame.maxY - sceneFrame.minY : 170
+        return StageFrame(width: Double(sceneFrame.width.rounded()), height: Double(sceneFrame.height.rounded()),
+                          top: Double(top.rounded()), bottom: Double(Self.controls))
     }
 }
 
-/// "Next up": a cream card set down on the table with the game's symbol on a saucer, its name (the screen's one
-/// serif moment), how to play, and the 3-2-1. The game's colour shows only in its symbol and a rim band along the
-/// card's foot (docs/ART_DIRECTION.md 2b, 5).
-struct MinigameIntroCard: View {
-    let kind: MinigameKind
-    let number: Int
-    let secs: Int
-    @State private var appeared = false
+/// The RealityView an `ArenaScene` draws in.
+private struct ArenaView: View {
+    let scene: ArenaScene
+    let panel: PartyBoard.MiniPanel
+    let phase: PartyBoard.Phase
+    let players: [PlayerInfo]
+    let me: PlayerID
+    let frame: StageFrame
+    @State private var isUp = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Compact height (a phone held sideways): the card lays out side by side.
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private struct Moment: Equatable {
+        var panel: PartyBoard.MiniPanel
+        var phase: PartyBoard.Phase
+    }
 
     var body: some View {
-        let tint = Color(buttonPaletteIndex: kind.paletteIndex)
-        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
-        Group {
-            if verticalSizeClass == .compact { wide(tint: tint) } else { tall(tint: tint) }
+        let scene = self.scene, players = self.players, kind = panel.kind
+        RealityView { content in
+            content.camera = .virtual
+            await ToyFigureLook.prewarm(StagePerson.requests(players))
+            scene.setUp(kind)
+            content.add(scene.root)
+            scene.onUp = { isUp = true }
+            scene.subscription?.cancel()
+            // Weak: the scene owns the subscription.
+            scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
+                let delta = event.deltaTime
+                MainActor.assumeIsolated { scene?.update(delta: delta) }
+            }
+        }
+        .onChange(of: players, initial: true) { _, new in scene.players = new }
+        .onChange(of: me, initial: true) { _, new in scene.me = new }
+        .onChange(of: Moment(panel: panel, phase: phase), initial: true) { _, new in scene.apply(new.panel, phase: new.phase) }
+        .onChange(of: frame, initial: true) { _, new in scene.set(new) }
+        .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
+        .overlay { StageCover(title: kind.title, symbol: kind.symbol, isUp: isUp) }
+        .accessibilityElement()
+        .accessibilityLabel(Text(kind.title))
+    }
+}
+
+// MARK: - The top
+
+private struct MiniHeader: View {
+    let kind: MinigameKind
+    let secs: Int?
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: kind.symbol).font(.title3.weight(.bold)).foregroundStyle(Color(buttonPaletteIndex: kind.paletteIndex))
+            Text(kind.title).textRole(.cardTitle).lineLimit(1)
+            Spacer(minLength: 0)
+            if let secs { SecondsChip(seconds: secs) }
         }
         .foregroundStyle(AppTheme.Ink.primary)
-        .padding(.horizontal, 24)
-        .padding(.top, verticalSizeClass == .compact ? 18 : 32)
-        .padding(.bottom, verticalSizeClass == .compact ? 22 : 38)
-        .frame(maxWidth: verticalSizeClass == .compact ? 720 : 560)
-        .background(AppTheme.Surface.card, in: shape)
-        .overlay(alignment: .bottom) {
-            // The game's colour as a rim band along the foot, inside the card's curve.
-            Rectangle()
-                .fill(tint)
-                .frame(height: 8)
-        }
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
-        .elevation(.lifted)
-        .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
-        .offset(y: appeared || reduceMotion ? 0 : 12)
-        .opacity(appeared ? 1 : 0)
-        .frame(maxHeight: .infinity)
-        .animation(.snappy, value: secs)
-        .accessibilityElement(children: .combine)
-        .onAppear {
-            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion)) { appeared = true }
-        }
-    }
-
-    /// Sideways: the symbol on the left, the name, how to play and the 3-2-1 on the right.
-    private func wide(tint: Color) -> some View {
-        HStack(spacing: 24) {
-            VStack(spacing: 12) {
-                eyebrow
-                SaucerTile(systemImage: kind.symbol, tint: tint, size: 88)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(kind.title)
-                    .textRole(.display)
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
-                Text(kind.howTo)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(AppTheme.Ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if secs > 0 && secs <= 3 {
-                    HStack(spacing: 14) {
-                        CountdownNumeral("\(secs)")
-                            .scaleEffect(0.6)
-                            .frame(width: 60, height: 64)
-                        handsOff
-                    }
-                    .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var eyebrow: some View {
-        Text("Minigame \(number)")
-            .textRole(.eyebrow)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(AppTheme.Surface.oat, in: .capsule)
-            .fixedSize()
-    }
-
-    /// A finger already down when the game appears isn't picked up by it: say so up front.
-    private var handsOff: some View {
-        Label("Hands off until Go", systemImage: "hand.raised.fill")
-            .font(.headline.weight(.bold))
-            .fontDesign(.rounded)
-            .foregroundStyle(AppTheme.Ink.secondary)
-    }
-
-    private func tall(tint: Color) -> some View {
-        VStack(spacing: 16) {
-            eyebrow
-            SaucerTile(systemImage: kind.symbol, tint: tint, size: 104)
-                .scaleEffect(appeared || reduceMotion ? 1 : 0.6)
-            Text(kind.title)
-                .textRole(.display)
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.7)
-                .lineLimit(2)
-            Text(kind.howTo)
-                .font(.title3.weight(.medium))
-                .foregroundStyle(AppTheme.Ink.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if secs > 0 && secs <= 3 {
-                CountdownNumeral("\(secs)")
-                    .transition(.scale.combined(with: .opacity))
-                handsOff
-                    .transition(.opacity)
-            }
-        }
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .frame(minHeight: 44)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
     }
 }
 
-/// Places, details and crumbs won: solid cream rows set down last place first, the winner last.
-struct MinigameResults: View {
+/// Everyone's count (crumbs, hearts), or the two teams.
+private struct MiniStrip: View {
     let panel: PartyBoard.MiniPanel
     let players: [PlayerInfo]
     let me: PlayerID
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: AppTheme.Spacing.xs) {
-                HStack(spacing: AppTheme.Spacing.s) {
-                    SaucerTile(systemImage: panel.kind.symbol, tint: Color(buttonPaletteIndex: panel.kind.paletteIndex),
-                               size: 44)
-                    Text(panel.kind.title)
-                        .textRole(.displaySmall)
-                        .foregroundStyle(AppTheme.Ink.primary)
+        let frame = panel.view.flatMap(MiniFrame.init)
+        HStack(spacing: AppTheme.Spacing.xs) {
+            if case let .kickOff(v)? = panel.view {
+                // My side on the left, like it is nearest on the board.
+                let near = v.team(of: me) ?? 0
+                side(v, near, frame)
+                Text("\(v.score[near]) – \(v.score[1 - near])")
+                    .font(.title2.weight(.black)).monospacedDigit().contentTransition(.numericText()).fixedSize()
+                    .animation(.snappy, value: v.score)
+                    .accessibilityLabel(Text("\(v.score[near]) to \(v.score[1 - near])"))
+                side(v, 1 - near, frame)
+            } else if let teams = panel.teams {
+                ForEach(Array(teams.enumerated()), id: \.offset) { k, team in
+                    HStack(spacing: 4) {
+                        ForEach(team, id: \.self) { id in cell(id, frame?.body(id)) }
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background((k == 0 ? DesignTokens.Accent.tomato : DesignTokens.Accent.duckEgg).light.color.opacity(0.35), in: .rect(cornerRadius: AppTheme.Radius.small))
+                    if k == 0 { Text("vs").font(.caption.weight(.heavy)).foregroundStyle(AppTheme.Ink.secondary) }
                 }
-                .padding(.vertical, AppTheme.Spacing.xs)
-                let count = panel.results.count
-                ForEach(Array(panel.results.enumerated()), id: \.element.id) { index, line in
-                    ResultRow(line: line, player: partyPlayer(line.player, in: players), isMe: line.player == me,
-                              delay: Double(count - 1 - index) * 0.15)
-                }
+            } else {
+                ForEach(frame?.bodies ?? [], id: \.id) { body in cell(body.id, body).frame(maxWidth: .infinity) }
             }
-            .fontDesign(.rounded)
-            .padding(.vertical, 8)
-            // On an iPad the rows keep to a card's width (no change on a phone).
-            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         }
-        .scrollIndicators(.hidden)
+        .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(AppTheme.Spacing.xxs)
+        .frame(maxWidth: .infinity)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+    }
+
+    private var mostHearts: Int { if case let .rollingPin(v)? = panel.view { v.most } else { PeaDodge.lives } }
+
+    private func side(_ v: KickOff.View, _ team: Int, _ frame: MiniFrame?) -> some View {
+        HStack(spacing: 4) {
+            ForEach(v.teams[team], id: \.self) { id in cell(id, frame?.body(id)) }
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background((team == 0 ? DesignTokens.Accent.tomato : DesignTokens.Accent.duckEgg).light.color.opacity(0.35), in: .rect(cornerRadius: AppTheme.Radius.small))
+    }
+
+    private func cell(_ id: PlayerID, _ body: MiniFrame.Body?) -> some View {
+        let player = partyPlayer(id, in: players), isOut = body.map { $0.out && ($0.count ?? 0) <= 0 } ?? false
+        // One over the other when the table is full.
+        let layout = players.count > 4 || panel.kind == .rollingPin ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 3))
+        return layout {
+            PlayerAvatarView(player: player, size: 28, isHighlighted: id == me)
+                .saturation(isOut ? 0.1 : 1)
+                .opacity(isOut ? 0.5 : 1)
+            if panel.kind == .cakeClimb {
+                if let body {
+                    Text(body.place > 0 ? StandingsFormatter.ordinal(body.place) : "\(Int(CakeClimb.height(body.p.y) * 100))%")
+                        .font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }
+            } else if panel.kind == .lapDash {
+                if let body {
+                    Text(body.place > 0 ? StandingsFormatter.ordinal(body.place) : "\(body.count ?? 1)/\(LapDash.laps)")
+                        .font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }
+            } else if panel.kind == .icingSplat {
+                Text("\(body?.count ?? 0)%").font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            } else if panel.kind == .peaDodge || panel.kind == .plateShove || panel.kind == .rollingPin, body?.count != nil {
+                HStack(spacing: 1) {
+                    ForEach(0..<(panel.kind == .rollingPin ? mostHearts : PeaDodge.lives), id: \.self) { k in
+                        Image(systemName: k < (body?.count ?? 0) ? "heart.fill" : "heart")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(AppTheme.Accent.tomato)
+                    }
+                }
+            } else if let count = body?.count {
+                Text("\(count)").font(.headline.weight(.heavy)).monospacedDigit().contentTransition(.numericText())
+            } else if isOut {
+                Text("Out").font(.caption.weight(.bold)).foregroundStyle(AppTheme.Ink.secondary)
+            }
+        }
+        .animation(.snappy, value: body?.count)
+        .animation(.snappy, value: isOut)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(id == me ? "You" : player.name): \(spoken(body, isOut: isOut))"))
+    }
+
+    private func spoken(_ body: MiniFrame.Body?, isOut: Bool) -> String {
+        guard let body else { return "playing" }
+        if panel.kind == .cakeClimb {
+            return body.place > 0 ? "\(StandingsFormatter.ordinal(body.place)) to the top" : "\(Int(CakeClimb.height(body.p.y) * 100)) percent of the way up"
+        }
+        if panel.kind == .lapDash { return body.place > 0 ? "\(StandingsFormatter.ordinal(body.place)) home" : "on lap \(body.count ?? 1)" }
+        if panel.kind == .icingSplat { return "\(body.count ?? 0) percent of the biscuit" }
+        return isOut ? "out" : body.count.map(String.init) ?? "playing"
     }
 }
 
-private struct ResultRow: View {
-    let line: PartyBoard.MiniResultLine
-    let player: PlayerInfo
-    let isMe: Bool
-    let delay: Double
-    @State private var shown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+// MARK: - The bottom
+
+/// What to do, in the space the thumbs are about to have, and the 3-2-1.
+private struct MiniIntroCard: View {
+    let kind: MinigameKind
+    let isTeams: Bool
+    let isSolo: Bool
+    let secs: Int
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
-        HStack(spacing: 12) {
-            if let medal = StandingsFormatter.medal(forRank: line.place) {
-                MedalView(medal, size: 26)
-            } else {
-                Text(StandingsFormatter.ordinal(line.place))
-                    .font(.headline.weight(.heavy))
+        HStack(spacing: AppTheme.Spacing.m) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isTeams && kind != .noodleTug && kind != .rollingPin ? "\(kind.title) in teams" : kind.title).textRole(.displaySmall)
+                Text(isSolo ? kind.soloHowTo : isTeams ? kind.teamHowTo : kind.howTo)
+                    .font(.headline.weight(.semibold))
                     .foregroundStyle(AppTheme.Ink.secondary)
-                    .frame(width: 30)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            PlayerAvatarView(player: player, size: 40)
-                .playerMark(colorIndex: player.colorIndex, avatarSize: 40)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(isMe ? "You" : player.name).textRole(.cardTitle)
-                Text(line.detail).font(.subheadline).foregroundStyle(AppTheme.Ink.secondary)
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: 3) {
-                Text("+\(line.crumbs)").font(.title3.weight(.heavy)).monospacedDigit()
-                Image(systemName: "circle.grid.2x2.fill").foregroundStyle(PartyColors.crumb)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("\(line.crumbs) crumbs"))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(max(secs, 1))")
+                .font(.system(size: 64, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText(countsDown: true))
+                .foregroundStyle(AppTheme.Accent.boxRed)
+                .frame(minWidth: 56)
+                .opacity(secs <= 3 ? 1 : 0)
         }
         .foregroundStyle(AppTheme.Ink.primary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(line.place == 1 ? AppTheme.Surface.raised : AppTheme.Surface.card, in: shape)
-        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
-        .overlay(alignment: .leading) {
-            if line.place == 1 {
-                Capsule().fill(AppTheme.Accent.butter).frame(width: 4).padding(.vertical, 10).padding(.leading, 4)
+        .padding(AppTheme.Spacing.m)
+        .cardSurface(radius: AppTheme.Radius.card)
+        .animation(.snappy, value: secs)
+        .sensoryFeedback(.selection, trigger: secs)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct MiniControls: View {
+    let context: GameViewContext<PartyBoard>
+    let panel: PartyBoard.MiniPanel
+    let scene: ArenaScene
+    @State private var sender = StickSender()
+    @State private var dashes = 0
+    @State private var recovering = false
+
+    var body: some View {
+        let tint = Color(buttonPaletteIndex: partyPlayer(context.me, in: context.players).colorIndex)
+        if panel.kind == .noodleTug {
+            TugPad(context: context, scene: scene, tint: tint)
+        } else if context.privateView.mini?.done == true {
+            Text(panel.kind == .cakeClimb ? "You're up! Watch the others." : panel.kind == .lapDash ? "You're home! Watch the others." : "You're out. Watch how it ends.")
+                .font(.headline.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .padding(.horizontal, AppTheme.Spacing.m)
+                .frame(minHeight: 46)
+                .hudSolid()
+                .frame(maxHeight: .infinity, alignment: .center)
+        } else {
+            HStack(spacing: 0) {
+                Joystick(tint: tint) { x, y in
+                    scene.stick = Vec2(x, y)
+                    let way = scene.onFloor(scene.stick)
+                    sender.send(x: way.x, y: way.y, force: x == 0 && y == 0) { context.send($0) }
+                }
+                if let button = isSolo ? panel.kind.soloButton : panel.kind.button {
+                    Button { press(button) } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: button.symbol).font(.system(size: 30, weight: .heavy))
+                            Text(button.title).font(.headline.weight(.bold))
+                        }
+                        .fontDesign(.rounded)
+                    }
+                    .buttonStyle(.hudControl(fill: tint, size: AppTheme.HUD.mainActionSize, surface: .solid))
+                    .opacity(recovering || !isReady ? 0.5 : 1)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .sensoryFeedback(.impact(weight: .heavy), trigger: dashes)
+            .onDisappear { scene.stick = Vec2(0, 0) }
+        }
+    }
+
+    private var isSolo: Bool { if case let .rollingPin(v)? = panel.view { v.solo == context.me } else { false } }
+
+    /// The pin is lying there to be sent off. Everyone else's button only has its own rest.
+    private var isReady: Bool { if case let .rollingPin(v)? = panel.view, v.solo == context.me { v.ready } else { true } }
+
+    private func press(_ button: MinigameKind.Button) {
+        guard isReady, scene.dash() else { return }
+        dashes += 1
+        context.send(.dash)
+        withAnimation(.easeOut(duration: 0.1)) { recovering = true }
+        Task {
+            try? await Task.sleep(for: .seconds(button.cooldown))
+            withAnimation(.snappy) { recovering = false }
+        }
+    }
+}
+
+/// Noodle Tug's big button. Taps are counted here and sent as a running total, a few times a second.
+private struct TugPad: View {
+    let context: GameViewContext<PartyBoard>
+    let scene: ArenaScene
+    let tint: Color
+    @State private var taps = 0
+    @GestureState private var touches: Set<SpatialEventCollection.Event.ID> = []
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+        VStack(spacing: 4) {
+            Image(systemName: "hand.tap.fill").font(.system(size: 40, weight: .bold))
+            Text("Tap to pull").textRole(.bigButton)
+        }
+        .foregroundStyle(Color.readableLabel(on: tint, in: environment))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(tint, in: shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.ink) }
+        .scaleEffect(touches.isEmpty ? 1 : 0.97)
+        .animation(.spring(response: 0.15, dampingFraction: 0.5), value: touches.isEmpty)
+        .contentShape(.rect)
+        // Every finger counts, the moment it lands.
+        .gesture(
+            SpatialEventGesture()
+                .updating($touches) { events, touches, _ in
+                    for event in events {
+                        if event.phase == .active { touches.insert(event.id) } else { touches.remove(event.id) }
+                    }
+                }
+        )
+        .onChange(of: touches) { old, new in
+            let landed = new.subtracting(old).count
+            if landed > 0 { pull(landed) }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
+        .task {
+            // Back in the middle of it: on from what the host has counted.
+            taps = max(taps, Int(context.privateView.mini?.value ?? 0))
+            scene.taps = taps
+            var sent = taps
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(NoodleTug.batchInterval))
+                if taps != sent {
+                    sent = taps
+                    context.send(.taps(taps))
+                }
             }
         }
-        .elevation(.resting)
-        .selectionOutline(isMe ? Color(buttonPaletteIndex: player.colorIndex) : nil, radius: AppTheme.Radius.tile)
-        .opacity(shown ? 1 : 0)
-        .offset(y: shown || reduceMotion ? 0 : 12)
-        .onAppear {
-            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion).delay(delay)) { shown = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text("Pull"))
+        .accessibilityAction { pull(1) }
+    }
+
+    private func pull(_ count: Int) {
+        guard (context.publicView.secs ?? 1) > 0 else { return }
+        taps += count
+        scene.taps = taps
+    }
+}
+
+/// Places and crumbs won, set down over the winner's cheers.
+private struct MiniResultsCard: View {
+    let panel: PartyBoard.MiniPanel
+    let players: [PlayerInfo]
+    let me: PlayerID
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(headline).textRole(.displaySmall).lineLimit(1).minimumScaleFactor(0.7)
+            ForEach(panel.results) { line in
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Text(StandingsFormatter.ordinal(line.place)).font(.subheadline.weight(.heavy)).frame(width: 34, alignment: .leading)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                    PlayerAvatarView(player: partyPlayer(line.player, in: players), size: 28)
+                    Text(line.player == me ? "You" : partyPlayer(line.player, in: players).name).font(.headline.weight(.bold)).lineLimit(1)
+                    Text(line.detail).font(.caption).foregroundStyle(AppTheme.Ink.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    if line.spoon == true { SpoonIcon(size: 26) }
+                    Text("+\(line.crumbs)").font(.headline.weight(.heavy)).monospacedDigit()
+                    Image(systemName: "circle.grid.2x2.fill").font(.caption).foregroundStyle(PartyColors.crumb)
+                }
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .frame(minHeight: 34)
+                .background {
+                    if line.place == 1 { RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous).fill(AppTheme.Accent.butter.opacity(0.45)) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("\(StandingsFormatter.ordinal(line.place)), \(line.player == me ? "you" : partyPlayer(line.player, in: players).name), \(line.detail), \(line.crumbs) crumbs\(line.spoon == true ? " and a golden spoon" : "")"))
+            }
         }
-        .accessibilityElement(children: .combine)
+        .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(AppTheme.Spacing.s)
+        .frame(maxWidth: .infinity)
+        .cardSurface(radius: AppTheme.Radius.card)
+    }
+
+    private var headline: String {
+        let winners = panel.results.filter { $0.place == 1 }.map(\.player)
+        if panel.teams != nil, Set(panel.results.map(\.place)).count == 1 { return "It's a draw" }
+        if winners.isEmpty { return "Nobody scored" }
+        if winners.contains(me) { return winners.count > 1 && panel.teams != nil ? "Your team won!" : winners.count > 1 ? "You shared the win" : "You won!" }
+        if panel.teams != nil, winners.count > 1 { return panel.kind == .rollingPin ? "The others won" : "The other team won" }
+        guard winners.count == 1, let first = winners.first else { return "Shared by \(winners.count) players" }
+        return "\(partyPlayer(first, in: players).name) won"
     }
 }
 #endif
