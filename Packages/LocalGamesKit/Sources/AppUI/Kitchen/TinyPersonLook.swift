@@ -15,14 +15,16 @@ public enum TinyPersonLook {
     private static var meshes: [String: (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)] = [:]
     private static var materials: [String: any RealityKit.Material] = [:]
     private static var values: [String: TextureResource] = [:]
+    /// The up-close ones made so far, oldest first: a player trying on hats makes a new one with every tap, each with a
+    /// texture of a few megabytes, so only the last few are kept.
+    private static var closeUps: [(figure: String, shape: String, paint: String)] = []
+    private static let mostCloseUps = 8
 
     /// `person` in `colours`, standing on y = 0 and facing +X, drawn at `scale`. The returned entity ("figure") holds one
     /// child, "body" (lean, bob and tip that; it carries `scale`), which holds the skinned mesh ("skin") and "head".
     static func figure(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
                        scale: Float = 1) -> Entity {
-        let shape = "\(person.key)-\(detail.rawValue)"
-        let paint = "\(shape)-\(faceKey(person.look))-\(colours.hashValue)-\(KitchenMaterial.quality.rawValue)"
-        let key = "\(paint)-\(scale)"
+        let (shape, paint) = keys(person, colours, detail), key = "\(paint)-\(scale)"
         if let proto = figures[key] { return proto.clone(recursive: true) }
         let root = Entity(), body = Entity()
         root.name = "figure"
@@ -41,7 +43,40 @@ public enum TinyPersonLook {
         }
         TinyPersonRig(root).apply(TinyPerson.standing)
         figures[key] = root
+        if detail == .close {
+            closeUps.append((key, shape, paint))
+            if closeUps.count > mostCloseUps {
+                let old = closeUps.removeFirst()
+                figures[old.figure] = nil
+                if !closeUps.contains(where: { $0.paint == old.paint }) { materials[old.paint] = nil }
+                if !closeUps.contains(where: { $0.shape == old.shape }) { meshes[old.shape] = nil }
+            }
+        }
         return root.clone(recursive: true)
+    }
+
+    /// `figure`, its triangles and its texture's pixels worked out off the main thread, so a screen that changes a look at
+    /// every tap never waits for them.
+    static func made(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
+                     scale: Float = 1) async -> Entity {
+        let (shape, paint) = keys(person, colours, detail)
+        if meshes[shape] == nil || materials[paint] == nil {
+            let light = meshes[shape]?.light
+            let (model, bitmap) = await Task.detached(priority: .userInitiated) {
+                let model = light == nil ? TinyPerson.model(person, detail) : nil
+                return (model, TinyPaint.bitmap(person.look, colours, light: light ?? model?.faceLight ?? .open,
+                                                size: textureSize(detail)))
+            }.value
+            if let model, meshes[shape] == nil { keep(model, key: shape) }
+            if materials[paint] == nil { _ = material(bitmap, key: paint) }
+        }
+        return figure(person, colours: colours, detail: detail, scale: scale)
+    }
+
+    private static func keys(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours,
+                             _ detail: TinyPerson.Detail) -> (shape: String, paint: String) {
+        let shape = "\(person.key)-\(detail.rawValue)"
+        return (shape, "\(shape)-\(faceKey(person.look))-\(colours.hashValue)-\(KitchenMaterial.quality.rawValue)")
     }
 
     /// The parts of a look that only its painted face shows.
@@ -52,10 +87,13 @@ public enum TinyPersonLook {
     private static func mesh(_ person: TinyPerson.Person, _ detail: TinyPerson.Detail,
                              key: String) -> (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)? {
         if let hit = meshes[key] { return hit }
-        let model = TinyPerson.model(person, detail)
-        guard let body = resource(model.body, skinned: true), let head = resource(model.head, skinned: false) else { return nil }
-        meshes[key] = (body, head, model.faceLight)
+        keep(TinyPerson.model(person, detail), key: key)
         return meshes[key]
+    }
+
+    private static func keep(_ model: TinyPerson.Model, key: String) {
+        guard let body = resource(model.body, skinned: true), let head = resource(model.head, skinned: false) else { return }
+        meshes[key] = (body, head, model.faceLight)
     }
 
     /// The skeleton's joints: one that never moves, so that every bone's place is given in the figure's own frame, and
@@ -100,12 +138,17 @@ public enum TinyPersonLook {
     static func material(_ look: AvatarLook, _ colours: TinyPaint.Colours, light: TinyPaint.FaceLight,
                          _ detail: TinyPerson.Detail, key: String) -> any RealityKit.Material {
         if let hit = materials[key] { return hit }
-        let bitmap = TinyPaint.bitmap(look, colours, light: light, size: detail == .close ? 1024 : 512)
+        return material(TinyPaint.bitmap(look, colours, light: light, size: textureSize(detail)), key: key)
+    }
+
+    private nonisolated static func textureSize(_ detail: TinyPerson.Detail) -> Int { detail == .close ? 1024 : 512 }
+
+    private static func material(_ bitmap: TinyPaint.Bitmap, key: String) -> any RealityKit.Material {
         guard let texture = texture(bitmap, name: "tiny-person-\(key)", raw: false) else {
             return KitchenMaterial.toyPaint(KitchenPalette.linen)
         }
         let material = KitchenMaterial.palette(texture, roughness: numbers("rough", roughness),
-                                               clearcoat: numbers("coat", clearcoat), key: "tiny-\(key)")
+                                               clearcoat: numbers("coat", clearcoat), key: nil)
         materials[key] = material
         return material
     }

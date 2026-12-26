@@ -4,7 +4,7 @@ import RealityKit
 import RealtimeKit
 import GameCore
 
-/// The player's character as the 3D toy person the games put on the field (`ToyFigureLook.figure(look:)`), in
+/// The player's character as the tiny person the games play with (`TinyPersonLook`), in
 /// their own shirt, standing on a plate facing the player, so making a character feels like making the one that
 /// goes out and plays. It holds still: a horizontal drag turns it round (with a little carry when let go), and a
 /// small round button in the top corner, shown only while it is turned away, eases it back to face the front
@@ -117,6 +117,7 @@ final class AvatarFigureStage {
     @ObservationIgnored private let turntable = Entity()
     @ObservationIgnored private var figure: Entity?
     @ObservationIgnored private var shown: AvatarLook?
+    @ObservationIgnored private var building: Task<Void, Never>?
     /// The turn about the upright axis (0 faces the camera; positive turns the figure's front to the screen's right).
     @ObservationIgnored private var angle: Float = 0
     /// The carry after a fling (radians a second), and the turn being eased to (nil when none).
@@ -158,12 +159,18 @@ final class AvatarFigureStage {
     func show(_ look: AvatarLook) {
         guard look != shown else { return }
         shown = look
-        figure?.removeFromParent()
-        let fresh = ToyFigureLook.figure(palette: .own(look), outfit: ToyFigure.Outfit(cap: false), scale: 1, look: look)
-        fresh.position = [0, Self.floor, 0]
-        fresh.addChild(KitchenProps.contactShadow(radius: 2.1))
-        turntable.addChild(fresh)
-        figure = fresh
+        building?.cancel()
+        building = Task { [weak self] in
+            let fresh = await TinyPersonLook.made(TinyPerson.Person(look),
+                                                  colours: .person(look, paint: AvatarPalettes.shirt(look.shirt)), detail: .close)
+            // The old one stays until the new one is ready; a quicker tap has already asked for another.
+            guard let self, !Task.isCancelled else { return }
+            self.figure?.removeFromParent()
+            fresh.position = [0, Self.floor, 0]
+            fresh.addChild(KitchenProps.contactShadow(radius: 1.9))
+            self.turntable.addChild(fresh)
+            self.figure = fresh
+        }
     }
 
     /// A drag begins: any carry or ease stops, and the turn it starts from.
