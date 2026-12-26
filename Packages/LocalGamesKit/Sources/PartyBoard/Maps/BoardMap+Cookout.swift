@@ -34,7 +34,7 @@ extension BoardMap {
             spoonStops: [Stop(space: loop[19], position: [47, 0, -4]), Stop(space: loop[2], position: [4, 0, 65]),
                          Stop(space: loop[9], position: [-43, 0, 0]), Stop(space: cooler[2], position: [60, coolerTop, -72]),
                          Stop(space: loop[15], position: [6, 0, 11])],
-            shops: [Stop(space: loop[6], position: [-49, 0, 39], yaw: 0.6)],
+            shops: [Stop(space: loop[6], position: [-46, 0, 38], yaw: 0.6)],
             thieves: [Stop(space: cooler[1], position: [34, coolerTop, -64], yaw: 0.45)],
             trick: .fling(to: loop[3]),
             gate: Gate(every: 2, out: loop[18], shuts: "The grill lid comes down", opens: "The grill lid is up", closed: "No way over the grill for 2 rounds",
