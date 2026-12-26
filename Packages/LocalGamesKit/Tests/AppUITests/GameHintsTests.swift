@@ -114,6 +114,18 @@ final class GameHintsTests: XCTestCase {
         XCTAssertEqual(hints.current?.id, "a")
     }
 
+    func testAGameKeepsItsRoomForHintsAllMatch() async {
+        let hints = GameHints(steps: steps(["a"]), firstMatch: true)
+        hints.complete("a")
+        XCTAssertNil(hints.current)
+        XCTAssertTrue(hints.isOn, "nothing moves as the last hint goes")
+        let later = GameHints(steps: steps(["a"]), firstMatch: false)
+        XCTAssertFalse(later.isOn, "and no room is lost in later matches")
+        later.restart()
+        XCTAssertTrue(later.isOn)
+        XCTAssertFalse(GameHints(lesson: LessonCatalog.steps(for: "memory-match")).isOn)
+    }
+
     func testShowHintsAgainStartsOverEvenAfterPlayingBefore() async {
         let hints = GameHints(steps: steps(["a", "b"]), firstMatch: false)
         hints.restart()

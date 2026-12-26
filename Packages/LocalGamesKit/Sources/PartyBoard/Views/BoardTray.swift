@@ -75,7 +75,7 @@ struct BoardTray: View {
         .sensoryFeedback(.impact(weight: .heavy), trigger: rolled)
         .onChange(of: view.phase) { _, phase in if let item = aiming, !canUse(item) || (mine && phase == .ask) { aiming = nil } }
         .onChange(of: view.turn) { _, _ in aiming = nil }
-        .onChange(of: mine && view.phase == .roll, initial: true) { _, myRoll in hints?.cue(GameHintCatalog.ID.roll, myRoll) }
+        .cuesHint(GameHintCatalog.ID.roll, when: mine && view.phase == .roll)
     }
 
     private var me: PartyBoard.SeatView? { context.publicView.seat(context.me) }

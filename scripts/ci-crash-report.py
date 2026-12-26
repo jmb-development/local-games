@@ -41,5 +41,5 @@ def show(path):
 for path in sys.argv[1:]:
     try:
         show(path)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print("== %s can't be read: %s" % (path, error))

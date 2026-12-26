@@ -21,4 +21,26 @@ final class WhoSaidItLayoutTests: XCTestCase {
         // A narrow Split View column is phone-sized and folds like a phone.
         XCTAssertTrue(WhoSaidIt.compactsWhileTyping(typing: true, width: 320, height: 1000))
     }
+
+    func testUpToFourPlayersGoSideBySideInAReveal() {
+        for players in [3, 4] { XCTAssertEqual(WhoSaidIt.tallyColumns(players: players, largeText: false), players) }
+        XCTAssertNil(WhoSaidIt.tallyColumns(players: 4, largeText: true), "names need the width")
+        XCTAssertNil(WhoSaidIt.tallyColumns(players: 5, largeText: false), "more picks on a tile")
+        // On the smallest phone, up to three small picks (22 pt, overlapping by 7) still fit in one of four tiles.
+        let margins: Double = 32 + 32, gaps: Double = 3 * 8, picks: Double = 3 * 22 - 2 * 7
+        let tile: Double = (375 - margins - gaps) / 4
+        XCTAssertGreaterThanOrEqual(tile - 12, picks)
+    }
+
+    func testTheHintWaitsWhereThePromptNeedsTheRoom() {
+        // iPhone SE and iPad mini sideways, then a usual iPhone and a big iPad.
+        for height in [603.0, 674] {
+            XCTAssertTrue(WhoSaidIt.hintWaitsWhileTyping(typing: true, height: height, largeText: false))
+            XCTAssertFalse(WhoSaidIt.hintWaitsWhileTyping(typing: false, height: height, largeText: false))
+        }
+        for height in [719.0, 1300] {
+            XCTAssertFalse(WhoSaidIt.hintWaitsWhileTyping(typing: true, height: height, largeText: false))
+        }
+        XCTAssertTrue(WhoSaidIt.hintWaitsWhileTyping(typing: true, height: 760, largeText: true))
+    }
 }

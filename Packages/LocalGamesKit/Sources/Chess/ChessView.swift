@@ -126,7 +126,7 @@ struct ChessView: View {
             }
         }
         .animation(AppTheme.Motion.setDown, value: promotion)
-        .onChange(of: canMove, initial: true) { _, mine in hints?.cue(GameHintCatalog.ID.chessMove, mine) }
+        .cuesHint(GameHintCatalog.ID.chessMove, when: canMove)
         .animation(AppTheme.Motion.state, value: view.drawOfferBy)
         .animation(AppTheme.Motion.screen, value: view.outcome)
         .confirmationDialog("Resign this game?", isPresented: $confirmingResign, titleVisibility: .visible) {

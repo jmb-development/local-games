@@ -413,6 +413,12 @@ final class PerkDuelControlsTests: XCTestCase {
         // Both places taken: it stays up top.
         let low = AABB(min: Vec2(320, 330), max: Vec2(350, 360))
         XCTAssertFalse(l.cover([high, low]).noticeGoesLow)
+
+        // A first-time hint there is two lines tall: a figure just under the line is in its way.
+        let justUnder = AABB(min: Vec2(l.notice.min.x + 100, l.notice.max.y + 10),
+                             max: Vec2(l.notice.min.x + 130, l.notice.max.y + 50))
+        XCTAssertFalse(l.cover([justUnder]).notice)
+        XCTAssertTrue(l.cover([justUnder], hintUp: true).noticeGoesLow)
         // Boxes from a camera: a figure drawn at the aim hint's centre covers it.
         let cam = DuelCamera(center: Vec2(400, 200), scale: 1.5)
         let frame = DuelCamera.frameRect(screen: l.screen, safe: l.safe)

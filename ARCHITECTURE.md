@@ -153,8 +153,10 @@ else { MinigameView().gameOrientation(.landscape) }              // ...landscape
   `AppModel.hasPlayed` was false before the match was recorded) and passes it down as `\.gameHints`.
 - A game reports with `hints?.complete(GameHintCatalog.ID.x)` (the player did it) and `hints?.cue(id, ready)` (its
   moment: my turn, play on, an item in hand). A hint ends when done or after its time on screen; never on the wire.
-- Placement: the game's `.gameHintSlot(.below/.above/.center, busy:)`, else its toast slot (treated as a toast),
-  else the top. "Show hints again" in the How to play sheet restarts them. Tests: `AppUITests/GameHintsTests`,
+- Placement: the game's `.gameHintSlot(.below/.above/.center/.fromTop/.fromBottom, busy:)`, or
+  `.firstHintRow(id)` on a row that steps aside for it, else its toast slot (treated as a toast), else the top, where it
+  covers what the game says there: give every game a place clear of its score, turn line and clock, for a hint of two
+  lines, and check it on the pictures ([docs/SCREENSHOTS.md](docs/SCREENSHOTS.md)). "Show hints again" in the How to play sheet restarts them. Tests: `AppUITests/GameHintsTests`,
   `GameCatalogTests/GameHintCoverageTests` (every 1.0 game has hints).
 
 ## Design system (AppUI: "Game Box" shell, "Warm Kitchen" worlds)
