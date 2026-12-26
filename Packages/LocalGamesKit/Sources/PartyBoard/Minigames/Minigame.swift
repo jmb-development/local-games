@@ -18,7 +18,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     public var howTo: String {
         switch self {
         case .crumbGrab: return "Pick up crumbs. Golden ones are worth 3. Bump a rival to make them drop one."
-        case .plateShove: return "Shove the others off the edge. Dash to ram. Last one in the pan wins."
+        case .plateShove: return "Shove the others off the edge. Dash to ram. Three slips and you're out. Last one in the pan wins."
         case .peaDodge: return "Dodge the rolling peas. Three hits and you're out."
         case .noodleTug: return "Two teams, one noodle. Tap fast to pull the knot over your line."
         }

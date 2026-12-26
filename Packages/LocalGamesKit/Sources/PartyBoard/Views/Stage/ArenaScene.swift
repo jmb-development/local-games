@@ -145,6 +145,12 @@ final class ArenaScene {
         if phase == .miniPlay, let tick = panel.tick { motion.insert(now, tick: tick, at: time) }
         for body in now.bodies {
             if body.out, goneAt[body.id] == nil { goneAt[body.id] = isNew ? -10 : time }
+            if !body.out, goneAt[body.id] != nil {
+                // Back in.
+                goneAt[body.id] = nil
+                splashed.remove(body.id)
+                speeds[body.id] = nil
+            }
             if let count = body.count, let before = lastCounts[body.id], count != before, phase == .miniPlay { scored(body.id, count - before) }
             lastCounts[body.id] = body.count
         }

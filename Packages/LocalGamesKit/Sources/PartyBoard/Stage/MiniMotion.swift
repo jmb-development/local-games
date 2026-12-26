@@ -42,7 +42,7 @@ public struct MiniFrame: Equatable, Sendable {
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), hit: $0.hit, count: $0.points) },
                       things: v.crumbs.map { Thing(id: $0.id, p: at($0.x, $0.y), gold: $0.gold) })
         case let .plateShove(v):
-            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), out: $0.out, dashing: $0.dashing) },
+            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), out: $0.out, hit: $0.safe, dashing: $0.dashing, count: $0.lives) },
                       radius: Double(v.radius) / 10)
         case let .peaDodge(v):
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), out: $0.lives <= 0, hit: $0.safe, count: $0.lives) },

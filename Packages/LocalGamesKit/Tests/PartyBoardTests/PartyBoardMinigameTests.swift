@@ -75,23 +75,45 @@ final class PartyBoardMinigameTests: XCTestCase {
 
     // MARK: Plate Shove
 
-    func testPlateShoveLastOneStandingWins() throws {
+    /// Puts a player over the edge.
+    private func slip(_ player: Int, _ t: inout Table) {
+        guard case var .plateShove(g)? = t.state.mini else { return XCTFail("not in the pan") }
+        g.bodies[t[player]]?.p = Vec2(PlateShove.startRadius + 1, 0)
+        t.state.mini = .plateShove(g)
+        t.tick()
+    }
+
+    func testASlipCostsAHeartAndDropsYouBackIn() throws {
         var t = Table(players: 3)
         t.forceMinigame(.plateShove)
-        guard case var .plateShove(g)? = t.state.mini else { return XCTFail() }
-        g.bodies[t[0]]?.p = Vec2(PlateShove.startRadius + 1, 0)
-        t.state.mini = .plateShove(g)
-        t.advance(0.5)
-        XCTAssertNotNil(t.game(PlateShove.self)?.fellAt[t[0]])
-        XCTAssertEqual(t.state.phase, .miniPlay)
-        guard case var .plateShove(g2)? = t.state.mini else { return XCTFail() }
-        g2.bodies[t[1]]?.p = Vec2(0, -PlateShove.startRadius - 1)
-        t.state.mini = .plateShove(g2)
-        t.tick()
-        XCTAssertEqual(t.state.phase, .miniResults, "one left standing ends it")
+        slip(0, &t)
+        var g = try XCTUnwrap(t.game(PlateShove.self))
+        XCTAssertEqual(g.lives[t[0]], PlateShove.lives - 1)
+        XCTAssertNil(g.fellAt[t[0]])
+        t.advance(PlateShove.awaySeconds + 0.1)
+        g = try XCTUnwrap(t.game(PlateShove.self))
+        XCTAssertNil(g.backAt[t[0]])
+        XCTAssertLessThan(try XCTUnwrap(g.bodies[t[0]]).p.length, 30)
+        XCTAssertGreaterThan(g.safeUntil[t[0]] ?? 0, 0, "safe for a moment")
+    }
+
+    func testBumperPanLastOneInWins() throws {
+        var t = Table(players: 3)
+        t.forceMinigame(.plateShove)
+        for player in 0..<2 {
+            for left in (0..<PlateShove.lives).reversed() {
+                slip(player, &t)
+                if left > 0 { t.advance(PlateShove.awaySeconds + 0.1) }
+            }
+            if player == 0 {
+                XCTAssertNotNil(t.game(PlateShove.self)?.fellAt[t[0]])
+                XCTAssertEqual(t.state.phase, .miniPlay)
+            }
+        }
+        XCTAssertEqual(t.state.phase, .miniResults, "one left ends it")
         let r = results(t)
         XCTAssertEqual(r[t[2]]?.place, 1)
-        XCTAssertEqual(r[t[1]]?.place, 2, "fell later")
+        XCTAssertEqual(r[t[1]]?.place, 2, "out later")
         XCTAssertEqual(r[t[0]]?.place, 3)
     }
 
@@ -103,7 +125,7 @@ final class PartyBoardMinigameTests: XCTestCase {
         try t.send(.stick(x: 0, y: 1, seq: 1), as: t[0])
         try t.send(.dash, as: t[0])
         let v1 = try XCTUnwrap(t.game(PlateShove.self)?.bodies[t[0]]?.v)
-        XCTAssertGreaterThan(v1.length, 100)
+        XCTAssertGreaterThan(v1.length, PlateShove.dashSpeed * 0.9)
         try t.send(.dash, as: t[0])   // still cooling down: no extra burst
         XCTAssertEqual(t.game(PlateShove.self)?.bodies[t[0]]?.v, v1)
     }

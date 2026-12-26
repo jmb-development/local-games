@@ -157,12 +157,12 @@ private struct MiniStrip: View {
     }
 
     private func cell(_ id: PlayerID, _ body: MiniFrame.Body?) -> some View {
-        let player = partyPlayer(id, in: players), isOut = body?.out ?? false
+        let player = partyPlayer(id, in: players), isOut = body.map { $0.out && ($0.count ?? 0) <= 0 } ?? false
         return HStack(spacing: 3) {
             PlayerAvatarView(player: player, size: 28, isHighlighted: id == me)
                 .saturation(isOut ? 0.1 : 1)
                 .opacity(isOut ? 0.5 : 1)
-            if panel.kind == .peaDodge {
+            if panel.kind == .peaDodge || panel.kind == .plateShove {
                 HStack(spacing: 1) {
                     ForEach(0..<PeaDodge.lives, id: \.self) { k in
                         Image(systemName: k < (body?.count ?? 0) ? "heart.fill" : "heart")

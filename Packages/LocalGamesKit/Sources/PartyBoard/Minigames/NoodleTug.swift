@@ -10,7 +10,7 @@ public struct NoodleTug: Minigame {
     static let kind = MinigameKind.noodleTug
     public static let seconds: TimeInterval = 10
     /// Average-tap lead that drags the knot over a line.
-    public static let winMargin = 20.0
+    public static let winMargin = 26.0
     public static let maxRate = 16.0
     public static let hardCap = 400
     public static let batchInterval = 0.25
