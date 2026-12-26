@@ -61,7 +61,7 @@ final class BaseballTinyPersonTests: XCTestCase {
             for k in 0...120 {
                 let at = S.atTap + (1.1 - S.atTap) * Double(k) / 120
                 let head = TinyPerson.pose(game: Fig.batting(S.pose(aim: Vec2(0.3, y), kind: .tomatoes, difficulty: .easy, load: 0, progress: at))).head.position
-                if let last { XCTAssertLessThan(simd_distance(last, head), 0.3, "aim \(y) at \(at)") }
+                if let last { XCTAssertLessThan(simd_distance(last, head), 0.2, "aim \(y) at \(at)") }
                 last = head
             }
         }

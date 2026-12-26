@@ -82,8 +82,9 @@ extension TinyPerson {
                 guard simd_length_squared(away) > 1e-5 else { break }
                 let ahead = Quat(angle: d.twist, axis: [0, 1, 0]).act([1, 0, 0]), back = -simd_dot(away, ahead)
                 d.lean = max(d.lean - back * 0.5 / (neckUp + headUp), drive.lean - mostLeanBack)
+                d.lean = min(d.lean, drive.lean + 0.2)
                 shift += away - ahead * (-back * 0.5)
-                shift.y = min(shift.y, max(d.crouch, 0))
+                shift.y = max(min(shift.y, max(d.crouch, 0)), ankleY + 0.3 - chest.position.y)
                 let flat = simd_length(SIMD2(shift.x, shift.z))
                 if flat > mostDuck { shift *= SIMD3(mostDuck / flat, 1, mostDuck / flat) }
                 tipped += SIMD2(away.x, away.z) * 0.4 / headUp
@@ -105,7 +106,7 @@ extension TinyPerson {
     /// Which way, and how far, the head has to go for the forearms to be clear of it.
     static func headroom(_ pose: Pose) -> SIMD3<Float> {
         let centre = pose.head.point([0, headUp, 0]), half = SIMD3<Float>(1.18, 1.14, 1.24)
-        var sum = SIMD3<Float>.zero, weight: Float = 0, most: Float = 0
+        var sum = SIMD3<Float>.zero, all: Float = 0, most: Float = 0
         for (elbow, hand) in [(pose.foreLeft.position, pose.handLeft), (pose.foreRight.position, pose.handRight)] {
             for k in 0...6 {
                 let q = pose.head.rotation.conjugate.act(elbow + (hand - elbow) * Float(k) / 6 - centre) / half
@@ -113,12 +114,13 @@ extension TinyPerson {
                 guard far < 1 else { continue }
                 let out = half * (far > 1e-3 ? q / far : SIMD3(1, 0, 0)) - q * half
                 sum -= pose.head.rotation.act(out) * (1 - far)
-                weight += 1 - far
+                all += simd_length(out) * (1 - far)
                 most = max(most, simd_length(out))
             }
         }
-        guard weight > 1e-4, simd_length(sum) > 1e-5 else { return .zero }
-        return simd_normalize(sum) * most
+        // Less when the arms push it different ways, so it never jumps from one side to the other.
+        guard all > 1e-6 else { return .zero }
+        return sum / all * most
     }
 
     /// Where the toy person's `ankle` goes on these legs.

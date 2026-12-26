@@ -156,6 +156,20 @@ class TinyPersonTests: XCTestCase {
         XCTAssertLessThan(simd_distance(mirrored.mirrored.head.position, pose.head.position), 1e-4)
     }
 
+    /// A breath too small to see isn't posed again; a step is.
+    func testLooksLike() {
+        var drive = ToyFigure.Drive()
+        let still = TinyPerson.pose(drive)
+        XCTAssertTrue(still.looksLike(still))
+        drive.lean = 0.001
+        XCTAssertTrue(still.looksLike(TinyPerson.pose(drive)))
+        drive.lean = 0.02
+        XCTAssertFalse(still.looksLike(TinyPerson.pose(drive)))
+        drive.lean = 0
+        drive.look = 0.02
+        XCTAssertFalse(still.looksLike(TinyPerson.pose(drive)))
+    }
+
     func testRunningShoesStayOutOfTheTable() {
         let model = TinyPerson.model(.init(AvatarLook()), .game)
         let shoes = model.body.positions.indices.filter { [.sole, .shoe].contains(model.body.swatches[$0]) }

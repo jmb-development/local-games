@@ -304,6 +304,9 @@ public struct TinyPersonRig {
     private let head: Entity?
     private let mitt: Entity?
     private let mittBone: TinyPerson.Bone
+    /// The pose last given to RealityKit.
+    private final class Shown { var pose: TinyPerson.Pose? }
+    private let shown = Shown()
 
     public init(_ figure: Entity) {
         skin = figure.findEntity(named: "skin") as? ModelEntity
@@ -313,8 +316,11 @@ public struct TinyPersonRig {
         mittBone = left == nil ? .foreRight : .foreLeft
     }
 
-    /// Bends the body to `pose` and turns the head.
+    /// Bends the body to `pose` and turns the head. Every new pose costs RealityKit fresh memory for the skinning, so one that
+    /// nobody could tell from the last (someone breathing) is left until it adds up.
     public func apply(_ pose: TinyPerson.Pose) {
+        if let last = shown.pose, last.looksLike(pose) { return }
+        shown.pose = pose
         head?.transform = Transform(pose.head)
         skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map { Self.transform($0, pose) }
         mitt?.transform = Self.transform(mittBone, pose)

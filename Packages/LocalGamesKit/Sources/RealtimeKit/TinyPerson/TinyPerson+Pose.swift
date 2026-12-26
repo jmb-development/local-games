@@ -160,6 +160,23 @@ extension TinyPerson {
 }
 
 extension TinyPerson.Pose {
+    /// Whether every bone is within a hair of where `other` has it: under half a point on a phone, even for the biggest person
+    /// a game draws.
+    public func looksLike(_ other: TinyPerson.Pose) -> Bool {
+        // Half the angle between two turns, squared (a turn and its negative are the same turn).
+        func apart(_ a: Quat, _ b: Quat) -> Float {
+            let p = SIMD4(a.x, a.y, a.z, a.w), q = SIMD4(b.x, b.y, b.z, b.w)
+            return min(simd_length_squared(p - q), simd_length_squared(p + q))
+        }
+        for bone in TinyPerson.Bone.allCases {
+            let a = self[bone], b = other[bone]
+            guard simd_length_squared(a.position - b.position) < 0.004 * 0.004,
+                  apart(a.rotation, b.rotation) < 0.002 * 0.002,
+                  abs(stretch(bone) - other.stretch(bone)) < 0.004 else { return false }
+        }
+        return true
+    }
+
     /// This pose seen in a mirror across the figure's middle (`ToyFigure.Pose.mirrored`).
     public var mirrored: TinyPerson.Pose {
         let m = { (j: ToyFigure.Joint) in ToyFigure.Pose.mirror(j) }
