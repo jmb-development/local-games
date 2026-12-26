@@ -74,7 +74,7 @@ extension TinyPerson {
 
     /// Where the toy person's `ankle` goes on these legs.
     static func ankle(_ p: SIMD3<Float>, _ side: ToyFigure.Side) -> SIMD3<Float> {
-        SIMD3(p.x * legShare, ankleY + (p.y - ToyFigure.ankleY) * legShare,
+        SIMD3(p.x * 0.82, ankleY + (p.y - ToyFigure.ankleY) * 0.90,
               side.sign * (hipHalf + 0.04) + (p.z - side.sign * (ToyFigure.hipHalf + 0.04)) * 0.85)
     }
 
@@ -91,10 +91,10 @@ extension TinyPerson {
     /// colour. The hand stays inside it.
     public static func mitt(_ side: ToyFigure.Side, _ detail: Detail) -> TinyMesh {
         var m = TinyMesh()
-        let s = side.sign, bind = TinyMesh.Bind.to(.fore(side)), palm = P(0.04, -0.86, 0)
+        let s = side.sign, bind = TinyMesh.Bind.to(.fore(side)), palm = P(0.05, -0.86, 0)
         let glove: TinyField.Field = { p in
-            let d = F.ellipsoid(p, palm, [0.27, 0.46, 0.40])
-            return F.join(d, F.cone(p, [0.08, -0.72, -s * 0.30], [0.14, -0.96, -s * 0.50], 0.15, 0.13), 0.10)
+            let d = F.join(F.ellipsoid(p, palm, [0.28, 0.40, 0.40]), F.ellipsoid(p, [0.06, -1.08, 0], [0.24, 0.26, 0.34]), 0.12)
+            return F.join(d, F.cone(p, [0.10, -0.70, -s * 0.34], [0.16, -0.90, -s * 0.52], 0.16, 0.15), 0.06)
         }
         globe(&m, centre: palm, turn: .identity, field: glove, stacks: detail(16, 9), sides: detail(24, 14), .spare, bind)
         let X = P(1, 0, 0), Z = P(0, 0, 1)

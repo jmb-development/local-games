@@ -124,8 +124,10 @@ extension TinyPerson {
                sides: detail(14, 10), .skin, toChest)
 
         for side in [ToyFigure.Side.left, .right] { arm(&m, f, side, detail) }
-        jeans(&m, f, detail)
-        for side in [ToyFigure.Side.left, .right] { foot(&m, f, side, detail) }
+        if !person.isSeated {
+            jeans(&m, f, detail)
+            for side in [ToyFigure.Side.left, .right] { foot(&m, f, side, detail) }
+        }
         if person.band { chestBand(&m, trunk, chest, detail) }
         if let mark = person.mark { chestMark(&m, trunk, chest, mark, detail) }
         m.shade(by: f.everything, face: { _ in .zero })

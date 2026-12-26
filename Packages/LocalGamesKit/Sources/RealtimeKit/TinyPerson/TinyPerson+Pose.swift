@@ -110,7 +110,7 @@ extension TinyPerson {
                                              bend: hips.rotation.act([1, 0, side.sign * 0.15]))
             let thighJoint = Joint(hip, ToyFigure.frame(down: knee - hip, forward: [1, 0, 0]))
             let shinJoint = Joint(knee, ToyFigure.frame(down: end - knee, forward: [1, 0, 0]))
-            return (thighJoint, shinJoint, foot(at: end, shin: shinJoint, planted: drive.ankles == nil, toe: side.sign * still * 0.16))
+            return (thighJoint, shinJoint, foot(at: end, shin: shinJoint, toe: side.sign * still * 0.16))
         }
         func arm(_ side: ToyFigure.Side) -> (Joint, Joint, SIMD3<Float>, Float) {
             var shoulder = chest.point([0, shoulderUp, side.sign * shoulderHalf])
@@ -145,10 +145,8 @@ extension TinyPerson {
         return drive.mirrored ? pose.mirrored : pose
     }
 
-    /// The foot at the end of `shin`: flat on the table when it is down there, following the shin as it lifts; a set
-    /// ankle's foot is square to its shin.
-    static func foot(at ankle: SIMD3<Float>, shin: Joint, planted: Bool, toe: Float) -> Joint {
-        guard planted else { return Joint(ankle, shin.rotation) }
+    /// The foot at the end of `shin`: flat on the table when it is down there, following the shin as it lifts.
+    static func foot(at ankle: SIMD3<Float>, shin: Joint, toe: Float) -> Joint {
         let ahead = shin.rotation.act([1, 0, 0])
         let pitch = atan2(ahead.y, max(simd_length(SIMD2(ahead.x, ahead.z)), 1e-4))
         let up = TinyField.ease(0, 0.35, ankle.y - ankleY)

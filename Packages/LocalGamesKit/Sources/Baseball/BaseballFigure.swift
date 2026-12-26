@@ -979,7 +979,7 @@ extension ToyFigure {
     /// The pitcher stands this far to the side of the cookie's middle (toward the world's +X, the first-base
     /// side, where the tomato is held: `SpoonBallFraming.handSpot`), so its throwing hand has the ball through the
     /// whole wind-up and out to the release without stretching.
-    public static var pitcherStep: Float { SpoonBallProportions.person(1.7) }
+    public static var pitcherStep: Float { SpoonBallProportions.person(2.1) }
     /// Facing home (the world's +Z); the mitt on the right hand, so the throwing hand (the left) is on the +X side.
     public static let pitcherYaw: Float = -.pi / 2
     public static let pitcherGlove: Side = .right

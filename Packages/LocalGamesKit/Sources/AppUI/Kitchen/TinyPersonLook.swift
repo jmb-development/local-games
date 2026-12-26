@@ -15,10 +15,65 @@ public enum TinyPersonLook {
     private static var meshes: [String: (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)] = [:]
     private static var materials: [String: any RealityKit.Material] = [:]
     private static var values: [String: TextureResource] = [:]
+    private static var mitts: [String: MeshResource] = [:]
     /// The up-close ones made so far, oldest first: a player trying on hats makes a new one with every tap, each with a
     /// texture of a few megabytes, so only the last few are kept.
     private static var closeUps: [(figure: String, shape: String, paint: String)] = []
     private static let mostCloseUps = 8
+
+    // MARK: In a game
+
+    /// One person a game will need.
+    public struct Request: Hashable, Sendable {
+        public var look: AvatarLook
+        public var kit: TinyPersonKit
+        public var scale: Float
+
+        public init(_ look: AvatarLook, kit: TinyPersonKit, scale: Float) {
+            self.look = look
+            self.kit = kit
+            self.scale = scale
+        }
+    }
+
+    /// The person of `request`, standing on y = 0 and facing +X, as light as the games draw them. The returned entity
+    /// ("figure") holds one child, "body" (lean, bob and tip that; it carries the scale), which holds the skinned mesh
+    /// ("skin"), "head" and, in a kit with one, the oven "mitt"; `TinyPersonRig` moves them.
+    public static func figure(_ request: Request) -> Entity {
+        let figure = figure(request.kit.person(request.look), colours: request.kit.colours(request.look), detail: .game,
+                            scale: request.scale)
+        if let hand = request.kit.mitt, let body = figure.findEntity(named: "body"),
+           let skin = figure.findEntity(named: "skin") as? ModelEntity, let mesh = mitt(hand) {
+            let mitt = ModelEntity(mesh: mesh, materials: skin.model?.materials ?? [])
+            mitt.name = hand == .left ? "mittLeft" : "mittRight"
+            mitt.components.set(DynamicLightShadowComponent(castsShadow: false))
+            body.addChild(mitt)
+            TinyPersonRig(figure).apply(TinyPerson.standing)
+        }
+        return figure
+    }
+
+    /// Builds the people a game is about to show before it shows them, off the main thread, so that putting a team on
+    /// the field only clones. Those already built are skipped.
+    public static func prewarm(_ requests: [Request]) async {
+        var seen = Set<Request>()
+        for request in requests {
+            if Task.isCancelled { return }
+            guard seen.insert(request).inserted else { continue }
+            _ = await made(request.kit.person(request.look), colours: request.kit.colours(request.look), detail: .game,
+                           scale: request.scale)
+            await Task.yield()
+        }
+    }
+
+    private static func mitt(_ side: ToyFigure.Side) -> MeshResource? {
+        let key = "\(side)"
+        if let hit = mitts[key] { return hit }
+        mitts[key] = resource(TinyPerson.mitt(side, .game), skinned: false)
+        return mitts[key]
+    }
+
+    // MARK: Building
 
     /// `person` in `colours`, standing on y = 0 and facing +X, drawn at `scale`. The returned entity ("figure") holds one
     /// child, "body" (lean, bob and tip that; it carries `scale`), which holds the skinned mesh ("skin") and "head".
@@ -201,20 +256,33 @@ public enum TinyPersonLook {
 public struct TinyPersonRig {
     private let skin: ModelEntity?
     private let head: Entity?
+    private let mitt: Entity?
+    private let mittBone: TinyPerson.Bone
 
     public init(_ figure: Entity) {
         skin = figure.findEntity(named: "skin") as? ModelEntity
         head = figure.findEntity(named: "head")
+        let left = figure.findEntity(named: "mittLeft")
+        mitt = left ?? figure.findEntity(named: "mittRight")
+        mittBone = left == nil ? .foreRight : .foreLeft
     }
 
     /// Bends the body to `pose` and turns the head.
     public func apply(_ pose: TinyPerson.Pose) {
         head?.transform = Transform(pose.head)
-        skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map {
-            var t = Transform(pose[$0])
-            t.scale.y = pose.stretch($0)
-            return t
-        }
+        skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map { Self.transform($0, pose) }
+        mitt?.transform = Self.transform(mittBone, pose)
+    }
+
+    /// Shows the oven mitt, or the bare hand that is always inside it (no-op without a mitt).
+    public func showMitt(_ on: Bool) {
+        if let mitt, mitt.isEnabled != on { mitt.isEnabled = on }
+    }
+
+    private static func transform(_ bone: TinyPerson.Bone, _ pose: TinyPerson.Pose) -> Transform {
+        var t = Transform(pose[bone])
+        t.scale.y = pose.stretch(bone)
+        return t
     }
 }
 

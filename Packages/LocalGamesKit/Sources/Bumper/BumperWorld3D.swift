@@ -30,7 +30,7 @@ struct BumperWorld3DView: View {
         RealityView { [scene] content in
             content.camera = .virtual
             // Every rider built ahead (meshes off the main thread), so a toy's first frame only clones.
-            await ToyFigureLook.prewarm(BumperRider.requests(players))
+            await TinyPersonLook.prewarm(BumperRider.requests(players))
             scene.setUp()
             content.add(scene.root)
             // Weak: the scene owns the subscription. Driven by RealityKit's own render loop.

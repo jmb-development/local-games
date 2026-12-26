@@ -65,19 +65,22 @@ public enum TinyPerson {
         public var teamCap: Bool
         public var band: Bool
         public var mark: Int?
+        /// Sitting in a kart or a tub: no legs, which nobody would see.
+        public var isSeated: Bool
 
-        public init(_ look: AvatarLook, teamCap: Bool = false, band: Bool = false, mark: Int? = nil) {
+        public init(_ look: AvatarLook, teamCap: Bool = false, band: Bool = false, mark: Int? = nil, isSeated: Bool = false) {
             self.look = look
             self.teamCap = teamCap
             self.band = band
             self.mark = mark
+            self.isSeated = isSeated
         }
 
         /// Names everything the meshes show.
         public var key: String {
             "h\(look.head)-r\(look.hair)-c\(look.cutIndex)-x\(look.extra)-e\(look.eyes == 5 ? 1 : 0)-f\(look.facialHair)"
                 + "-b\(look.build)-p\(look.shape)-t\(look.height)-u\(look.undershirt > 0 ? 1 : 0)-s\(look.socks > 0 ? 1 : 0)"
-                + "-\(teamCap ? "cap" : "own")\(band ? "-band" : "")-m\(mark.map(String.init) ?? "none")"
+                + "-\(teamCap ? "cap" : "own")\(band ? "-band" : "")-m\(mark.map(String.init) ?? "none")\(isSeated ? "-seated" : "")"
         }
 
         /// How much broader (or slimmer) the body and limbs are than an average build.

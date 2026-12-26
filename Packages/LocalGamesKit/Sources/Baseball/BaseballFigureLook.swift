@@ -5,28 +5,20 @@ import AppUI
 import GameCore
 import RealtimeKit
 
-/// Spoon Ball's players in RealityKit: the kitchen games' shared toy person (`ToyFigureLook`, AppUI) in Spoon
-/// Ball's outfit (a team cap, the Basils' cream band, the fielder's oven mitt) and team palette
-/// (`SpoonBallOutfit.palette(team:)`), drawn at the people's scale (`SpoonBallProportions.figure`). Built once per
-/// team and glove hand, then cloned; posed by `SpoonBallFigureRig` (the shared `ToyFigureRig`).
+/// Spoon Ball's players in RealityKit: the tiny people (`TinyPersonLook`, AppUI) in Spoon Ball's kit
+/// (`SpoonBallOutfit.kit`: a team cap, the Basils' cream band, the fielder's oven mitt), drawn at the people's scale
+/// (`SpoonBallProportions.figure`) and posed by `SpoonBallFigureRig` (the shared `TinyPersonRig`).
 extension SpoonBallLook {
     typealias Fig = SpoonBallFigure
 
-    /// A team's figure standing on y = 0 and facing +X, the oven mitt on `glove`'s hand. The returned entity holds
-    /// one child named "body" (lean, bob and tip that), which holds the joints (`ToyFigureLook.jointNames`; each a
-    /// pivot at its joint, arms and legs hanging down its -Y), each holding its mesh. The glove forearm holds two:
-    /// "mitt" (the forearm in the oven mitt, shown) and "bareForearm" (hidden), swapped by
-    /// `SpoonBallFigureRig.showMitt`.
-    /// As `look`, when given: the person (their head, hair under the team cap, face, skin, build and height) in
-    /// the team's kit (`ToyFigureLook.figure(palette:outfit:scale:look:)`); still twelve draws.
+    /// `look` in `team`'s kit, standing on y = 0 and facing +X, the oven mitt on `glove`'s hand
+    /// (`SpoonBallFigureRig.showMitt` puts it away). With no look, a plain teammate until someone is dressed.
     static func figure(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook? = nil) -> Entity {
-        let t = min(max(team, 0), 1)
-        // The band from the team's kit (`SpoonBallPieces.Kind.hasBand`, which the 2D team style agrees with).
-        let palette = SpoonBallOutfit.palette(team: t), outfit = SpoonBallOutfit.outfit(team: t, glove: glove)
-        if let look {
-            return ToyFigureLook.figure(palette: palette, outfit: outfit, scale: SpoonBallProportions.figure, look: look)
-        }
-        return ToyFigureLook.figure(palette: palette, outfit: outfit, scale: SpoonBallProportions.figure)
+        TinyPersonLook.figure(request(team: team, glove: glove, look: look ?? AvatarLook()))
+    }
+
+    static func request(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook) -> TinyPersonLook.Request {
+        TinyPersonLook.Request(look, kit: SpoonBallOutfit.kit(team: team, glove: glove), scale: SpoonBallProportions.figure)
     }
 
     /// `mesh` as a RealityKit mesh (positions, normals, palette coordinates, triangles).
@@ -35,19 +27,19 @@ extension SpoonBallLook {
     }
 }
 
-/// One figure's joints, turned every frame from a `SpoonBallFigure.Pose`: the shared toy figure's rig.
-typealias SpoonBallFigureRig = ToyFigureRig
+/// One figure's joints, turned every frame from a `SpoonBallFigure.Pose`: the tiny people's rig.
+typealias SpoonBallFigureRig = TinyPersonRig
 
-/// A figure in the scene: the shared toy figure's state (`ToyFigureState`: its rig, stride, turn, footing and
+/// A figure in the scene: the tiny people's state (`TinyPersonState`: its rig, stride, turn, footing and
 /// drive, at the people's scale) and whether it has the ball and when it let it go (`watch`, Spoon Ball's own).
 /// All values; nothing is allocated per frame.
 @MainActor
 struct SpoonBallFigureState {
     typealias Fig = SpoonBallFigure
-    var toy: ToyFigureState
+    var toy: TinyPersonState
     var watch = Fig.BallWatch()
 
-    init(_ figure: Entity) { toy = ToyFigureState(figure, scale: SpoonBallProportions.figure) }
+    init(_ figure: Entity) { toy = TinyPersonState(figure, scale: SpoonBallProportions.figure) }
 
     var rig: SpoonBallFigureRig { toy.rig }
     var stride: Float {
@@ -85,7 +77,7 @@ struct SpoonBallFigureState {
         let gait = toy.gait(feet: feet, delta: delta)
         guard let stood, delta > 0 else { return gait }
         let moved = simd_length((feet - stood) * SIMD3<Float>(1, 0, 1))
-        guard moved < ToyFigureState.jump else { return gait }
+        guard moved < TinyPersonState.jump else { return gait }
         let speed = moved / delta / toy.scale
         toy.stride = Fig.sprintAdvance(stride: before, speed: gait.run > 0 ? speed : 0, delta: delta)
         return gait

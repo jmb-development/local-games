@@ -59,7 +59,7 @@ struct BaseballWorld3DView: View {
             await SpoonBallLook.prewarmSurfaces()
             // Both teams' people built before the first frame, so the field fills without a hitch.
             scene.players = players
-            if let view = client.view { await ToyFigureLook.prewarm(scene.peopleRequests(view: view)) }
+            if let view = client.view { await TinyPersonLook.prewarm(scene.peopleRequests(view: view)) }
             scene.setUp()
             content.add(scene.root)
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
@@ -1047,22 +1047,17 @@ final class SpoonBallScene {
         // figure a frame, so the next change of sides only clones.
         prewarming?.cancel()
         let requests = peopleRequests(view: view)
-        prewarming = Task { await ToyFigureLook.prewarm(requests) }
+        prewarming = Task { await TinyPersonLook.prewarm(requests) }
         return looks
     }
 
-    /// Every person figure the match can show: each team's nine people in their own kit, with the mitt on either
-    /// hand (the pitcher and catcher wear it on the right, everyone else on the left; the batter and runners
-    /// carry the left-hand figure with the mitt hidden).
-    func peopleRequests(view: Baseball.PublicView) -> [ToyFigureLook.Request] {
-        var requests: [ToyFigureLook.Request] = []
+    /// Every person the match can show: each team's nine people in their own kit (whichever hand the mitt is on, the
+    /// person is built once).
+    func peopleRequests(view: Baseball.PublicView) -> [TinyPersonLook.Request] {
+        var requests: [TinyPersonLook.Request] = []
         for t in 0...1 {
             for look in lineup(team: t, view: view) {
-                for glove in [Fig.Side.left, Fig.pitcherGlove] {
-                    requests.append(ToyFigureLook.Request(palette: SpoonBallOutfit.palette(team: t),
-                                                          outfit: SpoonBallOutfit.outfit(team: t, glove: glove),
-                                                          scale: SpoonBallProportions.figure, look: look))
-                }
+                requests.append(SpoonBallLook.request(team: t, glove: .left, look: look))
             }
         }
         return requests
@@ -1363,9 +1358,9 @@ final class SpoonBallScene {
             // Tipped over (a dive, a lay-out, a stretch at the bag): lifted just enough that nothing of the figure,
             // toes, knees, mitt or cap, goes into the table (`groundLift`).
             if tip > 0.01 || lift < 0, !(i == 0 && view.phase == .pitch), let drive = figure.drive {
-                let clear = Fig.groundLift(Fig.pose(drive), place: place, ground: feet.y)
-                if clear > 1e-4 {
-                    place.lift += clear
+                let low = TinyPerson.lowest(TinyPerson.pose(game: drive), tip: tip, lift: lift)
+                if low < -1e-4 {
+                    place.lift -= low
                     figure.place(place, entity: piece.entity, body: piece.body)
                 }
             }
@@ -1558,10 +1553,13 @@ final class SpoonBallScene {
             let tip = Float(runner.lean * Baseball.stealLeanTilt) - slide * Fig.slideTip
                 + Float(min(1, (1 - runner.fade) * 2) * Self.outSlumpTilt)
             Self.setFade(runners[k].entity, Float(runner.fade * runner.homeFade))
-            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: tip,
-                                       lift: Float(runner.bob) - slide * Fig.slideDrop, scale: SpoonBallProportions.figure),
+            let drive = slide > 0.02 ? Fig.sliding(down: slide) : Fig.sprinting(run: run, stride: figure.stride)
+            // Down in a slide it rests on the ground.
+            let rest = slide > 0.02 ? slide * TinyPerson.settle(TinyPerson.pose(game: drive), tip: tip) : 0
+            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: Float(runner.bob) + rest,
+                                       scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)
-            figure.pose(slide > 0.02 ? Fig.sliding(down: slide) : Fig.sprinting(run: run, stride: figure.stride))
+            figure.pose(drive)
             runners[k].figure = figure
         }
         #if DEBUG
