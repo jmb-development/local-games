@@ -26,7 +26,7 @@ screens=(
   "game-page=detail:racing 6"
   "computer-setup=computer:racing 6"
   "lobby=friends:party-board 6"
-  "tiny-people=tiny-people 25"   # the new characters, up close, in no game yet; 3D, so slow to load
+  "tiny-people=tiny-people 25"   # the characters, up close; 3D, so slow to load
   "tiny-hair=tiny-hair 25"
   "tiny-poses=tiny-poses 25"
 

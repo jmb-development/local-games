@@ -4,16 +4,15 @@ import GameCore
 import simd
 #endif
 
-/// The tiny people: the characters of the kitchen games as small people in real clothes, who will take over from the
-/// toy person (`ToyFigure`) in every game. A big head with a face that reads at phone size, a shirt with the player's
-/// mark, jeans and sneakers, on a body that bends.
+/// The tiny people: the characters of the kitchen games as small people in real clothes. A big head with a face that reads
+/// at phone size, a shirt with the player's mark, jeans and sneakers, on a body that bends.
 ///
-/// Platform-free, like the toy person: its proportions, poses (`TinyPerson+Pose`), triangles (`TinyPerson+Body`,
+/// Platform-free: its proportions, poses (`TinyPerson+Pose`), triangles (`TinyPerson+Body`,
 /// `+Head`, `+Hair`) and its painted texture (`TinyPaint`) are worked out and checked on Linux. `TinyPersonLook` (AppUI)
 /// only hands them to RealityKit.
 ///
-/// The figure stands on y = 0 and faces +X (its right is +Z), a little under 6 units to the top of its hair, the toy
-/// person's height, so a game's people-to-table scale carries over. It is two meshes in one material: the body, whose
+/// The figure stands on y = 0 and faces +X (its right is +Z), a little under 6 units to the top of its hair, the
+/// height of the toy person (`ToyFigure`) it replaced, so a game's people-to-table scale carries over. It is two meshes in one material: the body, whose
 /// every vertex follows one or two of the `Bone`s so elbows and knees bend smoothly, and the head with everything on
 /// it, which only turns.
 ///

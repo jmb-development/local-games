@@ -8,6 +8,9 @@ import simd
 /// `ToyFigureLook` (AppUI) builds it in RealityKit from these sizes and `ToyFigureRig` poses it from `pose`. Spoon
 /// Ball was its first user (`SpoonBallFigure` is this type, with Spoon Ball's own poses added in Baseball).
 ///
+/// The people on screen are now the tiny people (`TinyPerson`): this is the body their poses are worked out for. A game
+/// fills in a `Drive` in these proportions, and `TinyPerson.pose(game:)` does the same at the tiny person's size.
+///
 /// The figure stands on y = 0 in its own frame and faces +X (its right is +Z, its left -Z), `height` (6) tall to
 /// the top of its cap. Every size here is in the figure's own units; a game draws it at its own people-to-table
 /// scale (`Placement.scale`, `ToyFigureLook.figure(palette:outfit:scale:)`). Parts, from the ground up: two rubber

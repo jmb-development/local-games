@@ -20,7 +20,7 @@ struct HomeView: View {
     /// DEBUG only (`-LGDebugScreen lineup`): the generated characters side by side, for judging them.
     @State private var debugLineup = false
     #if DEBUG
-    /// DEBUG only (`-LGDebugScreen tiny-people` and its other pages): the new characters, who are in no game yet.
+    /// DEBUG only (`-LGDebugScreen tiny-people` and its other pages): the tiny people by themselves.
     @State private var debugTinyPeople: TinyPeopleSheet.Page?
     #endif
     @State private var welcoming = false

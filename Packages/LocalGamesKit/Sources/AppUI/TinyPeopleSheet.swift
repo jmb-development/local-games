@@ -4,7 +4,7 @@ import RealityKit
 import RealtimeKit
 import GameCore
 
-/// DEBUG only: the tiny people (`TinyPerson`), who are in no game yet, for judging them by eye.
+/// DEBUG only: the tiny people (`TinyPerson`) by themselves, for judging them by eye.
 ///
 /// - `-LGDebugScreen tiny-people`: six different ones up close, as the avatar maker will show them
 /// - `-LGDebugScreen tiny-hair`: every cut of hair, as light and as small as the games draw them
