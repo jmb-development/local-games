@@ -458,6 +458,9 @@ public final class BumperClient {
     /// On the host's own phone the snapshots come straight from its own steps: one step plus a display frame of slack
     /// is enough, up to 80 ms while steps come late (as in Table Kickabout, `FootballClient.hostDelay`).
     public static let hostDelay = Bumper.dt + 0.017
+    /// The host's own phone sends a moving stick no more often than this: a little under a step, because the controls'
+    /// own loop runs at one.
+    static let hostThrottle = Bumper.dt * 0.9
     /// A rival this close to my puck is drawn where my prediction has it, on my own puck's timeline; further away than
     /// `farRival` it is drawn from the snapshots; between, part of the way.
     public static let nearRival = 130.0
@@ -479,9 +482,10 @@ public final class BumperClient {
     private var latestStick: Vec2 = .zero
 
     private var renderClock = RenderClock()
-    /// When the latest snapshot came, and how long after the one before.
+    /// When the latest snapshot came, and the longest wait between two of late (which ended at `gapAt`).
     private var latestArrival = 0.0
     private var arrivalGap = 0.0
+    private var gapAt = 0.0
 
     /// One rival's drawing between the snapshots and my prediction.
     private struct Lead {
@@ -506,6 +510,8 @@ public final class BumperClient {
     private var shownHits: [PlayerID: ShownHit] = [:]
     /// How hard the latest snapshot's hits threw each puck, from its change of speed.
     private var hitSpeeds: [PlayerID: Double] = [:]
+    /// How far along each fall was when it was first drawn.
+    private var fallStarts: [PlayerID: Double] = [:]
 
     public init(me: PlayerID, isHost: Bool = false) {
         self.me = me
@@ -513,7 +519,7 @@ public final class BumperClient {
         if isHost {
             buffer.delay = Self.hostDelay
             buffer.adaptive = .hostPhone
-            sender.throttle = Bumper.dt * 0.9   // a little under a step: the controls' own loop runs at one
+            sender.throttle = Self.hostThrottle
         }
     }
 
@@ -531,8 +537,11 @@ public final class BumperClient {
         }
         let previous = buffer.latest
         guard buffer.insert(view, tick: view.tick, receivedAt: time) else { return }
-        arrivalGap = min(time - latestArrival, 0.5)
+        // The longest wait of the last moments: after a stall the held-up snapshots come in a burst.
+        let gap = min(time - latestArrival, 0.5)
+        if gap >= arrivalGap || time - gapAt > 0.3 { (arrivalGap, gapAt) = (gap, time) }
         latestArrival = time
+        for puck in view.pucks where puck.isActive { fallStarts[puck.id] = nil }
         for puck in view.pucks where puck.hit == true {
             guard let before = previous?.snapshot.puck(puck.id) else { continue }
             let thrown = (puck.velocity - before.velocity).length
@@ -685,7 +694,11 @@ public final class BumperClient {
         p.x = slid.x
         p.y = slid.y
         let fall = (puck.fall ?? 0) + steps / Double(Bumper.fallSteps)
-        p.fall = min(fall, 1)
+        // On a call the host's word comes when the fall is under way: it starts from the edge all the same, a little
+        // faster, and lands when the host's does.
+        let start = fallStarts[puck.id] ?? min(fall, 0.6)
+        fallStarts[puck.id] = start
+        p.fall = min(max((fall - start) / (1 - start), 0), 1)
         if fall >= 1 { p.status = .out }
         return p
     }
@@ -712,6 +725,7 @@ public final class BumperClient {
                      at time: Double) -> Bumper.PuckView {
         var drawn = puck
         var lead = leads[puck.id] ?? Lead()
+        if now == nil, lead.weight > 0.5 { drawn.status = .out }   // left the match: gone, not back on the pan
         if phase == .countdown {
             (lead.shift, lead.speed, lead.weight) = (.zero, .zero, 0)   // a new round's line-up: nothing to ease
         } else {

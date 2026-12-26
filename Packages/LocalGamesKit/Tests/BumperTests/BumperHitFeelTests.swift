@@ -114,7 +114,7 @@ final class BumperHitFeelTests: XCTestCase {
     func testHitsShowAsTheToysTouch() throws {
         struct Case { var name: String, delay: Double, isHost: Bool, players: Int, gap: Double, wideGap: Double, hop: Double }
         for c in [Case(name: "host's phone", delay: 0, isHost: true, players: 3, gap: 4, wideGap: 15, hop: 1.5),
-                  Case(name: "a good call", delay: 0.04, isHost: false, players: 2, gap: 9, wideGap: 25, hop: 6),
+                  Case(name: "a good call", delay: 0.04, isHost: false, players: 2, gap: 9, wideGap: 25, hop: 4),
                   Case(name: "a slow call", delay: 0.09, isHost: false, players: 4, gap: 11, wideGap: 35, hop: 7)] {
             let feel = try Self.fight(delay: c.delay, isHost: c.isHost, players: c.players, seeds: 1...4)
             func high(_ hops: [Double]) -> Double { hops.sorted()[hops.count * 99 / 100] }
@@ -123,7 +123,7 @@ final class BumperHitFeelTests: XCTestCase {
             XCTAssertLessThan(feel.gap, c.gap, c.name)
             XCTAssertLessThan(feel.wideGap, c.wideGap, c.name)
             // Each hit once: about as many as the host had (it runs two in a fifth of a second together).
-            XCTAssertTrue((0.7...1.7).contains(Double(feel.shownHits) / Double(feel.hostHits)), c.name)
+            XCTAssertTrue((0.75...1.5).contains(Double(feel.shownHits) / Double(feel.hostHits)), c.name)
             // And smooth: from frame to frame no toy's step changes by more than this, but in a hit or a Bonk.
             XCTAssertLessThan(high(feel.hops), c.hop, c.name)
             XCTAssertLessThan(high(feel.rivalHops), c.hop, c.name)
@@ -141,7 +141,7 @@ final class BumperHitFeelTests: XCTestCase {
             let me = s.pucks[0].id, other = s.pucks[1].id
             let client = BumperClient(me: me, isHost: delay == 0)
             var down: [(at: Double, view: Bumper.PublicView)] = []
-            var furthest = 0.0, back = 0.0, fell = false
+            var furthest = 0.0, back = 0.0, fell = false, started: Double?
             for tick in 0..<45 {
                 let step = Double(tick) * Bumper.dt
                 // A round trip of `2 * delay`, measured from the numbered sticks I send.
@@ -158,12 +158,14 @@ final class BumperHitFeelTests: XCTestCase {
                         client.receive(first.view, Bumper.PrivateView(ack: sent), at: now)
                     }
                     guard let puck = client.frame(at: now)?.view.puck(other), puck.status != .out else { continue }
+                    if puck.status == .falling, !fell { started = puck.fall }
                     fell = fell || puck.status == .falling
                     back = max(back, furthest - puck.position.length)
                     furthest = max(furthest, puck.position.length)
                 }
             }
             XCTAssertTrue(fell)
+            XCTAssertLessThan(try XCTUnwrap(started), 0.1, "the fall starts at the edge, not half way down")
             XCTAssertGreaterThan(furthest, Bumper.panRadius)
             XCTAssertLessThan(back, 5, "slid back at \(delay) s one way")
         }
@@ -205,7 +207,7 @@ final class BumperHitFeelTests: XCTestCase {
     /// The host's own phone sends a moving stick at most once a step; starting, stopping and Bonk go at once.
     func testTheHostsPhoneSendsOncePerStep() {
         var sender = BumperInputSender()
-        sender.throttle = Bumper.dt
+        sender.throttle = BumperClient.hostThrottle
         XCTAssertNotNil(sender.action(stick: Vec2(0.5, 0), dash: false, at: 0))
         XCTAssertNil(sender.action(stick: Vec2(0.7, 0), dash: false, at: 0.01))
         XCTAssertNotNil(sender.action(stick: Vec2(0.7, 0), dash: true, at: 0.012))
