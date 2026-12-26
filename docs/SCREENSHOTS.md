@@ -3,7 +3,8 @@
 CI opens the app on an iPhone and an iPad simulator on every pull request and on main, and takes a picture of the main
 screens and of each 1.0 game: starting or being played, and its results. The latest pictures are on the
 [`ui-screenshots`](https://github.com/jmb-development/local-games/tree/ui-screenshots) branch, in a folder for `main`
-and one for each open pull request from this repository (`pr-82`), unless it only changes docs. Nobody has to work on a screen blind: look before and after.
+and one for each open pull request from this repository (`pr-82`), unless it only changes docs. Nobody has to work on a
+screen blind: look before and after.
 
 ## Before and after
 
@@ -51,8 +52,8 @@ can land on a countdown or a pause. That is not a bug.
 
 ## Adding a screen
 
-The list is in `scripts/ci-screenshots.sh`: a name, what to open, and when to take each picture: seconds after it has opened, or for
-`watch:` seconds of the match played.
+The list is in `scripts/ci-screenshots.sh`: a name, what to open, and when to take each picture. That is seconds after
+the screen has opened or, for `watch:`, seconds of the match played: the match stops there until its picture is taken.
 What it opens is the app's debug launch argument, which works in Xcode's scheme arguments too (test builds only, never
 the App Store build):
 

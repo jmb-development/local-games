@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Opens the app on an iPhone or iPad simulator, goes to each screen in the list below, and saves its pictures. Fails if a
-# screen doesn't open, or if the app isn't running any more once a picture is taken (it crashed). CI runs this (.github/workflows/screens.yml) and
-# puts the pictures on the ui-screenshots branch; it works on any Mac. docs/SCREENSHOTS.md is the how-to.
+# screen doesn't open, or if the app isn't running any more once a picture is taken (it crashed). CI runs this
+# (.github/workflows/screens.yml) and puts the pictures on the ui-screenshots branch; it works on any Mac. The how-to is
+# docs/SCREENSHOTS.md.
 #
 #   scripts/ci-screenshots.sh <LocalGames.app, a Debug build for the simulator> <output folder> <iphone|ipad> [pattern]
 #
@@ -36,16 +37,16 @@ screens=(
   "sketch=watch:sketch 13=drawing 43=guessing"
   "who-said-it=watch:who-said-it 6=writing 16=guessing 27=reveal"
 
-  "racing-over=over:racing 6"
-  "splat-pack-over=over:splat-pack 6"
-  "party-board-over=over:party-board 6"
-  "bumper-over=over:bumper 6"
-  "baseball-over=over:baseball 6"
-  "football-over=over:football 6"
-  "chess-over=over:chess 6"
-  "memory-match-over=over:memory-match 6"
-  "sketch-over=over:sketch 6"
-  "who-said-it-over=over:who-said-it 6"
+  "racing-over=over:racing 12"
+  "splat-pack-over=over:splat-pack 12"
+  "party-board-over=over:party-board 12"
+  "bumper-over=over:bumper 12"
+  "baseball-over=over:baseball 12"
+  "football-over=over:football 12"
+  "chess-over=over:chess 12"
+  "memory-match-over=over:memory-match 12"
+  "sketch-over=over:sketch 12"
+  "who-said-it-over=over:who-said-it 12"
 )
 settle=4           # seconds a match that has been stopped for its picture gets to finish loading and drawing
 opens_within=150   # seconds a screen gets to open: CI's simulators can be very slow, and a stuck app never opens it
@@ -80,15 +81,10 @@ xcrun simctl boot "$udid" 2>/dev/null
 xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; exit 1; }
 xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --wifiBars 3 --cellularBars 4 2>/dev/null
-# Landscape games on an iPad: the app never turns an iPad, so the simulator has to be, and only its own app can do that.
-if [ "$device" = ipad ]; then
-  open -a Simulator --args -CurrentDeviceUDID "$udid"
-  sleep 10
-fi
-turn() {   # Left or Right
-  osascript -e 'tell application "Simulator" to activate' -e 'delay 1' -e "tell application \"System Events\"
-    tell process \"Simulator\" to click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1
-  end tell" > "$work/turn.log" 2>&1 || note "The iPad didn't turn $1, so games played sideways are held upright: $(tail -1 "$work/turn.log")"
+# Landscape games on an iPad: the app never turns an iPad, so the simulator is turned (Xcode 27 can; older ones can't).
+turn() {   # landscapeLeft or portrait
+  xcrun devicectl device orientation set --device "$udid" "$1" > "$work/turn.log" 2>&1 ||
+    note "The iPad didn't turn to $1, so games played sideways may be held upright: $(tail -1 "$work/turn.log")"
   sleep 3
 }
 xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit 1; }
@@ -169,9 +165,9 @@ for entry in "${screens[@]}"; do
   read -r target shots <<<"${entry#*=}"
   if [ "$device" = ipad ]; then
     if [[ "$target" =~ $landscape ]]; then
-      if [ "$turned" = no ]; then turn Left; turned=yes; fi
+      if [ "$turned" = no ]; then turn landscapeLeft; turned=yes; fi
     elif [ "$turned" = yes ]; then
-      turn Right; turned=no
+      turn portrait; turned=no
     fi
   fi
   visit "$screen"
