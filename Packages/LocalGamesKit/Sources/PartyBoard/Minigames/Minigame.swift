@@ -4,103 +4,53 @@ import RealtimeKit
 
 /// Every minigame in the pool.
 public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
-    case crumbGrab, plateShove, peaDodge, pancakeFlip, eggTimer, iceCubeCurl, sprinkleCount, shoppingList,
-         whiskRace, bubbleGum, noodleTug, cookieFlick, icingTrace, popcornPop, spiceRack
-
-    /// `dexterity`: a flick or a stroke of the finger, scored where it lands.
-    public enum Style: String, Codable, Sendable { case action, timing, thinking, mashing, dexterity }
+    case crumbGrab, plateShove, peaDodge, noodleTug
 
     public var title: String {
         switch self {
         case .crumbGrab: return "Crumb Grab"
-        case .plateShove: return "Plate Shove"
+        case .plateShove: return "Bumper Pan"
         case .peaDodge: return "Pea Roll"
-        case .pancakeFlip: return "Pancake Flip"
-        case .eggTimer: return "Blind Egg Timer"
-        case .iceCubeCurl: return "Ice Cube Curl"
-        case .sprinkleCount: return "Sprinkle Count"
-        case .shoppingList: return "Shopping List"
-        case .whiskRace: return "Whisk Race"
-        case .bubbleGum: return "Bubble Trouble"
         case .noodleTug: return "Noodle Tug"
-        case .cookieFlick: return "Cookie Flick"
-        case .icingTrace: return "Icing Trace"
-        case .popcornPop: return "Popcorn Pop"
-        case .spiceRack: return "Spice Rack"
         }
     }
 
     public var howTo: String {
         switch self {
-        case .crumbGrab: return "Steer with the stick and pick up crumbs. Golden ones are worth 3. Bump a rival to make them drop one."
-        case .plateShove: return "The plate shrinks as you play. Push rivals off the edge and tap Dash to ram. Last one on the plate wins."
-        case .peaDodge: return "Peas roll across the tablecloth. Dodge them. Three hits and you're out."
-        case .pancakeFlip: return "Three pans, three pancakes. Tap each pan when its pancake is perfectly golden."
-        case .eggTimer: return "Stop the timer exactly on the target. The numbers vanish after a moment, so count in your head."
-        case .iceCubeCurl: return "Tap to slide the ice cube when the power bar is just right. Stop nearest the mark. Two tries."
-        case .sprinkleCount: return "Count the sprinkles of the asked color before the cupcake disappears, then tap the number."
-        case .shoppingList: return "Memorize the shopping list, then tap every item on it. Two wrong picks and you're done."
-        case .whiskRace: return "Tap as fast as you can to whisk the batter higher than everyone else."
-        case .bubbleGum: return "Hold to blow a bubble and let go before it pops. It wobbles when it is close. Biggest bubble wins."
-        case .noodleTug: return "Two teams, one noodle. Tap as fast as you can to pull it your way. Drag the knot over your line to win."
-        case .cookieFlick: return "Pull back on the cookie and let go to flick it onto the plate. The middle scores most. Three cookies."
-        case .icingTrace: return "Trace the dotted line with one finger to pipe the icing. Cover it all and stay neat. Two tries."
-        case .popcornPop: return "Tap the popcorn as it pops up. Leave the burnt kernels alone."
-        case .spiceRack: return "Watch the spice jars light up, then tap them in the same order. Each round adds one more jar."
+        case .crumbGrab: return "Pick up crumbs. Golden ones are worth 3. Bump a rival to make them drop one."
+        case .plateShove: return "Shove the others off the edge. Dash to ram. Last one in the pan wins."
+        case .peaDodge: return "Dodge the rolling peas. Three hits and you're out."
+        case .noodleTug: return "Two teams, one noodle. Tap fast to pull the knot over your line."
+        }
+    }
+
+    /// How it reads when it is played two against two.
+    public var teamHowTo: String {
+        switch self {
+        case .crumbGrab: return "Pick up crumbs with your partner. Your two piles count together."
+        case .plateShove, .peaDodge, .noodleTug: return howTo
         }
     }
 
     public var symbol: String {
         switch self {
         case .crumbGrab: return "basket.fill"
-        case .plateShove: return "smallcircle.filled.circle"
+        case .plateShove: return "frying.pan.fill"
         case .peaDodge: return "circle.hexagongrid.fill"
-        case .pancakeFlip: return "frying.pan.fill"
-        case .eggTimer: return "timer"
-        case .iceCubeCurl: return "cube.fill"
-        case .sprinkleCount: return "birthday.cake.fill"
-        case .shoppingList: return "list.bullet.clipboard.fill"
-        case .whiskRace: return "tornado"
-        case .bubbleGum: return "balloon.fill"
         case .noodleTug: return "arrow.left.arrow.right.circle.fill"
-        case .cookieFlick: return "scope"
-        case .icingTrace: return "scribble.variable"
-        case .popcornPop: return "popcorn.fill"
-        case .spiceRack: return "square.grid.2x2.fill"
         }
     }
 
-    public var style: Style {
-        switch self {
-        case .crumbGrab, .plateShove, .peaDodge: return .action
-        case .pancakeFlip, .eggTimer, .iceCubeCurl, .popcornPop: return .timing
-        case .sprinkleCount, .shoppingList, .spiceRack: return .thinking
-        case .whiskRace, .bubbleGum, .noodleTug: return .mashing
-        case .cookieFlick, .icingTrace: return .dexterity
-        }
-    }
+    /// Whether the host simulates it every tick.
+    public var isRealtime: Bool { self != .noodleTug }
 
-    /// Simulated on the host every tick (stick input, snapshot views).
-    public var isRealtime: Bool { style == .action }
-
-    /// `PlayerPalette` index for the intro card.
+    /// `PlayerPalette` index used for the intro card.
     public var paletteIndex: Int {
         switch self {
         case .crumbGrab: return 3
-        case .plateShove: return 0
+        case .plateShove: return 5
         case .peaDodge: return 2
-        case .pancakeFlip: return 5
-        case .eggTimer: return 3
-        case .iceCubeCurl: return 1
-        case .sprinkleCount: return 7
-        case .shoppingList: return 6
-        case .whiskRace: return 4
-        case .bubbleGum: return 7
         case .noodleTug: return 0
-        case .cookieFlick: return 5
-        case .icingTrace: return 7
-        case .popcornPop: return 3
-        case .spiceRack: return 2
         }
     }
 }
@@ -113,30 +63,22 @@ struct MiniOutcome: Sendable, Hashable {
     var failed = false
 }
 
-/// The input subset a minigame sees. Times are already clamped by the host.
+/// The input a minigame sees.
 enum MiniInput: Sendable, Hashable {
     case stick(Vec2, seq: Int)
     case dash
-    case mark(Int, t: Double)
-    case answer(Int, t: Double)
     case taps(Int)
-    /// Cookie Flick: throw `index` with this flick (length 0…1).
-    case fling(Int, Vec2)
-    /// Icing Trace: one finger stroke in the unit square.
-    case trace([Vec2])
 }
 
 /// Details only one player sees.
 public struct MiniPrivate: Codable, Sendable, Equatable {
-    /// Cells, pans or throws I've already used.
-    public var picks: [Int] = []
     /// A number worth showing to me (my score so far).
     public var value: Double?
-    /// True once I'm done (answered, out, finished).
+    /// True once I'm done (out, finished).
     public var done = false
-    enum CodingKeys: String, CodingKey { case picks = "k", value = "v", done = "d" }
-    public init(picks: [Int] = [], value: Double? = nil, done: Bool = false) {
-        self.picks = picks; self.value = value; self.done = done
+    enum CodingKeys: String, CodingKey { case value = "v", done = "d" }
+    public init(value: Double? = nil, done: Bool = false) {
+        self.value = value; self.done = done
     }
 }
 
@@ -170,36 +112,14 @@ public enum MiniState: Codable, Sendable {
     case crumbGrab(CrumbGrab)
     case plateShove(PlateShove)
     case peaDodge(PeaDodge)
-    case pancakeFlip(PancakeFlip)
-    case eggTimer(EggTimer)
-    case iceCubeCurl(IceCubeCurl)
-    case sprinkleCount(SprinkleCount)
-    case shoppingList(ShoppingList)
-    case whiskRace(WhiskRace)
-    case bubbleGum(BubbleGum)
     case noodleTug(NoodleTug)
-    case cookieFlick(CookieFlick)
-    case icingTrace(IcingTrace)
-    case popcornPop(PopcornPop)
-    case spiceRack(SpiceRack)
 
-    init(kind: MinigameKind, players: [PlayerID], rng: inout GameRNG) {
+    init(kind: MinigameKind, players: [PlayerID], teams: [[PlayerID]]? = nil, rng: inout GameRNG) {
         switch kind {
         case .crumbGrab: self = .crumbGrab(CrumbGrab(players: players, rng: &rng))
         case .plateShove: self = .plateShove(PlateShove(players: players, rng: &rng))
         case .peaDodge: self = .peaDodge(PeaDodge(players: players, rng: &rng))
-        case .pancakeFlip: self = .pancakeFlip(PancakeFlip(players: players, rng: &rng))
-        case .eggTimer: self = .eggTimer(EggTimer(players: players, rng: &rng))
-        case .iceCubeCurl: self = .iceCubeCurl(IceCubeCurl(players: players, rng: &rng))
-        case .sprinkleCount: self = .sprinkleCount(SprinkleCount(players: players, rng: &rng))
-        case .shoppingList: self = .shoppingList(ShoppingList(players: players, rng: &rng))
-        case .whiskRace: self = .whiskRace(WhiskRace(players: players, rng: &rng))
-        case .bubbleGum: self = .bubbleGum(BubbleGum(players: players, rng: &rng))
-        case .noodleTug: self = .noodleTug(NoodleTug(players: players, rng: &rng))
-        case .cookieFlick: self = .cookieFlick(CookieFlick(players: players, rng: &rng))
-        case .icingTrace: self = .icingTrace(IcingTrace(players: players, rng: &rng))
-        case .popcornPop: self = .popcornPop(PopcornPop(players: players, rng: &rng))
-        case .spiceRack: self = .spiceRack(SpiceRack(players: players, rng: &rng))
+        case .noodleTug: self = .noodleTug(teams.map(NoodleTug.init(teams:)) ?? NoodleTug(players: players, rng: &rng))
         }
     }
 
@@ -208,18 +128,7 @@ public enum MiniState: Codable, Sendable {
         case let g as CrumbGrab: self = .crumbGrab(g)
         case let g as PlateShove: self = .plateShove(g)
         case let g as PeaDodge: self = .peaDodge(g)
-        case let g as PancakeFlip: self = .pancakeFlip(g)
-        case let g as EggTimer: self = .eggTimer(g)
-        case let g as IceCubeCurl: self = .iceCubeCurl(g)
-        case let g as SprinkleCount: self = .sprinkleCount(g)
-        case let g as ShoppingList: self = .shoppingList(g)
-        case let g as WhiskRace: self = .whiskRace(g)
-        case let g as BubbleGum: self = .bubbleGum(g)
         case let g as NoodleTug: self = .noodleTug(g)
-        case let g as CookieFlick: self = .cookieFlick(g)
-        case let g as IcingTrace: self = .icingTrace(g)
-        case let g as PopcornPop: self = .popcornPop(g)
-        case let g as SpiceRack: self = .spiceRack(g)
         default: preconditionFailure("Unknown minigame \(type(of: game))")
         }
     }
@@ -229,18 +138,7 @@ public enum MiniState: Codable, Sendable {
         case let .crumbGrab(g): return g
         case let .plateShove(g): return g
         case let .peaDodge(g): return g
-        case let .pancakeFlip(g): return g
-        case let .eggTimer(g): return g
-        case let .iceCubeCurl(g): return g
-        case let .sprinkleCount(g): return g
-        case let .shoppingList(g): return g
-        case let .whiskRace(g): return g
-        case let .bubbleGum(g): return g
         case let .noodleTug(g): return g
-        case let .cookieFlick(g): return g
-        case let .icingTrace(g): return g
-        case let .popcornPop(g): return g
-        case let .spiceRack(g): return g
         }
     }
 
@@ -259,18 +157,7 @@ public enum MiniView: Codable, Sendable, Equatable {
     case crumbGrab(CrumbGrab.View)
     case plateShove(PlateShove.View)
     case peaDodge(PeaDodge.View)
-    case pancakeFlip(PancakeFlip.View)
-    case eggTimer(EggTimer.View)
-    case iceCubeCurl(IceCubeCurl.View)
-    case sprinkleCount(SprinkleCount.View)
-    case shoppingList(ShoppingList.View)
-    case whiskRace(WhiskRace.View)
-    case bubbleGum(BubbleGum.View)
     case noodleTug(NoodleTug.View)
-    case cookieFlick(CookieFlick.View)
-    case icingTrace(IcingTrace.View)
-    case popcornPop(PopcornPop.View)
-    case spiceRack(SpiceRack.View)
 }
 
 // MARK: - Shared helpers
@@ -278,8 +165,6 @@ public enum MiniView: Codable, Sendable, Equatable {
 enum MiniMath {
     /// Rounds to hundredths so near-identical results tie fairly.
     static func hundredths(_ x: Double) -> Double { (x * 100).rounded() / 100 }
-
-    static func seconds(_ x: Double) -> String { String(format: "%.2f s", x) }
 
     /// World units → the integer coordinates views carry (tenths of a unit).
     static func q(_ x: Double) -> Int { Int((x * 10).rounded()) }

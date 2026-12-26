@@ -4,49 +4,53 @@ import GameCore
 extension PartyBoard {
     // MARK: - Minigame flow
     //
-    // intro card (`miniIntroSeconds`) → play (the game's `duration`, plus `lateInputGrace` for games measured on
-    // the phones; it ends early when `isFinished`) → results (`miniResultsSeconds`, placement pays crumbs) →
-    // a bake-off on bake-off rounds, else the next round.
+    // intro card → play (the game's `duration`, plus `lateInputGrace` for tapping games; it ends early when
+    // `isFinished`) → results, which pay crumbs → the next round.
 
-    /// How many of the latest minigames a refilled bag keeps for last.
-    static let recentMinigames = 5
+    static let teamGames: [MinigameKind] = [.noodleTug, .crumbGrab]
 
-    /// Draws the next minigame: the bag is a shuffled pool used up without repeats, then refilled with the
-    /// games played lately moved to the back. From the bag it takes the first game whose style differs from
-    /// the last one's (no two timing games in a row), when there is one.
+    /// The games a table with no teams draws from: tug only where the sides are worth having.
+    static func openGames(players: Int) -> [MinigameKind] {
+        players == 2 || players % 2 == 1 ? MinigameKind.allCases : MinigameKind.allCases.filter { $0 != .noodleTug }
+    }
+
+    /// Red against blue when as many landed on one colour as on the other.
+    static func drawTeams(_ state: State) -> [[PlayerID]]? {
+        guard state.active.count >= 4 else { return nil }
+        let red = state.active.filter { state.racer($0).side == .red }
+        let blue = state.active.filter { state.racer($0).side != .red }
+        return red.count == blue.count ? [red, blue] : nil
+    }
+
+    /// Draws from the games played least lately: never the last one again while there is another.
     static func drawMinigame(_ state: inout State) -> MinigameKind {
-        var history = state.miniHistory
-        if history.isEmpty, let last = state.mini?.kind { history = [last] }
-        let recent = Set(history.suffix(recentMinigames))
-        if state.miniBag.isEmpty {
-            let bag = state.rng.shuffled(MinigameKind.allCases)
-            state.miniBag = bag.filter { !recent.contains($0) } + bag.filter { recent.contains($0) }
-        }
-        let lastStyle = history.last?.style
-        let index = state.miniBag.firstIndex { $0.style != lastStyle && !recent.contains($0) }
-            ?? state.miniBag.firstIndex { !recent.contains($0) }
-            ?? 0
-        let kind = state.miniBag.remove(at: index)
+        let pool = state.teams == nil ? openGames(players: state.active.count) : teamGames
+        let plays = pool.map { kind in state.miniHistory.filter { $0 == kind }.count }
+        let last = state.miniHistory.last
+        let fresh = zip(pool, plays).filter { $0.0 != last }
+        let fewest = fresh.map(\.1).min() ?? 0
+        let kind = state.rng.element(of: fresh.filter { $0.1 == fewest }.map(\.0)) ?? pool[0]
         state.miniHistory.append(kind)
         return kind
     }
 
     static func startMinigame(_ state: inout State) -> [GameEffect] {
+        state.teams = drawTeams(state)
+        let isNew = Set(state.miniHistory)
         let kind = drawMinigame(&state)
         state.turn = nil
         state.path = []
         state.miniSeq += 1
         state.miniResults = []
-        state.mini = MiniState(kind: kind, players: state.active, rng: &state.rng)
-        setPhase(&state, .miniIntro, for: miniIntroSeconds)
+        state.mini = MiniState(kind: kind, players: state.active, teams: state.teams, rng: &state.rng)
+        setPhase(&state, .miniIntro, for: isNew.contains(kind) ? miniIntroAgainSeconds : miniIntroSeconds)
         return []
     }
 
     static func startMinigamePlay(_ state: inout State) {
         guard let mini = state.mini else { return }
         state.miniStart = state.clock
-        let grace = mini.kind.isRealtime ? 0 : lateInputGrace
-        setPhase(&state, .miniPlay, for: mini.game.duration + grace)
+        setPhase(&state, .miniPlay, for: mini.game.duration + (mini.kind.isRealtime ? 0 : lateInputGrace))
     }
 
     static func tickMinigame(_ state: inout State, dt: TimeInterval) -> [GameEffect] {
@@ -81,7 +85,7 @@ extension PartyBoard {
             return []
         }
         let outcomes = mini.game.outcomes()
-        state.miniResults = rank(outcomes, order: state.active)
+        state.miniResults = state.teams.map { rank(outcomes, teams: $0) } ?? rank(outcomes, order: state.active)
         for line in state.miniResults {
             state.racers[line.player]?.crumbs += line.crumbs
             if line.place == 1 { state.racers[line.player]?.minigameWins += 1 }   // a non-score never places 1st
@@ -94,8 +98,8 @@ extension PartyBoard {
     }
 
     /// Places by score (higher is better, equal scores share a place) and the crumbs each place pays. A player
-    /// who didn't score at all (`MiniOutcome.failed`: no answer, a wrong one, a popped bubble…) shares last place
-    /// and its pay, so an all-zero round is nobody's win rather than everybody's.
+    /// who didn't score at all (`MiniOutcome.failed`) shares last place and its pay, so an all-zero round is
+    /// nobody's win rather than everybody's.
     static func rank(_ outcomes: [PlayerID: MiniOutcome], order: [PlayerID]) -> [MiniResultLine] {
         let players = order.filter { outcomes[$0] != nil }
         let sorted = players.enumerated().sorted { a, b in
@@ -121,13 +125,19 @@ extension PartyBoard {
         return lines
     }
 
-    static func afterMinigame(_ state: inout State) -> [GameEffect] {
-        if state.isBakeOffRound {
-            state.bids = [:]
-            state.bakeResult = nil
-            setPhase(&state, .bakeOff, for: bidTimeout)
-            return []
+    /// Two teams: their members' scores added up decide, and everyone on a team is paid the same.
+    static func rank(_ outcomes: [PlayerID: MiniOutcome], teams: [[PlayerID]]) -> [MiniResultLine] {
+        let totals = teams.map { $0.reduce(0) { $0 + (outcomes[$1].map { $0.failed ? 0 : $0.score } ?? 0) } }
+        let best = totals.max() ?? 0
+        let draw = Set(totals).count == 1, pay = teamPayout
+        return teams.indices.sorted { totals[$0] > totals[$1] }.flatMap { t in
+            teams[t].compactMap { id in
+                outcomes[id].map {
+                    let won = totals[t] == best && best > 0
+                    return MiniResultLine(player: id, place: won ? 1 : 2, crumbs: draw ? pay.draw : won ? pay.win : pay.lose,
+                                          detail: $0.detail)
+                }
+            }
         }
-        return nextRound(&state)
     }
 }

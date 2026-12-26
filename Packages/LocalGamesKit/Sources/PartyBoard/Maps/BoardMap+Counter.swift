@@ -33,6 +33,7 @@ extension BoardMap {
                          Stop(space: loop[20], position: [-42, 0, 19])],
             shops: [Stop(space: loop[6], position: [44, 0, 33], yaw: -0.6)],
             thieves: [Stop(space: shelf[4], position: [-35, shelfTop, -66], yaw: 0.65)],
+            trick: .wash(to: loop[9]),
             centre: [0, 0, -8], half: [46, 72])
     }()
 

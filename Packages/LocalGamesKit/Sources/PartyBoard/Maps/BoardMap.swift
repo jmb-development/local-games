@@ -1,7 +1,7 @@
 import Foundation
 
 /// One Placemat Party map as data: its spaces and how they join up, where golden spoons, shops and the thief stand,
-/// and what the map does to people. The rules and the 3D stage (`Views/Stage/BoardStage.swift`) read any map the same
+/// and what the map does to people. The rules and the 3D stage (`Views/Stage/MapStage.swift`) read any map the same
 /// way; a new one is a new value of this (`BoardMap+Counter.swift`) and its scenery.
 ///
 /// The scene's frame: one unit is a centimetre, y is up and the camera looks from +z toward -z. A space's `position` is
@@ -53,6 +53,12 @@ public struct BoardMap: Sendable, Identifiable {
         public var isFork: Bool { exits.count > 1 }
     }
 
+    /// What the map does to people when someone lands on its trick space. It is always told one turn ahead.
+    public enum Trick: Sendable, Hashable {
+        /// Everyone on a risky space is carried off to `to`, and traps there are washed away.
+        case wash(to: Int)
+    }
+
     /// Something with a place of its own beside a space: a golden spoon's stand, the shop, the thief. A piece passing
     /// or landing on `space` meets it.
     public struct Stop: Sendable, Hashable {
@@ -75,11 +81,32 @@ public struct BoardMap: Sendable, Identifiable {
     public let spoonStops: [Stop]
     public let shops: [Stop]
     public let thieves: [Stop]
+    public let trick: Trick
     /// The middle and half size (x, z) of what the whole-map shot holds.
     public let centre: SIMD3<Double>
     public let half: SIMD2<Double>
 
     public subscript(_ id: Int) -> Space { spaces[id] }
+
+    /// Every map, by id; the state and the views carry the id.
+    public static let all: [BoardMap] = [.counter]
+    public static func named(_ id: String) -> BoardMap { all.first { $0.id == id } ?? .counter }
+
+    /// Seconds a piece takes over one step.
+    public static func seconds(_ step: Step) -> TimeInterval {
+        switch step {
+        case .hop: return 0.28
+        case .launch, .slide: return 0.95
+        }
+    }
+
+    /// The way from `space` to `next`, if they join.
+    public func exit(from space: Int, to next: Int) -> Exit? { spaces[space].exits.first { $0.to == next } }
+
+    /// Seconds it takes to walk `path`.
+    public func seconds(along path: [Int]) -> TimeInterval {
+        zip(path, path.dropFirst()).reduce(0) { $0 + Self.seconds(exit(from: $1.0, to: $1.1)?.step ?? .hop) }
+    }
 
     /// How many hops from `start` until a piece first arrives at `goal` by the shortest way; standing on it already
     /// counts a whole trip round. Nil if it can't be reached.

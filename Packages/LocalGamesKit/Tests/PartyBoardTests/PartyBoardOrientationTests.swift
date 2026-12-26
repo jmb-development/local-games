@@ -14,7 +14,7 @@ final class PartyBoardOrientationTests: XCTestCase {
             XCTAssertEqual(PartyBoard.screenOrientation(phase: .miniPlay, mini: kind), expected, "\(kind) play")
             XCTAssertEqual(PartyBoard.screenOrientation(phase: .miniResults, mini: kind), .portrait, "results upright")
         }
-        for phase in [PartyBoard.Phase.roll, .moving, .fork, .duel, .event, .bakeOff, .bakeResults, .awards, .finished] {
+        for phase in [PartyBoard.Phase.opening, .roll, .rolling, .moving, .ask, .event, .rush, .finale, .finished] {
             XCTAssertEqual(PartyBoard.screenOrientation(phase: phase, mini: .plateShove), .portrait, "\(phase)")
         }
         XCTAssertEqual(PartyBoard.screenOrientation(phase: .miniPlay, mini: nil), .portrait)

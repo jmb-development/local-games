@@ -144,6 +144,6 @@ public struct PlateShove: Minigame {
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {
-        MiniPrivate(picks: [], value: nil, done: fellAt[player] != nil)
+        MiniPrivate(value: nil, done: fellAt[player] != nil)
     }
 }

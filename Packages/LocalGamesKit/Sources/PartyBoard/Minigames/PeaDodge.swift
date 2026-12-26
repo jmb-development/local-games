@@ -172,6 +172,6 @@ public struct PeaDodge: Minigame {
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {
-        MiniPrivate(picks: [], value: Double(lives[player] ?? 0), done: outAt[player] != nil)
+        MiniPrivate(value: Double(lives[player] ?? 0), done: outAt[player] != nil)
     }
 }

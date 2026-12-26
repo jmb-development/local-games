@@ -14,6 +14,10 @@ struct Table {
     init(players: Int = 3, seed: UInt64 = 1) {
         self.players = .sample(players)
         state = PB.initialState(players: self.players, seed: seed)
+        // Turns go in seat order here, and the first one is up.
+        state.seats = self.players.map(\.id)
+        state.active = state.seats
+        advance(until: { $0.phase == .roll })
     }
 
     var ids: [PlayerID] { players.map(\.id) }
@@ -55,21 +59,17 @@ struct Table {
         return condition(state)
     }
 
-    /// Rolls for whoever's turn it is and plays the move through (forks take option 0, standoffs pick the
-    /// first rival) until the turn ends. Returns who moved.
+    /// Rolls for whoever's turn it is and plays the move through (the first way at forks, the first rival in duels,
+    /// nothing bought) until the turn ends. Returns who moved.
     @discardableResult
     mutating func playTurn() throws -> PlayerID {
         let who = try XCTUnwrap(state.turn)
         XCTAssertEqual(state.phase, .roll)
         try send(.roll, as: who)
-        func settled(_ s: PB.State) -> Bool { s.turn != who || s.phase == .fork || s.phase == .duel }
+        func settled(_ s: PB.State) -> Bool { s.turn != who || s.phase == .ask }
         advance(until: settled)
-        while state.turn == who, state.phase == .fork || state.phase == .duel {
-            if state.phase == .fork {
-                try send(.path(0), as: who)
-            } else if let rival = state.active.first(where: { $0 != who }) {
-                try send(.duel(rival), as: who)
-            }
+        while state.turn == who, let ask = state.ask {
+            try send(.pick(ask.canSkip ? nil : 0, ask: ask.seq), as: who)
             advance(until: settled)
         }
         return who
@@ -92,13 +92,36 @@ struct Table {
         PB.startMinigamePlay(&state)
     }
 
-    /// Puts `player` on `space` at the start of their roll, with a fixed die by searching for an rng seed is
-    /// awkward, so tests move with `walk` directly instead.
-    mutating func move(_ player: PlayerID, from space: Int, steps: Int, firstStep: Int? = nil) {
+    /// Sends `player` off from `space` with exactly `steps` to go, as if they had just rolled them.
+    mutating func move(_ player: PlayerID, from space: Int, steps: Int) {
         state.turn = player
         state.racers[player]?.space = space
-        state.turnLines = []
-        PB.walk(&state, steps: steps, firstStep: firstStep)
+        state.meets = []
+        state.arrived = false
+        state.stepsLeft = steps
+        effects += PB.carryOn(&state)
+    }
+
+    /// Ticks until the piece has stopped for something: a choice, an event or the next turn.
+    mutating func settle() { advance(until: { $0.phase != .moving }) }
+
+    /// Puts `player` down on `space` at the end of their move and resolves the landing.
+    mutating func land(_ player: PlayerID, on space: Int) {
+        state.turn = player
+        state.racers[player]?.space = space
+        state.racers[player]?.side = nil
+        state.stepsLeft = 0
+        effects += PB.land(&state)
+    }
+
+    /// Answers the choice showing.
+    mutating func pick(_ index: Int?, as player: PlayerID) throws {
+        try send(.pick(index, ask: XCTUnwrap(state.ask).seq), as: player)
+    }
+
+    /// The first space of a kind on this map (off the risky parts unless asked).
+    func space(_ kind: BoardMap.Kind, risky: Bool = false) -> Int {
+        state.map.spaces.first { $0.kind == kind && $0.isRisky == risky }!.id
     }
 
     /// A note's title and lines as `viewer`'s phone shows them.
