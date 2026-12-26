@@ -7,8 +7,10 @@
 /// frame-to-frame steps are even while the long-run time still matches the wall clock exactly.
 ///
 /// `wall` may be a match's game time (`SystemClock(timeline:)`), which stands still while the match is paused: the
-/// drawn time then stands still too, and runs on from there. Only for drawing: input times and judging read the
-/// real clock.
+/// drawn time then stands still too, and runs on from there. While it runs it must run at rate 1: against a
+/// slowed timeline (`MatchTimeline.rate`, as Spoon Ball's) each display interval would be too long a step, and the
+/// drawn time would run ahead, then stall or jump. To draw by one, scale `frameDelta` by its rate first. Only for
+/// drawing: input times and judging read the real clock.
 public struct RenderClock: Sendable {
     /// Fraction of the remaining wall-clock error removed each frame (small, so it never shows as a step).
     public static let correction: Double = 0.05
