@@ -74,7 +74,7 @@ struct StageCover: View {
     let title: String
     let symbol: String
     let isUp: Bool
-    /// The name comes only when there is a wait: back from a minigame the board is there at once.
+    /// The name comes only when there is a wait: back from a minigame the board is there almost at once.
     @State private var isSlow = false
 
     var body: some View {
@@ -88,10 +88,13 @@ struct StageCover: View {
             .opacity(isSlow ? 1 : 0)
         }
         .opacity(isUp ? 0 : 1)
-        .animation(.easeOut(duration: 0.3), value: isUp)
+        .animation(.easeOut(duration: isUp ? 0.3 : PartyStage.coverSeconds), value: isUp)
         .animation(.easeIn(duration: 0.2), value: isSlow)
-        .task {
-            try? await Task.sleep(for: .milliseconds(400))
+        .task(id: isUp) {
+            guard !isUp else { return }
+            isSlow = false
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
             isSlow = true
         }
         .allowsHitTesting(false)

@@ -22,7 +22,7 @@ final class StageControl {
 /// host's time, the camera takes the shot for the moment (`StageShotKind`), and each thing that happens has its own
 /// small show (a spoon flying into someone's hands, crumbs, the sink flooding).
 @MainActor
-final class MatchScene {
+final class MatchScene: StageShow {
     // Lazy, so a throwaway instance (SwiftUI re-evaluates `@State` defaults) builds nothing.
     private(set) lazy var root = Entity()
     let control = StageControl()
@@ -69,33 +69,18 @@ final class MatchScene {
     private lazy var words = StageWords()
     /// When the shot last changed, and which it is.
     private var shot: (kind: StageShotKind, since: Double)?
-    /// Told once, when the stage has been drawn a few times: whatever covers it can go.
-    var onUp: (() -> Void)?
-    private var drawn = 0
 
-    // MARK: The view it hangs in
+    // MARK: The screen it belongs to
 
-    private(set) var owner: UUID?
-    private var anchor: Entity?
-    var subscription: EventSubscription?
+    private var owner: UUID?
 
-    /// The board moves to a new view each time it comes back; SwiftUI can tear the old one down after that, so only the
-    /// owner may let go of it.
+    /// The board gets a new screen each time it comes back; SwiftUI can tear the old one down after that, so only the owner
+    /// may let go of it.
     func claim(_ id: UUID) { owner = id }
-
-    func mount(on anchor: Entity, owner id: UUID) {
-        owner = id
-        self.anchor = anchor
-        if root.parent !== anchor { anchor.addChild(root) }
-    }
 
     func release(owner id: UUID) {
         guard owner == id else { return }
         owner = nil
-        anchor = nil
-        subscription?.cancel()
-        subscription = nil
-        onUp = nil
         // The next input is a fresh look: nothing that happened meanwhile is replayed.
         input = nil
     }
@@ -333,16 +318,12 @@ final class MatchScene {
 
     // MARK: Each frame
 
-    func update(delta: Double) {
-        guard stage != nil else { return }
-        if let anchor, root.parent !== anchor { anchor.addChild(root) }
+    @discardableResult
+    func update(delta: Double) -> Bool {
+        guard stage != nil else { return false }
         let dt = min(max(delta, 0), 0.1)
         time += dt
-        guard let input else { return }
-        if let up = onUp {
-            drawn += 1
-            if drawn > 3 { onUp = nil; up() }
-        }
+        guard let input else { return false }
         if needsDressing {
             needsDressing = false
             for id in Array(people.keys) { people[id]?.dress(partyPlayer(id, in: players)) }
@@ -368,6 +349,7 @@ final class MatchScene {
         bad.update(time: time, dt: dt)
         updateCamera(input, dt: dt)
         updateWays(input)
+        return true
     }
 
     private func updateDice(_ input: StageInput) {

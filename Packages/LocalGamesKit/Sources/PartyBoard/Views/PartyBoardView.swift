@@ -18,8 +18,11 @@ extension PartyBoard: GameUI {
 /// Upright all the way through.
 struct PartyBoardView: View {
     let context: GameViewContext<PartyBoard>
-    /// The 3D board, built once for the match and shown again after every minigame. (`MatchScene.init` is trivial: this
-    /// default is re-evaluated on parent updates; entities come lazily.)
+    /// The 3D view everything is shown in, and where it is on the screen. (These inits are trivial: the defaults are
+    /// re-evaluated on parent updates.)
+    @State private var stage = PartyStage()
+    @State private var stageFrame: CGRect = .zero
+    /// The 3D board, built once for the match and shown again after every minigame. (Its entities come lazily.)
     @State private var scene = MatchScene()
     /// Learn: the steps this screen reports (`lessonReports`).
     @Environment(\.gameHints) private var hints
@@ -27,10 +30,13 @@ struct PartyBoardView: View {
     var body: some View {
         let view = context.publicView
         ZStack {
+            PartyStageView(stage: stage)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stageFrame = $0 }
+                .ignoresSafeArea()
             if view.phase.isBoard || view.phase == .finished {
-                BoardScreen(context: context, scene: scene).transition(.opacity)
+                BoardScreen(context: context, stage: stage, stageFrame: stageFrame, scene: scene).transition(.opacity)
             } else if let mini = view.mini {
-                MinigameScreen(context: context, panel: mini).id(mini.seq).transition(.opacity)
+                MinigameScreen(context: context, stage: stage, stageFrame: stageFrame, panel: mini).id(mini.seq).transition(.opacity)
             }
         }
         .background { KitchenPalette.wall.color.ignoresSafeArea() }
