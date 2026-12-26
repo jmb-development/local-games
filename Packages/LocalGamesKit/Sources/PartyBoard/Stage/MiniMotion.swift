@@ -204,9 +204,13 @@ public struct MiniMotion: Sendable {
         if let chase, !isSolo {
             drawBall(&frame, top: chase, dt: dt)
             if let rider = frame.rider, let p = ball {
-                // Whoever is on it goes with it, and whoever it rolls over is under it when it does.
+                // Its warning, whoever is on it, and who hops it or doesn't go with it.
+                if let now = buffer.latestSnapshot?.things.first, !frame.things.isEmpty { frame.things[0].gold = now.gold }
                 for i in frame.bodies.indices {
-                    if frame.bodies[i].id == rider { frame.bodies[i].p = p } else if let now = buffer.latestSnapshot?.body(frame.bodies[i].id) { frame.bodies[i].down = now.down }
+                    let id = frame.bodies[i].id
+                    if id == rider { frame.bodies[i].p = p }
+                    guard let now = buffer.latestSnapshot?.body(id) else { continue }
+                    (frame.bodies[i].down, frame.bodies[i].dashing) = (now.down, now.dashing)
                 }
             }
         }

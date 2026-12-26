@@ -176,6 +176,7 @@ final class ArenaScene {
         guard let view = panel.view else { return }
         if case let .noodleTug(v) = view {
             seat(v.teams.flatMap { $0 })
+            if let sides = panel.teams { wear(sides) }
             return
         }
         guard let now = MiniFrame(view) else { return }
@@ -190,10 +191,7 @@ final class ArenaScene {
             goals(v)
             sides = v.teams
         }
-        if sides != teams {
-            teams = sides
-            for (k, side) in sides.enumerated() { for id in side { people[id]?.wear(Self.colour(ofTeam: k)) } }
-        }
+        wear(sides)
         if case let .rollingPin(v) = view {
             solo = v.solo
             if solo != nil, solo == me { motion.isSolo = true }
@@ -225,6 +223,13 @@ final class ArenaScene {
         let far = (team == 0) != isTurned, at = SIMD3<Float>(0, 6, (far ? -1 : 1) * Float(KickOff.halfLength * Self.scale))
         good.go(at: at, time: time, up: 52, out: 26)
         words.say("Goal!", over: at + [0, 2, 0], good: v.teams[team].contains { $0 == me } || me == nil, at: time)
+    }
+
+    /// Everyone's ring in their team's colour.
+    private func wear(_ sides: [[PlayerID]]) {
+        guard sides != teams else { return }
+        teams = sides
+        for (k, side) in sides.enumerated() { for id in side { people[id]?.wear(Self.colour(ofTeam: k)) } }
     }
 
     private func seat(_ ids: [PlayerID]) {
@@ -335,7 +340,7 @@ final class ArenaScene {
             var ground = kind == .rollingPin ? overPin(body, &spot) : 0
             if kind == .icingSplat {
                 // On the icing, so the ring at their feet shows.
-                ground = 0.85
+                ground = 1.1
                 spot.y += ground
             }
             let floor = kind == .cakeClimb ? climb(body, &spot, from: before, isNew: speeds[body.id] == nil, dt: dt) : 0
@@ -444,7 +449,7 @@ final class ArenaScene {
             let t = Float(min(age / 0.22, 1)), swell = sin(t * .pi), wide = 0.35 + 0.65 * t + 0.18 * swell, p = IcingSplat.middle(k)
             // Never two at one height, so they don't flicker where they meet.
             let at = SIMD3<Float>(Float(p.x * Self.scale), Float((k * 7) % 11) * 0.012, Float(p.y * Self.scale))
-            let place = Transform(scale: [wide, 0.5 + 0.5 * t + 0.6 * swell, wide], rotation: simd_quatf(angle: Float(k), axis: [0, 1, 0]), translation: at)
+            let place = Transform(scale: [wide, 0.5 + 0.5 * t + 0.15 * swell, wide], rotation: simd_quatf(angle: Float(k), axis: [0, 1, 0]), translation: at)
             changes[owner, default: []].append((k, place.matrix))
         }
         for (owner, list) in changes {
@@ -465,7 +470,10 @@ final class ArenaScene {
             for k in 0..<count { all[k] = Self.nowhere }
         }
         let bounds = BoundingBox(min: [-half, -1, -half], max: [half, 4, half])
-        guard let many = try? MeshInstancesComponent(mesh: mesh, modelID: mesh.contents.models.first?.id, instances: data, bounds: bounds) else { return nil }
+        guard let many = try? MeshInstancesComponent(mesh: mesh, modelID: mesh.contents.models.first?.id, instances: data, bounds: bounds) else {
+            assertionFailure("No icing")
+            return nil
+        }
         patch.components.set(many)
         root.addChild(model)
         coats[owner] = data

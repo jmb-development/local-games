@@ -318,7 +318,8 @@ private struct DuelPad: View {
     @State private var liveAt: ContinuousClock.Instant?
     @State private var openAt: ContinuousClock.Instant?
     @State private var tapped = false
-    @GestureState private var isTouched = false
+    /// The fingers put down so far.
+    @State private var fingers: Set<SpatialEventCollection.Event.ID> = []
     @Environment(\.self) private var environment
 
     var body: some View {
@@ -335,9 +336,13 @@ private struct DuelPad: View {
         .opacity(over ? 0.7 : 1)
         .contentShape(.rect)
         // Once for each finger put down, so one that was there already isn't a tap.
-        .gesture(DragGesture(minimumDistance: 0).updating($isTouched) { _, down, _ in down = true })
-        .onChange(of: isTouched) { _, down in if down { tap() } }
-        .onAppear { openAt = openAt ?? .now + .seconds(PartyBoard.duelSettle) }
+        .gesture(
+            SpatialEventGesture().onChanged { events in
+                for event in events where event.phase == .active && fingers.insert(event.id).inserted { tap() }
+            }
+        )
+        // A little after the host begins to count them.
+        .onAppear { openAt = openAt ?? .now + .seconds(PartyBoard.duelSettle + 0.1) }
         .onChange(of: isLive, initial: true) { _, live in if live, liveAt == nil { liveAt = .now } }
         .sensoryFeedback(.impact(weight: .heavy), trigger: isLive)
         .accessibilityElement(children: .ignore)

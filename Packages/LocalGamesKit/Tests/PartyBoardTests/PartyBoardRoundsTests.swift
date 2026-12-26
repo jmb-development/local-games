@@ -407,6 +407,11 @@ final class PartyBoardRoundsTests: XCTestCase {
         }
         XCTAssertEqual(drawn.y, 90 - 176 * (15 * 0.05 + 0.032 - 0.2), accuracy: 9)
         XCTAssertEqual(rider, drawn)
+        // The warning is there as soon as the host gives it.
+        var next = MiniFrame(bodies: [.init(id: me, p: Vec2(60, 0)), .init(id: solo, p: drawn)], things: [.init(id: 0, p: drawn, gold: true)])
+        next.rider = solo
+        motion.insert(next, tick: 16, at: 0.8)
+        XCTAssertEqual(motion.frame(at: 0.801, dt: 0.016, me: me, stick: .zero)?.things[0].gold, true)
     }
 
     /// While they cheer a goal my thumb counts for nothing here either, and I line up with everyone else.
