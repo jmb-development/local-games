@@ -197,6 +197,9 @@ public enum TinyPersonLook {
         meshes[key] = (body, head, model.faceLight)
     }
 
+    /// Temporary, for finding what stops CI's simulators: `-KTGPeople` four (influences a vertex), still or rigid.
+    nonisolated static let trial = UserDefaults.standard.string(forKey: "KTGPeople") ?? ""
+
     /// The skeleton's joints: one that never moves, so that every bone's place is given in the figure's own frame, and
     /// then the bones.
     static let jointNames = ["root"] + TinyPerson.Bone.allCases.map(\.name)
@@ -210,7 +213,7 @@ public enum TinyPersonLook {
         part.textureCoordinates = MeshBuffers.TextureCoordinates(mesh.uvs)
         part.triangleIndices = MeshBuffers.TriangleIndices(mesh.indices)
         var contents = MeshResource.Contents()
-        if skinned {
+        if skinned, trial != "rigid" {
             let rest = [Transform.identity] + TinyPerson.Bone.allCases.map { Transform(TinyPerson.rest[$0]) }
             let parents: [Int?] = [nil] + TinyPerson.Bone.allCases.map { _ -> Int? in 0 }
             guard let skeleton = MeshResource.Skeleton(id: "bones", jointNames: jointNames,
@@ -225,9 +228,13 @@ public enum TinyPersonLook {
             for (bones, weight) in zip(mesh.bones, mesh.weights) {
                 influences.append(MeshJointInfluence(jointIndex: Int(bones.x) + 1, weight: weight))
                 influences.append(MeshJointInfluence(jointIndex: Int(bones.y) + 1, weight: 1 - weight))
+                if trial == "four" {
+                    influences.append(MeshJointInfluence(jointIndex: 0, weight: 0))
+                    influences.append(MeshJointInfluence(jointIndex: 0, weight: 0))
+                }
             }
             part.jointInfluences = MeshResource.JointInfluences(influences: MeshBuffers.JointInfluences(influences),
-                                                                influencesPerVertex: 2)
+                                                                influencesPerVertex: trial == "four" ? 4 : 2)
         }
         contents.models = [MeshResource.Model(id: "model", parts: [part])]
         contents.instances = [MeshResource.Instance(id: "instance", model: "model")]
@@ -320,6 +327,7 @@ public struct TinyPersonRig {
     /// nobody could tell from the last (someone breathing) is left until it adds up.
     public func apply(_ pose: TinyPerson.Pose) {
         if let last = shown.pose, last.looksLike(pose) { return }
+        if TinyPersonLook.trial == "still", shown.pose != nil { return }
         shown.pose = pose
         head?.transform = Transform(pose.head)
         skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map { Self.transform($0, pose) }

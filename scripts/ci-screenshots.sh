@@ -308,6 +308,26 @@ if [[ "$only" == measure* ]]; then
   screens=()
 fi
 
+# Temporary: which part of drawing the people makes the simulator stop.
+if [[ "$only" == trial* ]]; then
+  for round in 1 2 3 4; do
+    for people in as-is four still rigid; do
+      for scene in tug duel pin turn; do
+        [ "$SECONDS" -lt "$ends_within" ] || break 3
+        target="play:party-board:$scene" tries=0
+        if ! launch "trial" "" -KTGPeople "$people"; then echo "TRIAL $people $scene $round: stopped while opening"; restart; continue; fi
+        while [ "$(clock)" -lt 15 ] && running "$pid"; do sleep 1; done
+        if running "$pid"; then
+          echo "TRIAL $people $scene $round: fine, opened after $((opened - launch)) s"; taken=$((taken + 1))
+        else
+          echo "TRIAL $people $scene $round: STOPPED, $(clock) s in, opened after $((opened - launch)) s"; restart
+        fi
+      done
+    done
+  done
+  screens=()
+fi
+
 for entry in ${screens[@]+"${screens[@]}"}; do
   screen=${entry%%=*}
   [[ "$screen" =~ $only ]] || continue
