@@ -568,7 +568,7 @@ final class SpoonBallScene {
         var team: Int
         var mark: Int?
         var person: AvatarLook?
-        var isUpClose: Bool
+        var isUpClose = false
     }
 
     private static func look(team: Int, mark: Int?, person: AvatarLook?, isUpClose: Bool) -> PieceLook {
