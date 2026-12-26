@@ -97,12 +97,35 @@ public extension View {
         modifier(FirstHintRow(id: id))
     }
 
+    /// Cues the first-time hint `id` while `ready` (`GameHints.cue`), also when it is ready as the game opens (I go
+    /// first): the match's hints reach the game just after its first look, too late for a plain `onChange`.
+    func cuesHint(_ id: String, when ready: Bool) -> some View {
+        modifier(HintCue(id: id, ready: ready))
+    }
+
     /// Keeps a Learn lesson's coach card off the screen while `hidden`: for a moment that fills the screen and
     /// teaches itself (a minigame with its own intro card). The step waits, and a report still counts for it.
     /// First-time hints are not affected (they use the slot's `busy`).
     func lessonCoachHidden(_ hidden: Bool) -> some View {
         transformPreference(GameHintPlacesKey.self) { places in
             if hidden { places.coachHidden = true }
+        }
+    }
+}
+
+private struct HintCue: ViewModifier {
+    let id: String
+    let ready: Bool
+    @Environment(\.gameHints) private var hints
+
+    private struct Moment: Equatable {
+        var ready: Bool
+        var hints: ObjectIdentifier?
+    }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: Moment(ready: ready, hints: hints.map(ObjectIdentifier.init)), initial: true) { _, moment in
+            hints?.cue(id, moment.ready)
         }
     }
 }

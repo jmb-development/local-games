@@ -90,10 +90,8 @@ struct MemoryMatchView: View {
             inFlight = []
         }
         .onAppear { loadBest() }
-        .onChange(of: MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo).isMyTurn,
-                  initial: true) { _, mine in
-            hints?.cue(GameHintCatalog.ID.flip, mine)
-        }
+        .cuesHint(GameHintCatalog.ID.flip,
+                  when: MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo).isMyTurn)
         // Learn: a pair of my own (each new one; the step only counts one found after it shows).
         .onChange(of: view.lastEvent) { _, event in
             if MemoryMatchPresentation.isPair(event, by: context.me) {
