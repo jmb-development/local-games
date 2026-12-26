@@ -106,7 +106,7 @@ extension TinyPerson {
         // Its hem stays with the hips, so a lean or a turn of the chest never lifts it off the jeans.
         let onHips = TinyMesh.Bind(a: .chest, b: .hips) { 0.15 + 0.85 * TinyField.ease(-0.25, 0.40, $0.y - chest.y) }
         m.loft(rings, sides: detail(28, 18), .shirt, onHips, field: trunk, shading: f.shirt, capEnd: true)
-        for (k, h) in heights.enumerated() where (0.45...0.85).contains(h) {
+        for (k, h) in heights.enumerated() where (0.45..<0.9).contains(h) {
             for i in (k * detail(28, 18))..<((k + 1) * detail(28, 18)) {
                 let out = m.positions[i] - rings[k].c
                 m.normals[i] = simd_normalize(m.normals[i] * P(1, 0.3, 1) + simd_normalize(out))

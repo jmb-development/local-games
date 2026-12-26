@@ -160,7 +160,7 @@ extension TinyPerson {
 }
 
 extension TinyPerson.Pose {
-    /// Whether every bone is within a hair of where `other` has it: under half a point on a phone, even for the biggest person
+    /// Whether every bone is within a hair of where `other` has it: about a point on a phone at worst, for the biggest person
     /// a game draws.
     public func looksLike(_ other: TinyPerson.Pose) -> Bool {
         // Half the angle between two turns, squared (a turn and its negative are the same turn).

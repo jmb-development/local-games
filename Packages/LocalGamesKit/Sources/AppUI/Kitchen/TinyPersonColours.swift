@@ -1,6 +1,9 @@
 import Foundation
 import GameCore
 import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
 
 /// The colours of a tiny person: the ones the player picked, in the shades cloth and hair have in the kitchen.
 extension TinyPaint.Colours {
@@ -20,13 +23,16 @@ extension TinyPaint.Colours {
         let hair = pick(AvatarPalettes.hairRGB, look.hairColor), shirt = rgb(paint)
         let hat = pick(AvatarPalettes.shirtRGB, AvatarPalettes.hatIndex(look))
         let sole = pick([AvatarPalettes.soleRGB], 0)
+        // Cropped hair is always a shade off the skin, whatever its colour.
+        let cropped = mix(skin, hair, 0.46) * 0.86
+        let buzz = simd_distance(cropped, skin) < 0.17 ? skin * 0.68 : cropped
         return TinyPaint.Colours { swatch in
             switch swatch {
             case .shirt: return shirt
             case .trim: return mix(shirt, ink, 0.30)
             case .skin: return skin
             case .hair: return hair
-            case .buzz: return mix(skin, hair, 0.46) * 0.86   // always a shade off the skin, whatever the hair
+            case .buzz: return buzz
             case .trousers: return team ? mix(shirt, ink, 0.35) : mix([0.24, 0.31, 0.47], shirt, 0.08)
             case .cream: return cream
             case .sock: return look.socks == 0 ? skin : look.socks > AvatarPalettes.socksRGB.count ? shirt : pick(AvatarPalettes.socksRGB, look.socks - 1)

@@ -5,6 +5,18 @@ import RealtimeKit
 
 /// The tiny people's faces read on every skin tone, small: what is dark on light skin gets a lighter edge on dark skin.
 final class TinyPersonFaceTests: XCTestCase {
+    /// A shaved head or a mohawk's sides show against the skin, in every hair colour.
+    func testCroppedHairShowsOnEverySkin() {
+        for skin in 0..<AvatarLook.skinCount {
+            for hair in 0..<AvatarLook.hairColorCount {
+                let colours = TinyPaint.Colours.person(AvatarLook(skin: skin, hairColor: hair), paint: AvatarPalettes.shirt(0))
+                let a = colours[.buzz], b = colours[.skin]
+                let apart = max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z))
+                XCTAssertGreaterThan(apart, 0.09, "skin \(skin) hair \(hair)")
+            }
+        }
+    }
+
     func testEveryFaceReadsOnEverySkin() {
         // A face about 40 pixels across, as in a game.
         let size = 64
