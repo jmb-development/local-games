@@ -1,0 +1,180 @@
+#if os(iOS)
+import Foundation
+import GameCore
+import RealityKit
+import RealtimeKit
+import UIKit
+import simd
+
+/// The tiny people (`TinyPerson`, RealtimeKit) in RealityKit: a skinned body and a head, in one material with one painted
+/// texture (`TinyPaint`), so two draws a person. Built once for each look and set of colours, then cloned: clones share
+/// meshes and material, and are posed by `TinyPersonRig`.
+@MainActor
+public enum TinyPersonLook {
+    private static var figures: [String: Entity] = [:]
+    private static var meshes: [String: (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)] = [:]
+    private static var materials: [String: any RealityKit.Material] = [:]
+    private static var values: [String: TextureResource] = [:]
+
+    /// `person` in `colours`, standing on y = 0 and facing +X, drawn at `scale`. The returned entity ("figure") holds one
+    /// child, "body" (lean, bob and tip that; it carries `scale`), which holds the skinned mesh ("skin") and "head".
+    static func figure(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
+                       scale: Float = 1) -> Entity {
+        let shape = "\(person.key)-\(detail.rawValue)"
+        let paint = "\(shape)-\(faceKey(person.look))-\(colours.hashValue)-\(KitchenMaterial.quality.rawValue)"
+        let key = "\(paint)-\(scale)"
+        if let proto = figures[key] { return proto.clone(recursive: true) }
+        let root = Entity(), body = Entity()
+        root.name = "figure"
+        body.name = "body"
+        body.scale = SIMD3(repeating: scale)
+        root.addChild(body)
+        guard let mesh = mesh(person, detail, key: shape) else { return root }
+        let look = material(person.look, colours, light: mesh.light, detail, key: paint)
+        let skin = ModelEntity(mesh: mesh.body, materials: [look])
+        skin.name = "skin"
+        let head = ModelEntity(mesh: mesh.head, materials: [look])
+        head.name = "head"
+        for part in [skin, head] {
+            part.components.set(DynamicLightShadowComponent(castsShadow: true))
+            body.addChild(part)
+        }
+        TinyPersonRig(root).apply(TinyPerson.standing)
+        figures[key] = root
+        return root.clone(recursive: true)
+    }
+
+    /// The parts of a look that only its painted face shows.
+    private static func faceKey(_ look: AvatarLook) -> String {
+        "e\(look.eyes)-m\(look.mouth)-b\(look.brows)-f\(look.facialHair)-x\(look.extra)"
+    }
+
+    private static func mesh(_ person: TinyPerson.Person, _ detail: TinyPerson.Detail,
+                             key: String) -> (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)? {
+        if let hit = meshes[key] { return hit }
+        let model = TinyPerson.model(person, detail)
+        guard let body = resource(model.body, skinned: true), let head = resource(model.head, skinned: false) else { return nil }
+        meshes[key] = (body, head, model.faceLight)
+        return meshes[key]
+    }
+
+    /// The skeleton's joints: one that never moves, so that every bone's place is given in the figure's own frame, and
+    /// then the bones.
+    static let jointNames = ["root"] + TinyPerson.Bone.allCases.map(\.name)
+
+    /// `mesh` for RealityKit; `skinned`, every vertex following its two bones.
+    static func resource(_ mesh: TinyMesh, skinned: Bool) -> MeshResource? {
+        guard !mesh.positions.isEmpty, !mesh.indices.isEmpty else { return nil }
+        var part = MeshResource.Part(id: "part", materialIndex: 0)
+        part.positions = MeshBuffers.Positions(mesh.positions)
+        part.normals = MeshBuffers.Normals(mesh.normals)
+        part.textureCoordinates = MeshBuffers.TextureCoordinates(mesh.uvs)
+        part.triangleIndices = MeshBuffers.TriangleIndices(mesh.indices)
+        var contents = MeshResource.Contents()
+        if skinned {
+            let rest = [Transform.identity] + TinyPerson.Bone.allCases.map { Transform(TinyPerson.rest[$0]) }
+            let parents: [Int?] = [nil] + TinyPerson.Bone.allCases.map { _ -> Int? in 0 }
+            guard let skeleton = MeshResource.Skeleton(id: "bones", jointNames: jointNames,
+                                                       inverseBindPoseMatrices: rest.map(\.matrix.inverse),
+                                                       restPoseTransforms: rest,
+                                                       parentIndices: parents)
+            else { return nil }
+            contents.skeletons = [skeleton]
+            part.skeletonID = skeleton.id
+            var influences: [MeshJointInfluence] = []
+            influences.reserveCapacity(mesh.positions.count * 2)
+            for (bones, weight) in zip(mesh.bones, mesh.weights) {
+                influences.append(MeshJointInfluence(jointIndex: Int(bones.x) + 1, weight: weight))
+                influences.append(MeshJointInfluence(jointIndex: Int(bones.y) + 1, weight: 1 - weight))
+            }
+            part.jointInfluences = MeshResource.JointInfluences(influences: MeshBuffers.JointInfluences(influences),
+                                                                influencesPerVertex: 2)
+        }
+        contents.models = [MeshResource.Model(id: "model", parts: [part])]
+        contents.instances = [MeshResource.Instance(id: "instance", model: "model")]
+        return try? MeshResource.generate(from: contents)
+    }
+
+    // MARK: Paint
+
+    static func material(_ look: AvatarLook, _ colours: TinyPaint.Colours, light: TinyPaint.FaceLight,
+                         _ detail: TinyPerson.Detail, key: String) -> any RealityKit.Material {
+        if let hit = materials[key] { return hit }
+        let bitmap = TinyPaint.bitmap(look, colours, light: light, size: detail == .close ? 1024 : 512)
+        guard let texture = texture(bitmap, name: "tiny-person-\(key)", raw: false) else {
+            return KitchenMaterial.toyPaint(KitchenPalette.linen)
+        }
+        let material = KitchenMaterial.palette(texture, roughness: numbers("rough", roughness),
+                                               clearcoat: numbers("coat", clearcoat), key: "tiny-\(key)")
+        materials[key] = material
+        return material
+    }
+
+    /// Matte cloth and rubber, soft skin, a gloss on hair and glasses.
+    private nonisolated static func roughness(_ s: TinyPerson.Swatch) -> Float {
+        switch s {
+        case .skin: return 0.50
+        case .hair: return 0.44
+        case .buzz: return 0.70
+        case .shoe: return 0.45
+        case .sole: return 0.60
+        case .dark, .gold: return 0.28
+        case .shirt, .trim, .cream, .trousers: return 0.76
+        case .sock, .under, .hat, .hatTrim, .spare: return 0.86
+        }
+    }
+    private nonisolated static func clearcoat(_ s: TinyPerson.Swatch) -> Float {
+        switch s {
+        case .skin: return 0.15
+        case .hair: return 0.28
+        case .shoe: return 0.30
+        case .dark, .gold: return 0.60
+        default: return 0
+        }
+    }
+
+    private static func numbers(_ name: String, _ value: (TinyPerson.Swatch) -> Float) -> TextureResource? {
+        if let hit = values[name] { return hit }
+        let made = texture(TinyPaint.values(value), name: "tiny-person-\(name)", raw: true)
+        values[name] = made
+        return made
+    }
+
+    private static func texture(_ bitmap: TinyPaint.Bitmap, name: String, raw: Bool) -> TextureResource? {
+        var bytes = bitmap.rgba
+        let n = bitmap.size
+        guard let space = CGColorSpace(name: raw ? CGColorSpace.linearSRGB : CGColorSpace.sRGB) else { return nil }
+        let image = bytes.withUnsafeMutableBytes { pixels -> CGImage? in
+            CGContext(data: pixels.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        guard let image else { return nil }
+        return try? TextureResource(image: image, withName: name, options: .init(semantic: raw ? .raw : .color))
+    }
+}
+
+/// One tiny person's moving parts, found once when it is placed, then set every frame from a `TinyPerson.Pose`.
+@MainActor
+public struct TinyPersonRig {
+    private let skin: ModelEntity?
+    private let head: Entity?
+
+    public init(_ figure: Entity) {
+        skin = figure.findEntity(named: "skin") as? ModelEntity
+        head = figure.findEntity(named: "head")
+    }
+
+    /// Bends the body to `pose` and turns the head.
+    public func apply(_ pose: TinyPerson.Pose) {
+        head?.transform = Transform(pose.head)
+        skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map { Transform(pose[$0]) }
+    }
+}
+
+extension Transform {
+    init(_ joint: ToyFigure.Joint) {
+        let q = joint.rotation
+        self.init(scale: .one, rotation: simd_quatf(ix: q.x, iy: q.y, iz: q.z, r: q.w), translation: joint.position)
+    }
+}
+#endif
