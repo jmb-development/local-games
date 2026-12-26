@@ -6,6 +6,9 @@ aren't lost.
 
 ## The problem
 
+*Done since: every 3D game, the avatar maker and the portraits draw the same tiny person (`TinyPerson`,
+[ART_DIRECTION.md](ART_DIRECTION.md) section 9). What follows is how it stood when this was written.*
+
 Every character looks the same. In Spoon Ball and Table Kickabout every player is the same toy figure in a team
 colour with dot eyes, and in Racing the driver is a peg in a helmet. Each player designs an avatar (face shape, hair,
 eyes, mouth, extras, shirt colour; `AvatarLook` in `AppUI/Profile.swift`), but it is only drawn as a small portrait

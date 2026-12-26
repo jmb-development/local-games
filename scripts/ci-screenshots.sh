@@ -29,6 +29,9 @@ screens=(
   "game-page=detail:racing 6"
   "computer-setup=computer:racing 6"
   "lobby=friends:party-board 6"
+  "tiny-people=tiny-people 25"   # the characters, up close; 3D, so slow to load
+  "tiny-hair=tiny-hair 25"
+  "tiny-poses=tiny-poses 25"
 
   "racing=watch:racing 6=vote 40=race"
   "splat-pack=watch:splat-pack 11"
@@ -191,6 +194,14 @@ crashed() {
   return 1
 }
 
+# The app runs but got no further: $1 says where. A problem, and what every one of its threads is doing.
+stuck() {
+  problem "$1"
+  sample "$pid" 2 -mayDie -file "$work/sample.txt" >/dev/null 2>&1 &&
+    sed -n '/^Call graph/,/^Total number/p' "$work/sample.txt" | cut -c1-220 | head -250 >&2
+  echo "   $(uptime)" >&2
+}
+
 # How many seconds in the screen is.
 clock() {
   case "$target" in
@@ -230,7 +241,7 @@ launch() {
   while [ ! -s "$ready" ] && running "$pid" && [ $((SECONDS - launch)) -lt "$opens_within" ]; do sleep 1; done
   if [ ! -s "$ready" ]; then
     if running "$pid"; then
-      problem "$screen: didn't open in $opens_within seconds"
+      stuck "$screen: didn't open in $opens_within seconds"
       return 1
     fi
     crashed "$screen: crashed while opening ($launched)"
@@ -253,7 +264,7 @@ visit() {
     done
     # Slow is a note, below. Stuck is a problem.
     if running "$pid"; then
-      [ "$(clock)" -ge "$at" ] || [ "$(clock)" -gt "$from" ] || problem "$name: stuck $from seconds in"
+      [ "$(clock)" -ge "$at" ] || [ "$(clock)" -gt "$from" ] || stuck "$name: stuck $from seconds in"
       case "$target" in watch:*) sleep "$settle" ;; esac
     fi
     snap "$name" "$pid" || return
@@ -293,6 +304,26 @@ if [[ "$only" == measure* ]]; then
     [[ "${entry%%=*}" =~ $only ]] || continue
     read -r target seconds tier <<<"${entry#*=}"
     measure "${entry%%=*}" "$seconds" "$tier"
+  done
+  screens=()
+fi
+
+# Temporary: which part of drawing the people makes the simulator stop.
+if [[ "$only" == trial* ]]; then
+  for round in 1 2 3 4; do
+    for people in as-is four still rigid; do
+      for scene in tug duel pin turn; do
+        [ "$SECONDS" -lt "$ends_within" ] || break 3
+        target="play:party-board:$scene" tries=0
+        if ! launch "trial" "" -KTGPeople "$people"; then echo "TRIAL $people $scene $round: stopped while opening"; restart; continue; fi
+        while [ "$(clock)" -lt 15 ] && running "$pid"; do sleep 1; done
+        if running "$pid"; then
+          echo "TRIAL $people $scene $round: fine, opened after $((opened - launch)) s"; taken=$((taken + 1))
+        else
+          echo "TRIAL $people $scene $round: STOPPED, $(clock) s in, opened after $((opened - launch)) s"; restart
+        fi
+      done
+    done
   done
   screens=()
 fi

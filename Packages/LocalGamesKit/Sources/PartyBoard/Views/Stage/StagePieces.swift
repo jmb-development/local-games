@@ -20,7 +20,7 @@ struct StagePerson {
     /// The person, stretched and squashed about their feet.
     private let body = Entity()
     private var figure: Entity?
-    private var state: ToyFigureState?
+    private var state: TinyPersonState?
     private var look: AvatarLook?
     private var ring: Entity
     private let shadow: Entity
@@ -61,17 +61,9 @@ struct StagePerson {
         ring = new
     }
 
-    static func palette(_ player: PlayerInfo) -> ToyFigurePalette {
-        let index = PlayerTint.wrappedIndex(player.colorIndex)
-        return ToyFigurePalette(key: "party-\(index)", paint: PlayerTint(index: index).hex, deep: PlayerTint(buttonIndex: index).hex)
-    }
-
-    /// The person's own head and hair: no cap, no mitt.
-    static let outfit = ToyFigure.Outfit(cap: false)
-
-    /// The figures to build ahead (`ToyFigureLook.prewarm`).
-    static func requests(_ players: [PlayerInfo]) -> [ToyFigureLook.Request] {
-        players.map { ToyFigureLook.Request(palette: palette($0), outfit: outfit, scale: scale, look: $0.displayLook) }
+    /// The people to build ahead (`TinyPersonLook.prewarm`): in their own colour, with their mark.
+    static func requests(_ players: [PlayerInfo]) -> [TinyPersonLook.Request] {
+        players.map { TinyPersonLook.Request($0.displayLook, kit: .player($0, isBright: true), scale: scale) }
     }
 
     /// Puts the character on, or changes it when their look has changed. Clones what the prewarm built.
@@ -79,10 +71,10 @@ struct StagePerson {
         guard look != player.displayLook else { return }
         look = player.displayLook
         figure?.removeFromParent()
-        let new = ToyFigureLook.figure(palette: Self.palette(player), outfit: Self.outfit, scale: Self.scale, look: player.displayLook)
+        let new = TinyPersonLook.figure(Self.requests([player])[0])
         if !GraphicsSettings.profile.castsKeyShadows { KitchenProps.castsShadows(new, false) }
         body.addChild(new)
-        var s = ToyFigureState(new, scale: Self.scale)
+        var s = TinyPersonState(new, scale: Self.scale)
         s.carry(from: state)
         figure = new
         state = s
@@ -320,8 +312,9 @@ struct StagePerson {
             turnTo = facing
             lean = -0.16 - 0.34 * effort
             drive.crouch = 0.35 + 0.2 * Float(effort)
-            drive.glove = [1.5, 2.9, rope]
-            drive.hand = [0.8, 2.9, rope]
+            drive.glove = [1.35, 2.25, rope]
+            drive.hand = [0.6, 2.25, rope]
+            drive.touch = [1, 1]
             drive.ankles = ([0.9, 0.5, -0.5], [-0.3, 0.5, 0.5])
         case let .gone(age):
             // Up and off, arms out, and away.
@@ -347,9 +340,9 @@ struct StagePerson {
         seat = 1.1
     }
 
-    private func pose(_ drive: ToyFigure.Drive, _ s: inout ToyFigureState, lookUp: Float) {
+    private func pose(_ drive: ToyFigure.Drive, _ s: inout TinyPersonState, lookUp: Float) {
         guard drive != s.drive else { return }
-        var pose = ToyFigure.pose(drive)
+        var pose = TinyPerson.pose(game: drive)
         pose.head.rotation = pose.head.rotation * Quat(angle: lookUp, axis: [0, 0, 1])
         s.rig.apply(pose)
         s.drive = drive

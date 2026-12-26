@@ -50,7 +50,7 @@ struct DuelArenaView: View {
             } symbols: {
                 ForEach(players) { player in
                     // The character's head and face, without the portrait's disc (the fighters clip its shoulders).
-                    AvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex, showsDisc: false)
+                    FlatAvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex, showsDisc: false)
                         .frame(width: DuelRenderer.headSymbolSize, height: DuelRenderer.headSymbolSize)
                         .tag(DuelSymbol.head(player.id))
                     DuelNameTag(name: player.name)

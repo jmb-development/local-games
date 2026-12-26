@@ -75,6 +75,7 @@ the App Store build):
 | `-LGDebugScreen` | Opens |
 | --- | --- |
 | `home`, `intro`, `welcome`, `profile`, `host`, `join`, `lineup` | that screen |
+| `tiny-people`, `tiny-hair`, `tiny-poses` | the characters by themselves: up close, every haircut, and bent into poses |
 | `detail:<game>`, `computer:<game>` | the game's page, or its computer players sheet |
 | `lobby:<game>`, `friends:<game>` | the lobby, alone or with three made-up friends in it |
 | `play:<game>` | a match against the computer, waiting for you to play |

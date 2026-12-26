@@ -3,11 +3,12 @@ import SwiftUI
 import GameCore
 import RealtimeKit
 
-/// Draws an `AvatarLook` as a head-and-shoulders character on a disc of the player's color: a sticker-cute
+/// The flat portrait, drawn before the tiny people took over the round ones (`AvatarPortrait`): only Splat Pack's fighters
+/// still wear it as their heads. It draws an `AvatarLook` as a head-and-shoulders character on a disc of the player's color: a sticker-cute
 /// style with soft vinyl-toy shading (lit from the top left, a specular highlight, a contact shadow under the
 /// head) so it sits comfortably next to the 3D racing scene. Pure vector drawing in one `Canvas`, so it is cheap
 /// at every size from a 24 pt strip badge to a 200 pt editor preview.
-public struct AvatarPortrait: View {
+public struct FlatAvatarPortrait: View {
     public let look: AvatarLook
     /// Palette index of the disc behind the character (the player's color).
     public let colorIndex: Int

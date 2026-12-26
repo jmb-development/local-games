@@ -389,61 +389,29 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 
 ## 9. Per-game notes
 
-- **The miniature toy person (shared default figure).** The kitchen games read as miniature people playing in a
-  giant kitchen, so their players are the small chunky toy person Spoon Ball introduced: `ToyFigure` (proportions,
-  poses, meshes; RealtimeKit, tested on Linux) built in RealityKit by `ToyFigureLook.figure(palette:outfit:scale:)`
-  and posed by `ToyFigureRig` / `ToyFigureState` (AppUI/Kitchen). A game picks its colours
-  (`ToyFigurePalette`, e.g. `init(key:team:)` from a `TeamStyle`), its outfit (`ToyFigure.Outfit`: team cap, cream
-  band, oven mitt on one hand) and its people-to-table `scale`, and adds its own poses on top of the shared stand,
-  run, lean and reach. Spoon Ball and Table Kickabout use it; Splat Pack moves to it next. The peg
-  figurine (`KitchenProps.figure`, 8e) is legacy until they do.
-  - **People, not copies.** The figure is a particular person: a player's character (`AvatarLook`) on the
-    shared body (`ToyFigure.Person`, `ToyFigure.models(_:person:)`, RealtimeKit; built by
-    `ToyFigureLook.figure(palette:outfit:scale:look:)`). The player's own figure is their character; every other
-    player on a team is a teammate generated from a seed (the team's side and who is on it,
-    `AvatarLook.lineup`), the same on every phone with nothing sent, and spread on purpose (every skin tone, every
-    build and height pairing, six or more hair styles a nine-a-side team, no two within four parts of each other).
-    What the person changes: the head's shape (round, soft square, tall, wide; never shallower in front than the
-    plain head, so the face stays out under the brim), skin, ears, hair as 3D pieces for each style (shaped to
-    show under a team cap at the sides and back: curls, a bun out the back, long hair down it, so a cap never
-    hides who someone is), glasses and headphones, the look's own cap or beanie or a crown when no team cap is
-    worn (the headwear is its own slot, `ToyFigure.Headwear`, for later cosmetics; a held thing like the mitt is
-    its own model), the build (torso and limbs thinner or broader) and the height (head higher or lower over a
-    longer or shorter torso). All cosmetic: no joint moves, so every pose, grip, reach, hitbox, speed and rule is
-    the plain figure's.
-    The hair is sculpted toy hair: a shell over the head and locks along its edge (scalloped, long and short in
-    turn), sideburns, a fringe under the brim, curls, buns, a ponytail or braids, with a cut for each style
-    (`AvatarLook.cutNames`: short, side part, crop, fringe; curly, big curls, coils, curly top; long, ponytail,
-    braids, bob; four buns; two mohawks; spiky or messy), so two people under the same cap still look different.
-    The body has rounded shoulders, a collar, a deep hem on each sleeve, a mitten hand with a thumb, socks and a
-    two-tone shoe, and a shape (straight, round middle, broad shoulders). The kit below the team's (undershirt
-    sleeves, socks, shoes) comes in quiet colours that sit with any team, or the team's own; with none chosen the
-    parts are the colours they always were. Each material reads as itself up close (`ToyFigurePalette.
-    personRoughness`): satin skin, glossy sculpted hair, matte cloth, lacquered hats and shoes, matte rubber. A
-    generated team wears one kit of socks, and the match's seed (the one the host already sends to start it) mixes
-    into the lineup, so the same friends meet new teammates each match and every phone builds the same ones.
-  - **Cosmetic slots** (`ToyFigure.Cosmetics`): a hat in the headwear slot (over the team cap only if it says so)
-    and a held item in one hand, both parts of meshes the figure already draws, so still ten draws. Only the shapes
-    live here (placeholder bucket hat, visor, beret, pennant and trophy, shown with DEBUG
-    `-LGDebugScreen lineup -LGDebugCosmetics`); what exists, who earned it and how it is sent are the cosmetics
-    system's to decide.
-  - **A painted face with a mouth** (owner-approved, replacing dot eyes and no mouth): eyes, brows, mouth,
-    cheeks, freckles and facial hair painted on the front half of the head by the 2D portrait's own painter
-    (`AvatarPainter.paintFigureFace`), in the portrait's proportions to the head (small, well-spaced features:
-    the eyes only a little bolder than the portrait's, about 1.4 pt at a deep fielder's 34 pt, a few pixels; the
-    Nov 24 screenshots had them nearly twice that, so happy arcs merged into a band and dots filled the glasses), in toy proportions (the eyes just below the head's middle, a 3D nose just under them, the mouth
-    below that, the same layout in the portrait, `AvatarPainter.layout`), and still low enough that the game's 26
-    to 35 degree cameras see most of each eye under the brim on every head shape (`ToyFigurePersonTests`).
-    Glasses are 3D rims centred on the painted eyes, tipped to the face's curve, the bridge over the nose. The
-    person's cap ends in a rolled band with a shorter rounded brim coming out of it, tipping down a little (not a
-    flat board out of the crown's middle), short and high enough to keep those eyes in view from the game cameras. The icon and the figure are clearly the same person. Eye styles: dots,
-    happy, sleepy, wide, wink, shades, lashes, bean and focused (the last three appended, so older builds wrap
-    them round).
-  - **Budget.** Still ten draws and two shadow casters a figure, one material: one small texture a figure, the
-    atlas (`ToyFigure.Atlas`: 16 colour cells on the left, the face square on the right; 128 x 64 on the low tier,
-    256 x 128 standard, 512 x 256 high), shared by every figure that looks the same. Meshes are cached by shape
-    (the head by head, hair, extra, height and cap; the chest by build, height and band; limbs by build). About
-    4,400 triangles for the plain figure, under 9,500 for the busiest person (coils under a cap with glasses).
+- **The tiny people (the shared characters).** The kitchen games read as tiny people living in a giant kitchen, so the
+  players are small people in real clothes: a big head whose face reads at phone size, a shirt with the player's mark,
+  jeans and sneakers, on a body that bends at the elbows and knees. They are `TinyPerson` (RealtimeKit: proportions, poses,
+  triangles and the painted texture, all worked out and tested on Linux), put on screen by `TinyPersonLook` and moved by
+  `TinyPersonRig` / `TinyPersonState` (AppUI/Kitchen).
+  - **Dressing them.** A game gives each a `TinyPersonKit`: the shirt's colour and, in a team game, the cap, the trousers
+    that follow it, a cream band (a team's cue that is not colour) and an oven mitt; otherwise the player's own colour with
+    their mark sewn on the chest. `isSeated` leaves out legs nobody can see.
+  - **Everyone is somebody.** A player's own `AvatarLook` is who plays for them, in the avatar maker (`AvatarFigurePreview`),
+    in every 3D game and in the round portrait beside their name, which is a picture of the same model
+    (`TinyPortrait`, `AvatarPortrait`). Other players on a team are generated (`AvatarLook.lineup`), the same on every phone.
+    Build, height and shape never change a reach, a hitbox or a rule.
+  - **Poses.** Games say what their people do with a `ToyFigure.Drive` (run, lean, crouch, where the hands and feet go) in the
+    proportions of the toy person these replaced, whose arms and legs were longer. `TinyPerson.pose(game:)` makes the same
+    gesture at the tiny person's size. A hand that must be on a real thing says so (`Drive.touch`, or `grip` for the spoon) and
+    lands on it exactly: the hips go after it, the feet step, and at the very last the arm stretches a little.
+    `TinyPerson.settle` rests a slide or a dive on the ground.
+  - **Faces.** Eyes, brows, mouth and cheeks are painted by `TinyPaint`. They have to show on every skin tone with a head
+    about 40 pixels tall (`TinyPersonFaceTests`), so the darkest skins get paler rims round the eyes, brows and lips.
+  - **Budget.** Two draws a person (a skinned body and a head, one more with a mitt), one material with one painted texture
+    (512 a side in a game, 1024 in the avatar maker), at most 9,500 triangles in a game. Soft shading is baked into the
+    texture's cells, so they look rounded on the low tier too. Judge changes in the CI pictures (`tiny-people`, `tiny-hair`,
+    `tiny-poses` and the games themselves).
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
   cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
@@ -453,31 +421,12 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   bigger plate for home, a cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher.
   Wooden-spoon bat in `wood(.light)`, tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required
   torso band. Backdrop moves to `wall`.
-  - Spoon Ball's players are the shared toy person above (`SpoonBallFigure` is `ToyFigure` plus Spoon Ball's
-    poses; built in `SpoonBallLook.figure` through `ToyFigureLook`), because the game needs to show which way each player
+  - Spoon Ball's players are the tiny people above (`SpoonBallFigure` is `ToyFigure`, whose `Drive` says what they do, plus
+    Spoon Ball's poses; built in `SpoonBallLook.figure`), because the game needs to show which way each player
     faces, that the batter holds the spoon in both hands, where the glove is, and a throw; a peg or a salt shaker
-    shows none of that to a 6-year-old. Each is still a toy, not a character: rounded boxes and balls, about three
-    heads tall, 6 units to the top of the cap (a tall person a little more). A cap in the team colour with a deep
-    brim that points where the figure looks, the player's or a generated teammate's head with a painted face (see
-    "People, not copies" above), a team torso (the Basils with the cream band),
-    team sleeves and bare forearms, deep legs, rubber shoes, and a linen oven mitt with a blue cuff on each
-    fielder's glove hand. Posed only by turning joint entities (running from speed, reaching, throwing, the
-    batter's grip, the catcher's crouch into the big mitt); nothing allocated per frame.
-  - Draw budget. A figure is one mesh on each of its ten joints in one material, its team's toy-paint palette
-    (`KitchenMaterial.palette`: a small texture of colour cells, each with the separate material's roughness and
-    clearcoat; every part samples the middle of its cell), so ten draws; only the chest and the head cast shadows
-    (two shadow draws; the contact shadow grounds the feet). With the contact shadow and the team ring (one
-    two-colour mesh) a ringed fielder or runner is 12 draws, the pitcher, catcher and batter 11. With the bases
-    loaded the figures with their rings and contact shadows are 153 draws (7 x 12 + 3 x 11 + 3 x 12), and about
-    163 all told on a review recount, down from about 284; the whole scene is about 270 (it was about 390 with
-    the separate-part figures, about 240 to 270 with the salt shakers), plus about 26 shadow draws for the figures. Counted on Linux from the part list (`BaseballFigureMeshTests`); on device, check the
-    frame time in the field shot with runners on.
-  - Readability at the smallest size (a deep fielder, about 34 pt tall on an SE): the brim sticks out past the
-    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 6 by 5 pt (hand-sized since the Nov 23 evening playtest: a rounded
-    palm with a cupped lip and a thumb lobe on a snug cuff over the wrist, a muted cream in satin on a cuff in the team's
-    deep, so it reads as part of the kit rather than a block; it was 8 by 6). The eyes sit low on the face and
-    the brim high at the crown's widest, so from the game's 26 to 35 degree cameras most of each eye shows under
-    the brim, facing the camera or turned 30 degrees from it (a ray-cast test, `BaseballFigureTests`).
+    shows none of that to a 6-year-old. Each wears the
+    team's cap, whose brim points where they look, the team's shirt (the Basils with the cream band) and an oven mitt on
+    the glove hand.
   The spoon is rigid, one size (about 1.6 figures long), and never stretched: at contact it crosses the aim ring
   wherever the rules allow it, by the batter's hands moving to the ring's height, a short step and a lean, and the
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
@@ -487,7 +436,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     hands, with only a little of the spoon's coil, and each elbow bends the way that keeps its arm clear
     (`SpoonBallFigure.cleared`, `clearElbows`; the shared rig's `Drive.elbows`, nil for every other game). The
     forearms and hands never enter the torso's rounded box and the sleeves' middle lines stay outside it
-    (`BaseballBattingArmsTests`); both hands stay on the handle.
+    (`BaseballBattingArmsTests`); both hands stay on the handle. A tiny person has a
+    bigger head on lower shoulders, so it also tips its head, leans and steps back from hands held up beside its face
+    (`TinyPerson.headroom`, `BaseballTinyPersonTests`).
   - Left and right hands (`AvatarLook.bats`, `.throwing`, each person's choice in the Body tab; generated teammates
     and computers about three in ten bat left and one in four throw left). A left-handed batter stands in the left
     batter's box (both boxes are chalked) and is drawn as the exact mirror of a right-handed one swinging at the
@@ -497,8 +448,7 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     right-handed pitcher holds the tomato on the third-base side of the mound and winds up as the mirror of the
     left-hander every pitcher was drawn as (`Baseball.drawnPitcherThrowsLeft`), and their own camera is the mirror
     too, over the glove-side shoulder (`ShotKind.moundThird`); a fielder wears the mitt on the hand they don't throw
-    with, and a right-handed catcher is drawn mirrored. Mirroring keeps the figure at ten draws. The arms clear each
-    batter's own torso, a stocky build and broad shoulders included (`ToyFigure.Person.torso`).
+    with, and a right-handed catcher is drawn mirrored.
   - The tomato in play is drawn at most `ballHeldMost` (2.8) times its size (2.1 at 40 units from the camera, 2.7
     at 80): it was held to a fixed size on screen, 4.6 to 8 times its size across the outfield, bigger than a deep
     fielder's head. Beside a 34 pt deep fielder it is about the size of the fielder's head (9 pt); further off it is
@@ -521,7 +471,7 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
   #E6EDFA backdrop). Goals are wire fry baskets on their side, wide and low: team-coloured frame and handle, see-through steel mesh. Mint / Mustard figurines, mark-shaped
-  ground markers. The players are the shared toy person (`KickaboutFigure`: team cap, Mustard with the cream band, 45
+  ground markers. The players are the tiny people (`KickaboutFigure`: team cap, Mustard with the cream band, 45
   scene units to the cap) with Kickabout's own poses: a kick that swings through, the poke tackle with a foot jabbed
   out, the slide feet first along the board, the dive, dizzy arms out. Goal: the basket billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
   `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
@@ -535,7 +485,7 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   two rounds in four and whose coals flare, a tray of hot dogs, and a spatula that flips you up on the cooler. The garden
   hides the golden spoon under one of seven flowerpots, with a hose that sweeps the plank through the carrots, a mushroom
   that bounces you up on the stump and a gutter to slide down. Spaces are small food you stand on, one shape and colour per kind
-  (`SpacePieces`). People are the shared toy figure in their own look, bigger than life so faces read. The camera takes
+  (`SpacePieces`). People are the tiny people in their own colours, bigger than life so faces read. The camera takes
   the shot for the moment (`StageShotKind`) inside the part of the screen the HUD leaves free. Minigames (`ArenaScene`)
   happen on a plate, a pan, a baking tray, a biscuit and chopping boards in the same kitchen (`RoundScenery`: sardine-tin cars on cookie
   wheels round a loaf, icing in everyone's colour, a pitch walled with breadsticks, a rolling pin

@@ -6,9 +6,9 @@ import AppUI
 import simd
 #endif
 
-/// Table Kickabout's players: the kitchen games' shared miniature toy person (`ToyFigure`, RealtimeKit; built by
-/// `ToyFigureLook`, AppUI) in Kickabout's team colours, with Kickabout's own football poses on top of the shared
-/// stand, run and lean. Platform-free, so every pose is checked on Linux (`FootballFigureTests`); the scene
+/// Table Kickabout's players: the kitchen games' tiny people (`TinyPerson`, RealtimeKit; built by `TinyPersonLook`,
+/// AppUI) in Kickabout's team colours, with Kickabout's own football poses, worked out in the proportions the games share
+/// (`ToyFigure`), on top of the shared stand, run and lean. Platform-free, so every pose is checked on Linux (`FootballFigureTests`); the scene
 /// (`Football3DScene`) builds the figure, places it and turns its joints from what `Motion.update` returns.
 ///
 /// What a player does, as drawn (each eased in and out by its own weight, so nothing snaps):
@@ -37,6 +37,12 @@ public enum KickaboutFigure {
     /// Where the tip of "this is you" pointer floats, and the dizzy stars' ring (scene units).
     public static var pointerTip: Float { height + 8 }
     public static var starsHeight: Float { height + 5 }
+
+    /// What a team's people wear: its cap and colours, Mustard with its cream band (`TeamStyle.hasCreamBand`).
+    public static func kit(team: Int) -> TinyPersonKit {
+        let style = TeamColor.kickabout[min(max(team, 0), 1)]
+        return TinyPersonKit(shirt: style.bright, isTeam: true, band: style.hasCreamBand)
+    }
 
     /// Mint (team 0) plain, Mustard (team 1) with the cream band round the chest (`TeamStyle.hasCreamBand`: a cue
     /// that is not colour); both in a team cap, whose brim shows from the camera which way a player faces.
@@ -107,6 +113,12 @@ public enum KickaboutFigure {
         public var ahead: Float = 0
         /// The joints, in the figure's own frame.
         public var pose: ToyFigure.Pose = ToyFigure.standing
+        /// The same for the tiny person who is drawn doing it (`TinyPerson.pose(game:)`), and its own lift: a slide rests
+        /// it on the board, whatever its size, and nothing of it sinks in.
+        public var person: TinyPerson.Pose = TinyPerson.standing
+        public var personLift: Float = 0
+        /// The top of the person's cap (figure units, before the tip).
+        public var personTop: SIMD3<Float> { person.head.point([0, TinyPerson.headUp + 1.35, 0]) }
     }
 
     /// One figure's motion from frame to frame: its stride, each action's weight and the kick's clock. Values
@@ -287,6 +299,13 @@ public enum KickaboutFigure {
         if footL != ankleL { setLeg(&pose, .left, ankle: footL, bend: bendL) }
         if footR != ankleR { setLeg(&pose, .right, ankle: footR, bend: bendR) }
         shown.pose = pose
+        // The tiny person doing the same, its feet where these went.
+        drive.glove = left
+        drive.hand = right
+        drive.ankles = (footL, footR)
+        shown.person = TinyPerson.pose(game: drive)
+        shown.personLift = dive * diveLift + slide * TinyPerson.settle(shown.person, tip: shown.tip, roll: shown.roll)
+        shown.personLift += max(0, -TinyPerson.lowest(shown.person, tip: shown.tip, roll: shown.roll, lift: shown.personLift))
         // Nothing sinks into the board: a shoe tipped onto its toe by a bent knee, or one pressed down by a roll,
         // lifts the whole figure until it just touches.
         shown.lift += max(0, -lowest(shown))
@@ -369,9 +388,10 @@ public enum KickaboutFigure {
     /// turned `yaw` (`ToyFigure.Placement`'s: 0 faces +X) and drawn as `shown`, the same sums the scene's
     /// entities make (the figure's root at the feet turned by `yaw`; its "body" moved by `ahead` and `lift` and
     /// turned by `tip`, then `roll`).
-    public static func world(_ local: SIMD3<Float>, feet: SIMD3<Float>, yaw: Float, shown: Shown) -> SIMD3<Float> {
+    public static func world(_ local: SIMD3<Float>, feet: SIMD3<Float>, yaw: Float, shown: Shown,
+                             lift: Float? = nil) -> SIMD3<Float> {
         let bodyTurn = Quat(angle: -shown.tip, axis: [0, 0, 1]) * Quat(angle: shown.roll, axis: [1, 0, 0])
-        let inBody = bodyTurn.act(local) + SIMD3(shown.ahead, shown.lift, 0)
+        let inBody = bodyTurn.act(local) + SIMD3(shown.ahead, lift ?? shown.lift, 0)
         return feet + Quat(angle: yaw, axis: [0, 1, 0]).act(inBody * scale)
     }
 }

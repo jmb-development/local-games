@@ -59,7 +59,9 @@ struct BaseballWorld3DView: View {
             await SpoonBallLook.prewarmSurfaces()
             // Both teams' people built before the first frame, so the field fills without a hitch.
             scene.players = players
-            if let view = client.view { await ToyFigureLook.prewarm(scene.peopleRequests(view: view)) }
+            // The match may be a moment behind the screen.
+            for _ in 0..<40 where client.view == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(25)) }
+            if let view = client.view { await TinyPersonLook.prewarm(scene.peopleRequests(view: view)) }
             scene.setUp()
             content.add(scene.root)
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
@@ -174,6 +176,8 @@ final class SpoonBallScene {
     private var batterLeft: (feet: SIMD3<Float>, yaw: Float?)?
     /// Who is at bat (`batterPerson`), held through a play so the batter's figure never changes mid-swing.
     private var batterLook: AvatarLook?
+    /// The batter whose fine version was last asked for (`isBatterReady`), and whether it is built.
+    private var fineBatter: (look: AvatarLook, team: Int, isReady: Bool)?
     /// Each team's nine people (`lineup(team:view:)`), kept while the team's players and their looks stay the same.
     private var lineups: [Int: (ids: [PlayerID], players: [PlayerInfo], looks: [AvatarLook])] = [:]
     /// The background build of the people's figures (`peopleRequests`), when one is running.
@@ -564,20 +568,21 @@ final class SpoonBallScene {
         var team: Int
         var mark: Int?
         var person: AvatarLook?
+        var isUpClose = false
     }
 
-    private static func look(team: Int, mark: Int?, person: AvatarLook?) -> PieceLook {
-        PieceLook(team: team, mark: mark, person: person)
+    private static func look(team: Int, mark: Int?, person: AvatarLook?, isUpClose: Bool) -> PieceLook {
+        PieceLook(team: team, mark: mark, person: person, isUpClose: isUpClose)
     }
 
     /// `team`'s figure (`SpoonBallLook.figure`, as `person` when given, its oven mitt on `glove`'s hand, or none)
     /// with a soft contact shadow, and, for a player's figure, their mark on a chalk token on the table in front of
     /// it; `ringed`, in its team ring. Faces +X.
     private static func piece(team: Int, mark: Int?, person: AvatarLook? = nil, ringed: Bool = false,
-                              glove: Fig.Side? = nil) -> Piece {
+                              glove: Fig.Side? = nil, isUpClose: Bool = false) -> Piece {
         let kind = SpoonBallPieces.kind(team: team)
         let foot = SpoonBallPieces.footRadius(kind)
-        let e = SpoonBallLook.figure(team: team, glove: glove ?? .left, look: person)
+        let e = SpoonBallLook.figure(team: team, glove: glove ?? .left, look: person, isUpClose: isUpClose)
         e.addChild(KitchenProps.contactShadow(radius: SpoonBallPieces.contactShadowScale * foot))
         if ringed { e.addChild(SpoonBallLook.teamRing(team: team)) }
         var token: Entity?
@@ -591,7 +596,7 @@ final class SpoonBallScene {
         let body = e.findEntity(named: "body") ?? e
         let figure = SpoonBallFigureState(e)
         if glove == nil { figure.rig.showMitt(false) }
-        return Piece(entity: e, body: body, look: look(team: team, mark: mark, person: person),
+        return Piece(entity: e, body: body, look: look(team: team, mark: mark, person: person, isUpClose: isUpClose),
                      height: SpoonBallPieces.height(kind),
                      token: token, ringed: ringed, glove: glove, figure: figure)
     }
@@ -600,10 +605,13 @@ final class SpoonBallScene {
     /// shows.
     /// `glove`: the hand its mitt goes on now (a fielder's throwing hand is the person's, `AvatarLook.throwing`);
     /// nil keeps the one it has.
-    private func dress(_ piece: inout Piece, team: Int, mark: Int?, person: AvatarLook?, glove: Fig.Side? = nil) {
+    private func dress(_ piece: inout Piece, team: Int, mark: Int?, person: AvatarLook?, glove: Fig.Side? = nil,
+                       isUpClose: Bool = false) {
         let hand = glove ?? piece.glove
-        guard piece.look != Self.look(team: team, mark: mark, person: person) || hand != piece.glove else { return }
-        var fresh = Self.piece(team: team, mark: mark, person: person, ringed: piece.ringed, glove: hand)
+        guard piece.look != Self.look(team: team, mark: mark, person: person, isUpClose: isUpClose)
+            || hand != piece.glove else { return }
+        var fresh = Self.piece(team: team, mark: mark, person: person, ringed: piece.ringed, glove: hand,
+                               isUpClose: isUpClose)
         fresh.entity.transform = piece.entity.transform
         fresh.entity.isEnabled = piece.entity.isEnabled
         fresh.figure?.carry(from: piece.figure)
@@ -963,7 +971,7 @@ final class SpoonBallScene {
         }
         // No mark token for the batter: a loose disc on the board beside the box read as a stray control in every shot
         // (seen on a phone in the batting and the pitching shots), and the turn strip already says whose swing it is.
-        dress(&batter, team: battingSide, mark: nil, person: batterLook)
+        dress(&batter, team: battingSide, mark: nil, person: batterLook, isUpClose: isBatterReady(team: battingSide))
 
         let hit = view.phase == .play ? view.hit : nil
         // A grounder being cut off is drawn to where the drawn run meets it (`BaseballClient.drawnChance`).
@@ -1047,23 +1055,35 @@ final class SpoonBallScene {
         // figure a frame, so the next change of sides only clones.
         prewarming?.cancel()
         let requests = peopleRequests(view: view)
-        prewarming = Task { await ToyFigureLook.prewarm(requests) }
+        prewarming = Task { await TinyPersonLook.prewarm(requests) }
         return looks
     }
 
-    /// Every person figure the match can show: each team's nine people in their own kit, with the mitt on either
-    /// hand (the pitcher and catcher wear it on the right, everyone else on the left; the batter and runners
-    /// carry the left-hand figure with the mitt hidden).
-    func peopleRequests(view: Baseball.PublicView) -> [ToyFigureLook.Request] {
-        var requests: [ToyFigureLook.Request] = []
+    /// Whether the fine version of the batter, for the camera that stands right behind them, is built; when it isn't yet, it
+    /// is asked for, and the batter steps up as light as everyone else for the moment that takes.
+    private func isBatterReady(team: Int) -> Bool {
+        guard let look = batterLook, GraphicsSettings.profile.castsKeyShadows else { return false }
+        if let fine = fineBatter, fine.look == look, fine.team == team, fine.isReady { return true }
+        let request = SpoonBallLook.request(team: team, glove: .left, look: look, isUpClose: true)
+        if fineBatter?.look != look || fineBatter?.team != team {
+            fineBatter = (look, team, false)
+            Task { await TinyPersonLook.prewarm([request]) }
+        }
+        let isReady = TinyPersonLook.isReady(request)
+        fineBatter?.isReady = isReady
+        return isReady
+    }
+
+    /// Every person the match can show: each team's nine people in their own kit (whichever hand the mitt is on, the
+    /// person is built once).
+    func peopleRequests(view: Baseball.PublicView) -> [TinyPersonLook.Request] {
+        var requests: [TinyPersonLook.Request] = []
         for t in 0...1 {
             for look in lineup(team: t, view: view) {
-                for glove in [Fig.Side.left, Fig.pitcherGlove] {
-                    requests.append(ToyFigureLook.Request(palette: SpoonBallOutfit.palette(team: t),
-                                                          outfit: SpoonBallOutfit.outfit(team: t, glove: glove),
-                                                          scale: SpoonBallProportions.figure, look: look))
-                }
+                requests.append(SpoonBallLook.request(team: t, glove: .left, look: look))
             }
+            // And the plain teammate a spot starts out as (`makeFigures`).
+            requests.append(SpoonBallLook.request(team: t, glove: .left, look: AvatarLook()))
         }
         return requests
     }
@@ -1363,9 +1383,9 @@ final class SpoonBallScene {
             // Tipped over (a dive, a lay-out, a stretch at the bag): lifted just enough that nothing of the figure,
             // toes, knees, mitt or cap, goes into the table (`groundLift`).
             if tip > 0.01 || lift < 0, !(i == 0 && view.phase == .pitch), let drive = figure.drive {
-                let clear = Fig.groundLift(Fig.pose(drive), place: place, ground: feet.y)
-                if clear > 1e-4 {
-                    place.lift += clear
+                let low = TinyPerson.lowest(TinyPerson.pose(game: drive), tip: tip, lift: lift)
+                if low < -1e-4 {
+                    place.lift -= low
                     figure.place(place, entity: piece.entity, body: piece.body)
                 }
             }
@@ -1558,10 +1578,13 @@ final class SpoonBallScene {
             let tip = Float(runner.lean * Baseball.stealLeanTilt) - slide * Fig.slideTip
                 + Float(min(1, (1 - runner.fade) * 2) * Self.outSlumpTilt)
             Self.setFade(runners[k].entity, Float(runner.fade * runner.homeFade))
-            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: tip,
-                                       lift: Float(runner.bob) - slide * Fig.slideDrop, scale: SpoonBallProportions.figure),
+            let drive = slide > 0.02 ? Fig.sliding(down: slide) : Fig.sprinting(run: run, stride: figure.stride)
+            // Down in a slide it rests on the ground.
+            let rest = slide > 0.02 ? slide * TinyPerson.settle(TinyPerson.pose(game: drive), tip: tip) : 0
+            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: Float(runner.bob) + rest,
+                                       scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)
-            figure.pose(slide > 0.02 ? Fig.sliding(down: slide) : Fig.sprinting(run: run, stride: figure.stride))
+            figure.pose(drive)
             runners[k].figure = figure
         }
         #if DEBUG
