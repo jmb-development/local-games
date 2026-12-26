@@ -107,6 +107,9 @@ final class PartyBoardBoardTests: XCTestCase {
         let stop = t.state.map.spoonStops[1].space
         t.state.spoons = [1]
         t.state.racers[t[0]]?.crumbs = PB.spoonPrice - 1
+        t.state.racers[t[0]]?.space = stop
+        XCTAssertEqual(StageInput(t.view).crumbsShort(t[0], on: t.state.map), 1)
+        XCTAssertNil(StageInput(t.view).crumbsShort(t[1], on: t.state.map))
         t.move(t[0], from: stop - 1, steps: 2)
         t.advance(until: { $0.phase == .ask || $0.phase == .event })
         XCTAssertEqual(t.state.phase, .event)

@@ -42,6 +42,13 @@ public struct StageInput: Equatable, Sendable {
         trickSet = view.trickSet
     }
 
+    /// Standing by a golden spoon they can't pay for yet: how many crumbs short.
+    public func crumbsShort(_ id: PlayerID, on map: BoardMap) -> Int? {
+        guard let seat = seats.first(where: { $0.id == id }), seat.crumbs < PartyBoard.spoonPrice,
+              spoons.contains(where: { map.spoonStops[$0].space == seat.space }) else { return nil }
+        return PartyBoard.spoonPrice - seat.crumbs
+    }
+
     public func space(of id: PlayerID?) -> Int? { id.flatMap { id in seats.first { $0.id == id }?.space } }
 }
 

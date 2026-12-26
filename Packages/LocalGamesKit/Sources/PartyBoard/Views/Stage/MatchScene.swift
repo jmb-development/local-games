@@ -349,7 +349,11 @@ final class MatchScene {
         let facing = (spring.pose?.azimuth ?? 0) - .pi / 2
         for seat in input.seats {
             let rest = rest(seat.id, in: input)
+            let wasWalking = people[seat.id]?.walk != nil
             people[seat.id]?.update(time: time, dt: dt, rest: rest, facing: facing, isTurn: seat.id == input.turn, calm: calm)
+            // They walk on past a spoon they can't pay for: say why.
+            if wasWalking, seat.id == input.turn, input.phase == .moving, let person = people[seat.id], person.walk == nil,
+               let short = input.crumbsShort(seat.id, on: map) { say("Need \(short) more", over: SIMD3<Float>(person.position), good: false) }
         }
         updateDice(input)
         updateSpoons()
