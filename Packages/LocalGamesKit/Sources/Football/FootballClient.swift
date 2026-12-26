@@ -726,6 +726,9 @@ public final class FootballClient {
         var predicted: Int?
         if let f = mine, f < view.figures.count {
             view.figures[f].controller = me
+            // My own charge ends when I let go (the kick pose starts then): the snapshots still show it for a round
+            // trip and the drawing delay, which would draw the foot back a second time after the kick.
+            if !buttons.isHeld, let flags = view.figures[f].flags { view.figures[f].flags = flags & ~4 }
             if predictor.isActive, predictor.figure == f, latest.phase == .play, let drawn = predictor.render(at: time) {
                 view.figures[f].x = drawn.position.x
                 view.figures[f].y = drawn.position.y

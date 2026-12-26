@@ -332,6 +332,7 @@ final class FootballInputTests: XCTestCase {
     /// A match against the computer with the ball at my feet, played on a phone `oneWay` seconds from the host.
     /// `stepping` presses buttons before each frame is drawn; returns when (and how often) my figurine started a kick pose, and when the ball went.
     private func kickRun(oneWay: Double, isHost: Bool = false, until end: Double = 1.8,
+                         host: (inout F.State, Double) -> Void = { _, _ in }, drawn see: (FootballFrame, Double) -> Void = { _, _ in },
                          stepping: (FootballClient, Int, Double) -> Void) throws -> (poses: [Double], ballGone: Double?) {
         var s = try carrying(mate: Vec2(150, 0))
         let client = FootballClient(me: id(0), isHost: isHost)
@@ -349,6 +350,7 @@ final class FootballInputTests: XCTestCase {
                 try tick(&s)
                 // Nobody else comes for the ball, and the teammate stands still.
                 for f in 2..<4 { s.figures[f].position = Vec2(250, f == 2 ? -140 : 140) }
+                host(&s, Double(tickIndex) * F.dt)
                 broadcast(Double(tickIndex) * F.dt)
                 tickIndex += 1
             }
@@ -359,6 +361,7 @@ final class FootballInputTests: XCTestCase {
             stepping(client, frame, t)
             if let a = client.input(stick: .zero, at: t) { toHost.append((t + oneWay, a)) }
             guard let drawn = client.frame(at: t) else { continue }
+            see(drawn, t)
             if drawn.kicks.contains(where: { $0.figure == 0 }) { poses.append(t) }
             if gone == nil, drawn.latest.ball.owner != 0 { gone = t }
         }
@@ -383,6 +386,41 @@ final class FootballInputTests: XCTestCase {
             }
             XCTAssertEqual(shot.poses.map { ($0 * 60).rounded() }, [80])
         }
+    }
+
+    /// On a slow call the snapshots go on showing my charge for a while after I let go: my foot swings through once and
+    /// comes back to rest, never drawn back again behind me. Given the ball again, a new charge winds up as the first.
+    func testMyFootStaysForwardAfterAShotOverASlowCall() throws {
+        var animator = FigureAnimator(), motion = KickaboutFigure.Motion()
+        var foot: [(t: Double, x: Float)] = []
+        let letGo = 100.0 / 60, again = 170.0 / 60
+        _ = try kickRun(oneWay: 0.15, until: 3.6, host: { s, t in
+            // Back at my feet well after the shot, standing where I was.
+            if t > 2.4, t < 2.4 + F.dt * 1.5 {
+                s.phase = .play
+                s.figures[0].position = Vec2(-26, 0)
+                s.ball.position = .zero
+                s.ball.velocity = .zero
+                FootballSimulation.gainPossession(&s, figure: 0)
+            }
+        }, drawn: { frame, t in
+            for kick in frame.kicks where kick.figure == 0 { motion.kick(ballIn: kick.ballIn) }
+            var input = FigureAnimator.Input(frame.view.figures[0])
+            input.velocity = .zero   // the foot's own swing, no run
+            let pose = animator.update(input, dt: 1 / 60, scale: 1)
+            let shown = motion.update(input, animated: pose, ball: nil, dt: 1 / 60)
+            foot.append((t, shown.pose.soleRight.x))
+        }) { client, frame, t in
+            if frame == 60 || frame == 170 { _ = client.shootBegan(u: 0, v: 0) }
+            if frame == 100 { _ = client.shootEnded(u: 0, v: 0, at: t) }
+        }
+        let rest = try XCTUnwrap(foot.first).x
+        func within(_ from: Double, _ to: Double) -> [Float] { foot.filter { $0.t >= from && $0.t < to }.map(\.x) }
+        XCTAssertLessThan(try XCTUnwrap(within(1, letGo).min()), rest - 0.5, "the charge winds up")
+        XCTAssertGreaterThan(try XCTUnwrap(within(letGo, letGo + 0.25).max()), rest + 0.5, "the kick goes through")
+        let through = letGo + Double(KickaboutFigure.kickSeconds) * 0.5
+        XCTAssertGreaterThan(try XCTUnwrap(within(through, again).min()), rest - 0.1, "and the foot stays forward")
+        XCTAssertLessThan(try XCTUnwrap(within(again, 3.6).min()), rest - 0.5, "a new charge winds up again")
     }
 
     /// No kick without the ball, none for Pass while a shot is charging (the host ignores it), and none for a charge
