@@ -69,7 +69,7 @@ struct MemoryCardView: View, Equatable {
 
     private var tile: some View {
         MemoryTileFlip(turn: showsFace && !reduceMotion ? 1 : 0, side: side, lip: lip, corner: corner,
-                       crossFade: reduceMotion, faceShown: showsFace, pressed: look == .matched) {
+                       crossFade: reduceMotion, faceShown: showsFace, press: look == .matched ? 1 : 0) {
             MemoryTileBack()
         } face: {
             face
@@ -77,6 +77,8 @@ struct MemoryCardView: View, Equatable {
         // The turn: a set-down spring, so the tile lands with one small overshoot (it dips into the cloth).
         // Reduce Motion: a short cross-fade of the two sides instead.
         .animation(reduceMotion ? AppTheme.Motion.reduced : AppTheme.Motion.setDown, value: showsFace)
+        // A found pair is pressed into the cloth, both cards together, once the second has landed.
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: look == .matched)
         .overlay { glintRing }
         .rotationEffect(.degrees(look == .miss && !reduceMotion ? (index.isMultiple(of: 2) ? 2 : -2) : 0))
         .scaleEffect(isPending ? 0.96 : 1)
@@ -156,11 +158,10 @@ struct MemoryCardView: View, Equatable {
         }
     }
 
-    /// Once the tile has landed face up: the ring appears at its edge, then spreads and fades.
+    /// The pair is found (the tile has landed face up by then): the ring appears at its edge, then spreads and fades.
     private func playGlint() {
         guard !reduceMotion else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(MemoryMatchPresentation.cardFlipDuration))
             withAnimation(.easeOut(duration: 0.08)) { glintPhase = 1 }
             try? await Task.sleep(for: .seconds(0.1))
             withAnimation(.easeOut(duration: 0.5)) { glintPhase = 2 }
@@ -180,7 +181,7 @@ struct MemoryCardView: View, Equatable {
     /// The cleared-board wave: each card hops once and is set back down.
     private func playHop() async {
         guard celebrate, !reduceMotion else { return }
-        try? await Task.sleep(for: .seconds(MemoryMatchPresentation.cardFlipDuration + waveDelay * 2))
+        try? await Task.sleep(for: .seconds(waveDelay * 2))
         guard !Task.isCancelled else { return }
         withAnimation(AppTheme.Motion.hop) { hop = true }
         try? await Task.sleep(for: .seconds(0.16))
@@ -203,35 +204,39 @@ struct MemoryTileFlip<Back: View, Face: View>: View, Animatable {
     let corner: CGFloat
     let crossFade: Bool
     let faceShown: Bool
-    /// A found pair sits pressed flat (a tighter shadow and a smaller lip).
-    let pressed: Bool
+    /// 1 for a found pair, which sits pressed flat (a tighter shadow and a smaller lip); 0 otherwise.
+    var press: Double
     let back: Back
     let face: Face
 
     init(turn: Double, side: CGFloat, lip: CGFloat, corner: CGFloat, crossFade: Bool, faceShown: Bool,
-         pressed: Bool, @ViewBuilder back: () -> Back, @ViewBuilder face: () -> Face) {
+         press: Double, @ViewBuilder back: () -> Back, @ViewBuilder face: () -> Face) {
         self.turn = turn
         self.side = side
         self.lip = lip
         self.corner = corner
         self.crossFade = crossFade
         self.faceShown = faceShown
-        self.pressed = pressed
+        self.press = press
         self.back = back()
         self.face = face()
     }
 
-    var animatableData: Double {
-        get { turn }
-        set { turn = newValue }
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(turn, press) }
+        set {
+            turn = newValue.first
+            press = newValue.second
+        }
     }
 
     var body: some View {
         let angle = turn * .pi
         let c = CGFloat(cos(angle)), s = CGFloat(sin(angle))
         let lift = max(0, s)              // 0 at rest, 1 edge-on
-        let press = min(0, s)             // below 0 only while the spring overshoots on landing
-        let rest = pressed ? lip * 0.5 : lip
+        let dip = min(0, s)               // below 0 only while the spring overshoots on landing
+        let flat = CGFloat(press)
+        let rest = lip * (1 - 0.5 * flat)
         let faceHeight = side - lip
         let faceWidth = max(0.5, side * abs(c))
         let edge = lip * 1.6 * lift       // the tile's side, seen while it turns
@@ -241,7 +246,7 @@ struct MemoryTileFlip<Back: View, Face: View>: View, Animatable {
         ZStack(alignment: .top) {
             // Contact shadow on the cloth: tight at rest, wider, softer and lighter while the tile is up.
             shape
-                .fill(AppTheme.Shadow.warm.opacity((pressed ? 0.2 : 0.3) - 0.16 * Double(lift)))
+                .fill(AppTheme.Shadow.warm.opacity(0.3 - 0.1 * press - 0.16 * Double(lift)))
                 .frame(width: faceWidth + edge, height: faceHeight)
                 .blur(radius: 1.5 + 5 * lift)
                 .offset(y: rest + 1 + 7 * lift)
@@ -267,8 +272,8 @@ struct MemoryTileFlip<Back: View, Face: View>: View, Animatable {
                 .clipShape(shape)
                 .offset(x: edgeLeading ? edge / 2 : -edge / 2)
             }
-            .offset(y: pressed ? lip * 0.5 : 0)
-            .scaleEffect(1 + 0.08 * lift + 0.25 * press)
+            .offset(y: lip * 0.5 * flat)
+            .scaleEffect(1 + 0.08 * lift + 0.25 * dip)
             .offset(y: -lip * 2 * lift)
         }
         .frame(width: side, height: side, alignment: .top)

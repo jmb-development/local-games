@@ -41,6 +41,11 @@ func fightState(players: Int = 2, positions: [Vec2]) -> Bumper.State {
     return s
 }
 
+extension Bumper {
+    /// A fight step with the pan hot (the cold start over) and still whole.
+    static let hotStep = coldSteps + coldFadeSteps
+}
+
 /// Steps a state directly, collecting effects.
 @discardableResult
 func simulate(_ s: inout Bumper.State, steps: Int) -> [GameEffect] {

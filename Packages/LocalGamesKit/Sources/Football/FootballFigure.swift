@@ -1,4 +1,5 @@
 import Foundation
+import GameCore
 import RealtimeKit
 import AppUI
 #if canImport(simd)
@@ -47,6 +48,22 @@ public enum KickaboutFigure {
     public static func palette(team: Int) -> ToyFigurePalette {
         let t = min(max(team, 0), 1)
         return ToyFigurePalette(key: "kickabout-figure-" + String(t), team: TeamColor.kickabout[t])
+    }
+
+    /// Who the four figurines are: a player's own character on the figurine they start on (seat order: alternate
+    /// teams, two a team, as `Football.initialState` hands them out), and on the rest teammates generated from the
+    /// team and who is on it (`AvatarLook.lineup`), the same on every phone.
+    public static func people(_ players: [PlayerInfo]) -> [AvatarLook] {
+        var own: [[AvatarLook]] = [[], []]
+        var ids: [[String]] = [[], []]
+        for (seat, player) in players.enumerated() {
+            ids[seat % 2].append(player.id.rawValue)
+            if own[seat % 2].count < 2 { own[seat % 2].append(player.displayLook) }
+        }
+        return (0...1).flatMap { team in
+            let seed = "kickabout-\(team)-" + ids[team].sorted().joined(separator: ",")
+            return (own[team] + AvatarLook.lineup(seed: seed, count: 2, avoiding: own[team])).prefix(2)
+        }
     }
 
     // MARK: Tuning (figure units, radians, seconds)
@@ -111,9 +128,11 @@ public enum KickaboutFigure {
 
         /// The ball just left this figurine's feet (a pass or a shot). The ball is already away, so the foot
         /// strikes at once from where it is; only a charged shot, its foot already drawn back, swings through
-        /// from behind.
-        public mutating func kick() {
-            kickAge = aim > 0.5 ? 0 : kickSwing * kickSeconds * 0.4
+        /// from behind. With `ballIn` (my own press: the ball goes when the host answers, about that many seconds
+        /// from now) the foot starts further back by as much, so it comes through as the ball goes.
+        public mutating func kick(ballIn: Double = 0) {
+            let swing = kickSwing * kickSeconds
+            kickAge = aim > 0.5 ? 0 : max(0, swing * 0.4 - Float(max(ballIn, 0)))
         }
 
         /// Advances `dt` seconds (`timeScale` 1 normal, less in slow motion: every action plays slowed too) to

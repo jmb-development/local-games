@@ -243,15 +243,14 @@ public enum MemoryMatch: GameDefinition {
             state.faceUp = []
             state.scores[player, default: 0] += 1
             record(&state, .match, player, symbol: symbol)
-            if isComplete(state) {
-                return [.haptic(.success, players: []), .scheduleTick(after: celebrationDelay)]
-            }
-            return [.haptic(.success, players: [player])]
+            // No haptic from here: it would say "a pair" before the card has turned over. Each phone plays its own
+            // when the card lands (`MemoryOutcomeHold`).
+            return isComplete(state) ? [.scheduleTick(after: celebrationDelay)] : []
         }
         state.faceUp = [first, index]
         state.pendingFlipBack = true
         record(&state, .miss, player, symbol: nil)
-        return [.haptic(.light, players: [player]), .scheduleTick(after: flipBackDelay)]
+        return [.scheduleTick(after: flipBackDelay)]
     }
 
     private static func applyTick(_ state: inout State) -> [GameEffect] {

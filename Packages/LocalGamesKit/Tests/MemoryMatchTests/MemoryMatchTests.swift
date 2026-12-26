@@ -113,7 +113,7 @@ final class MemoryMatchTests: XCTestCase {
         XCTAssertEqual(view.lastEvent?.kind, .match)
         XCTAssertEqual(view.lastEvent?.player, p)
         XCTAssertEqual(view.lastEvent?.symbol, sim.state.tiles[a].symbol)
-        XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [p])))
+        XCTAssertTrue(sim.effects.isEmpty, "nothing says 'a pair' before the card has turned over")
         XCTAssertNil(sim.scheduledTick)
         // Still their turn: they can keep flipping.
         try sim.matchOne()
@@ -294,7 +294,6 @@ final class MemoryMatchTests: XCTestCase {
         XCTAssertTrue(sim.view.isComplete)
         XCTAssertNil(sim.result)
         XCTAssertEqual(sim.scheduledTick, MemoryMatch.celebrationDelay)
-        XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [])))
         try sim.fireScheduledTick()
 
         let result = try XCTUnwrap(sim.result)

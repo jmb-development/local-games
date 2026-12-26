@@ -39,13 +39,41 @@ final class PerkDuelLookTests: XCTestCase {
     }
 
     func testBitmapResolutionIsCappedByTheTexture() {
-        // Low: 128 x 4 = 512 px for the longest side.
+        // Low: 128 x 4 = 512 px for the longest side, the terrain's too.
         let low = DuelDetail(tier: .low)
         XCTAssertEqual(low.bitmapCap, 512)
-        XCTAssertEqual(low.pixelsPerUnit(covering: Vec2(800, 440)), 512.0 / 800, accuracy: 1e-12)
-        let high = DuelDetail(tier: .high)
-        XCTAssertEqual(high.pixelsPerUnit(covering: Vec2(300, 200)), 3)
-        XCTAssertLessThanOrEqual(high.pixelsPerUnit(covering: Vec2(900, 500)) * 900, Double(high.bitmapCap) + 1e-9)
+        XCTAssertEqual(low.terrainBitmap(covering: Vec2(800, 440)).pixelsPerUnit, 512.0 / 800, accuracy: 1e-12)
+        for tier in GraphicsTier.allCases {
+            let detail = DuelDetail(tier: tier)
+            for size in [Vec2(300, 200), Vec2(900, 500), Vec2(3000, 700), Vec2(500, 4567)] {
+                let b = detail.terrainBitmap(covering: size)
+                XCTAssertLessThanOrEqual(max(b.width, b.height), detail.terrainBitmapCap)
+                XCTAssertGreaterThanOrEqual(Double(b.width) + 1e-6, size.x * b.pixelsPerUnit, "covers all of it")
+            }
+        }
+    }
+
+    /// The room is sharp where the camera looks: about 3 pixels a unit on a standard phone and more on a high one, on
+    /// every map, turned either way and in its wide cut, in one texture every phone takes and within 30 MB (50 on
+    /// high).
+    func testTheRoomIsSharpEnoughAndItsBitmapStaysInBounds() {
+        for id in MapID.allCases {
+            for mirror in [false, true] {
+                for wide in [false, true] {
+                    let area = DuelTerrainArt.bounds(MapBuild.cached(id, mirror: mirror, wide: wide)).size
+                    let name = "\(id)\(wide ? ", wide" : "")"
+                    let low = DuelDetail(tier: .low).terrainBitmap(covering: area)
+                    let standard = DuelDetail(tier: .standard).terrainBitmap(covering: area)
+                    let high = DuelDetail(tier: .high).terrainBitmap(covering: area)
+                    XCTAssertLessThanOrEqual(max(low.width, low.height), 512, name)
+                    XCTAssertGreaterThanOrEqual(standard.pixelsPerUnit, 2.9, name)
+                    XCTAssertGreaterThan(high.pixelsPerUnit, standard.pixelsPerUnit, name)
+                    XCTAssertLessThanOrEqual(max(high.width, high.height, standard.width, standard.height), 4096, name)
+                    XCTAssertLessThanOrEqual(standard.width * standard.height * 4, 30_000_000, name)
+                    XCTAssertLessThanOrEqual(high.width * high.height * 4, 50_000_000, name)
+                }
+            }
+        }
     }
 
     // MARK: Motion (7.4)
@@ -207,7 +235,8 @@ final class PerkDuelLookTests: XCTestCase {
                     let set = DuelAssets.build(DuelAssets.MapKey(map: id, mirror: mirror, tier: tier))
                     for (name, bitmap) in [("wall", set.wall), ("terrain", set.terrain)] {
                         guard let b = bitmap else { return XCTFail("\(name) \(id) \(tier)") }
-                        XCTAssertLessThanOrEqual(max(b.image.width, b.image.height), detail.bitmapCap, "\(name) \(id) \(tier)")
+                        let cap = name == "terrain" ? detail.terrainBitmapCap : detail.bitmapCap
+                        XCTAssertLessThanOrEqual(max(b.image.width, b.image.height), cap, "\(name) \(id) \(tier)")
                     }
                     XCTAssertEqual(set.far != nil, detail.backdropLayers > 1)
                     // The terrain bitmap covers the whole map.

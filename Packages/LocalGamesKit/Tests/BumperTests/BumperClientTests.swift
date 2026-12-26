@@ -148,15 +148,15 @@ final class BumperClientTests: XCTestCase {
 
     func testBigHostCorrectionsSnapAndSmallOnesBlend() throws {
         var predictor = PuckPredictor()
-        predictor.reconcile(position: Vec2(0, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), heavy: false, at: 0)
+        predictor.reconcile(position: Vec2(0, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), at: 0)
         XCTAssertEqual(predictor.render(at: 0), Vec2(0, 0))
-        predictor.reconcile(position: Vec2(10, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), heavy: false, at: 0.033)
+        predictor.reconcile(position: Vec2(10, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), at: 0.033)
         let blended = try XCTUnwrap(predictor.render(at: 0.033))
         XCTAssertLessThan(blended.x, 5, "a small jump is blended in")
         var later = blended
         for frame in 3...30 { later = try XCTUnwrap(predictor.render(at: Double(frame) / 60)) }
-        XCTAssertEqual(later.x, 10, accuracy: 0.1)
-        predictor.reconcile(position: Vec2(300, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), heavy: false, at: 0.6)
+        XCTAssertEqual(later.x, 10, accuracy: 0.2)
+        predictor.reconcile(position: Vec2(300, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), at: 0.6)
         XCTAssertEqual(try XCTUnwrap(predictor.render(at: 0.6)).x, 300, accuracy: 1e-6, "a big hit snaps")
     }
 

@@ -29,6 +29,9 @@ public enum KitchenProps {
     }
 
     private static var prototypes: [String: Entity] = [:]
+    /// The contact shadows' planes by radius: a figure dressed again mid-match gets the one already made (a mesh is never
+    /// changed once built; each shadow is its own entity, scaled and faded by itself).
+    private static var contactPlanes: [Float: MeshResource] = [:]
 
     // MARK: Mesh builders
 
@@ -472,8 +475,9 @@ public enum KitchenProps {
     /// `settleContactShadow(_:height:unit:)` as the hero leaves the table. Make `radius` about 1.3-1.5 x the
     /// hero's footprint radius: the visible pool is smaller than the plane.
     public static func contactShadow(radius: Float, opacity: Float? = nil) -> Entity {
-        let e = model(.generatePlane(width: radius * 2, depth: radius * 2), KitchenMaterial.contactShadow(strength: opacity),
-                      name: "contactShadow")
+        let plane = contactPlanes[radius] ?? MeshResource.generatePlane(width: radius * 2, depth: radius * 2)
+        contactPlanes[radius] = plane
+        let e = model(plane, KitchenMaterial.contactShadow(strength: opacity), name: "contactShadow")
         e.position.y = radius * 0.01
         castsShadows(e, false)
         return e

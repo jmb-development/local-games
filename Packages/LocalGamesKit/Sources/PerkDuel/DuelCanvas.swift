@@ -43,7 +43,9 @@ struct DuelArenaView: View {
             let tick = timeline.date.timeIntervalSinceReferenceDate
             Canvas(opaque: true) { ctx, size in
                 renderer.tick = tick
-                renderer.draw(&ctx, size: size, client: client, now: clock.now(), me: me, players: players,
+                // Paced by the timeline's own frame times, not by when this closure happened to run.
+                let now = client.renderTime(wall: clock.now(), displayTime: tick)
+                renderer.draw(&ctx, size: size, client: client, now: now, me: me, players: players,
                               safe: safeInsets, detail: detail, reduceMotion: reduceMotion)
             } symbols: {
                 ForEach(players) { player in
@@ -60,7 +62,11 @@ struct DuelArenaView: View {
                 }
             }
         }
-        .onAppear { renderer.prepare(view: client.latest, detail: detail) }
+        .onAppear {
+            DuelAssets.shared.arenaAppeared(renderer)
+            renderer.prepare(view: client.latest, detail: detail)
+        }
+        .onDisappear { DuelAssets.shared.arenaDisappeared(renderer) }
         .accessibilityLabel(Text("Arena"))
     }
 }
@@ -226,7 +232,10 @@ final class DuelRenderer {
     /// Starts building the bitmaps for the view's map before the first frame needs them.
     func prepare(view: PerkDuel.PublicView?, detail: DuelDetail) {
         guard let view else { return }
-        DuelAssets.shared.prepare(DuelAssets.MapKey(map: view.map, mirror: view.mirror, wide: view.wide, tier: detail.tier))
+        let key = DuelAssets.MapKey(map: view.map, mirror: view.mirror, wide: view.wide, tier: detail.tier)
+        // Back on screen with this map's pictures still in hand: nothing to build.
+        if key == assetKey, terrainImage != nil { return }
+        DuelAssets.shared.prepare(key)
     }
 
     func palette(_ seat: Int) -> Int? {

@@ -59,6 +59,11 @@ public struct SnapshotBuffer<S> {
 
         /// The defaults: up to 0.3 s, a 3 s window, rising at 0.25 s/s and falling at 0.1 s/s.
         public static var standard: Adaptive { Adaptive() }
+
+        /// For the phone that runs the match, whose snapshots come straight from its own steps: nothing to add on a
+        /// steady host, and up to 80 ms in all when its step timer fires late (a busy main thread), so the others
+        /// don't stop for it.
+        public static var hostPhone: Adaptive { Adaptive(maxDelay: 0.08) }
     }
 
     /// The delay in force from `time` on, heading for `target`.

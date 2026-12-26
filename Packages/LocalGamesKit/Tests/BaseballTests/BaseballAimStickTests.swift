@@ -86,6 +86,43 @@ final class BaseballAimStickTests: XCTestCase {
         XCTAssertLessThanOrEqual(stall.aim.x, S.topSpeed * S.longestStep + 1e-9)
     }
 
+    /// The pitcher's target moves the same on every phone: a push, a change of push and a let-go end in the same place
+    /// stepped by the 20 ms loop, at 60 or 120 frames a second, or by the loop and the frames together.
+    func testTheTargetMovesTheSameAtAnyFrameRate() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let view = sim.publicView()
+        // The stick at `t`: hard right, then up and a little left, then let go.
+        let pushes: [(at: Double, stick: Vec2?)] = [(0, Vec2(1, 0)), (0.24, Vec2(-0.3, 0.7)), (0.48, nil)]
+        func path(_ rates: [Double]) throws -> [Vec2] {
+            let pitcher = BaseballClient(me: try XCTUnwrap(view.pitcher))
+            pitcher.receive(view, at: 0)
+            pitcher.startAiming()
+            let end = 0.72
+            let steps = Set(rates.flatMap { rate in (1...Int((end * rate).rounded())).map { Double($0) / rate } })
+            var spots: [Vec2] = []
+            for push in pushes {
+                if let stick = push.stick {
+                    pitcher.pitchStickMoved(stick, mirrored: false, at: push.at)
+                } else {
+                    pitcher.pitchStickReleased(at: push.at)
+                }
+                let next = pushes.first { $0.at > push.at }?.at ?? end
+                for t in steps.sorted() where t > push.at && t < next { pitcher.stepPitchAim(at: t) }
+                pitcher.stepPitchAim(at: next)
+                spots.append(try XCTUnwrap(pitcher.aimTarget))
+            }
+            return spots
+        }
+        let loop = try path([50])
+        XCTAssertGreaterThan(loop[0].x, 0.5)
+        for rates in [[60.0], [120], [50, 60], [50, 120]] {
+            for (a, b) in zip(try path(rates), loop) {
+                XCTAssertEqual(a.x, b.x, accuracy: 0.003, "\(rates)")
+                XCTAssertEqual(a.y, b.y, accuracy: 0.003, "\(rates)")
+            }
+        }
+    }
+
     /// The speed curve: nothing for no push, full speed for a full push, a half push about two fifths of it (more
     /// than the third it was, so mid pushes line up quicker), a tenth of a push still a fine nudge, and
     /// always the way the stick points.

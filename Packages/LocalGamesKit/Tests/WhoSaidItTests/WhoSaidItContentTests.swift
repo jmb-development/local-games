@@ -181,6 +181,39 @@ final class WhoSaidItContentTests: XCTestCase {
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[2])), "Game over")
     }
 
+    private func badges(_ view: WhoSaidIt.PublicView, writerShown: Bool) -> [String?] {
+        view.active.map { WhoSaidIt.badge(for: $0, in: view, writerShown: writerShown) }
+    }
+
+    /// Until a reveal shows its writer, the points on the strip are the ones from before it: a jump would give the
+    /// writer, or your own guess, away.
+    func testPointsDontGiveAwayTheWriter() throws {
+        // Everyone right, everyone fooled, one of each, and a shared answer (two writers).
+        for (seed, jinx) in [(1, false), (2, false), (3, false), (4, true)] as [(UInt64, Bool)] {
+            var sim = Sim(playerCount: 5, seed: seed)
+            try sim.voteAll(.catchUp)
+            for p in sim.ids {
+                let shared = jinx && (p == sim[0] || p == sim[1])
+                try sim.send(.submit(shared ? "Pizza" : "Answer from \(p.rawValue)"), as: p)
+            }
+            var before = badges(sim.publicView(), writerShown: true)
+            let first = sim[0]
+            try sim.guessAll { p, _ in seed == 1 || (seed != 2 && p == first) }
+            var reveals = 0
+            while sim.state.phase == .reveal {
+                reveals += 1
+                let view = sim.publicView()
+                XCTAssertEqual(badges(view, writerShown: false), before, "seed \(seed), reveal \(reveals)")
+                let after = badges(view, writerShown: true)
+                XCTAssertNotEqual(after, before, "and then they count")
+                before = after
+                try sim.readyAll()
+            }
+            XCTAssertEqual(reveals, jinx ? 4 : 5)
+            XCTAssertEqual(badges(sim.publicView(), writerShown: true), before, "nothing is lost or counted twice")
+        }
+    }
+
     func testLeaderboardAndBadges() throws {
         var sim = Sim(playerCount: 4, seed: 6)
         try sim.voteAll(.catchUp)

@@ -119,7 +119,9 @@ public.mg.v.rollingPin._0.b[].s:num
 public.mg.v.rollingPin._0.b[].x:num
 public.mg.v.rollingPin._0.b[].y:num
 public.mg.v.rollingPin._0.m:str
+public.mg.v.rollingPin._0.n:num
 public.mg.v.rollingPin._0.o:str
+public.mg.v.rollingPin._0.r:num
 public.mg.v.rollingPin._0.x:num
 public.mg.v.rollingPin._0.y:num
 public.ms:num
