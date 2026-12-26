@@ -76,6 +76,7 @@ measures=(
   "measure-racing-12=watch:racing 60 standard"   # what an iPhone 12 draws
   "measure-baseball=watch:baseball 120 high"
   "measure-party-board=watch:party-board 300 high"
+  "measure-party-board-12=watch:party-board 170 standard"   # past three minigames
 )
 retries=6             # screens taken again in all, after the simulator's graphics driver stopped the app
 ends_within=5100      # seconds for all of it, inside the workflow's limit, so that what is missing gets said

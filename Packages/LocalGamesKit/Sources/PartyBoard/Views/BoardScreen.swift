@@ -1,6 +1,5 @@
 #if os(iOS)
 import GameCore
-import RealityKit
 import SwiftUI
 import AppUI
 
@@ -16,24 +15,27 @@ enum BoardHUD {
     static let lessonCard: CGFloat = 160
 }
 
-/// The board: the 3D kitchen filling the screen, everyone's score along the top with what is happening under it, and
+/// What goes over the board, which it puts on the stage: everyone's score along the top with what is happening under it, and
 /// along the bottom whatever I can do now. Cards for a fork hang by the way they stand for.
 struct BoardScreen: View {
     let context: GameViewContext<PartyBoard>
+    let stage: PartyStage
+    /// The stage's place on the screen.
+    let stageFrame: CGRect
     let scene: MatchScene
-    @State private var sceneFrame: CGRect = .zero
+    /// This screen's claim on the match's one board (`MatchScene.claim`).
+    @State private var owner = UUID()
     @State private var topFrame: CGRect = .zero
     @State private var barFrame: CGRect = .zero
     @Environment(\.gameHints) private var hints
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let view = context.publicView
+        let view = context.publicView, map = BoardMap.named(view.map)
         ZStack(alignment: .topLeading) {
-            StageView(scene: scene, input: StageInput(view), players: context.players, frame: frame)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sceneFrame = $0 }
-                .ignoresSafeArea()
+            Color.clear
             if let ask = view.ask, ask.kind == .fork, view.turn == context.me {
-                ForkCards(control: scene.control, view: view, ask: ask, width: sceneFrame.width) { context.send(.pick($0, ask: ask.seq)) }
+                ForkCards(control: scene.control, view: view, ask: ask, width: stageFrame.width) { context.send(.pick($0, ask: ask.seq)) }
                     .ignoresSafeArea()
             }
         }
@@ -56,58 +58,27 @@ struct BoardScreen: View {
         }
         .toolbarBackground(AppTheme.Surface.base, for: .navigationBar)
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        .onAppear { scene.claim(owner) }
+        .onDisappear { scene.release(owner: owner) }
+        .onChange(of: context.players, initial: true) { _, new in scene.players = new }
+        .onChange(of: StageInput(view), initial: true) { _, new in scene.apply(new) }
+        .onChange(of: frame, initial: true) { _, new in scene.set(new) }
+        .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
+        // Again each round, in case SwiftUI brings this same screen back after a minigame that was over in no time.
+        .task(id: view.round) {
+            await stage.present(scene, title: .init(name: map.name, symbol: "map.fill", spoken: "The board"),
+                                players: context.players) { scene.setUp(map) }
+        }
     }
 
     /// The scene's size and what the HUD covers of it, in whole points (a wobble in the layout doesn't move the camera).
     private var frame: StageFrame {
-        guard sceneFrame.height > 0 else { return StageFrame(width: 390, height: 844, top: 170, bottom: 170) }
-        let top = topFrame.height > 0 ? topFrame.maxY - sceneFrame.minY + BoardHUD.air : 0
-        var bottom = barFrame.height > 0 ? sceneFrame.maxY - barFrame.minY + BoardHUD.air : 0
+        guard stageFrame.height > 0 else { return StageFrame(width: 390, height: 844, top: 170, bottom: 170) }
+        let top = topFrame.height > 0 ? topFrame.maxY - stageFrame.minY + BoardHUD.air : 0
+        var bottom = barFrame.height > 0 ? stageFrame.maxY - barFrame.minY + BoardHUD.air : 0
         if hints?.isLesson == true { bottom += BoardHUD.lessonCard }
-        return StageFrame(width: Double(sceneFrame.width.rounded()), height: Double(sceneFrame.height.rounded()),
+        return StageFrame(width: Double(stageFrame.width.rounded()), height: Double(stageFrame.height.rounded()),
                           top: Double(top.rounded()), bottom: Double(bottom.rounded()))
-    }
-}
-
-/// The RealityView the match's one `MatchScene` hangs in.
-private struct StageView: View {
-    let scene: MatchScene
-    let input: StageInput
-    let players: [PlayerInfo]
-    let frame: StageFrame
-    /// This view's claim on the shared scene (`MatchScene.claim`).
-    @State private var owner = UUID()
-    @State private var isUp = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let scene = self.scene, owner = self.owner, players = self.players, map = BoardMap.named(input.map), up = $isUp
-        RealityView { content in
-            content.camera = .virtual
-            // Everyone's character built ahead, off the main thread, so the scene only clones them.
-            await ToyFigureLook.prewarm(StagePerson.requests(players))
-            scene.setUp(map)
-            let anchor = Entity()
-            anchor.name = "board"
-            content.add(anchor)
-            scene.mount(on: anchor, owner: owner)
-            // The binding alone: this view holds the scene, and the scene mustn't hold the view.
-            scene.onUp = { up.wrappedValue = true }
-            scene.subscription?.cancel()
-            scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
-                let delta = event.deltaTime
-                MainActor.assumeIsolated { scene?.update(delta: delta) }
-            }
-        }
-        .onAppear { scene.claim(owner) }
-        .onDisappear { scene.release(owner: owner) }
-        .onChange(of: players, initial: true) { _, new in scene.players = new }
-        .onChange(of: input, initial: true) { _, new in scene.apply(new) }
-        .onChange(of: frame, initial: true) { _, new in scene.set(new) }
-        .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
-        .overlay { StageCover(title: map.name, symbol: "map.fill", isUp: isUp) }
-        .accessibilityElement()
-        .accessibilityLabel(Text("The board"))
     }
 }
 

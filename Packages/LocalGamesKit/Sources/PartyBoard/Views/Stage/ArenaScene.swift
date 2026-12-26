@@ -9,7 +9,7 @@ import AppUI
 /// A minigame, live: everyone's own character running about a giant plate, pan or board. `apply` takes the host's
 /// snapshots, `update` draws the moment between them (`MiniMotion`), and my character goes where my thumb says at once.
 @MainActor
-final class ArenaScene {
+final class ArenaScene: StageShow {
     private(set) lazy var root = Entity()
     var calm = false
     var players: [PlayerInfo] = [] {
@@ -20,10 +20,6 @@ final class ArenaScene {
     var stick = Vec2(0, 0)
     /// Noodle Tug: my taps so far, ahead of the host's count.
     var taps = 0
-    var subscription: EventSubscription?
-    /// Told once, when the arena has been drawn a few times: whatever covers it can go.
-    var onUp: (() -> Void)?
-    private var drawn = 0
 
     /// Scene units to the host's.
     static let scale = 0.5
@@ -263,15 +259,11 @@ final class ArenaScene {
 
     // MARK: Each frame
 
-    func update(delta: Double) {
-        guard isBuilt else { return }
+    func update(delta: Double) -> Bool {
+        guard isBuilt else { return false }
         let dt = min(max(delta, 0), 0.1)
         time += dt
-        guard let panel, let view = panel.view else { return }
-        if let up = onUp {
-            drawn += 1
-            if drawn > 3 { onUp = nil; up() }
-        }
+        guard let panel, let view = panel.view else { return false }
         if needsDressing {
             needsDressing = false
             for id in Array(people.keys) { people[id]?.dress(partyPlayer(id, in: players)) }
@@ -287,6 +279,7 @@ final class ArenaScene {
         let goal = self.view(of: me.flatMap { people[$0]?.position })
         let pose = spring.step(to: goal, dt: dt, pace: kind == .cakeClimb && phase == .miniPlay ? 6 : 3)
         camera.look(at: SIMD3<Float>(pose.target), from: SIMD3<Float>(pose.eye), relativeTo: nil)
+        return true
     }
 
     private func updateArena(_ view: MiniView, _ panel: PartyBoard.MiniPanel, dt: Double) {

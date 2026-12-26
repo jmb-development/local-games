@@ -1,29 +1,33 @@
 #if os(iOS)
 import GameCore
-import RealityKit
 import RealtimeKit
 import SwiftUI
 import AppUI
 
-/// A minigame, from its card to its results: the arena fills the screen the whole time, with what to do and the 3-2-1 over
+/// A minigame, from its card to its results: its arena is on the stage the whole time, with what to do and the 3-2-1 over
 /// it first, then the clock, everyone's count and the controls, then who won what.
 struct MinigameScreen: View {
     let context: GameViewContext<PartyBoard>
+    let stage: PartyStage
+    /// The stage's place on the screen.
+    let stageFrame: CGRect
     let panel: PartyBoard.MiniPanel
     @State private var scene = ArenaScene()
-    @State private var sceneFrame: CGRect = .zero
     @State private var topFrame: CGRect = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Moment: Equatable {
+        var panel: PartyBoard.MiniPanel
+        var phase: PartyBoard.Phase
+    }
 
     /// The lower part of the screen the thumbs have.
     private static let controls: CGFloat = 220
 
     var body: some View {
         let view = context.publicView
-        let isPlaying = view.phase == .miniPlay
+        let isPlaying = view.phase == .miniPlay, scene = self.scene, kind = panel.kind
         ZStack {
-            ArenaView(scene: scene, panel: panel, phase: view.phase, players: context.players, me: context.me, frame: frame)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sceneFrame = $0 }
-                .ignoresSafeArea()
             VStack(spacing: 0) {
                 VStack(spacing: BoardHUD.gap) {
                     MiniHeader(kind: panel.kind, secs: isPlaying ? view.secs : nil)
@@ -55,6 +59,15 @@ struct MinigameScreen: View {
         .animation(.snappy, value: view.phase)
         .toolbarBackground(AppTheme.Surface.base, for: .navigationBar)
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        .onChange(of: context.players, initial: true) { _, new in scene.players = new }
+        .onChange(of: context.me, initial: true) { _, new in scene.me = new }
+        .onChange(of: Moment(panel: panel, phase: view.phase), initial: true) { _, new in scene.apply(new.panel, phase: new.phase) }
+        .onChange(of: frame, initial: true) { _, new in scene.set(new) }
+        .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
+        .task {
+            await stage.present(scene, title: .init(name: kind.title, symbol: kind.symbol, spoken: kind.title),
+                                players: context.players) { scene.setUp(kind) }
+        }
     }
 
     /// Everyone is against me.
@@ -62,53 +75,10 @@ struct MinigameScreen: View {
 
     /// The same all the way through, so the arena never moves under the players as cards come and go.
     private var frame: StageFrame {
-        guard sceneFrame.height > 0 else { return StageFrame(width: 390, height: 844, top: 170, bottom: 230) }
-        let top = topFrame.height > 0 ? topFrame.maxY - sceneFrame.minY : 170
-        return StageFrame(width: Double(sceneFrame.width.rounded()), height: Double(sceneFrame.height.rounded()),
+        guard stageFrame.height > 0 else { return StageFrame(width: 390, height: 844, top: 170, bottom: 230) }
+        let top = topFrame.height > 0 ? topFrame.maxY - stageFrame.minY : 170
+        return StageFrame(width: Double(stageFrame.width.rounded()), height: Double(stageFrame.height.rounded()),
                           top: Double(top.rounded()), bottom: Double(Self.controls))
-    }
-}
-
-/// The RealityView an `ArenaScene` draws in.
-private struct ArenaView: View {
-    let scene: ArenaScene
-    let panel: PartyBoard.MiniPanel
-    let phase: PartyBoard.Phase
-    let players: [PlayerInfo]
-    let me: PlayerID
-    let frame: StageFrame
-    @State private var isUp = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private struct Moment: Equatable {
-        var panel: PartyBoard.MiniPanel
-        var phase: PartyBoard.Phase
-    }
-
-    var body: some View {
-        let scene = self.scene, players = self.players, kind = panel.kind, up = $isUp
-        RealityView { content in
-            content.camera = .virtual
-            await ToyFigureLook.prewarm(StagePerson.requests(players))
-            scene.setUp(kind)
-            content.add(scene.root)
-            // The binding alone: this view holds the scene, and the scene mustn't hold the view.
-            scene.onUp = { up.wrappedValue = true }
-            scene.subscription?.cancel()
-            // Weak: the scene owns the subscription.
-            scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
-                let delta = event.deltaTime
-                MainActor.assumeIsolated { scene?.update(delta: delta) }
-            }
-        }
-        .onChange(of: players, initial: true) { _, new in scene.players = new }
-        .onChange(of: me, initial: true) { _, new in scene.me = new }
-        .onChange(of: Moment(panel: panel, phase: phase), initial: true) { _, new in scene.apply(new.panel, phase: new.phase) }
-        .onChange(of: frame, initial: true) { _, new in scene.set(new) }
-        .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
-        .overlay { StageCover(title: kind.title, symbol: kind.symbol, isUp: isUp) }
-        .accessibilityElement()
-        .accessibilityLabel(Text(kind.title))
     }
 }
 
