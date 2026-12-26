@@ -620,6 +620,9 @@ final class Race3DScene {
             }
             return
         }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "KTGNoWarmUp") { return }
+        #endif
         guard countingDown, !warmed, let mine = cars[me] else { return }
         warmed = true
         warmFrames = 0
