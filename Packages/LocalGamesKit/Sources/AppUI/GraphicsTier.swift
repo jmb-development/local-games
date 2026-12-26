@@ -163,16 +163,17 @@ public struct GraphicsProfile: Hashable, Sendable {
             detailTextureSize = 256
             maxFramesPerSecond = 60
         case .high:
-            materials = .detailed
-            castsKeyShadows = true
-            shadowRange = 1.3
-            imageBasedLight = true
+            let off = UserDefaults.standard.string(forKey: "KTGOff") ?? ""   // temporary
+            materials = off == "materials" ? .simple : .detailed
+            castsKeyShadows = off != "shadows"
+            shadowRange = off == "shadows" ? 0 : 1.3
+            imageBasedLight = off != "reflections"
             rimLight = true
             contactShadowOpacity = 0.26
             propDensity = 1
             particleScale = 1
-            transparency = true
-            atmosphere = true
+            transparency = off != "haze"
+            atmosphere = off != "haze"
             outlines = true
             detailTextureSize = 512
             maxFramesPerSecond = 120

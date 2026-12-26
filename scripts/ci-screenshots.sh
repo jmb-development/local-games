@@ -296,25 +296,22 @@ if [[ "$only" == measure* ]]; then
   screens=()
 fi
 
-# Temporary: which graphics tier makes the simulator stop, in the two scenes that keep doing it.
+# Temporary: which effect makes the simulator stop as a 3D scene opens.
 if [[ "$only" == trial* ]]; then
-  for round in 1 2 3 4; do
-    for tier in high standard low; do
-      for trial in "play:party-board:laps 25" "watch:racing 36"; do
-        read -r target seconds <<<"$trial"
-        [[ "$target" == *racing ]] && [ "$round" -gt 3 ] && continue
-        [ "$SECONDS" -lt "$ends_within" ] || break 3
-        tries=0
-        if ! launch "trial" "" -KTGGraphicsTier "$tier"; then echo "TRIAL $target $tier $round: stopped while opening"; restart; continue; fi
-        began=$SECONDS
-        while [ "$(clock)" -lt "$seconds" ] && running "$pid" && [ $((SECONDS - began)) -lt 240 ]; do sleep 1; done
-        now=$(clock)
-        if running "$pid"; then
-          echo "TRIAL $target $tier $round: fine, $now s in, $((SECONDS - launch)) s after launch"; taken=$((taken + 1))
-        else
-          echo "TRIAL $target $tier $round: STOPPED, $now s in, $((SECONDS - launch)) s after launch"; restart
-        fi
-      done
+  if [ "$device" = ipad ]; then target=play:party-board:laps seconds=14; else target=watch:racing seconds=35; fi
+  for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    for off in none shadows reflections haze materials; do
+      [ "$SECONDS" -lt "$ends_within" ] || break 2
+      tries=0
+      if ! launch "trial" "" -KTGGraphicsTier high -KTGOff "$off"; then echo "TRIAL without $off $round: stopped while opening"; restart; continue; fi
+      began=$SECONDS
+      while [ "$(clock)" -lt "$seconds" ] && running "$pid" && [ $((SECONDS - began)) -lt 240 ]; do sleep 1; done
+      now=$(clock)
+      if running "$pid"; then
+        echo "TRIAL without $off $round: fine, $now s in, $((SECONDS - launch)) s after launch"; taken=$((taken + 1))
+      else
+        echo "TRIAL without $off $round: STOPPED, $now s in, $((SECONDS - launch)) s after launch"; restart
+      fi
     done
   done
   screens=()
