@@ -118,6 +118,8 @@ final class Bumper3DScene {
     private var surfaceRadius: Double = -1
     /// The hot band round the safe surface's edge, scaled with it.
     private lazy var edgeGlow = Entity()
+    /// The hot metal outside the safe surface (`BumperLook.pan`).
+    private var heat: Entity?
     /// What the camera frames now, easing toward the toys in play (`BumperStage.shot`).
     private var follow = BumperStage.ShotFollow()
     /// Which side of the round-over card its winner is shown on, while it is up.
@@ -240,6 +242,8 @@ final class Bumper3DScene {
 
         let built = BumperLook.pan()
         surface = built.surface
+        heat = built.pan.findEntity(named: "heat")
+        heat?.isEnabled = false
         root.addChild(built.pan)
         edgeGlow = BumperLook.edgeGlow()
         edgeGlow.position.y = Self.edgeGlowY
@@ -439,7 +443,10 @@ final class Bumper3DScene {
             edgeGlow.scale = [Float(r), 1, Float(r)]
         }
         // The hot band shows once the heat has started eating the pan.
-        Self.setEnabled(edgeGlow, r < Bumper.panRadius - 1)
+        // Before that nothing red shows: the cold surface's edge is a fraction short of the round glow under it.
+        let hot = r < Bumper.panRadius - 0.2
+        Self.setEnabled(edgeGlow, hot)
+        if let heat { Self.setEnabled(heat, hot) }
         var soon: Double?
         if let fightSteps = view.fightStep {
             let next = BumperPhysics.radius(atFightStep: fightSteps + 45)
