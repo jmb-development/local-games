@@ -24,7 +24,7 @@ def megabytes(text):
 def look():
     """The app's memory, the biggest graphics process's, every graphics process's, and what the Mac has unused."""
     top = subprocess.run(["top", "-l", "1", "-o", "mem", "-n", "40", "-stats", "mem,command"],
-                         capture_output=True, text=True, timeout=60).stdout
+                         capture_output=True, text=True, errors="replace", timeout=60).stdout
     unused = re.search(r"([\d.]+[BKMG]) unused", top)
     app, graphics = 0, [0]
     for line in top.splitlines():

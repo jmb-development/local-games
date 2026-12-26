@@ -62,6 +62,8 @@ measures=(
   "measure-baseball=watch:baseball 120 high"
   "measure-party-board=watch:party-board 300 high"
 )
+retries=6             # screens taken again in all, after the simulator's graphics driver stopped the app
+ends_within=3000      # seconds for all of it, inside the workflow's limit, so that what is missing gets said
 measures_within=360   # seconds a match being measured gets
 settle=4           # seconds a match that has been stopped for its picture gets to finish loading and drawing
 plays_within=300   # seconds a match gets to reach its next picture: racing has run at a sixth of its speed there
@@ -148,14 +150,18 @@ crashed() {
   # macOS takes a moment to write the report.
   while [ -z "$report" ] && [ "$waited" -lt 30 ]; do
     sleep 2; waited=$((waited + 2))
-    report=$(find "$reports" -name 'LocalGames*.ips' -newer "$work/launched" 2>/dev/null | head -1)
+    report=$(find "$reports" -name 'LocalGames*.ips' -newer "$work/launched" \
+      -exec grep -lE "\"pid\" *: *$pid[,}]" {} + 2>/dev/null | head -1)
   done
   echo "   $(python3 -I "$here/ci-memory.py" since "$memory" "$launched_at")" >&2
   if [ -n "$report" ]; then
     sleep 1   # for all of it
     cp "$report" "$out/"
     python3 -I "$here/ci-crash-report.py" "$report" >&2
-    if [ "$tries" -gt 0 ] && grep -q MTLSimulator_encountered_XPC_error "$report"; then
+    # The process the simulator draws in, if it crashed too: that may say why.
+    find "$reports" -name 'MTLSimDriver*.ips' -newer "$work/launched" \
+      -exec cp {} "$out/" \; -exec python3 -I "$here/ci-crash-report.py" {} \; >&2 2>/dev/null
+    if [ "$tries" -gt 0 ] && [ "$retries" -gt 0 ] && grep -q MTLSimulator_encountered_XPC_error "$report"; then
       note "$1, because the simulator's graphics driver stopped: tried again"
       return 3
     fi
@@ -197,11 +203,11 @@ launch() {
   ready=$(mktemp "$work/ready.XXXXXX")   # the app writes to it once the screen is open
   # The intro and the name sheet count as seen, so each launch goes straight to its screen.
   # A match stands still at each of its pictures' moments (KTG_DEBUG_HOLD) until the picture is taken.
-  touch "$work/launched"; launched_at=$(date +%s)
+  touch "$work/launched"
   launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" SIMCTL_CHILD_KTG_DEBUG_HOLD="$holds" \
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
     -LocalGames.profileConfirmed YES -LocalGames.introSeenVersion 99 -LGDebugRaceTrack 0 -LGDebugScreen "$target" "$@" 2>&1)
-  pid=${launched##*: } launch=$SECONDS
+  pid=${launched##*: } launch=$SECONDS launched_at=$(date +%s)
   while [ ! -s "$ready" ] && running "$pid" && [ $((SECONDS - launch)) -lt "$opens_within" ]; do sleep 1; done
   if [ ! -s "$ready" ]; then
     if running "$pid"; then
@@ -244,6 +250,7 @@ visit() {
 measure() {
   local began last process
   restart || return
+  if [ "$device" = ipad ] && [[ "$target" =~ $landscape ]]; then turn landscapeLeft; fi
   tries=0
   launch "$1" "" -KTGGraphicsTier "$3" "${@:4}" || return
   began=$SECONDS last=$(date +%s)
@@ -273,6 +280,7 @@ fi
 for entry in ${screens[@]+"${screens[@]}"}; do
   screen=${entry%%=*}
   [[ "$screen" =~ $only ]] || continue
+  [ "$SECONDS" -lt "$ends_within" ] || { problem "Out of time before $screen: it and the screens after it have no picture"; break; }
   read -r target shots <<<"${entry#*=}"
   if [ "$device" = ipad ]; then
     if [[ "$target" =~ $landscape ]]; then
@@ -284,7 +292,7 @@ for entry in ${screens[@]+"${screens[@]}"}; do
   tries=2
   visit "$screen"
   while [ $? -eq 3 ]; do
-    tries=$((tries - 1))
+    tries=$((tries - 1)) retries=$((retries - 1))
     restart && visit "$screen"
   done
 done
