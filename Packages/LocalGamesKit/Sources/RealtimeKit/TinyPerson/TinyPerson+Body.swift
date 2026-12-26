@@ -100,7 +100,7 @@ extension TinyPerson {
             let y = h > 0.5 ? h + person.lift * 0.5 : h
             // Under the arms it stays in, or a raised arm would leave the shoulder's underside standing out.
             return TinyMesh.Ring(c: chest + P(0, y, 0), u: X, v: Z, r: SIMD2(girth(h) * 0.86, girth(h) * 1.0) * b,
-                                 grow: (0.6...0.85).contains(h) ? armpit : 0.30)
+                                 grow: h < 0.6 ? 0.30 : h < 0.9 ? armpit : armpit + 0.09)
         }
         let trunk: TinyField.Field = { f.trunk($0 - chest) }
         // Its hem stays with the hips, so a lean or a turn of the chest never lifts it off the jeans.
@@ -118,9 +118,9 @@ extension TinyPerson {
         let hem = detail(80, 18)
         let hemPoints = around(hem) { a in
             let d = X * cos(a) + Z * sin(a), c = chest + P(0, -0.27, 0)
-            return (c + d * TinyField.reach(trunk, from: c, along: d, most: 1.4), d)
+            return (c + d * (TinyField.reach(trunk, from: c, along: d, most: 1.4) + 0.02), d)
         }
-        m.cord(hemPoints.map(\.0), out: hemPoints.map(\.1), tube: [0.055, 0.085], sides: detail(6, 5), closed: true,
+        m.cord(hemPoints.map(\.0), out: hemPoints.map(\.1), tube: [0.07, 0.085], sides: detail(6, 5), closed: true,
                ribs: detail == .close ? 0.012 : 0, .trim, onHips)
         // The collar.
         let neck = chest + P(0.02, up + 0.155, 0)

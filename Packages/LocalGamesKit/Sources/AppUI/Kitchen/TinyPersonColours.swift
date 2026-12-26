@@ -26,7 +26,7 @@ extension TinyPaint.Colours {
             case .trim: return mix(shirt, ink, 0.30)
             case .skin: return skin
             case .hair: return hair
-            case .buzz: return mix(skin, hair, 0.34)
+            case .buzz: return mix(skin, hair, 0.46) * 0.86   // always a shade off the skin, whatever the hair
             case .trousers: return team ? mix(shirt, ink, 0.35) : mix([0.24, 0.31, 0.47], shirt, 0.08)
             case .cream: return cream
             case .sock: return look.socks == 0 ? skin : look.socks > AvatarPalettes.socksRGB.count ? shirt : pick(AvatarPalettes.socksRGB, look.socks - 1)
