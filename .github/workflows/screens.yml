@@ -43,7 +43,7 @@ jobs:
   pictures:
     name: Screens (${{ matrix.device }})
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:

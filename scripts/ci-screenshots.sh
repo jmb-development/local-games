@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Opens the app on an iPhone or iPad simulator, goes to each screen in the list below, and saves its pictures. Fails if a
-# screen doesn't open, or if the app isn't running any more once a picture is taken (it crashed). CI runs this (.github/workflows/screens.yml) and
-# puts the pictures on the ui-screenshots branch; it works on any Mac. docs/SCREENSHOTS.md is the how-to.
+# screen doesn't open, or if the app isn't running any more once a picture is taken (it crashed). CI runs this
+# (.github/workflows/screens.yml) and puts the pictures on the ui-screenshots branch; it works on any Mac. The how-to is
+# docs/SCREENSHOTS.md.
 #
 #   scripts/ci-screenshots.sh <LocalGames.app, a Debug build for the simulator> <output folder> <iphone|ipad> [pattern]
 #
@@ -46,17 +47,18 @@ screens=(
   "sketch=watch:sketch 13=drawing 43=guessing"
   "who-said-it=watch:who-said-it 6=writing 16=guessing 27=reveal"
 
-  "racing-over=over:racing 6"
-  "splat-pack-over=over:splat-pack 6"
-  "party-board-over=over:party-board 6"
-  "bumper-over=over:bumper 6"
-  "baseball-over=over:baseball 6"
-  "football-over=over:football 6"
-  "chess-over=over:chess 6"
-  "memory-match-over=over:memory-match 6"
-  "sketch-over=over:sketch 6"
-  "who-said-it-over=over:who-said-it 6"
+  "racing-over=over:racing 12"
+  "splat-pack-over=over:splat-pack 12"
+  "party-board-over=over:party-board 12"
+  "bumper-over=over:bumper 12"
+  "baseball-over=over:baseball 12"
+  "football-over=over:football 12"
+  "chess-over=over:chess 12"
+  "memory-match-over=over:memory-match 12"
+  "sketch-over=over:sketch 12"
+  "who-said-it-over=over:who-said-it 12"
 )
+settle=4           # seconds a match that has been stopped for its picture gets to finish loading and drawing
 opens_within=150   # seconds a screen gets to open: CI's simulators can be very slow, and a stuck app never opens it
 
 case "$device" in
@@ -64,6 +66,12 @@ case "$device" in
   ipad) model='iPad Pro 13-inch' ;;
   *) echo "iphone or ipad, not '$device'" >&2; exit 2 ;;
 esac
+
+work=$(mktemp -d)
+problems="$out/$device-problems.txt" notes="$out/$device-notes.txt"   # published with the pictures
+: > "$problems"; : > "$notes"
+problem() { echo "$1" | tee -a "$problems" >&2; }   # fails the run
+note() { echo "$1" | tee -a "$notes" >&2; }         # doesn't
 
 # The newest available simulator whose name matches the pattern $1: its UDID, then its name.
 device_for() {
@@ -81,32 +89,24 @@ if found: print(*max(found)[2:])' "$1"
 
 read -r udid name <<<"$(device_for "$model")"
 if [ -z "$udid" ]; then
-  echo "No simulator matches '$model'. This Mac has:" >&2; xcrun simctl list devices available >&2
+  problem "No simulator matches '$model'"; echo "This Mac has:" >&2; xcrun simctl list devices available >&2
   exit 1
 fi
 echo "== $name"
 xcrun simctl boot "$udid" 2>/dev/null
-xcrun simctl bootstatus "$udid" -b >/dev/null || { echo "$name didn't start" >&2; exit 1; }
+xcrun simctl bootstatus "$udid" -b >/dev/null || { problem "$name didn't start"; exit 1; }
 xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --wifiBars 3 --cellularBars 4 2>/dev/null
-# Landscape games on an iPad: the app never turns an iPad, so the simulator has to be, and only its own app can do that.
-if [ "$device" = ipad ]; then
-  open -a Simulator --args -CurrentDeviceUDID "$udid"
-  sleep 10
-fi
-turn() {   # Left or Right
-  osascript -e 'tell application "Simulator" to activate' -e 'delay 1' -e "tell application \"System Events\"
-    tell process \"Simulator\" to click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1
-  end tell" 2>&1 | tail -1
+# Landscape games on an iPad: the app never turns an iPad, so the simulator is turned (Xcode 27 can; older ones can't).
+turn() {   # landscapeLeft or portrait
+  xcrun devicectl device orientation set --device "$udid" "$1" > "$work/turn.log" 2>&1 ||
+    note "The iPad didn't turn to $1, so games played sideways may be held upright: $(tail -1 "$work/turn.log")"
   sleep 3
 }
-xcrun simctl install "$udid" "$app" || { echo "The app didn't install" >&2; exit 1; }
+xcrun simctl install "$udid" "$app" || { problem "The app didn't install"; exit 1; }
 
-taken=0 turned=no
+turned=no taken=0
 landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games played sideways
-problems="$out/$device-problems.txt"   # published with the pictures
-problem() { echo "$1" | tee -a "$problems" >&2; }
-work=$(mktemp -d)
 
 # A simulator's apps are ordinary processes on the Mac.
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
@@ -114,7 +114,7 @@ running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
 # How many seconds in the screen is.
 clock() {
   case "$target" in
-    watch:*) cat "$ready" ;;
+    watch:*) local seconds; seconds=$(cat "$ready"); echo "${seconds:-0}" ;;
     *) echo $((SECONDS - opened)) ;;
   esac
 }
@@ -133,20 +133,15 @@ snap() {   # $1 the picture's name, $2 the app's process
   fi
 }
 
-for entry in "${screens[@]}"; do
-  screen=${entry%%=*}
-  [[ "$screen" =~ $only ]] || continue
-  read -r target shots <<<"${entry#*=}"
-  if [ "$device" = ipad ] && { [[ "$target" =~ $landscape ]] || [ "$turned" = yes ]; }; then
-    if [[ "$target" =~ $landscape ]]; then
-      if [ "$turned" = no ]; then turn Left; turned=yes; fi
-    else
-      turn Right; turned=no
-    fi
-  fi
-  ready="$work/$screen.ready"   # the app writes it once the screen is open
+# Opens the screen named $1, $target, and takes its pictures, $shots.
+visit() {
+  local screen=$1 launched pid waiting shot at name holds=
+  for shot in $shots; do holds="$holds ${shot%%=*}"; done
+  ready=$(mktemp "$work/ready.XXXXXX")   # the app writes to it once the screen is open
   # The intro and the name sheet count as seen, so each launch goes straight to its screen.
-  launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
+  # A match stands still at each of its pictures' moments (KTG_DEBUG_HOLD) until the picture is taken.
+  launched=$(SIMCTL_CHILD_KTG_DEBUG_READY="$ready" SIMCTL_CHILD_KTG_DEBUG_HOLD="$holds" \
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
     -LocalGames.profileConfirmed YES -LocalGames.introSeenVersion 99 -LGDebugRaceTrack 0 -LGDebugScreen "$target" 2>&1)
   pid=${launched##*: } launch=$SECONDS
   while [ ! -s "$ready" ] && running "$pid" && [ $((SECONDS - launch)) -lt "$opens_within" ]; do sleep 1; done
@@ -156,21 +151,38 @@ for entry in "${screens[@]}"; do
     else
       problem "$screen: crashed while opening ($launched)"
     fi
-    continue
+    return
   fi
   opened=$SECONDS
   for shot in $shots; do
-    # The match's own clock, but never more than a few minutes for a picture.
-    waiting=$SECONDS
-    while [ "$(clock)" -lt "${shot%%=*}" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$opens_within" ]; do
+    at=${shot%%=*} name=$screen
+    case "$shot" in *=*) name="$screen-${shot#*=}" ;; esac
+    waiting=$SECONDS   # never more than a few minutes for a picture
+    while [ "$(clock)" -lt "$at" ] && running "$pid" && [ $((SECONDS - waiting)) -lt "$opens_within" ]; do
       sleep 0.5
     done
-    [ "$(clock)" -ge "${shot%%=*}" ] || problem "$screen: never got ${shot%%=*} seconds in"
-    case "$shot" in
-      *=*) snap "$screen-${shot#*=}" "$pid" ;;
-      *) snap "$screen" "$pid" ;;
+    [ "$(clock)" -ge "$at" ] || problem "$name: never got $at seconds in"
+    case "$target" in watch:*) sleep "$settle" ;; esac
+    snap "$name" "$pid"
+    [ "$(clock)" -eq "$at" ] || case "$target" in
+      watch:*) note "$name shows the match $(clock) seconds in, not $at" ;;
     esac
+    : > "$ready.$at"
   done
+}
+
+for entry in "${screens[@]}"; do
+  screen=${entry%%=*}
+  [[ "$screen" =~ $only ]] || continue
+  read -r target shots <<<"${entry#*=}"
+  if [ "$device" = ipad ]; then
+    if [[ "$target" =~ $landscape ]]; then
+      if [ "$turned" = no ]; then turn landscapeLeft; turned=yes; fi
+    elif [ "$turned" = yes ]; then
+      turn portrait; turned=no
+    fi
+  fi
+  visit "$screen"
 done
 xcrun simctl shutdown "$udid"
 

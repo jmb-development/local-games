@@ -66,11 +66,16 @@ extension GameViewContext: DebugPilotable {
 public final class DebugPilot {
     private let runtime: any DebugPilotable
     private let player: any BotRuntime
+    private let clock: PausableBotClock
     private var seen: Int
     private var loop: Task<Void, Never>?
     private var played: TimeInterval = 0
     /// Called with every whole second played.
     public var onSecond: ((Int) -> Void)?
+    /// While true the player does nothing and no time passes for it.
+    public var isHeld = false {
+        didSet { isHeld ? clock.pause() : clock.resume() }
+    }
 
     /// `nil` when the game has no player for the seat.
     public init?(_ runtime: any ClientGameRuntime) {
@@ -79,6 +84,7 @@ public final class DebugPilot {
         guard let player = runtime.makeDebugPlayer(clock: clock) else { return nil }
         self.runtime = runtime
         self.player = player
+        self.clock = clock
         seen = runtime.updateCount
         let send = runtime.sendAction
         player.sendAction = { send($0) }
@@ -86,10 +92,15 @@ public final class DebugPilot {
         player.start()
         let interval = 1 / (runtime.info.tickRate ?? 30)
         loop = Task { [weak self] in
+            let wall = LiveBotClock()
+            var last = wall.now
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
                 guard let self else { return }
-                self.step(elapsed: interval)
+                // Time as the host counts it: a long stall is one ordinary step (`HostSession.clampedTickElapsed`).
+                let gap = wall.now - last
+                last += gap
+                if !self.isHeld { self.step(elapsed: gap > 0.5 ? interval : gap) }
             }
         }
     }
