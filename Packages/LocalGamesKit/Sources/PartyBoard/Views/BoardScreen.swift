@@ -81,7 +81,7 @@ private struct StageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let scene = self.scene, owner = self.owner, players = self.players, map = BoardMap.named(input.map)
+        let scene = self.scene, owner = self.owner, players = self.players, map = BoardMap.named(input.map), up = $isUp
         RealityView { content in
             content.camera = .virtual
             // Everyone's character built ahead, off the main thread, so the scene only clones them.
@@ -91,7 +91,8 @@ private struct StageView: View {
             anchor.name = "board"
             content.add(anchor)
             scene.mount(on: anchor, owner: owner)
-            scene.onUp = { isUp = true }
+            // The binding alone: this view holds the scene, and the scene mustn't hold the view.
+            scene.onUp = { up.wrappedValue = true }
             scene.subscription?.cancel()
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
                 let delta = event.deltaTime
