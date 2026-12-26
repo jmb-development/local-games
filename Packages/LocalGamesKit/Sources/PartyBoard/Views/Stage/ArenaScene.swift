@@ -259,7 +259,6 @@ final class ArenaScene: StageShow {
 
     // MARK: Each frame
 
-    @discardableResult
     func update(delta: Double) -> Bool {
         guard isBuilt else { return false }
         let dt = min(max(delta, 0), 0.1)

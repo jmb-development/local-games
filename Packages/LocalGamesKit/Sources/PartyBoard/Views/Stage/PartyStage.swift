@@ -11,7 +11,7 @@ import AppUI
 protocol StageShow: AnyObject {
     var root: Entity { get }
     /// Everything for this frame. False while there is nothing to draw yet.
-    @discardableResult func update(delta: Double) -> Bool
+    func update(delta: Double) -> Bool
 }
 
 /// The match's one 3D view and what is on it. A 3D view's own drawing buffers are most of the memory this game uses (over
@@ -43,15 +43,19 @@ final class PartyStage {
 
     /// Puts `new` on the stage in place of whatever is there. `build` makes its scene (or finds it made), once everyone's
     /// character has been built off the main thread. Call it from the task of the screen it belongs to: a screen that goes
-    /// before its turn comes never gets on.
+    /// before its turn comes never gets on. Asking for what is already on changes nothing.
     func present(_ new: any StageShow, title: Title, players: [PlayerInfo], build: () -> Void) async {
+        guard !Task.isCancelled, wanted !== new || show !== new else { return }
         wanted = new
         self.title = title
         isUp = false
+        drawn = 0
+        // Asked for again before the one after it got on.
+        if show === new { return }
         if show != nil {
-            try? await Task.sleep(for: .seconds(Self.coverSeconds + 0.03))
+            // A little longer than the cover takes: the old scene goes, and building the next one can hold up a frame.
+            try? await Task.sleep(for: .seconds(Self.coverSeconds + 0.1))
             guard isWanted(new) else { return }
-            // Off before the next one is built, so what only the last one used can go first.
             show?.root.removeFromParent()
             show = nil
         }

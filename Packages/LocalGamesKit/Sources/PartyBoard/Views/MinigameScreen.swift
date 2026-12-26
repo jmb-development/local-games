@@ -1,6 +1,5 @@
 #if os(iOS)
 import GameCore
-import RealityKit
 import RealtimeKit
 import SwiftUI
 import AppUI

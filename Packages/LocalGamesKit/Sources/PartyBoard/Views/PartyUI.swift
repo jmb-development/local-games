@@ -91,11 +91,10 @@ struct StageCover: View {
         .animation(.easeOut(duration: isUp ? 0.3 : PartyStage.coverSeconds), value: isUp)
         .animation(.easeIn(duration: 0.2), value: isSlow)
         .task(id: isUp) {
-            guard !isUp else { return }
-            isSlow = false
-            try? await Task.sleep(for: .milliseconds(600))
+            // The name goes with the cover, and is off again before the next time.
+            try? await Task.sleep(for: .milliseconds(isUp ? 350 : 600))
             guard !Task.isCancelled else { return }
-            isSlow = true
+            isSlow = !isUp
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

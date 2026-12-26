@@ -1,6 +1,5 @@
 #if os(iOS)
 import GameCore
-import RealityKit
 import SwiftUI
 import AppUI
 
@@ -65,7 +64,8 @@ struct BoardScreen: View {
         .onChange(of: StageInput(view), initial: true) { _, new in scene.apply(new) }
         .onChange(of: frame, initial: true) { _, new in scene.set(new) }
         .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
-        .task {
+        // Again each round, in case SwiftUI brings this same screen back after a minigame that was over in no time.
+        .task(id: view.round) {
             await stage.present(scene, title: .init(name: map.name, symbol: "map.fill", spoken: "The board"),
                                 players: context.players) { scene.setUp(map) }
         }
