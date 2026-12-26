@@ -1,8 +1,10 @@
 # Runs on every pull request and on main, on GitHub's standard runners (free for a public repository):
 #
 #   linux      every LocalGamesKit test (all tiers in TESTING.md), from an optimized build
-#   mac        every LocalGamesKit test on a Mac: the PR tier from a debug build, the slow tier from an optimized one
-#   ios        the iPhone and iPad app compiled in Xcode 27: Debug for the simulator, Release for devices
+#   mac        the same tests on a Mac, also from an optimized build
+#   ios        the iPhone and iPad app compiled in Xcode 27 for devices, as a Release build
+#
+# screens.yml compiles the Debug app too, and takes pictures of it.
 #
 # Nothing here signs, archives or uploads the app: that happens by hand in Xcode.
 #
@@ -65,41 +67,20 @@ jobs:
         run: SWIFT_TEST_SCRATCH="$RUNNER_TEMP/build" scripts/ci-test.sh all
 
   mac:
-    name: ${{ matrix.tier == 'pr' && 'PR tier (Mac)' || 'Slow tier (Mac)' }}
+    name: All tests (Mac)
+    # One job for both tiers: GitHub can be short of Macs, and a job that finds none is cancelled after a while.
     runs-on: xcode-27
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        tier: [pr, slow]
     steps:
       - uses: actions/checkout@v7
       - name: Test
-        run: scripts/test.sh ${{ matrix.tier }} ${{ matrix.tier == 'slow' && env.OPTIMIZED || '' }}
+        run: scripts/test.sh all $OPTIMIZED
 
   ios:
-    name: iOS app (${{ matrix.configuration }})
+    name: iOS app (Release)
     runs-on: xcode-27
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - configuration: Debug
-            destination: generic/platform=iOS Simulator
-          - configuration: Release
-            destination: generic/platform=iOS
     steps:
       - uses: actions/checkout@v7
       - name: Build
-        run: |
-          xcodebuild -version
-          if ! xcodebuild build -project App/LocalGames.xcodeproj -scheme LocalGames \
-              -configuration ${{ matrix.configuration }} -destination '${{ matrix.destination }}' \
-              -derivedDataPath "$RUNNER_TEMP/derived" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
-              > "$RUNNER_TEMP/xcodebuild.log" 2>&1; then
-            grep -E "error:" -A3 "$RUNNER_TEMP/xcodebuild.log" | head -150 || true
-            tail -20 "$RUNNER_TEMP/xcodebuild.log"
-            exit 1
-          fi
-          tail -3 "$RUNNER_TEMP/xcodebuild.log"
+        run: scripts/ci-build-app.sh Release "$RUNNER_TEMP/derived"

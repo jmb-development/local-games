@@ -49,7 +49,11 @@ case "$tier" in
 esac
 
 echo "Running the $tier tests" >&2
-swift test ${args[@]+"${args[@]}"} "$@" 2>&1 | grep -E "error:|failed|Executed|Test Suite 'All tests'"
+# A parallel run says "[12/2687] Testing ..." for each test: the last one shows how many ran.
+swift test ${args[@]+"${args[@]}"} "$@" 2>&1 | awk '
+  /^\[[0-9]+\/[0-9]+\] Testing / { last = $1; next }
+  /error:|failed|Executed|Test Suite .All tests/ { print; fflush() }
+  END { if (last) print last " tests ran" }'
 status=${PIPESTATUS[0]}
 if [ "$status" -eq 0 ]; then echo "The $tier tests passed" >&2; else echo "The $tier tests failed (exit $status)" >&2; fi
 exit "$status"

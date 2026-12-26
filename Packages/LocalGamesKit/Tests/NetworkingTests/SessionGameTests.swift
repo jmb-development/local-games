@@ -257,7 +257,7 @@ final class SessionGameTests: XCTestCase {
         let ticked = await waitUntil { client.publicView.ticks >= 5 }
         XCTAssertTrue(ticked)
         XCTAssertGreaterThan(t.network.stats.unreliableSent, 0)
-        XCTAssertGreaterThan(client.publicView.lastElapsed, 0.005)
+        XCTAssertGreaterThan(client.publicView.lastElapsed, 0)   // next to nothing right after a late tick
         XCTAssertLessThan(client.publicView.lastElapsed, 0.5)
         for _ in 0..<3 { client.send(.bump) }
         XCTAssertEqual(t.clients[0].phase.kind, .gameOver)

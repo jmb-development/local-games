@@ -101,7 +101,8 @@ number moved, rewrite the test to check the invariant. Don't re-record the numbe
    whole suite in CI to check one test.
 4. **Standard runners only, no secrets.** The repository is public, so anyone's pull request runs these jobs. Never
    use a self-hosted runner, `pull_request_target`, a write token or a secret, and no `-large` or `-xlarge` runner
-   (those are billed). John archives and uploads the app in Xcode himself, so CI never signs or archives it.
+   (those are billed). The one write token is the job that publishes the simulator pictures, which never runs for a
+   fork. John archives and uploads the app in Xcode himself, so CI never signs or archives it.
 
 **What CI does** (`.github/workflows/tests.yml`), on every pull request and on main. Changes to docs only are
 skipped, and a new push stops the run it replaces.
@@ -109,8 +110,13 @@ skipped, and a new push stops the run it replaces.
 | Job | What it runs |
 | --- | --- |
 | All tests (Linux) | Both tiers from an optimized build, one test class per process (`scripts/ci-test.sh`) |
-| PR tier (Mac), Slow tier (Mac) | The same tiers through `scripts/test.sh`, on macOS |
-| iOS app (Debug), iOS app (Release) | The app compiled in Xcode 27, for the simulator and for devices, unsigned |
+| All tests (Mac) | The same tests on macOS (`scripts/test.sh all`), also from an optimized build |
+| iOS app (Release) | The app compiled in Xcode 27 for devices, unsigned |
+
+`.github/workflows/screens.yml` compiles the Debug app and opens it on an iPhone and an iPad simulator: the main screens,
+and each 1.0 game being played and at its results. A crash fails it, and the pictures go to the `ui-screenshots` branch.
+[docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) says how to use them. GitHub can be short of Macs: a job that gets none in
+about 15 minutes is cancelled ("not acquired"), which says nothing about your change. Re-run just those jobs.
 
 The optimized builds are made with `DEBUG` set, so the parts only test builds have (Labs, Spoon Ball's practice and
 recorder) are tested too. To run them the same way:

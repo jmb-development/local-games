@@ -13,11 +13,19 @@ public struct RootView: View {
     /// Creates the app UI for `games`, with the profile and vs-computer records stored in `UserDefaults`.
     public init(games: [AnyGame]) {
         KTGFonts.register()
-        let store = UserDefaultsProfileStore()
-        ProfileConfirmation.adoptExistingProfile(hasStoredProfile: store.load() != nil)
+        let saved = UserDefaultsProfileStore()
+        ProfileConfirmation.adoptExistingProfile(hasStoredProfile: saved.load() != nil)
+        #if DEBUG
+        let hostTransport = DebugScreens.hostTransport(for: DebugScreens.requested)
+        let store: any ProfileStore = DebugScreens.requested == nil
+            ? saved : InMemoryProfileStore(profile: DebugScreens.profile)
+        #else
+        let store = saved
+        let hostTransport: AppModel.HostTransportFactory? = nil
+        #endif
         _model = State(initialValue: AppModel(games: games, store: store,
                                               computerRecords: UserDefaultsComputerRecordStore(),
-                                              preferences: .standard))
+                                              hostTransport: hostTransport, preferences: .standard))
     }
 
     /// Creates the app UI around an existing model (previews, UI tests).
