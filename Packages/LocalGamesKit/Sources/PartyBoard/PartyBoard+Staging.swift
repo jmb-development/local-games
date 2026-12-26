@@ -27,6 +27,8 @@ extension PartyBoard {
         case crumbs, pan, peas, tug, cake
         /// The cookout: your turn, at the fork by the grill, on the cooler, the lid coming down and the coals flaring.
         case cookout, grill, raccoon, lid, flare
+        /// The garden: your turn, at the pot with the spoon under it, up with the Magpie and the hose going off.
+        case garden, pot, magpie, hose
         /// How a minigame went.
         case results
         /// A bonus spoon, and the end.
@@ -59,7 +61,24 @@ extension PartyBoard {
             s.racers[me]?.space = 10
             s.round = 2
         }
+        if [.garden, .pot, .magpie, .hose].contains(staging) {
+            s.mapID = BoardMap.garden.id
+            for (k, id) in others.enumerated() { s.racers[id]?.space = [24, 13, 3, 28, 20][k % 5] }
+            s.traps = others.prefix(1).map { Trap(space: 14, owner: $0) }
+            s.racers[me]?.space = 4
+            s.spoons = [1]
+            s.lifted = [0]
+        }
         switch staging {
+        case .garden: setPhase(&s, .roll, for: rollTimeout)
+        case .pot: arrive(me, from: 6, steps: 3, &s)
+        case .magpie:
+            s.racers[me]?.crumbs = 38
+            arrive(me, from: 30, steps: 4, &s)
+        case .hose:
+            s.racers[me]?.space = 25
+            s.trickIn = 0
+            _ = trickGoesOff(&s)
         case .cookout: setPhase(&s, .roll, for: rollTimeout)
         case .grill: arrive(me, from: 11, steps: 5, &s)
         case .raccoon:

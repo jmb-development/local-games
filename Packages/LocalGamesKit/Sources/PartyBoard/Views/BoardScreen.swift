@@ -226,10 +226,10 @@ private struct HappeningRow: View {
             .contentTransition(.opacity)
             Spacer(minLength: 0)
             if view.trickSet {
-                Label("Flood next turn", systemImage: "drop.fill")
+                Label(view.words.trickSoon, systemImage: view.words.trickSymbol)
                     .labelStyle(.iconOnly)
                     .font(.headline)
-                    .foregroundStyle(DesignTokens.Accent.duckEgg.light.color)
+                    .foregroundStyle((view.words.trickSymbol == "flame.fill" ? DesignTokens.Accent.tomato : DesignTokens.Accent.duckEgg).light.color)
                     .symbolEffect(.pulse)
             }
             if let s = view.secs, view.turn == me { SecondsChip(seconds: s) }
@@ -269,7 +269,7 @@ private struct ForkCards: View {
                         VStack(spacing: 1) {
                             Label(way.title, systemImage: way.symbol).textRole(.cardTitle)
                             HStack(spacing: 3) {
-                                SpoonIcon(size: 14)
+                                if view.isSearching { Image(systemName: "questionmark").font(.caption.weight(.heavy)) } else { SpoonIcon(size: 14) }
                                 Text(way.hops == 1 ? "1 hop" : "\(way.hops) hops").font(.caption.weight(.bold)).monospacedDigit()
                             }
                             .foregroundStyle(AppTheme.Ink.secondary)
@@ -285,7 +285,7 @@ private struct ForkCards: View {
                     // Below the arrow it belongs to.
                     .position(x: point.x, y: point.y + 40)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
-                    .accessibilityLabel(Text("\(way.title), \(way.hops) hops to the golden spoon"))
+                    .accessibilityLabel(Text("\(way.title), \(way.hops) hops to the \(view.isSearching ? "nearest flowerpot" : "golden spoon")"))
                 }
             }
         }

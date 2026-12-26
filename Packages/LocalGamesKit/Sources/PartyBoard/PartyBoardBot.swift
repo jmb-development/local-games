@@ -158,7 +158,8 @@ public struct PartyBoardBot: GameBot {
         let hops = Double(v.hopsToSpoon(from: mine.space, by: exit) ?? 40)
         let rich = mine.crumbs + 4 >= PartyBoard.spoonPrice
         var worth = -hops * (rich ? 2 : 0.3)
-        if mine.crumbs >= PartyBoard.spoonPrice, hops <= Double(v.stepsLeft) { worth += 40 }
+        // Looking under a pot is worth a share of the spoon that may be there.
+        if mine.crumbs >= PartyBoard.spoonPrice, hops <= Double(v.stepsLeft) { worth += v.isSearching ? 40 / Double(max(v.goals.count, 1)) : 40 }
         // Where the steps left end, taking the first way at any later fork.
         var at = to
         for step in 0..<max(1, v.stepsLeft) {

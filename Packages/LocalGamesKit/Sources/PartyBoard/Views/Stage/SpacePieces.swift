@@ -57,7 +57,7 @@ enum SpacePieces {
             shaker(KitchenPalette.rubber, at: p + [1.45, 1.1, -1], to: &batch)
         case .trick:
             switch trick {
-            case .wash:
+            case .wash, .sweep:
                 coaster(Paint.trick, at: p, to: &batch)
                 drop(at: p + [0, 1.15, 0], to: &batch)
             case .fling:

@@ -47,7 +47,7 @@ extension PartyBoard.PublicView {
     private func spoonLine(_ viewer: PlayerID?) -> String? {
         guard let turn, let seat = seat(turn), let hops = hopsToSpoon(from: seat.space) else { return nil }
         let short = PartyBoard.spoonPrice - seat.crumbs
-        let way = "Golden spoon in \(hops) \(hops == 1 ? "hop" : "hops")"
+        let way = "\(isSearching ? "Nearest flowerpot" : "Golden spoon") in \(hops) \(hops == 1 ? "hop" : "hops")"
         return short > 0 ? "\(way), \(short) \(short == 1 ? "crumb" : "crumbs") short" : way
     }
 

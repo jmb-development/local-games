@@ -36,7 +36,7 @@ extension PartyBoard {
                           racers: Dictionary(uniqueKeysWithValues: ids.map { ($0, Racer()) }),
                           mapID: map,
                           totalRounds: lengthSetting.value(in: settings) == "short" ? shortRounds : fullRounds)
-        state.spoons = [0]
+        state.spoons = [state.map.hidesSpoons ? state.rng.int(in: 0...(state.map.spoonStops.count - 1)) : 0]
         if ids.count < info.minPlayers {
             finish(&state, reason: .notEnoughPlayers)
             return state
@@ -249,6 +249,8 @@ extension PartyBoard {
             state.meets.removeFirst()
             if meet == .trap {
                 return springTrap(&state, me)
+            } else if meet == .pot {
+                return liftPot(&state, me)
             } else if meet == .start {
                 state.racers[me]?.crumbs += startBonus
                 post(&state, .start, by: me, "Passed the start", tone: .good, crumbs: startBonus)
@@ -301,7 +303,8 @@ extension PartyBoard {
         var out: [Meet] = []
         if let me = state.turn, trap(at: space, for: me, state) != nil { out.append(.trap) }
         if map[space].kind == .start { out.append(.start) }
-        if state.spoons.contains(where: { map.spoonStops[$0].space == space }) { out.append(.spoon) }
+        if state.potsDown?.contains(where: { map.spoonStops[$0].space == space }) == true { out.append(.pot) }
+        if state.spoonsInSight.contains(where: { map.spoonStops[$0].space == space }) { out.append(.spoon) }
         if map.shops.contains(where: { $0.space == space }) { out.append(.shop) }
         if map.thieves.contains(where: { $0.space == space }) { out.append(.thief) }
         return out
@@ -314,7 +317,7 @@ extension PartyBoard {
         guard let me = state.turn else { return nil }
         let mine = state.racer(me), rivals = state.active.filter { $0 != me }
         switch meet {
-        case .trap, .start:
+        case .trap, .start, .pot:
             return nil
         case .spoon:
             return mine.crumbs >= spoonPrice ? [Ask.Option(price: spoonPrice)] : nil
@@ -344,7 +347,8 @@ extension PartyBoard {
             let map = state.map, from = state.racer(me).space
             func far(_ option: Ask.Option) -> Int {
                 guard let to = option.to, let exit = map.exit(from: from, to: to) else { return .max }
-                return state.spoons.compactMap { map.hops(from: from, by: exit, to: map.spoonStops[$0].space, shut: state.isGateShut) }.min() ?? .max
+                let goals = state.spoonsInSight.isEmpty ? state.potsDown ?? [] : state.spoonsInSight
+                return goals.compactMap { map.hops(from: from, by: exit, to: map.spoonStops[$0].space, shut: state.isGateShut) }.min() ?? .max
             }
             return ask.options.min { far($0) < far($1) }
         case .spoon: return ask.options.first

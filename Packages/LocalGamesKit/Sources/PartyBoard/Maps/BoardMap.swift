@@ -60,9 +60,11 @@ public struct BoardMap: Sendable, Identifiable {
         case wash(to: Int)
         /// Thrown through the air.
         case fling(to: Int)
+        /// Pushed back along the ground by a jet of water.
+        case sweep(to: Int)
 
         public var to: Int {
-            switch self { case let .wash(to), let .fling(to): return to }
+            switch self { case let .wash(to), let .fling(to), let .sweep(to): return to }
         }
     }
 
@@ -87,6 +89,8 @@ public struct BoardMap: Sendable, Identifiable {
         public let trickSet: String, trickAlready: String, trickWarning: String
         /// The trick going off, with someone there and with nobody.
         public let trick: String, caught: String, missed: String
+        /// The badge while it is about to go off.
+        public let trickSoon: String, trickSymbol: String
     }
 
     /// Something with a place of its own beside a space: a golden spoon's stand, the shop, the thief. A piece passing
@@ -115,6 +119,8 @@ public struct BoardMap: Sendable, Identifiable {
     public let spaces: [Space]
     /// Where the golden spoon can stand. It starts at the first and moves when it is bought.
     public let spoonStops: [Stop]
+    /// A flowerpot stands on every spoon stop and a golden spoon is under one: whoever walks past a pot lifts it.
+    public var hidesSpoons = false
     public let shops: [Stop]
     public let thieves: [Stop]
     public let trick: Trick
@@ -129,7 +135,7 @@ public struct BoardMap: Sendable, Identifiable {
     public subscript(_ id: Int) -> Space { spaces[id] }
 
     /// Every map, by id; the state and the views carry the id.
-    public static let all: [BoardMap] = [.counter, .cookout]
+    public static let all: [BoardMap] = [.counter, .cookout, .garden]
     public static func named(_ id: String) -> BoardMap { all.first { $0.id == id } ?? .counter }
 
     /// Seconds a piece takes over one step.

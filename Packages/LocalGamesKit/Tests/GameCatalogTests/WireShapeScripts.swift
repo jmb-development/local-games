@@ -43,6 +43,12 @@ enum WireShapeScripts {
                 s.bonuses = [.items]
                 _ = P.nextBonus(&s)
             },
+            // The garden, where the spoon hides.
+            try note { s, me, _ in
+                s.mapID = BoardMap.garden.id
+                s.racers[me]?.space = 3
+                _ = P.liftPot(&s, me)
+            },
             // The Cake Climb, and its results with the golden spoon in them.
             try note { s, _, _ in
                 _ = P.startClimb(&s)

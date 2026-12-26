@@ -98,7 +98,7 @@ extension PartyBoard {
         pay(spoonPrice, by: me, &state)
         state.racers[me]?.spoons += 1
         if let i = state.spoons.firstIndex(where: { state.map.spoonStops[$0].space == at }) { moveSpoon(i, &state) }
-        post(&state, .spoon, by: me, "{A} got a golden spoon!", lines: [NoteLine("The next one is somewhere else")], tone: .spoon,
+        post(&state, .spoon, by: me, "{A} got a golden spoon!", lines: [NoteLine(state.map.hidesSpoons ? "The next one is under another pot" : "The next one is somewhere else")], tone: .spoon,
              crumbs: -spoonPrice, space: at)
         show(&state, for: spoonShow, then: .walk)
         return [.haptic(.success, players: [me])]
@@ -108,6 +108,32 @@ extension PartyBoard {
     static func moveSpoon(_ i: Int, _ state: inout State) {
         let free = state.map.spoonStops.indices.filter { !state.spoons.contains($0) }
         if let place = state.rng.element(of: free) { state.spoons[i] = place }
+        hidePots(&state, but: i)
+    }
+
+    /// Every pot goes back down, except over a spoon already found that isn't spoon `moved`.
+    static func hidePots(_ state: inout State, but moved: Int?) {
+        let found = state.spoons.indices.filter { $0 != moved && state.lifted.contains(state.spoons[$0]) }.map { state.spoons[$0] }
+        state.lifted = found
+    }
+
+    /// `me` lifts the pot they are passing. A golden spoon under it stands there for anyone from now on.
+    static func liftPot(_ state: inout State, _ me: PlayerID) -> [GameEffect] {
+        let at = state.racer(me).space
+        guard let pot = state.potsDown?.first(where: { state.map.spoonStops[$0].space == at }) else { return carryOn(&state) }
+        state.lifted.append(pot)
+        if state.spoons.contains(pot) {
+            // Next, whether they can pay for it.
+            state.meets.insert(.spoon, at: 0)
+            let short = spoonPrice - state.racer(me).crumbs
+            post(&state, .pot, by: me, "{A} found the golden spoon!", lines: short > 0 ? [NoteLine("{A} needed \(short) more crumbs to buy it")] : [], tone: .spoon, space: at)
+            show(&state, for: momentShow, then: .walk)
+            return [.haptic(.success, players: [])]
+        }
+        let left = state.potsDown?.count ?? 0
+        post(&state, .pot, by: me, "{A} looked under a pot: \(["a worm", "a snail", "nothing"][pot % 3])", lines: [NoteLine("\(left) \(left == 1 ? "pot" : "pots") left to look under")], space: at)
+        show(&state, for: eventShow, then: .walk)
+        return [.haptic(.light, players: [me])]
     }
 
     // MARK: - The thief
@@ -245,7 +271,10 @@ extension PartyBoard {
     /// The last rounds: a second spoon, and a hand for whoever is last.
     static func startRush(_ state: inout State) {
         let free = state.map.spoonStops.indices.filter { !state.spoons.contains($0) }
-        if let place = state.rng.element(of: free) { state.spoons.append(place) }
+        if let place = state.rng.element(of: free) {
+            state.spoons.append(place)
+            hidePots(&state, but: state.spoons.count - 1)
+        }
         let last = ranking(state).last
         var gotCup = false
         if let last {
@@ -256,7 +285,7 @@ extension PartyBoard {
         state.turn = nil
         let left = state.totalRounds - state.round + 1
         post(&state, .rush, by: last, "Last \(left) rounds!",
-             lines: [NoteLine("Two golden spoons are out"), NoteLine("Cookies and spills count double"),
+             lines: [NoteLine(state.map.hidesSpoons ? "Two golden spoons are hiding" : "Two golden spoons are out"), NoteLine("Cookies and spills count double"),
                      NoteLine("{A} got \(rushGift) crumbs\(gotCup ? " and a measuring cup" : "")")], tone: .spoon, crumbs: rushGift, item: gotCup ? .cup : nil)
         setPhase(&state, .rush, for: rushShow)
     }

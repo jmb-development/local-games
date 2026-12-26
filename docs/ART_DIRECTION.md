@@ -532,7 +532,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   tiny in, never a printed board: each map (`Maps/BoardMap+<Name>.swift`) is a place with real things to walk over and
   one trick of its own. The counter has a sink that floods, a wooden spoon for a bridge, a toaster that throws you up to
   a shelf and a towel to slide down. The cookout is a picnic table in the yard: a grill whose lid shuts the short way for
-  two rounds in four and whose coals flare, a tray of hot dogs, and a spatula that flips you up on the cooler. Spaces are small food you stand on, one shape and colour per kind
+  two rounds in four and whose coals flare, a tray of hot dogs, and a spatula that flips you up on the cooler. The garden
+  hides the golden spoon under one of seven flowerpots, with a hose that sweeps the plank through the carrots, a mushroom
+  that bounces you up on the stump and a gutter to slide down. Spaces are small food you stand on, one shape and colour per kind
   (`SpacePieces`). People are the shared toy figure in their own look, bigger than life so faces read. The camera takes
   the shot for the moment (`StageShotKind`) inside the part of the screen the HUD leaves free. Minigames (`ArenaScene`)
   happen on a plate, a pan and a chopping board in the same kitchen, upright, with the controls under the arena. The last

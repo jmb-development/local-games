@@ -36,7 +36,7 @@ extension BoardMap {
             trick: .wash(to: loop[9]),
             words: Words(shop: "the pantry", thief: "Mouse", trickSet: "The tap starts to gurgle", trickAlready: "The tap is already gurgling",
                          trickWarning: "It floods after the next turn. Get off the bridge", trick: "The sink flooded",
-                         caught: "Everyone on the bridge was washed back", missed: "Nobody was on the bridge"),
+                         caught: "Everyone on the bridge was washed back", missed: "Nobody was on the bridge", trickSoon: "The sink floods next turn", trickSymbol: "drop.fill"),
             signs: [bridge[0]: Sign(title: "Spoon bridge", symbol: "drop.fill"), loop[10]: Sign(title: "Round the sink", symbol: "arrow.triangle.turn.up.right.diamond.fill"),
                     board[0]: Sign(title: "Chopping board", symbol: "rectangle.fill"), loop[7]: Sign(title: "Along the sink", symbol: "arrow.up"),
                     shelf[0]: Sign(title: "Toaster lift", symbol: "arrow.up.to.line"), loop[12]: Sign(title: "Behind the sink", symbol: "arrow.left")],

@@ -14,6 +14,9 @@ struct MapStage {
     /// The parts a map's trick and gate move: the sink's water and the tap's stream, the grill's lid, coals and flames.
     let water: Entity?, stream: Entity?
     let lid: Entity?, embers: Entity?, flames: Entity?
+    let nozzle: Entity?, jet: Entity?
+    /// The garden's flowerpots, one on each spoon stop.
+    private(set) var pots: [Entity] = []
 
     init(_ map: BoardMap) {
         self.map = map
@@ -25,6 +28,8 @@ struct MapStage {
         lid = scenery.findEntity(named: "lid")
         embers = scenery.findEntity(named: "embers")
         flames = scenery.findEntity(named: "flames")
+        nozzle = scenery.findEntity(named: "nozzle")
+        jet = scenery.findEntity(named: "jet")
 
         var pieces = KitchenBatch(), lines = KitchenBatch()
         for space in map.spaces {
@@ -41,15 +46,31 @@ struct MapStage {
         root.addChild(goldenSpoon)
         if let first = map.spoonStops.first { Self.stand(goldenSpoon, at: first) }
         for stop in map.shops {
-            let stall = map.id == BoardMap.cookout.id ? MapProps.lemonadeStand() : MapProps.pantry()
+            let stall = switch map.id {
+            case BoardMap.cookout.id: MapProps.lemonadeStand()
+            case BoardMap.garden.id: MapProps.farmStand()
+            default: MapProps.pantry()
+            }
             Self.stand(stall, at: stop)
             root.addChild(stall)
         }
         for stop in map.thieves {
-            let animal = map.id == BoardMap.cookout.id ? MapProps.raccoon() : MapProps.mouse()
+            let animal = switch map.id {
+            case BoardMap.cookout.id: MapProps.raccoon()
+            case BoardMap.garden.id: MapProps.magpie()
+            default: MapProps.mouse()
+            }
             Self.stand(animal, at: stop)
             root.addChild(animal)
             thief = animal
+        }
+        if map.hidesSpoons {
+            pots = map.spoonStops.map { stop in
+                let pot = MapProps.flowerpot()
+                pot.position = SIMD3<Float>(stop.position)
+                root.addChild(pot)
+                return pot
+            }
         }
     }
 
@@ -61,6 +82,7 @@ struct MapStage {
     private static func scenery(_ map: BoardMap) -> Entity {
         switch map.id {
         case BoardMap.cookout.id: return CookoutScenery.build()
+        case BoardMap.garden.id: return GardenScenery.build(map)
         default: return CounterScenery.build()
         }
     }

@@ -114,11 +114,13 @@ public enum PartyBoard: GameDefinition {
         Oven mitt: blocks one theft or trap by itself.
         Butterfingers: play it on a rival at any time, and their next roll is 3 at most.
 
-        The Mouse (or the Raccoon, at the cookout) steals crumbs from someone for 5 crumbs, or a golden spoon for 30.
+        The Mouse (the Raccoon at the cookout, the Magpie in the garden) steals crumbs from someone for 5 crumbs, or a golden spoon for 30.
 
         On the counter, landing on a tap space makes the sink gurgle. After the next player's turn it floods and washes everyone off the spoon bridge.
 
         At the cookout, the grill lid opens and shuts every two rounds, and while it is shut the way over the grill is closed. Landing on a flame space makes the coals glow. After the next player's turn they flare and throw everyone on the grill to the front of the table.
+
+        In the garden, the golden spoon hides under a flowerpot. Walk past a pot to lift it, and everyone sees what is there. Landing on a drop space shakes the hose, and after the next player's turn it sweeps everyone off the carrot plank.
 
         After everyone has moved, you all play a minigame for crumbs. If two of you landed on red spaces and two on blue, it's two against two.
 
@@ -151,6 +153,7 @@ public enum PartyBoard: GameDefinition {
         choices: [
             .init(id: "surprise", title: "Surprise", detail: "A different map every time, drawn when you start."),
             .init(id: BoardMap.counter.id, title: "Counter", detail: "The kitchen counter. Mind the sink: it floods."),
+            .init(id: BoardMap.garden.id, title: "Garden", detail: "The golden spoon hides under a flowerpot. Mind the hose."),
             .init(id: BoardMap.cookout.id, title: "Cookout", detail: "The picnic table. The grill lid opens and shuts, and the coals flare."),
         ], defaultChoice: "surprise")
 
@@ -284,6 +287,8 @@ public enum PartyBoard: GameDefinition {
         public var noteSeq = 0
         /// The golden spoons out now, as indices into the map's `spoonStops`.
         public var spoons: [Int] = []
+        /// Where the spoons hide (`BoardMap.hidesSpoons`): the pots lifted since they last hid.
+        public var lifted: [Int] = []
         public var traps: [Trap] = []
         /// Turns until the map's trick goes off, once it is set going.
         public var trickIn: Int?
@@ -306,11 +311,14 @@ public enum PartyBoard: GameDefinition {
         public var map: BoardMap { .named(mapID) }
         /// The map's gate is shut this round.
         public var isGateShut: Bool { map.isShut(round: round) }
+        /// The spoons people can see, and the pots still down.
+        public var spoonsInSight: [Int] { map.hidesSpoons ? spoons.filter(lifted.contains) : spoons }
+        public var potsDown: [Int]? { map.hidesSpoons ? map.spoonStops.indices.filter { !lifted.contains($0) } : nil }
         public var isRush: Bool { PartyBoard.isRush(round: round, of: totalRounds) }
     }
 
     /// Something standing at a space.
-    public enum Meet: String, Codable, Sendable, Hashable { case trap, start, spoon, shop, thief }
+    public enum Meet: String, Codable, Sendable, Hashable { case trap, start, pot, spoon, shop, thief }
 
     /// The last rounds: three of ten, two of six.
     public static func isRush(round: Int, of total: Int) -> Bool { round > total - min(3, total / 3) }
@@ -390,7 +398,7 @@ public enum PartyBoard: GameDefinition {
 
     /// What kind of thing a note is about; the stage picks its camera move and effect by it.
     public enum Moment: String, Codable, Sendable, Hashable, CaseIterable {
-        case start, crumbs, spill, bag, fortune, trickSet, trick, trapSet, trap, blocked, swap, butter, bought, spoon,
+        case start, crumbs, spill, bag, fortune, trickSet, trick, trapSet, trap, blocked, swap, butter, bought, pot, spoon,
              theft, spoonTheft, duel, rush, gate, bonus
     }
 
@@ -512,8 +520,10 @@ public enum PartyBoard: GameDefinition {
         public var pathSeq: Int
         public var ask: Ask?
         public var note: Note?
-        /// Where golden spoons stand, as indices into the map's `spoonStops`.
+        /// Where golden spoons stand, as indices into the map's `spoonStops`: the ones people can see.
         public var spoons: [Int]
+        /// Where they hide: the pots nobody has lifted yet.
+        public var pots: [Int]?
         public var traps: [Trap]
         /// The map's trick is about to go off.
         public var trickSet: Bool
@@ -521,7 +531,7 @@ public enum PartyBoard: GameDefinition {
         enum CodingKeys: String, CodingKey {
             case map = "m", round = "rd", totalRounds = "n", phase = "ph", turn = "tu", secs = "s", seats = "p",
                  diceCount = "dc", dice = "d", rollSeq = "rs", stepsLeft = "sl", usedItem = "ui", path = "mv",
-                 pathSeq = "ms", ask = "a", note = "ev", spoons = "g", traps = "tr", trickSet = "ts", mini = "mg"
+                 pathSeq = "ms", ask = "a", note = "ev", spoons = "g", pots = "po", traps = "tr", trickSet = "ts", mini = "mg"
         }
 
         public func seat(_ id: PlayerID) -> SeatView? { seats.first { $0.id == id } }
@@ -529,10 +539,15 @@ public enum PartyBoard: GameDefinition {
         public var words: BoardMap.Words { BoardMap.named(map).words }
         public var isRush: Bool { PartyBoard.isRush(round: round, of: totalRounds) }
 
-        /// How many hops from `space` (going by `exit`, at a fork) to the nearest golden spoon.
+        /// Where to make for: a golden spoon in sight, or any pot one could be under.
+        public var goals: [Int] { spoons.isEmpty ? pots ?? [] : spoons }
+        /// Nobody knows where the golden spoon is.
+        public var isSearching: Bool { spoons.isEmpty && pots != nil }
+
+        /// How many hops from `space` (going by `exit`, at a fork) to the nearest of them.
         public func hopsToSpoon(from space: Int, by exit: BoardMap.Exit? = nil) -> Int? {
             let map = BoardMap.named(self.map), shut = map.isShut(round: round)
-            return spoons.compactMap { index in
+            return goals.compactMap { index in
                 let goal = map.spoonStops[index].space
                 return exit.map { map.hops(from: space, by: $0, to: goal, shut: shut) } ?? map.hops(from: space, to: goal, shut: shut)
             }.min()

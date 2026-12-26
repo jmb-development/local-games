@@ -3,10 +3,12 @@
 version 2
 action.pick._0:num
 action.pick.ask:num
+action.stick.seq:num
+action.stick.x:num
+action.stick.y:num
+private.mini.d:num
+private.mini.v:num
 public.a.k:str
-public.a.o[].c:num
-public.a.o[].i:str
-public.a.o[].p:str
 public.a.o[].t:num
 public.a.q:num
 public.d[]:num
@@ -45,6 +47,14 @@ public.mg.v.cakeClimb._0.b[].y:num
 public.mg.v.cakeClimb._0.c[].i:num
 public.mg.v.cakeClimb._0.c[].x:num
 public.mg.v.cakeClimb._0.c[].y:num
+public.mg.v.peaDodge._0.b[].i:str
+public.mg.v.peaDodge._0.b[].l:num
+public.mg.v.peaDodge._0.b[].s:num
+public.mg.v.peaDodge._0.b[].x:num
+public.mg.v.peaDodge._0.b[].y:num
+public.mg.v.peaDodge._0.p[].i:num
+public.mg.v.peaDodge._0.p[].x:num
+public.mg.v.peaDodge._0.p[].y:num
 public.ms:num
 public.mv[]:num
 public.n:num
@@ -56,6 +66,7 @@ public.p[].h[]:str
 public.p[].i:str
 public.p[].s:num
 public.ph:str
+public.po[]:num
 public.rd:num
 public.rs:num
 public.s:num

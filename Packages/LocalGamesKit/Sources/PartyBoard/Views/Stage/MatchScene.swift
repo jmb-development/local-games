@@ -63,6 +63,8 @@ final class MatchScene {
     /// How far the grill's lid is up, 0 to 1, and when it was told to come down with people in there.
     private var lidUp: Double?
     private var gateAt: Double?
+    /// How far off each flowerpot is, 0 to 1.
+    private var potsUp: [Double] = []
     /// "+3" and the like, on their way up.
     private lazy var words = StageWords()
     /// When the shot last changed, and which it is.
@@ -270,10 +272,16 @@ final class MatchScene {
                     let up = from + [0, 5, 0]
                     people[id]?.go(StageWalk(legs: [.init(from: from, to: up, step: .slide, seconds: 0.7),
                                                     .init(from: up, to: footing(to), step: .slide, seconds: 1.3)], start: time + 0.55))
+                case .sweep:
+                    // Bowled along the plank to its end.
+                    people[id]?.go(StageWalk(legs: [.init(from: from, to: footing(to), step: .slide, seconds: 1.5)], start: time + 0.5))
                 case .fling:
                     people[id]?.go(StageWalk(legs: [.init(from: from, to: footing(to), step: .launch, seconds: 1.5)], start: time + 0.6))
                 }
             }
+        case .pot:
+            // The pot is off before the eye gets there.
+            if note.tone == .spoon { good.go(at: at, time: time + 0.5, up: 42, out: 16) }
         case .gate:
             gateAt = time
             for (k, id) in (note.swept ?? []).enumerated() {
@@ -330,6 +338,7 @@ final class MatchScene {
         updatePrize(input)
         updateWater(input)
         updateGrill(input, dt: dt)
+        updateGarden(input, dt: dt)
         updateThief()
         words.update(time: time)
         good.update(time: time, dt: dt)
@@ -464,6 +473,34 @@ final class MatchScene {
             Self.show(flames, tall > 0.02)
             flames.scale = [1, max(tall, 0.02), 1]
         }
+    }
+
+    /// The garden: pots up and down, and the hose.
+    private func updateGarden(_ input: StageInput, dt: Double) {
+        guard let stage, !stage.pots.isEmpty else { return }
+        if potsUp.count != stage.pots.count { potsUp = stage.pots.indices.map { input.pots?.contains($0) == false ? 1 : 0 } }
+        for (k, pot) in stage.pots.enumerated() {
+            let goal = input.pots?.contains(k) == false ? 1.0 : 0
+            // They go back down once the spoon is in somebody's hands.
+            if goal == 0, flight != nil { continue }
+            potsUp[k] += min(max(goal - potsUp[k], -dt / 0.6), dt / 0.6)
+            let stop = map.spoonStops[k], home = SIMD3<Float>(stop.position), t = Float(potsUp[k]), ease = t * t * (3 - 2 * t)
+            // Off to the far side of the path, on its side.
+            let way = home - SIMD3<Float>(map[stop.space].position), out = simd_normalize(SIMD3<Float>(way.x, 0, way.z)), aside = SIMD3<Float>(-out.z, 0, out.x)
+            pot.position = home + (out * 5 + aside * 9) * ease + [0, sin(t * .pi) * 15 + 5.6 * ease, 0]
+            pot.orientation = simd_quatf(angle: ease * 1.75, axis: simd_normalize(simd_cross([0, 1, 0], aside)))
+        }
+        guard let nozzle = stage.nozzle, let jet = stage.jet else { return }
+        var on = 0.0
+        if let start = trickAt {
+            let age = time - start
+            on = min(age / 0.25, 1) * min(max((2.5 - age) / 0.4, 0), 1)
+            if age > 2.5 { trickAt = nil }
+        }
+        let shake = Float(input.trickSet ? 1 : on * 0.5)
+        nozzle.position = GardenScenery.nozzle + [0, Float(sin(time * 31)) * 0.5, Float(sin(time * 23)) * 0.6] * shake
+        Self.show(jet, on > 0.02)
+        jet.scale = [Float(on), 0.8 + 0.2 * Float(sin(time * 27)), 0.9 + 0.15 * Float(sin(time * 19))]
     }
 
     private func updateThief() {

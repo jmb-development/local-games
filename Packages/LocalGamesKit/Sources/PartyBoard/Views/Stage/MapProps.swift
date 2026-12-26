@@ -94,6 +94,60 @@ enum MapProps {
         return b.entity(name: "lemonadeStand", shadows: true)
     }
 
+    /// The farm stand: the stall in green stripes, heaped with what the garden grew.
+    static func farmStand() -> Entity {
+        var b = stall(GardenScenery.Paint.leaf)
+        GardenScenery.pumpkin(at: [-4.2, 6.85, 0.6], size: 2, to: &b)
+        b.add("tomatoes", KitchenMaterial.glazedFood(KitchenPalette.tomato)) {
+            for (x, y, z) in [(Float(-0.4), Float(7.7), Float(0)), (1.2, 7.7, 0.4), (0.4, 7.7, 1.6), (0.4, 8.9, 0.7)] { $0.sphere(radius: 0.9, segments: 14, rings: 10, place: Place(at: [x, y, z])) }
+        }
+        for k in 0..<4 {
+            let x = 3.2 + Float(k) * 0.95
+            b.add("carrots", KitchenMaterial.glazedFood(GardenScenery.Paint.carrot)) {
+                $0.cone(radius: 0.6, height: 3.6, segments: 12, place: Place(at: [x, 7.5, 1.8], turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0])))
+            }
+            b.add("tops", KitchenMaterial.matteFood(GardenScenery.Paint.leaf)) { $0.sphere(radius: 0.6, segments: 10, rings: 6, place: Place(at: [x, 7.7, -0.6], scale: [0.7, 0.7, 1.7])) }
+        }
+        return b.entity(name: "farmStand", shadows: true)
+    }
+
+    /// An upturned flowerpot big enough for a golden spoon to hide under.
+    static func flowerpot() -> Entity {
+        var b = KitchenBatch()
+        b.add("pot", KitchenMaterial.toyPaint(GardenScenery.Paint.pot)) {
+            $0.lathe([[5.4, 0], [6.3, 0], [6.4, 0.3], [6.4, 3], [6.1, 3.3], [5.7, 3.3], [4.3, 12.2], [4, 12.6], [1.2, 12.6], [1.1, 11.8], [0, 11.8]], segments: 30)
+        }
+        b.add("inside", KitchenMaterial.matteFood(GardenScenery.Paint.pot.mixed(with: KitchenPalette.woodDark, amount: 0.55))) { $0.cylinder(radius: 5.6, height: 0.3, segments: 30, place: Place(at: [0, 0.6, 0])) }
+        b.add("band", KitchenMaterial.toyPaint(goldColour)) { $0.lathe([[5.36, 5.4], [5.5, 5.5], [5.22, 7.2], [5.06, 7.3]], segments: 30) }
+        return b.entity(name: "flowerpot", shadows: true)
+    }
+
+    /// The Magpie, with a taste for anything that shines.
+    static func magpie() -> Entity {
+        var b = KitchenBatch()
+        let black = HexColor(0x26262C), blue = HexColor(0x2F5FA8), white = KitchenPalette.chalk
+        b.add("black", KitchenMaterial.matteFood(black)) {
+            $0.sphere(radius: 3, segments: 24, rings: 16, place: Place(at: [0, 5, -0.4], turn: simd_quatf(angle: -0.35, axis: [1, 0, 0]), scale: [0.95, 1.05, 1.2]))
+            $0.sphere(radius: 2.1, segments: 24, rings: 16, place: Place(at: [0, 9, 1.6]))
+            // A long tail, held up.
+            $0.box([1.9, 0.5, 9], corner: 0.24, place: Place(at: [0, 6.4, -6.8], turn: simd_quatf(angle: 0.42, axis: [1, 0, 0])))
+            for x in [Float(-1), 1] { $0.cylinder(radius: 0.24, height: 2.8, segments: 8, place: Place(at: [x * 1.1, 1.2, 0.3])) }
+            $0.cone(radius: 0.75, height: 2.8, segments: 12, place: Place(at: [0, 8.7, 4.6], turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0])))
+        }
+        b.add("white", KitchenMaterial.matteFood(white)) {
+            $0.sphere(radius: 2.5, segments: 22, rings: 14, place: Place(at: [0, 4.4, 0.9], scale: [0.86, 0.92, 0.9]))
+            for x in [Float(-1), 1] { $0.sphere(radius: 1.3, segments: 14, rings: 10, place: Place(at: [x * 2.35, 6.2, -0.3], scale: [0.45, 0.8, 1.2])) }
+        }
+        b.add("blue", KitchenMaterial.glazedFood(blue)) {
+            for x in [Float(-1), 1] { $0.sphere(radius: 2.3, segments: 18, rings: 12, place: Place(at: [x * 2.6, 4.7, -1.6], turn: simd_quatf(angle: 0.35, axis: [1, 0, 0]), scale: [0.3, 0.75, 1.45])) }
+        }
+        b.add("whites", KitchenMaterial.enamel(tint: white)) { for x in [Float(-1), 1] { $0.sphere(radius: 0.55, segments: 14, rings: 10, place: Place(at: [x * 1.05, 9.7, 3.1])) } }
+        b.add("eyes", KitchenMaterial.enamel(tint: KitchenPalette.rubber)) { for x in [Float(-1), 1] { $0.sphere(radius: 0.34, segments: 14, rings: 10, place: Place(at: [x * 1.12, 9.75, 3.5])) } }
+        // Something shiny in its beak.
+        b.add("ring", gold) { $0.torus(major: 1.05, minor: 0.24, segments: 20, sides: 8, place: Place(at: [0, 7.5, 5.7], turn: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))) }
+        return b.entity(name: "magpie", shadows: true)
+    }
+
     /// A stall's wooden counter and its awning, striped in `colour` and white.
     private static func stall(_ colour: HexColor) -> KitchenBatch {
         var b = KitchenBatch()
