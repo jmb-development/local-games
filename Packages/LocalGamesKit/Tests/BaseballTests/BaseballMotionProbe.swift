@@ -86,7 +86,7 @@ enum MotionProbe {
     /// Plays one seed's play (nil: the swing made nothing in play). `computerRuns`: the batting side are computers
     /// that choose nothing (the live play's own defaults: the batter to first, forced runners a base).
     static func play(seed: UInt64, bases: Int, outs: Int = 0, lag: Double = 0, steal: Bool = false, tap: Bool = true,
-                     tapError: Double = 0, computerRuns: Bool = false,
+                     tapError: Double = 0, computerRuns: Bool = false, frameRate: Double = Self.frameRate,
                      calls: [(at: Double, runner: Int, go: Bool)] = [], accept: (B.State) -> Bool = { _ in true },
                      watch: ((BaseballClient, Double) -> Void)? = nil) throws -> Play? {
         var rng = GameRNG(seed: seed &* 7919 &+ 3)

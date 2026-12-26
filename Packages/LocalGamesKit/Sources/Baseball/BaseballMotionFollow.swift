@@ -49,8 +49,10 @@ public struct Follower: Sendable, Hashable {
     public private(set) var spotSpeed = Vec2.zero
     /// How far it leans into a wait (0...1), easing in and out.
     public private(set) var lean = 0.0
-    /// When it was seen to get home (`homeFade(from:at:)`); nil while it is on the bases.
+    /// When it was seen to get home (`homeFade(at:)`); nil while it is on the bases.
     private var homeAt: Double?
+    /// Whether the last frame drew it on the bases, in full (`homeFade(at:)`): only then does it fade once home.
+    private var wasOnBases = false
 
     public init(at position: Vec2) {
         self.position = position
@@ -107,15 +109,17 @@ public struct Follower: Sendable, Hashable {
     /// Whether this runner is drawn on the plate, on their way off the field.
     var isHome: Bool { position.x >= Self.home && spot.x >= Self.home }
 
-    /// How much of a runner to draw once they have scored (`Baseball.homeFade`), after a step from `before`: all of
-    /// them until they are home, then fading from the moment they were seen to get there. Somebody already home when
-    /// first seen, or put there by a jump, is not drawn at all.
-    mutating func homeFade(from before: Double, at now: Double) -> Double {
+    /// How much of a runner to draw once they have scored (`Baseball.homeFade`), after this frame's step: all of
+    /// them until they are home, then fading from the first frame they are, whichever of the drawn runner and the
+    /// spot got there first. Somebody already home when first seen, or put there by a jump, is not drawn at all.
+    mutating func homeFade(at now: Double) -> Double {
         guard isHome else {
             homeAt = nil
+            wasOnBases = true
             return 1
         }
-        if homeAt == nil, before < Self.home, before > Self.home - 0.5 { homeAt = now }
+        if wasOnBases { homeAt = now }
+        wasOnBases = false
         return homeAt.map { Baseball.homeFade(now - $0) } ?? 0
     }
 
@@ -125,6 +129,8 @@ public struct Follower: Sendable, Hashable {
         velocity = .zero
         spotSpeed = .zero
         lean = 0
+        homeAt = nil
+        wasOnBases = false
     }
 }
 
@@ -170,7 +176,7 @@ extension BaseballClient {
                 }
             }
             // Anyone left who was still on the way home finishes the run in, and fades off the field once there.
-            for (key, f) in before where f.spot.x >= 4 - 1e-6 && f.isStillScoring(at: now) {
+            for (key, f) in before where f.spot.x >= Follower.home && f.isStillScoring(at: now) {
                 follow.ghosts[-1 - key - 4 * (follow.ghosts.count + 1)] = f
             }
             before = keyed
@@ -187,10 +193,9 @@ extension BaseballClient {
                 follow.nextID += 1
             }
             let target = Vec2(runner.s, 0)
-            let from = f.position.x
             f.step(to: target, dt: dt, limits: limits)
             // Scored: faded off the plate, not gone the frame they touch it (a home run's batter waits there).
-            if !runner.staysHome { drawn[i].homeFade = f.homeFade(from: from, at: now) }
+            if !runner.staysHome { drawn[i].homeFade = f.homeFade(at: now) }
             // Stopped by the play off the bag (and off their lead-off), not out: waiting, leaning toward where
             // they are headed.
             let base = Int(runner.s.rounded(.down))
@@ -211,9 +216,8 @@ extension BaseballClient {
         }
         follow.runners = next
         for (key, var f) in follow.ghosts {
-            let from = f.position.x
             f.step(to: Vec2(4, 0), dt: dt, limits: Follower.runner)
-            let fade = f.homeFade(from: from, at: now)
+            let fade = f.homeFade(at: now)
             if fade <= 0 || view?.phase == .switchSides || view?.phase == .over {
                 follow.ghosts[key] = nil
             } else {
