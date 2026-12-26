@@ -7,11 +7,18 @@ extension PartyBoard {
     // intro card → play (the game's `duration`, plus `lateInputGrace` for tapping games; it ends early when
     // `isFinished`) → results, which pay crumbs → the next round.
 
-    static let teamGames: [MinigameKind] = [.noodleTug, .crumbGrab]
+    static let teamGames: [MinigameKind] = [.noodleTug, .crumbGrab, .icingSplat, .kickOff]
 
-    /// The games a table with no teams draws from: tug only where the sides are worth having.
+    /// The games a table with no teams draws from: tug only where the sides are worth having, and a kickabout only one against
+    /// one, since a goalkeeper short is no match.
     static func openGames(players: Int) -> [MinigameKind] {
-        players == 2 || players % 2 == 1 ? MinigameKind.pool : MinigameKind.pool.filter { $0 != .noodleTug }
+        MinigameKind.pool.filter {
+            switch $0 {
+            case .noodleTug: return players == 2 || players % 2 == 1
+            case .kickOff: return players == 2
+            default: return true
+            }
+        }
     }
 
     /// Red against blue when as many landed on one colour as on the other.
@@ -47,7 +54,9 @@ extension PartyBoard {
     static func begin(_ kind: MinigameKind, _ state: inout State, intro: TimeInterval) {
         state.miniSeq += 1
         state.miniResults = []
-        state.mini = MiniState(kind: kind, players: state.active, teams: state.teams, rng: &state.rng)
+        // Whoever is behind on the board is at the front of the grid.
+        let players = kind == .lapDash ? ranking(state).reversed() : state.active
+        state.mini = MiniState(kind: kind, players: players, teams: state.teams, rng: &state.rng)
         setPhase(&state, .miniIntro, for: intro)
     }
 

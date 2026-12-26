@@ -71,11 +71,17 @@ enum WireShapeScripts {
                 P.startMinigamePlay(&s)
                 _ = P.endMinigame(&s)
             },
-        ] + (MinigameKind.pool.map { kind in
-            try note { s, _, _ in
-                P.begin(kind, &s, intro: 1)
-                P.startMinigamePlay(&s)
-            }
+        ] + (MinigameKind.pool.flatMap { kind in
+            // Every minigame a few seconds in, with something in the air, and what a player alone hears.
+            var state = P.initialState(players: players, seed: 7)
+            P.begin(kind, &state, intro: 1)
+            P.startMinigamePlay(&state)
+            func tick(_ times: Int) { for _ in 0..<times { _ = P.tick(&state, elapsed: 0.05) } }
+            tick(60)
+            if kind != .noodleTug { _ = try P.miniInput(&state, .dash, from: state.active[0]) }
+            tick(3)
+            return [(try GameCoding.encoder.encode(P.publicView(state)), "public"),
+                    (try GameCoding.encoder.encode(P.privateView(state, for: state.active[0])), "private")]
         })
     }
 

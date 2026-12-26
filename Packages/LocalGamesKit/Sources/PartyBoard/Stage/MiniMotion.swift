@@ -12,13 +12,13 @@ public struct MiniFrame: Equatable, Sendable {
         public var out = false
         /// Just been hit: blinks.
         public var hit = false
-        /// Dashing (Bumper Pan) or in the air (Cake Climb).
+        /// Dashing (Bumper Pan), in the air (Cake Climb), on a pepper (Lap Dash) or kicking (Kick-Off).
         public var dashing = false
         /// Tumbling: their legs aren't theirs for a moment.
         public var down = false
-        /// The Cake Climb: first, second and so on at the top; 0 while climbing.
+        /// The Cake Climb and Lap Dash: first, second and so on at the top or home; 0 until then.
         public var place = 0
-        /// Crumbs or hearts.
+        /// Crumbs, hearts, the lap they are on or their share of the biscuit.
         public var count: Int?
     }
 
@@ -26,17 +26,25 @@ public struct MiniFrame: Equatable, Sendable {
         public var id: Int
         public var p: Vec2
         public var gold = false
+        /// How much of its way through the air it has come (Icing Splat), and where it comes down.
+        public var part = 0.0
+        public var to: Vec2?
+        /// Whose colour it is, 1 and up.
+        public var side = 0
     }
 
     public var bodies: [Body] = []
     public var things: [Thing] = []
     /// Bumper Pan: the floor left.
     public var radius = 100.0
+    /// Icing Splat: a digit for each patch.
+    public var patches = ""
 
-    public init(bodies: [Body] = [], things: [Thing] = [], radius: Double = 100) {
+    public init(bodies: [Body] = [], things: [Thing] = [], radius: Double = 100, patches: String = "") {
         self.bodies = bodies
         self.things = things
         self.radius = radius
+        self.patches = patches
     }
 
     /// Nil for a minigame with nobody running about (Noodle Tug).
@@ -55,6 +63,19 @@ public struct MiniFrame: Equatable, Sendable {
         case let .cakeClimb(v):
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), hit: $0.safe && !$0.down, dashing: $0.hop, down: $0.down, place: $0.place) },
                       things: v.cherries.map { Thing(id: $0.id, p: at($0.x, $0.y)) })
+        case let .lapDash(v):
+            func pairs(_ list: [Int], from id: Int, gold: Bool) -> [Thing] {
+                stride(from: 0, to: list.count - 1, by: 2).map { Thing(id: id + $0 / 2, p: at(list[$0], list[$0 + 1]), gold: gold) }
+            }
+            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), dashing: $0.boost, down: $0.spin, place: $0.place, count: $0.lap) },
+                      things: pairs(v.butter, from: 1, gold: false) + pairs(v.peppers, from: 100, gold: true))
+        case let .icingSplat(v):
+            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), down: $0.slip, count: v.share(of: $0.side)) },
+                      things: v.dollops.map { Thing(id: $0.id, p: at($0.x, $0.y), part: Double($0.part) / 100, to: at($0.toX, $0.toY), side: $0.side) },
+                      patches: v.patches)
+        case let .kickOff(v):
+            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), dashing: $0.kick) },
+                      things: v.ball.count == 2 ? [Thing(id: 0, p: at(v.ball[0], v.ball[1]))] : [])
         case .noodleTug: return nil
         }
     }
@@ -69,7 +90,10 @@ public struct MiniFrame: Equatable, Sendable {
             if let from = a.body(out.bodies[i].id), from.out == out.bodies[i].out, from.place == out.bodies[i].place { out.bodies[i].p = from.p.lerp(to: out.bodies[i].p, t) }
         }
         for i in out.things.indices {
-            if let from = a.things.first(where: { $0.id == out.things[i].id }) { out.things[i].p = from.p.lerp(to: out.things[i].p, t) }
+            if let from = a.things.first(where: { $0.id == out.things[i].id }) {
+                out.things[i].p = from.p.lerp(to: out.things[i].p, t)
+                out.things[i].part = from.part + (out.things[i].part - from.part) * t
+            }
         }
         out.radius = a.radius + (b.radius - a.radius) * t
         return out
@@ -83,12 +107,16 @@ public struct MiniMotion: Sendable {
     /// How my character runs, by the game's own numbers.
     struct Legs: Sendable {
         var maxSpeed: Double, accel: Double, drag = 0.0
-        /// How far from the middle the floor holds me: a circle, or a box.
-        var limit: Double?, box: Vec2?
-        /// The cake: candles in the way, and no edge at the top.
-        var isCake = false
-        /// The button's burst or hop: how often, and how long it lasts.
-        var cooldown = PlateShove.dashCooldown, burst = PlateShove.dashHeavy
+        /// Keeps me on the floor, out of what is in the way.
+        var hold: @Sendable (inout Mover) -> Void = { _ in }
+        /// While the host has me on a pepper.
+        var boost: (maxSpeed: Double, accel: Double)?
+        /// The button: how often it works, how long it shows on me, and whether it throws me forward.
+        var cooldown = PlateShove.dashCooldown, burst = PlateShove.dashHeavy, lunges = false
+
+        static func box(_ x: Double, _ y: Double) -> @Sendable (inout Mover) -> Void {
+            { m in m.p = Vec2(min(max(m.p.x, -x), x), min(max(m.p.y, -y), y)) }
+        }
     }
 
     let legs: Legs?
@@ -98,15 +126,26 @@ public struct MiniMotion: Sendable {
     private var trail: [Vec2] = []
     private var dashed = -10.0
     private var isDown = false
+    /// Kick-Off's tomato, drawn where it is now like I am, not where it was: where it was last drawn.
+    private var chasesBall = false
+    private var ball: Vec2?
 
     public init(_ kind: MinigameKind) {
         switch kind {
-        case .crumbGrab: legs = Legs(maxSpeed: CrumbGrab.maxSpeed, accel: CrumbGrab.accel, limit: CrumbGrab.plateRadius - CrumbGrab.bodyRadius)
-        case .peaDodge: legs = Legs(maxSpeed: PeaDodge.maxSpeed, accel: PeaDodge.accel, box: Vec2(PeaDodge.half - PeaDodge.bodyRadius, PeaDodge.half - PeaDodge.bodyRadius))
-        case .plateShove: legs = Legs(maxSpeed: PlateShove.maxSpeed, accel: PlateShove.accel, drag: 0.6)
+        case .crumbGrab: legs = Legs(maxSpeed: CrumbGrab.maxSpeed, accel: CrumbGrab.accel, hold: { $0.p = $0.p.clamped(length: CrumbGrab.plateRadius - CrumbGrab.bodyRadius) })
+        case .peaDodge: legs = Legs(maxSpeed: PeaDodge.maxSpeed, accel: PeaDodge.accel, hold: Legs.box(PeaDodge.half - PeaDodge.bodyRadius, PeaDodge.half - PeaDodge.bodyRadius))
+        case .plateShove: legs = Legs(maxSpeed: PlateShove.maxSpeed, accel: PlateShove.accel, drag: 0.6, lunges: true)
         case .cakeClimb:
-            legs = Legs(maxSpeed: CakeClimb.maxSpeed, accel: CakeClimb.accel, box: Vec2(CakeClimb.halfWidth - CakeClimb.bodyRadius, CakeClimb.bottom - CakeClimb.bodyRadius),
-                        isCake: true, cooldown: CakeClimb.hopCooldown, burst: CakeClimb.hopSeconds)
+            legs = Legs(maxSpeed: CakeClimb.maxSpeed, accel: CakeClimb.accel, hold: CakeClimb.hold, cooldown: CakeClimb.hopCooldown, burst: CakeClimb.hopSeconds)
+        case .lapDash:
+            legs = Legs(maxSpeed: LapDash.maxSpeed, accel: LapDash.accel, hold: LapDash.hold, boost: (LapDash.boostSpeed, LapDash.accel * 1.8))
+        case .icingSplat:
+            legs = Legs(maxSpeed: IcingSplat.maxSpeed, accel: IcingSplat.accel, hold: Legs.box(IcingSplat.half - IcingSplat.bodyRadius, IcingSplat.half - IcingSplat.bodyRadius),
+                        cooldown: IcingSplat.throwCooldown, burst: 0.3)
+        case .kickOff:
+            legs = Legs(maxSpeed: KickOff.maxSpeed, accel: KickOff.accel, hold: { KickOff.hold(&$0, radius: KickOff.bodyRadius, bounce: 0) },
+                        cooldown: KickOff.cooldown, burst: 0.3)
+            chasesBall = true
         case .noodleTug: legs = nil
         }
     }
@@ -115,12 +154,12 @@ public struct MiniMotion: Sendable {
         buffer.insert(frame, tick: tick, receivedAt: time)
     }
 
-    /// Bumper Pan's Dash and the Cake Climb's Hop, felt at once; the host decides what it hits. False while it is still
+    /// Bumper Pan's Dash, the Cake Climb's Hop, Icing Splat's Splat and Kick-Off's Kick, felt at once; the host decides what it hits. False while it is still
     /// recovering.
     public mutating func dash(stick: Vec2, at time: Double) -> Bool {
         guard let legs, time - dashed >= legs.cooldown, let m = mine, !isDown else { return false }
         dashed = time
-        if legs.limit == nil, legs.box == nil { mine?.v = PlateShove.dashed(m.v, stick: stick, at: m.p) }
+        if legs.lunges { mine?.v = PlateShove.dashed(m.v, stick: stick, at: m.p) }
         return true
     }
 
@@ -137,8 +176,8 @@ public struct MiniMotion: Sendable {
         frame.bodies[k].place = latest.place
         frame.bodies[k].down = latest.down
         isDown = latest.down
+        if chasesBall { drawBall(&frame, dt: dt) }
         guard !latest.out, latest.place == 0 else {
-            frame.bodies[k].p = latest.p
             mine = nil
             trail = []
             return frame
@@ -150,12 +189,11 @@ public struct MiniMotion: Sendable {
             m.p += m.v * dt
         } else {
             m.stick = stick.clamped(length: 1)
-            m.steer(dt: dt, maxSpeed: legs.maxSpeed, accel: legs.accel)
+            let pace = (latest.dashing ? legs.boost : nil) ?? (legs.maxSpeed, legs.accel)
+            m.steer(dt: dt, maxSpeed: pace.maxSpeed, accel: pace.accel)
         }
         m.v *= max(0, 1 - legs.drag * dt)
-        if let limit = legs.limit { m.p = m.p.clamped(length: limit) }
-        if legs.isCake { CakeClimb.roundCandles(&m) }
-        if let box = legs.box { m.p = Vec2(min(max(m.p.x, -box.x), box.x), min(max(m.p.y, legs.isCake ? CakeClimb.top : -box.y), box.y)) }
+        legs.hold(&m)
         // The host is a little behind. Where it has me is fine as long as it is somewhere I have just been; anything else
         // (a bump, a knock) is news, and I ease over to it.
         var near = m.p
@@ -177,9 +215,22 @@ public struct MiniMotion: Sendable {
         mine = m
         frame.bodies[k].p = m.p
         frame.bodies[k].hit = latest.hit
-        frame.bodies[k].dashing = latest.dashing || time - dashed < legs.burst && !latest.down
+        frame.bodies[k].dashing = latest.dashing || legs.boost == nil && time - dashed < legs.burst && !latest.down
         frame.bodies[k].count = latest.count
         return frame
+    }
+
+    /// Carries the tomato on from the tenth-of-a-second-old moment the others are drawn at to now, easing over its bounces.
+    private mutating func drawBall(_ frame: inout MiniFrame, dt: Double) {
+        let last = buffer.entries.suffix(2)
+        guard let i = frame.things.indices.first, last.count == 2, let a = last.first, let b = last.last, b.tick > a.tick,
+              let from = a.snapshot.things.first?.p, let to = b.snapshot.things.first?.p else { return ball = nil }
+        let v = (to - from) / (Double(b.tick - a.tick) / PartyBoard.ticksPerSecond)
+        // Back on the spot after a goal: straight there.
+        guard v.length < KickOff.power * 1.5 else { return ball = to }
+        let goal = to + v * 0.03, was = ball ?? goal
+        ball = was.distance(to: goal) > 60 ? goal : was + v * dt + (goal - was - v * dt) * (1 - exp(-16 * dt))
+        if let ball { frame.things[i].p = ball }
     }
 
     /// How fast the host's last two snapshots have someone going.

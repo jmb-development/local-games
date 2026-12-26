@@ -45,6 +45,8 @@ final class ArenaScene {
     private var downed: Set<PlayerID> = [], up: Set<PlayerID> = []
     private var needsDressing = true
     private var things: [Int: Entity] = [:]
+    /// Where each dollop in the air comes down.
+    private var targets: [Int: Entity] = [:]
     private var lastCounts: [PlayerID: Int] = [:]
     private lazy var good = StageBurst(colours: [KitchenPalette.crust], size: 0.9, count: 1)
     private lazy var bad = StageBurst(colours: [KitchenPalette.crust], size: 0.9, count: 1)
@@ -52,6 +54,17 @@ final class ArenaScene {
     /// Bumper Pan: the iron that is safe to stand on, and the line where its edge goes next.
     private var floor: Entity?
     private var warning: Entity?
+    /// Icing Splat: what is on each patch and since when, and each side's colour.
+    private var icing: [(side: Int, holder: Entity?, since: Double)] = []
+    private var colours: [Int: HexColor] = [:]
+    private var icingModels: [Int: Entity] = [:]
+    /// Lap Dash: which way each tin was last heading.
+    private var headings: [PlayerID: Double] = [:]
+    /// Kick-Off: drawn turned round for the side whose goal is at the back, the score so far, and who is cheering.
+    private var isTurned = false
+    private var score: [Int]?
+    private var cheering: Set<PlayerID> = []
+    private var rolled = simd_quatf(angle: 0, axis: [0, 1, 0])
     /// Noodle Tug: the noodle, and where its knot is drawn.
     private var noodle: Entity?
     private var knot = 0.0
@@ -78,6 +91,9 @@ final class ArenaScene {
         case .peaDodge: (food, sting) = ([KitchenPalette.leaf], [KitchenPalette.leaf, KitchenPalette.leaf.mixed(with: KitchenPalette.chalk, amount: 0.4)])
         case .noodleTug: (food, sting) = ([KitchenPalette.butter], [HexColor(0xD9482B)])
         case .cakeClimb: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.chalk, CakeScenery.pink])
+        case .lapDash: (food, sting) = ([KitchenPalette.butter, HexColor(0xE8542A), KitchenPalette.chalk], [KitchenPalette.butter])
+        case .icingSplat: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.chalk])
+        case .kickOff: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.leaf])
         }
         good = StageBurst(colours: food, size: 0.8, count: count)
         bad = StageBurst(colours: sting, size: 1, count: count)
@@ -148,14 +164,41 @@ final class ArenaScene {
         seat(now.bodies.map(\.id))
         if phase == .miniPlay, let tick = panel.tick { motion.insert(now, tick: tick, at: time) }
         for body in now.bodies {
-            if let count = body.count, let before = lastCounts[body.id], count != before, phase == .miniPlay { scored(body.id, count - before) }
+            if let count = body.count, let before = lastCounts[body.id], count != before, phase == .miniPlay { counted(body.id, count, before) }
             lastCounts[body.id] = body.count
         }
+        if case let .kickOff(v) = view { goals(v) }
+        if case let .icingSplat(v) = view, colours.isEmpty {
+            for body in v.bodies where colours[body.side] == nil { colours[body.side] = PlayerTint(index: partyPlayer(body.id, in: players).colorIndex).hex }
+        }
+    }
+
+    private func counted(_ id: PlayerID, _ count: Int, _ before: Int) {
+        switch kind {
+        case .icingSplat: break   // a share of the biscuit, always on the move
+        case .lapDash:
+            guard id == me, let at = people[id]?.position else { return }
+            words.say(count == LapDash.laps ? "Last lap!" : "Lap \(count)", over: SIMD3<Float>(at) + [0, 5, 0], good: true, at: time)
+        default: scored(id, count - before)
+        }
+    }
+
+    /// Kick-Off: a goal, with everyone who scored it in the air.
+    private func goals(_ v: KickOff.View) {
+        isTurned = me.flatMap(v.team(of:)) == 1
+        cheering = v.goal.map { Set(v.teams[$0]) } ?? []
+        guard let old = score, old != v.score else { return score = v.score }
+        score = v.score
+        guard let team = v.goal else { return }
+        let far = (team == 0) != isTurned, at = SIMD3<Float>(0, 6, (far ? -1 : 1) * Float(KickOff.halfLength * Self.scale))
+        good.go(at: at, time: time, up: 52, out: 26)
+        words.say("Goal!", over: at + [0, 2, 0], good: v.teams[team].contains { $0 == me } || me == nil, at: time)
     }
 
     private func seat(_ ids: [PlayerID]) {
         for id in ids where people[id] == nil {
-            let person = StagePerson(partyPlayer(id, in: players), at: .zero)
+            var person = StagePerson(partyPlayer(id, in: players), at: .zero)
+            if kind == .lapDash { person.ride(RoundScenery.tin(PlayerTint(index: partyPlayer(id, in: players).colorIndex).hex)) }
             people[id] = person
             root.addChild(person.root)
             needsDressing = true
@@ -173,8 +216,12 @@ final class ArenaScene {
         if id == me || change != 1 { words.say(change > 0 ? "+\(change)" : "\(change)", over: at + [0, 5, 0], good: change > 0, at: time) }
     }
 
-    /// Bumper Pan's Dash, the Cake Climb's Hop. False while it is still recovering.
-    func dash() -> Bool { motion.dash(stick: stick, at: time) }
+    /// The round button: Bumper Pan's Dash, the Cake Climb's Hop, Icing Splat's Splat, Kick-Off's Kick. False while it is still
+    /// recovering.
+    func dash() -> Bool { motion.dash(stick: onFloor(stick), at: time) }
+
+    /// A thumb's way on the screen as a way on the host's floor: the other way round where the scene is turned.
+    func onFloor(_ thumb: Vec2) -> Vec2 { isTurned ? -thumb : thumb }
 
     // MARK: Each frame
 
@@ -205,8 +252,9 @@ final class ArenaScene {
     }
 
     private func updateArena(_ view: MiniView, _ panel: PartyBoard.MiniPanel, dt: Double) {
-        let live = phase == .miniPlay ? motion.frame(at: time, dt: dt, me: me, stick: stick) : nil
+        let live = phase == .miniPlay ? motion.frame(at: time, dt: dt, me: me, stick: onFloor(stick)) : nil
         guard let now = live ?? MiniFrame(view) else { return }
+        let across = isTurned ? -Self.scale : Self.scale
         for body in now.bodies {
             guard let person = people[body.id] else { continue }
             // Going and coming back by what is drawn, which runs a little behind the host's word.
@@ -217,7 +265,7 @@ final class ArenaScene {
                 goneAt[body.id] = nil
                 speeds[body.id] = nil
             }
-            var spot = SIMD3<Double>(body.p.x * Self.scale, 0, body.p.y * Self.scale)
+            var spot = SIMD3<Double>(body.p.x * across, 0, body.p.y * across)
             let before = person.position
             if live == nil, speeds[body.id] != nil { spot = before + (spot - before) * (1 - exp(-8 * dt)); spot.y = 0 }
             var v = speeds[body.id] ?? .zero
@@ -229,12 +277,17 @@ final class ArenaScene {
                 let age = time - (goneAt[body.id] ?? time), length = max((spot.x * spot.x + spot.z * spot.z).squareRoot(), 0.1)
                 spot += SIMD3(spot.x / length, 0, spot.z / length) * min(age, 0.9) * (kind == .plateShove ? 26 : 0)
                 going = .gone(age)
+            } else if kind == .lapDash {
+                going = phase == .miniPlay && body.down ? .spinning : .driving(lean: tilt(body.id, v, dt: dt), isBoosted: body.dashing, isHome: body.place > 0 || phase == .miniResults && panel.results.first { $0.player == body.id }?.place == 1)
+                if body.place > 0, !up.contains(body.id) { arrive(body, at: before, isNew: speeds[body.id] == nil) }
             } else if phase == .miniResults {
                 going = panel.results.first { $0.player == body.id }?.place == 1 ? .cheering : .sulking
             } else if body.down {
-                going = .tumbling
-            } else if body.place > 0 {
+                going = kind == .cakeClimb ? .tumbling : .slipping
+            } else if body.place > 0 || cheering.contains(body.id) {
                 going = .cheering
+            } else if kind == .kickOff || kind == .icingSplat, body.dashing {
+                going = kind == .kickOff ? .kicking : .ramming
             } else if body.dashing {
                 going = kind == .cakeClimb ? .hopping : .ramming
             } else if body.hit {
@@ -244,7 +297,8 @@ final class ArenaScene {
             speeds[body.id] = v
             people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me, ground: floor)
         }
-        updateThings(now)
+        updateThings(now, dt: dt)
+        if kind == .icingSplat { updateIcing(now) }
         if let floor, let warning {
             let r = Float(now.radius / 100)
             floor.scale = [r, 1, r]
@@ -265,12 +319,7 @@ final class ArenaScene {
             if body.down { downed.insert(body.id) }
         } else if body.place > 0 {
             // The last few steps to a place beside the spoon.
-            if !up.contains(body.id) {
-                up.insert(body.id)
-                good.go(at: SIMD3<Float>(before), time: time, up: 40, out: 14)
-                words.say(["1st!", "2nd", "3rd"].indices.contains(body.place - 1) ? ["1st!", "2nd", "3rd"][body.place - 1] : "Up!",
-                          over: SIMD3<Float>(before) + [0, 5, 0], good: true, at: time)
-            }
+            if !up.contains(body.id) { arrive(body, at: before, isNew: false) }
             spot = before + (spot - before) * (1 - exp(-6 * dt))
         }
         if body.down != downed.contains(body.id) {
@@ -289,13 +338,62 @@ final class ArenaScene {
         return floor
     }
 
-    private func updateThings(_ now: MiniFrame) {
+    /// At the top or home: says so, unless it happened before I was looking.
+    private func arrive(_ body: MiniFrame.Body, at spot: SIMD3<Double>, isNew: Bool) {
+        up.insert(body.id)
+        guard !isNew else { return }
+        good.go(at: SIMD3<Float>(spot), time: time, up: 40, out: 14)
+        let places = ["1st!", "2nd", "3rd"]
+        words.say(places.indices.contains(body.place - 1) ? places[body.place - 1] : kind == .lapDash ? "Home!" : "Up!",
+                  over: SIMD3<Float>(spot) + [0, 5, 0], good: true, at: time)
+    }
+
+    /// How far a tin leans over: into the way it is turning.
+    private func tilt(_ id: PlayerID, _ v: SIMD2<Double>, dt: Double) -> Double {
+        guard dt > 0, v.x * v.x + v.y * v.y > 16 else { return 0 }
+        let heading = atan2(v.y, v.x), was = headings[id] ?? heading
+        let turn = atan2(sin(heading - was), cos(heading - was)), eased = was + turn * (1 - exp(-7 * dt))
+        headings[id] = eased
+        return min(max(turn * 0.55, -0.3), 0.3)
+    }
+
+    /// Icing goes on with a little swell, over whatever was there.
+    private func updateIcing(_ now: MiniFrame) {
+        let marks = now.patches.utf8, side = IcingSplat.side
+        guard marks.count == side * side else { return }
+        if icing.isEmpty { icing = Array(repeating: (0, nil, -10), count: side * side) }
+        for (k, mark) in marks.enumerated() {
+            let owner = Int(mark) - 48
+            if owner != icing[k].side {
+                icing[k].holder?.removeFromParent()
+                let model = icingModels[owner] ?? RoundScenery.icing((colours[owner] ?? KitchenPalette.chalk).mixed(with: KitchenPalette.chalk, amount: 0.12))
+                icingModels[owner] = model
+                let e = model.clone(recursive: true), p = IcingSplat.middle(k)
+                // Never two at one height, so they don't flicker where they meet.
+                e.position = [Float(p.x * Self.scale), Float((k * 7) % 11) * 0.012, Float(p.y * Self.scale)]
+                e.orientation = simd_quatf(angle: Float(k), axis: [0, 1, 0])
+                root.addChild(e)
+                icing[k] = (owner, e, time)
+            }
+            let age = time - icing[k].since
+            if age < 0.4, let e = icing[k].holder {
+                let t = Float(min(age / 0.22, 1)), wide = 0.35 + 0.65 * t + 0.18 * sin(t * .pi)
+                e.scale = [wide, 0.5 + 0.5 * t + 0.6 * sin(t * .pi), wide]
+            }
+        }
+    }
+
+    private func updateThings(_ now: MiniFrame, dt: Double) {
         for (id, entity) in things where !now.things.contains(where: { $0.id == id }) {
+            // A dollop has come down.
+            if kind == .icingSplat { good.go(at: [entity.position.x, 1, entity.position.z], time: time, up: 24, out: 18) }
             entity.removeFromParent()
             things[id] = nil
+            targets.removeValue(forKey: id)?.removeFromParent()
         }
+        let across = isTurned ? -Self.scale : Self.scale
         for thing in now.things {
-            let at = SIMD3<Float>(Float(thing.p.x * Self.scale), 0, Float(thing.p.y * Self.scale))
+            let at = SIMD3<Float>(Float(thing.p.x * across), 0, Float(thing.p.y * across))
             let entity: Entity
             if let old = things[thing.id] {
                 entity = old
@@ -303,6 +401,18 @@ final class ArenaScene {
                 switch kind {
                 case .peaDodge: entity = KitchenProps.pea(unit: Float(PeaDodge.peaRadius * Self.scale) / 0.45)
                 case .cakeClimb: entity = cherry()
+                case .lapDash: entity = thing.gold ? RoundScenery.pepper() : RoundScenery.butter()
+                case .kickOff: entity = tomato()
+                case .icingSplat:
+                    let colour = colours[thing.side] ?? KitchenPalette.chalk
+                    entity = RoundScenery.dollop(colour)
+                    // Where it comes down, so there is time to get out of the way.
+                    if let to = thing.to {
+                        let ring = MapProps.ring(radius: Float(IcingSplat.dollop * Self.scale), width: 1, colour: colour)
+                        ring.position = [Float(to.x * Self.scale), 1.3, Float(to.y * Self.scale)]
+                        root.addChild(ring)
+                        targets[thing.id] = ring
+                    }
                 default: entity = crumb(gold: thing.gold)
                 }
                 entity.scale = .init(repeating: 0.05)
@@ -319,6 +429,21 @@ final class ArenaScene {
                 let bounce = past > 0.16 && past < 0.62 ? sin((past - 0.16) / 0.46 * .pi) * 2.6 : 0
                 entity.position = at + [0, Float(CakeScenery.height(at: thing.p.y) + bounce) + r, 0]
                 entity.orientation = simd_quatf(angle: roll, axis: [1, 0, 0]) * simd_quatf(angle: Float(thing.id) * 1.7, axis: [0, 0, 1])
+            } else if kind == .kickOff {
+                let r = Float(KickOff.ballRadius * Self.scale), was = entity.position, moved = SIMD3<Float>(at.x - was.x, 0, at.z - was.z), far = simd_length(moved)
+                if far > 0.001, far < 20 { rolled = simd_quatf(angle: far / r, axis: simd_normalize(SIMD3<Float>(moved.z, 0, -moved.x))) * rolled }
+                entity.position = at + [0, r, 0]
+                entity.orientation = rolled
+            } else if kind == .icingSplat {
+                entity.scale = .one
+                entity.position = at + [0, 3 + sin(Float(thing.part) * .pi) * 13, 0]
+                entity.orientation = simd_quatf(angle: Float(time * 11), axis: simd_normalize([0.6, 0.2, 1]))
+            } else if kind == .lapDash {
+                entity.position = at
+                if thing.gold, let chilli = entity.findEntity(named: "chilli") {
+                    chilli.position.y = 2.6 + 0.4 * Float(sin(time * 3 + Double(thing.id)))
+                    chilli.orientation = simd_quatf(angle: Float(time * 1.8), axis: [0, 1, 0])
+                }
             } else if kind == .peaDodge {
                 entity.position = at
             } else {
@@ -341,6 +466,15 @@ final class ArenaScene {
         let e = b.entity(name: "cherry", shadows: true)
         cherryModel = e
         return e.clone(recursive: true)
+    }
+
+    /// Kick-Off's tomato, its middle at the middle.
+    private func tomato() -> Entity {
+        let e = Entity(), fruit = KitchenProps.cherryTomato(unit: Float(KickOff.ballRadius * Self.scale) / 1.3)
+        fruit.position.y = -Float(KickOff.ballRadius * Self.scale) * 0.9
+        e.addChild(fruit)
+        KitchenProps.castsShadows(e, true)
+        return e
     }
 
     /// The two crumbs, built once.
@@ -403,6 +537,12 @@ final class ArenaScene {
         if kind == .noodleTug {
             let team = Double(panel?.teams?.map(\.count).max() ?? max(1, (people.count + 1) / 2)), far = 14 + team * 11 + Self.tugReach
             subject = [[-14, 0, far], [14, 0, far], [0, 17, -far]]
+        } else if kind == .lapDash {
+            let x = (LapDash.bend + LapDash.width / 2 + 5) * Self.scale, z = (LapDash.straight + LapDash.bend + LapDash.width / 2 + 5) * Self.scale
+            subject = [[-x, 0, 0], [x, 0, 0], [0, 0, z], [0, 8, -z]]
+        } else if kind == .kickOff {
+            let x = (KickOff.halfWidth + 4) * Self.scale, z = (KickOff.halfLength + 4) * Self.scale
+            subject = [[-x, 0, z * 0.7], [x, 0, z * 0.7], [0, 0, z], [0, 8, -z - 4]]
         } else {
             subject = [[-r * 0.92, 0, 0], [r * 0.92, 0, 0], [0, 0, r], [0, 11, -r]]
         }

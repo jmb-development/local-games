@@ -94,6 +94,13 @@ public struct CakeClimb: Minigame {
         }
     }
 
+    /// Between the cake's sides, off its candles, and no further than the top.
+    static func hold(_ m: inout Mover) {
+        roundCandles(&m)
+        let side = halfWidth - bodyRadius
+        m.p = Vec2(min(max(m.p.x, -side), side), min(max(m.p.y, top), bottom - bodyRadius))
+    }
+
     private var climbing: [PlayerID] { order.filter { upAt[$0] == nil && bodies[$0] != nil } }
 
     mutating func apply(_ input: MiniInput, from player: PlayerID, elapsed: TimeInterval) throws {

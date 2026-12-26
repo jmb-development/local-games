@@ -39,8 +39,19 @@ enum ArenaScenery {
         case .cakeClimb:
             counter = -12
             root.addChild(CakeScenery.build())
+        case .lapDash:
+            counter = -2.4
+            root.addChild(RoundScenery.tray())
+            root.addChild(cloth(y: counter + 0.1))
+        case .icingSplat:
+            counter = -4.4
+            root.addChild(RoundScenery.biscuit())
+        case .kickOff:
+            counter = -4
+            root.addChild(board([90, 124]))
+            root.addChild(RoundScenery.pitch())
         }
-        let room = KitchenRoom.build(around: kind == .cakeClimb ? [90, 230] : [62, 62], unit: 1, enclosure: .back, counter: kind == .plateShove ? .stone : .butcherBlock, props: true, haze: true, seed: kind.paletteIndex)
+        let room = KitchenRoom.build(around: kind == .cakeClimb ? [90, 230] : kind == .lapDash || kind == .kickOff ? [62, 76] : [62, 62], unit: 1, enclosure: .back, counter: kind == .plateShove ? .stone : .butcherBlock, props: true, haze: true, seed: kind.paletteIndex)
         room.position.y = counter
         root.addChild(room)
         root.addChild(dressing(kind, y: counter))
@@ -166,6 +177,17 @@ enum ArenaScenery {
             stand(KitchenProps.pottedHerb(unit: 1.4), 50, -64)
             stand(KitchenProps.cherryTomato(unit: 4.2), 36, -34)
             stand(KitchenProps.cherryTomato(unit: 3.6), 45, -26, turn: 1)
+        case .lapDash:
+            stand(KitchenProps.mug(unit: 2.6, tint: KitchenPalette.glazes[2], coffee: true), -44, -84, turn: 0.6)
+            stand(KitchenProps.rollingPin(unit: 2.4), 30, -82, turn: 0.2)
+        case .icingSplat:
+            stand(KitchenProps.jar(unit: 1.9, fill: HexColor(0xE86A92)), -56, -76)
+            stand(KitchenProps.jar(unit: 1.6, fill: HexColor(0x6FB7D6)), -36, -84)
+            stand(KitchenProps.woodenSpoon(unit: 2), 38, -76, turn: 0.5)
+        case .kickOff:
+            stand(KitchenProps.saltShaker(unit: 2.2), -52, -84)
+            stand(KitchenProps.cherryTomato(unit: 4), 40, -86)
+            stand(KitchenProps.cherryTomato(unit: 3.6), 52, -80, turn: 1)
         case .cakeClimb: break
         }
         return root

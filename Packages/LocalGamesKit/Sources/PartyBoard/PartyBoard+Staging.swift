@@ -24,7 +24,7 @@ extension PartyBoard {
         /// The rush being announced over the whole map.
         case rush
         /// A minigame's own screen.
-        case crumbs, pan, peas, tug, cake
+        case crumbs, pan, peas, tug, laps, icing, kickoff, cake
         /// The cookout: your turn, at the fork by the grill, on the cooler, the lid coming down and the coals flaring.
         case cookout, grill, raccoon, lid, flare
         /// The garden: your turn, at the pot with the spoon under it, up with the Magpie and the hose going off.
@@ -116,6 +116,9 @@ extension PartyBoard {
         case .pan: stage(.plateShove, &s)
         case .peas: stage(.peaDodge, &s)
         case .tug: stage(.noodleTug, &s)
+        case .laps: stage(.lapDash, &s)
+        case .icing: stage(.icingSplat, &s)
+        case .kickoff: stage(.kickOff, &s)
         case .cake:
             stage(.cakeClimb, &s)
             for id in s.active { _ = try? miniInput(&s, .stick(Vec2(0, -1), seq: 0), from: id) }
@@ -149,11 +152,11 @@ extension PartyBoard {
         for _ in 0..<200 where s.phase == .moving { _ = tick(&s, elapsed: 0.05) }
     }
 
-    /// Straight into `kind`'s play, Noodle Tug two against two when there are four.
+    /// Straight into `kind`'s play, Noodle Tug and Kick-Off two against two when there are four.
     private static func stage(_ kind: MinigameKind, _ s: inout State) {
         s.turn = nil
         s.miniSeq = 1
-        s.teams = kind == .noodleTug && s.active.count == 4 ? [Array(s.active.prefix(2)), Array(s.active.suffix(2))] : nil
+        s.teams = (kind == .noodleTug || kind == .kickOff) && s.active.count == 4 ? [Array(s.active.prefix(2)), Array(s.active.suffix(2))] : nil
         s.mini = MiniState(kind: kind, players: s.active, teams: s.teams, rng: &s.rng)
         startMinigamePlay(&s)
     }

@@ -137,7 +137,16 @@ private struct MiniStrip: View {
     var body: some View {
         let frame = panel.view.flatMap(MiniFrame.init)
         HStack(spacing: AppTheme.Spacing.xs) {
-            if let teams = panel.teams {
+            if case let .kickOff(v)? = panel.view {
+                // My side on the left, like it is nearest on the board.
+                let near = v.team(of: me) ?? 0
+                side(v, near, frame)
+                Text("\(v.score[near]) – \(v.score[1 - near])")
+                    .font(.title2.weight(.black)).monospacedDigit().contentTransition(.numericText()).fixedSize()
+                    .animation(.snappy, value: v.score)
+                    .accessibilityLabel(Text("\(v.score[near]) to \(v.score[1 - near])"))
+                side(v, 1 - near, frame)
+            } else if let teams = panel.teams {
                 ForEach(Array(teams.enumerated()), id: \.offset) { k, team in
                     HStack(spacing: 4) {
                         ForEach(team, id: \.self) { id in cell(id, frame?.body(id)) }
@@ -158,6 +167,15 @@ private struct MiniStrip: View {
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
     }
 
+    private func side(_ v: KickOff.View, _ team: Int, _ frame: MiniFrame?) -> some View {
+        HStack(spacing: 4) {
+            ForEach(v.teams[team], id: \.self) { id in cell(id, frame?.body(id)) }
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background((team == 0 ? DesignTokens.Accent.tomato : DesignTokens.Accent.duckEgg).light.color.opacity(0.35), in: .rect(cornerRadius: AppTheme.Radius.small))
+    }
+
     private func cell(_ id: PlayerID, _ body: MiniFrame.Body?) -> some View {
         let player = partyPlayer(id, in: players), isOut = body.map { $0.out && ($0.count ?? 0) <= 0 } ?? false
         // One over the other when the table is full.
@@ -171,6 +189,13 @@ private struct MiniStrip: View {
                     Text(body.place > 0 ? StandingsFormatter.ordinal(body.place) : "\(Int(CakeClimb.height(body.p.y) * 100))%")
                         .font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 }
+            } else if panel.kind == .lapDash {
+                if let body {
+                    Text(body.place > 0 ? StandingsFormatter.ordinal(body.place) : "\(body.count ?? 1)/\(LapDash.laps)")
+                        .font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }
+            } else if panel.kind == .icingSplat {
+                Text("\(body?.count ?? 0)%").font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             } else if panel.kind == .peaDodge || panel.kind == .plateShove {
                 HStack(spacing: 1) {
                     ForEach(0..<PeaDodge.lives, id: \.self) { k in
@@ -196,6 +221,8 @@ private struct MiniStrip: View {
         if panel.kind == .cakeClimb {
             return body.place > 0 ? "\(StandingsFormatter.ordinal(body.place)) to the top" : "\(Int(CakeClimb.height(body.p.y) * 100)) percent of the way up"
         }
+        if panel.kind == .lapDash { return body.place > 0 ? "\(StandingsFormatter.ordinal(body.place)) home" : "on lap \(body.count ?? 1)" }
+        if panel.kind == .icingSplat { return "\(body.count ?? 0) percent of the biscuit" }
         return isOut ? "out" : body.count.map(String.init) ?? "playing"
     }
 }
@@ -248,7 +275,7 @@ private struct MiniControls: View {
         if panel.kind == .noodleTug {
             TugPad(context: context, scene: scene, tint: tint)
         } else if context.privateView.mini?.done == true {
-            Text(panel.kind == .cakeClimb ? "You're up! Watch the others." : "You're out. Watch how it ends.")
+            Text(panel.kind == .cakeClimb ? "You're up! Watch the others." : panel.kind == .lapDash ? "You're home! Watch the others." : "You're out. Watch how it ends.")
                 .font(.headline.weight(.bold))
                 .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
@@ -260,13 +287,14 @@ private struct MiniControls: View {
             HStack(spacing: 0) {
                 Joystick(tint: tint) { x, y in
                     scene.stick = Vec2(x, y)
-                    sender.send(x: x, y: y, force: x == 0 && y == 0) { context.send($0) }
+                    let way = scene.onFloor(scene.stick)
+                    sender.send(x: way.x, y: way.y, force: x == 0 && y == 0) { context.send($0) }
                 }
-                if panel.kind == .plateShove || panel.kind == .cakeClimb {
-                    Button(action: dash) {
+                if let button = panel.kind.button {
+                    Button { press(button) } label: {
                         VStack(spacing: 2) {
-                            Image(systemName: isHop ? "arrow.up" : "bolt.fill").font(.system(size: 30, weight: .heavy))
-                            Text(isHop ? "Hop" : "Dash").font(.headline.weight(.bold))
+                            Image(systemName: button.symbol).font(.system(size: 30, weight: .heavy))
+                            Text(button.title).font(.headline.weight(.bold))
                         }
                         .fontDesign(.rounded)
                     }
@@ -280,15 +308,13 @@ private struct MiniControls: View {
         }
     }
 
-    private var isHop: Bool { panel.kind == .cakeClimb }
-
-    private func dash() {
+    private func press(_ button: MinigameKind.Button) {
         guard scene.dash() else { return }
         dashes += 1
         context.send(.dash)
         withAnimation(.easeOut(duration: 0.1)) { recovering = true }
         Task {
-            try? await Task.sleep(for: .seconds(isHop ? CakeClimb.hopCooldown : PlateShove.dashCooldown))
+            try? await Task.sleep(for: .seconds(button.cooldown))
             withAnimation(.snappy) { recovering = false }
         }
     }

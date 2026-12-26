@@ -37,6 +37,8 @@ struct StagePerson {
     private var depth = StageBounce.land
     private var phase: Double
     private var stride = 0.0
+    /// How far up off the ground they sit.
+    private var seat: Float = 0
 
     init(_ player: PlayerInfo, at position: SIMD3<Double>) {
         self.position = position
@@ -168,7 +170,7 @@ struct StagePerson {
 
     /// Puts the figure in `drive`'s pose at `position`: turned toward `turnTo`, stretched to `height`, leaning into it, and
     /// the ring at their feet bigger when they are `isMarked`.
-    private mutating func draw(_ drive: ToyFigure.Drive, at time: Double, dt: Double, turnTo: Double, height: Double = 1, lean: Double = 0,
+    private mutating func draw(_ drive: ToyFigure.Drive, at time: Double, dt: Double, turnTo: Double, height: Double = 1, lean: Double = 0, roll: Double = 0,
                                lookUp: Float, isMarked: Bool) {
         if var s = state {
             let yaw = s.turn(toward: Float(turnTo), delta: Float(dt), most: 14)
@@ -177,6 +179,8 @@ struct StagePerson {
             let width = Float(StageBounce.width(forHeight: height))
             body.scale = [width, Float(height), width]
             body.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0]) * simd_quatf(angle: Float(-lean), axis: [0, 0, 1])
+                * simd_quatf(angle: Float(roll), axis: [1, 0, 0])
+            figure?.position.y = seat
         }
         root.position = SIMD3<Float>(position)
         let lift = Float(max(0, position.y - ground))
@@ -193,6 +197,11 @@ struct StagePerson {
         case running, ramming, dazed, cheering, sulking
         /// Over a cherry, knees up; and head over heels after one.
         case hopping, tumbling
+        /// Off their feet on someone's icing; swinging a leg at the tomato.
+        case slipping, kicking
+        /// In their tin (`ride`): leaning this far into a bend (radians), going fast, or home and waving.
+        case driving(lean: Double, isBoosted: Bool, isHome: Bool)
+        case spinning
         /// Pulling on a rope, leaning back this hard (0…1): with the rope on their left or right.
         case pulling(Double, ropeLeft: Bool)
         /// Off the edge or out of hearts, since this long.
@@ -214,7 +223,7 @@ struct StagePerson {
         stride += speed * dt * 0.52
         drive.run = Float(min(speed / 16, 1))
         drive.stride = Float(stride)
-        var isShown = true
+        var isShown = true, roll = 0.0
         switch going {
         case .running: lean = min(speed / 31, 1) * 0.12
         case .ramming:
@@ -234,6 +243,32 @@ struct StagePerson {
             drive.glove = [0.2, 4.4, -1.9]
             drive.hand = [0.2, 4.4, 1.9]
             drive.look = Float(sin(time * 14)) * 0.35
+        case .slipping:
+            lean = -0.9
+            drive.glove = [0.2, 4.6, -1.9]
+            drive.hand = [0.2, 4.6, 1.9]
+            drive.ankles = ([1.8, 1.4, -0.6], [1.6, 0.9, 0.6])
+        case .kicking:
+            lean = -0.16
+            drive.ankles = ([-0.4, 0.5, -0.5], [2.1, 1.7, 0.4])
+            drive.glove = [0.9, 3.9, -1.7]
+            drive.hand = [-0.6, 3.6, 1.7]
+        case let .driving(tilt, isBoosted, isHome):
+            // Sat down in it with both hands on the front, or one in the air.
+            drive.run = 0
+            drive.crouch = 1.2
+            drive.ankles = ([1.6, 0.6, -0.5], [1.6, 0.6, 0.5])
+            drive.glove = [1.5, 2.7, -0.7]
+            drive.hand = isHome ? [0.35, 4.9 + 0.6 * Float(sin(time * 9)), 1.0] : [1.5, 2.7, 0.7]
+            lean = isBoosted ? -0.2 : 0
+            roll = tilt
+        case .spinning:
+            drive.run = 0
+            drive.crouch = 1.2
+            drive.ankles = ([1.6, 0.6, -0.5], [1.6, 0.6, 0.5])
+            drive.glove = [0.3, 4.6, -1.8]
+            drive.hand = [0.3, 4.6, 1.8]
+            turnTo = time * 13
         case .dazed:
             isShown = Int(time * 9) % 2 == 0
             drive.look = Float(sin(time * 12)) * 0.3
@@ -269,7 +304,13 @@ struct StagePerson {
             ring.isEnabled = isHere
             shadow.isEnabled = isHere
         }
-        draw(drive, at: time, dt: dt, turnTo: turnTo, lean: lean, lookUp: lookUp, isMarked: isMe)
+        draw(drive, at: time, dt: dt, turnTo: turnTo, lean: lean, roll: roll, lookUp: lookUp, isMarked: isMe)
+    }
+
+    /// Sits them in `tin`, which goes where they go.
+    mutating func ride(_ tin: Entity) {
+        body.addChild(tin)
+        seat = 1.1
     }
 
     private func pose(_ drive: ToyFigure.Drive, _ s: inout ToyFigureState, lookUp: Float) {

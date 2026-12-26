@@ -9,7 +9,9 @@ import RealtimeKit
 ///   aims with an angular error that shrinks with skill and pushes the stick less than all the way when weak.
 ///   Crumb Grab chases the best value-for-distance crumb; Plate Shove keeps to the middle and rams rivals
 ///   outward, dashing when lined up; Pea Roll predicts each pea's path (`peaLookahead`) and steers away from
-///   near misses while drifting back to the middle.
+///   near misses while drifting back to the middle. Lap Dash follows the middle of the track round the butter and over
+///   the peppers; Icing Splat makes for the nearest icing that isn't its own and throws at rivals; Kick-Off's nearest player
+///   goes for the tomato from behind it while a partner hangs back.
 /// - Cake Climb: runs up and round what is coming, hopping the cherries it notices in time.
 /// - Noodle Tug: taps 5.5 to 12.5 times a second.
 struct MiniMemory: Sendable {
@@ -51,6 +53,9 @@ extension PartyBoardBot {
         case let .plateShove(v): return plateShove(v, now: now)
         case let .peaDodge(v): return steer(now: now) { bot in bot.peaDodgeAim(v, now: now) }
         case let .cakeClimb(v): return cakeClimb(v, now: now)
+        case let .lapDash(v): return steer(now: now, steadiness: 0.45) { bot in bot.lapDashAim(v) }
+        case let .icingSplat(v): return icingSplat(v, now: now)
+        case let .kickOff(v): return kickOff(v, now: now)
         case .noodleTug:
             let t = now - mini.seenAt
             guard t <= NoodleTug.seconds, now - mini.lastTapSend >= NoodleTug.batchInterval else { return .wait }
@@ -62,11 +67,12 @@ extension PartyBoardBot {
     // MARK: - Real-time steering
 
     /// Re-aims every `reactionInterval` and sends the stick when it changed (or as a heartbeat).
-    mutating func steer(now: TimeInterval, aim: (inout PartyBoardBot) -> Vec2?) -> BotDecision<PartyBoard.Action> {
+    /// Below 1, `steadiness` has it look oftener and aim truer than it would at something small.
+    mutating func steer(now: TimeInterval, steadiness: Double = 1, aim: (inout PartyBoardBot) -> Vec2?) -> BotDecision<PartyBoard.Action> {
         if now >= mini.nextLookAt {
-            mini.nextLookAt = now + reactionInterval * Double.random(in: 0.8...1.2, using: &rng)
+            mini.nextLookAt = now + reactionInterval * steadiness * Double.random(in: 0.8...1.2, using: &rng)
             if let dir = aim(&self), dir.length > 1e-6 {
-                let wobble = MiniMath.gaussian(&rng, sd: aimError)
+                let wobble = MiniMath.gaussian(&rng, sd: aimError * steadiness)
                 mini.stick = dir.normalized.rotated(by: wobble) * min(1, dir.length) * stickStrength
             } else {
                 mini.stick = .zero
@@ -165,6 +171,92 @@ extension PartyBoardBot {
         }
         if hop { mini.lastDashAt = now }
         return sendStick(now: now, extra: hop ? [.dash] : [])
+    }
+
+    /// Along the track, looking a little way ahead: over to a pepper, round the butter.
+    func lapDashAim(_ v: LapDash.View) -> Vec2? {
+        guard let body = v.bodies.first(where: { $0.id == me }), body.place == 0 else { return nil }
+        let p = Self.point(body.x, body.y), here = LapDash.place(of: p), room = LapDash.width / 2 - LapDash.bodyRadius
+        var off = -room * skill.scaled(weakest: 0, strongest: 0.6)   // the inside is shorter
+        func ahead(_ list: [Int], reach: Double) -> [Double] {
+            stride(from: 0, to: list.count - 1, by: 2).compactMap { k in
+                let at = LapDash.place(of: Self.point(list[k], list[k + 1])), gap = LapDash.along(from: here.s, to: at.s)
+                return gap > -6 && gap < reach ? at.off : nil
+            }
+        }
+        if let pepper = ahead(v.peppers, reach: 90).first, skill.level > 0.3 { off = pepper }
+        for butter in ahead(v.butter, reach: 75) where abs(butter - off) < LapDash.bodyRadius + LapDash.butterRadius + 4 {
+            let clear = LapDash.bodyRadius + LapDash.butterRadius + 5
+            off = butter > 0 ? butter - clear : butter + clear
+        }
+        off = min(max(off, -room), room)
+        return (LapDash.spot(at: here.s + skill.scaled(weakest: 34, strongest: 46), off: off) - p).normalized
+    }
+
+    /// To the nearest patches worth icing, throwing at whoever is in the way or where there is most to gain.
+    mutating func icingSplat(_ v: IcingSplat.View, now: TimeInterval) -> BotDecision<PartyBoard.Action> {
+        guard let body = v.bodies.first(where: { $0.id == me }) else { return .wait }
+        let p = Self.point(body.x, body.y), mark = UInt8(48 + body.side), patches = Array(v.patches.utf8)
+        guard patches.count == IcingSplat.side * IcingSplat.side else { return .wait }
+        func gain(at q: Vec2, reach: Double) -> Double {
+            patches.indices.reduce(0) { sum, k in
+                guard IcingSplat.middle(k).distanceSquared(to: q) < reach * reach, patches[k] != mark else { return sum }
+                // Taking a rival's counts twice.
+                return sum + (patches[k] == 48 ? 1 : 1.5)
+            }
+        }
+        var splat = false
+        if now >= mini.nextLookAt {
+            mini.nextLookAt = now + reactionInterval * Double.random(in: 0.8...1.2, using: &rng)
+            // The best of a ring of ways to go, and not back and forth between them.
+            var best = Vec2.zero, most = -Double.infinity
+            for k in 0..<12 {
+                let way = Vec2(angle: Double(k) / 12 * 2 * .pi), near = p + way * 26, far = p + way * 58
+                guard max(abs(near.x), abs(near.y)) < IcingSplat.half else { continue }
+                let worth = gain(at: near, reach: 20) + gain(at: far, reach: 26) * 0.55 + way.dot(mini.stick) * skill.scaled(weakest: 0.5, strongest: 2.2)
+                if worth > most { (best, most) = (way, worth) }
+            }
+            mini.stick = best.rotated(by: MiniMath.gaussian(&rng, sd: aimError)) * stickStrength
+            if now - mini.lastDashAt > IcingSplat.throwCooldown + skill.scaled(weakest: 1.6, strongest: 0.05), !body.slip {
+                let lands = p + best * IcingSplat.throwLength
+                let rival = v.bodies.contains { $0.side != body.side && Self.point($0.x, $0.y).distance(to: lands) < IcingSplat.dollop }
+                splat = (rival || gain(at: lands, reach: IcingSplat.dollop) > 6) && !skill.blunders(&rng, weakest: 0.4, strongest: 0)
+            }
+        }
+        if splat { mini.lastDashAt = now }
+        return sendStick(now: now, extra: splat ? [.dash] : [])
+    }
+
+    /// Whoever of a side is nearest gets behind the tomato and drives it at the goal; anyone else waits between it and their own.
+    mutating func kickOff(_ v: KickOff.View, now: TimeInterval) -> BotDecision<PartyBoard.Action> {
+        guard let team = v.team(of: me), let body = v.bodies.first(where: { $0.id == me }), v.ball.count == 2 else { return .wait }
+        let p = Self.point(body.x, body.y), ball = Self.point(v.ball[0], v.ball[1]), up = KickOff.way(team)
+        var kick = false
+        if now >= mini.nextLookAt {
+            mini.nextLookAt = now + reactionInterval * 0.6 * Double.random(in: 0.8...1.2, using: &rng)
+            let mates = v.teams[team].filter { $0 != me }.compactMap { id in v.bodies.first { $0.id == id } }.map { Self.point($0.x, $0.y) }
+            // At the middle of the goal, or whichever side of the keeper is open.
+            let mouth = Vec2(skill.blunders(&rng, weakest: 0.5, strongest: 0) ? (p.x > 0 ? 40 : -40) : -ball.x * 0.15, up * (KickOff.halfLength + 6))
+            let shot = (mouth - ball).normalized, touching = KickOff.bodyRadius + KickOff.ballRadius
+            var goal: Vec2
+            if mates.contains(where: { $0.distance(to: ball) + 6 < p.distance(to: ball) }) {
+                goal = Vec2(ball.x * 0.4, ball.y - up * 58)
+                goal.y = min(max(goal.y, -KickOff.halfLength + 16), KickOff.halfLength - 16)
+            } else {
+                let isBehind = (ball - p).normalized.dot(shot) > 0.55
+                goal = isBehind ? ball + shot * 6 : ball - shot * (touching + 8)
+                // Not through the tomato to get behind it.
+                if !isBehind, (ball - p).length < touching + 12 { goal += shot.perpendicular * (shot.perpendicular.dot(p - ball) < 0 ? -22 : 22) }
+                let close = p.distance(to: ball) < touching + KickOff.reach
+                if close, isBehind || (ball.y - p.y) * up > 4, now - mini.lastDashAt > KickOff.cooldown {
+                    kick = !skill.blunders(&rng, weakest: 0.55, strongest: 0.05)
+                }
+            }
+            let way = goal - p
+            mini.stick = way.length > 2 ? way.normalized.rotated(by: MiniMath.gaussian(&rng, sd: aimError * 0.7)) * stickStrength * min(1, way.length / 10) : .zero
+        }
+        if kick { mini.lastDashAt = now }
+        return sendStick(now: now, extra: kick ? [.dash] : [])
     }
 
     mutating func peaDodgeAim(_ v: PeaDodge.View, now: TimeInterval) -> Vec2? {
