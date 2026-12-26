@@ -4,7 +4,7 @@ import simd
 #endif
 
 /// The body's triangles, in the figure's frame, standing in the `rest` pose: shirt, arms and hands, jeans, sneakers, and
-/// the mark on the chest. Moved from there by the bones (`skinned`).
+/// the mark on the chest. Moved from there by the bones (`Bend`).
 extension TinyPerson {
 
     /// The clothes and skin of the body as fields in the rest pose, which its triangles are laid on and its shading is

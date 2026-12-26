@@ -408,8 +408,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     `TinyPerson.settle` rests a slide or a dive on the ground.
   - **Faces.** Eyes, brows, mouth and cheeks are painted by `TinyPaint`. They have to show on every skin tone with a head
     about 40 pixels tall (`TinyPersonFaceTests`), so the darkest skins get paler rims round the eyes, brows and lips.
-  - **Budget.** Two draws a person (a skinned body and a head, one more with a mitt), one material with one painted texture
-    (512 a side in a game, 1024 in the avatar maker), at most 9,500 triangles in a game. Soft shading is baked into the
+  - **Budget.** Two draws a person (a body and a head, one more with a mitt), one material with one painted texture
+    (512 a side in a game, 1024 in the avatar maker), at most 9,500 triangles in a game. The app bends the body itself
+    (`TinyPerson.Bend` into a `LowLevelMesh`): RealityKit's own skinning makes the main thread wait for the GPU every frame. Soft shading is baked into the
     texture's cells, so they look rounded on the low tier too. Judge changes in the CI pictures (`tiny-people`, `tiny-hair`,
     `tiny-poses` and the games themselves).
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,

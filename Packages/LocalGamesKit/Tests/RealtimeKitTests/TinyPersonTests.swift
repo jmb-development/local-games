@@ -142,7 +142,7 @@ class TinyPersonTests: XCTestCase {
     }
 
     /// Bent for the rest pose and back, the mesh is itself; mirrored, a pose is the other side's.
-    func testSkinningStartsFromTheRestPose() {
+    func testBendingStartsFromTheRestPose() {
         let model = TinyPerson.model(.init(AvatarLook()), .game), same = model.posed(TinyPerson.rest)
         for i in model.body.positions.indices {
             XCTAssertLessThan(simd_distance(model.body.positions[i], same.positions[i]), 1e-3)
@@ -154,6 +154,48 @@ class TinyPersonTests: XCTestCase {
         let pose = TinyPerson.pose(drive), mirrored = pose.mirrored
         XCTAssertLessThan(simd_distance(mirrored.handLeft, pose.handRight * SIMD3(1, 1, -1)), 1e-4)
         XCTAssertLessThan(simd_distance(mirrored.mirrored.head.position, pose.head.position), 1e-4)
+    }
+
+    /// What a phone draws (`Bend`) is the same triangles as `posed`, which the pictures and the other tests look at, and
+    /// stays in the box RealityKit is told about.
+    func testBendIsThePosedMesh() {
+        var reach = ToyFigure.Drive(), run = ToyFigure.Drive(), low = ToyFigure.Drive()
+        reach.hand = [1.4, 4.6, 1.4]
+        reach.touch = [1, 1]
+        reach.twist = 0.6
+        run.run = 1
+        run.stride = 1.1
+        low.crouch = 1.2
+        low.lean = 0.9
+        let poses = [TinyPerson.rest, TinyPerson.standing] + [reach, run, low].map { TinyPerson.pose(game: $0) }
+        for (look, detail) in [(AvatarLook(shirt: 5, build: 2), TinyPerson.Detail.game), (AvatarLook(hair: 3), .close)] {
+            let model = TinyPerson.model(.init(look), detail), bend = TinyPerson.Bend(model.body)
+            XCTAssertEqual(bend.count, model.body.positions.count)
+            XCTAssertEqual(bend.indices.count, model.body.indices.count)
+            XCTAssertLessThan(bend.runs.count, 60, "too many small runs to be quick")
+            XCTAssertEqual(bend.runs.map(\.count).reduce(0, +), bend.count)
+            for (i, pose) in poses.enumerated() {
+                let posed = model.posed(pose)
+                var places = [Float](repeating: .nan, count: bend.count * 3), facings = places
+                bend.places(in: pose, into: &places)
+                bend.facings(in: pose, into: &facings)
+                var apart: Float = 0, turned: Float = 1, uv: Float = 0, out: Float = 0
+                for (new, old) in zip(bend.indices, model.body.indices) {
+                    let n = Int(new), o = Int(old)
+                    let p = P(places[n * 3], places[n * 3 + 1], places[n * 3 + 2])
+                    let f = P(facings[n * 3], facings[n * 3 + 1], facings[n * 3 + 2])
+                    apart = max(apart, simd_distance(p, posed.positions[o]))
+                    turned = min(turned, simd_dot(simd_normalize(f), posed.normals[o]))
+                    uv = max(uv, simd_length(bend.uvs[n] - model.body.uvs[o]))
+                    out = max(out, (TinyPerson.Bend.reach.min - p).max(), (p - TinyPerson.Bend.reach.max).max())
+                }
+                XCTAssertFalse(places.contains { $0.isNaN } || facings.contains { $0.isNaN }, "pose \(i)")
+                XCTAssertLessThan(apart, 1e-3, "pose \(i)")
+                XCTAssertGreaterThan(turned, 0.999, "pose \(i)")
+                XCTAssertEqual(uv, 0, "pose \(i)")
+                XCTAssertLessThanOrEqual(out, 0, "pose \(i)")
+            }
+        }
     }
 
     /// A breath too small to see isn't posed again; a step is.

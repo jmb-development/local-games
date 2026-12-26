@@ -9,7 +9,7 @@ import GameCore
 /// - `-LGDebugScreen tiny-people`: six different ones up close, as the avatar maker will show them
 /// - `-LGDebugScreen tiny-hair`: every cut of hair, as light and as small as the games draw them
 /// - `-LGDebugScreen tiny-poses`: standing, running, batting and waving at a game's size and angle; the front row bent by
-///   the phone's own skinning, the back row bent the same way by `TinyPerson.Model.posed`, so the two rows should match
+///   `TinyPersonRig` as in a game, the back row built bent by `TinyPerson.Model.posed`, so the two rows should match
 struct TinyPeopleSheet: View {
     enum Page: String, Identifiable {
         case people = "tiny-people", hair = "tiny-hair", poses = "tiny-poses"
@@ -124,17 +124,17 @@ struct TinyPeopleSheet: View {
             let look = six[i + 1], person = TinyPerson.Person(look, teamCap: i == 2, mark: nil), pose = TinyPerson.pose(drive)
             let colours = TinyPaint.Colours.person(look, paint: AvatarPalettes.shirt(look.shirt))
             let z = (1.5 - Float(i)) * 3.6
-            let skinned = TinyPersonLook.figure(person, colours: colours, detail: .game)
-            skinned.position = [3.5, 0, z]
-            skinned.orientation = simd_quatf(angle: 0.5, axis: [0, 1, 0])
-            TinyPersonRig(skinned).apply(pose)
-            skinned.addChild(KitchenProps.contactShadow(radius: 1.7))
-            root.addChild(skinned)
+            let moved = TinyPersonLook.figure(person, colours: colours, detail: .game)
+            moved.position = [3.5, 0, z]
+            moved.orientation = simd_quatf(angle: 0.5, axis: [0, 1, 0])
+            TinyPersonRig(moved).apply(pose)
+            moved.addChild(KitchenProps.contactShadow(radius: 1.7))
+            root.addChild(moved)
             let model = TinyPerson.model(person, .game)
-            let bent = ModelEntity(mesh: TinyPersonLook.resource(model.posed(pose), skinned: false) ?? .generateSphere(radius: 1),
+            let bent = ModelEntity(mesh: TinyPersonLook.resource(model.posed(pose)) ?? .generateSphere(radius: 1),
                                    materials: [TinyPersonLook.material(look, colours, light: model.faceLight, .game, key: "poses-\(i)")])
             bent.position = [-3.5, 0, z]
-            bent.orientation = skinned.orientation
+            bent.orientation = moved.orientation
             bent.addChild(KitchenProps.contactShadow(radius: 1.7))
             root.addChild(bent)
         }

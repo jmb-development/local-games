@@ -1,18 +1,25 @@
 #if os(iOS)
 import Foundation
 import GameCore
+import Metal
 import RealityKit
 import RealtimeKit
 import UIKit
 import simd
 
-/// The tiny people (`TinyPerson`, RealtimeKit) in RealityKit: a skinned body and a head, in one material with one painted
+/// The tiny people (`TinyPerson`, RealtimeKit) in RealityKit: a body that bends and a head, in one material with one painted
 /// texture (`TinyPaint`), so two draws a person. Built once for each look and set of colours, then cloned: clones share
-/// meshes and material, and are posed by `TinyPersonRig`.
+/// everything but the triangles of the body (`TinyPersonBody`), which `TinyPersonRig` bends.
 @MainActor
 public enum TinyPersonLook {
-    private static var figures: [String: Entity] = [:]
-    private static var meshes: [String: (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)] = [:]
+    private static var figures: [String: Prototype] = [:]
+    /// A person to clone, whose "skin" gets its own triangles in each clone.
+    private struct Prototype {
+        var figure: Entity
+        var body: TinyPerson.Bend
+        var material: any RealityKit.Material
+    }
+    private static var meshes: [String: (body: TinyPerson.Bend, head: MeshResource, light: TinyPaint.FaceLight)] = [:]
     private static var materials: [String: any RealityKit.Material] = [:]
     private static var values: [String: TextureResource] = [:]
     private static var mitts: [String: MeshResource] = [:]
@@ -44,7 +51,7 @@ public enum TinyPersonLook {
     }
 
     /// The person of `request`, standing on y = 0 and facing +X, as light as the games draw them. The returned entity
-    /// ("figure") holds one child, "body" (lean, bob and tip that; it carries the scale), which holds the skinned mesh
+    /// ("figure") holds one child, "body" (lean, bob and tip that; it carries the scale), which holds the body
     /// ("skin"), "head" and, in a kit with one, the oven "mitt"; `TinyPersonRig` moves them.
     public static func figure(_ request: Request) -> Entity {
         let figure = figure(request.kit.person(request.look), colours: request.kit.colours(request.look), detail: request.detail,
@@ -102,20 +109,20 @@ public enum TinyPersonLook {
     private static func mitt(_ side: ToyFigure.Side) -> MeshResource? {
         let key = "\(side)"
         if let hit = mitts[key] { return hit }
-        mitts[key] = resource(TinyPerson.mitt(side, .game), skinned: false)
+        mitts[key] = resource(TinyPerson.mitt(side, .game))
         return mitts[key]
     }
 
     // MARK: Building
 
     /// `person` in `colours`, standing on y = 0 and facing +X, drawn at `scale`. The returned entity ("figure") holds one
-    /// child, "body" (lean, bob and tip that; it carries `scale`), which holds the skinned mesh ("skin") and "head".
+    /// child, "body" (lean, bob and tip that; it carries `scale`), which holds the body ("skin") and "head".
     static func figure(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
                        scale: Float = 1) -> Entity {
         let (shape, paint) = keys(person, colours, detail), key = "\(paint)-\(scale)"
         if let proto = figures[key] {
             use(key, detail)
-            return proto.clone(recursive: true)
+            return copy(proto)
         }
         let root = Entity(), body = Entity()
         root.name = "figure"
@@ -124,7 +131,7 @@ public enum TinyPersonLook {
         root.addChild(body)
         guard let mesh = mesh(person, detail, key: shape) else { return root }
         let look = material(person.look, colours, light: mesh.light, detail, key: paint)
-        let skin = ModelEntity(mesh: mesh.body, materials: [look])
+        let skin = ModelEntity()
         skin.name = "skin"
         let head = ModelEntity(mesh: mesh.head, materials: [look])
         head.name = "head"
@@ -132,8 +139,8 @@ public enum TinyPersonLook {
             part.components.set(DynamicLightShadowComponent(castsShadow: true))
             body.addChild(part)
         }
-        TinyPersonRig(root).apply(TinyPerson.standing)
-        figures[key] = root
+        let proto = Prototype(figure: root, body: mesh.body, material: look)
+        figures[key] = proto
         made[detail, default: []].append((key, shape, paint))
         if made[detail]!.count > most(detail) {
             let old = made[detail]!.removeFirst()
@@ -141,7 +148,18 @@ public enum TinyPersonLook {
             if !made[detail]!.contains(where: { $0.paint == old.paint }) { materials[old.paint] = nil }
             if !made[detail]!.contains(where: { $0.shape == old.shape }) { meshes[old.shape] = nil }
         }
-        return root.clone(recursive: true)
+        return copy(proto)
+    }
+
+    /// A person of their own from `proto`, standing at ease.
+    private static func copy(_ proto: Prototype) -> Entity {
+        let figure = proto.figure.clone(recursive: true)
+        if let skin = figure.findEntity(named: "skin") as? ModelEntity, let body = TinyPersonBody(proto.body) {
+            skin.model = ModelComponent(mesh: body.resource, materials: [proto.material])
+            skin.components.set(body)
+        }
+        TinyPersonRig(figure).apply(TinyPerson.standing)
+        return figure
     }
 
     /// `figure`, its triangles and its texture's pixels worked out off the main thread, so a screen that changes a look at
@@ -165,12 +183,12 @@ public enum TinyPersonLook {
     private static func build(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours, _ detail: TinyPerson.Detail,
                               shape: String, paint: String) async {
         let light = meshes[shape]?.light
-        let (model, bitmap) = await Task.detached(priority: .userInitiated) {
+        let (model, body, bitmap) = await Task.detached(priority: .userInitiated) {
             let model = light == nil ? TinyPerson.model(person, detail) : nil
-            return (model, TinyPaint.bitmap(person.look, colours, light: light ?? model?.faceLight ?? .open,
+            return (model, model.map { TinyPerson.Bend($0.body) }, TinyPaint.bitmap(person.look, colours, light: light ?? model?.faceLight ?? .open,
                                             size: textureSize(detail)))
         }.value
-        if let model, meshes[shape] == nil { keep(model, key: shape) }
+        if let model, let body, meshes[shape] == nil { keep(model, body, key: shape) }
         if materials[paint] == nil { _ = material(bitmap, key: paint) }
     }
 
@@ -186,23 +204,20 @@ public enum TinyPersonLook {
     }
 
     private static func mesh(_ person: TinyPerson.Person, _ detail: TinyPerson.Detail,
-                             key: String) -> (body: MeshResource, head: MeshResource, light: TinyPaint.FaceLight)? {
+                             key: String) -> (body: TinyPerson.Bend, head: MeshResource, light: TinyPaint.FaceLight)? {
         if let hit = meshes[key] { return hit }
-        keep(TinyPerson.model(person, detail), key: key)
+        let model = TinyPerson.model(person, detail)
+        keep(model, TinyPerson.Bend(model.body), key: key)
         return meshes[key]
     }
 
-    private static func keep(_ model: TinyPerson.Model, key: String) {
-        guard let body = resource(model.body, skinned: true), let head = resource(model.head, skinned: false) else { return }
+    private static func keep(_ model: TinyPerson.Model, _ body: TinyPerson.Bend, key: String) {
+        guard let head = resource(model.head) else { return }
         meshes[key] = (body, head, model.faceLight)
     }
 
-    /// The skeleton's joints: one that never moves, so that every bone's place is given in the figure's own frame, and
-    /// then the bones.
-    static let jointNames = ["root"] + TinyPerson.Bone.allCases.map(\.name)
-
-    /// `mesh` for RealityKit; `skinned`, every vertex following its two bones.
-    static func resource(_ mesh: TinyMesh, skinned: Bool) -> MeshResource? {
+    /// `mesh` for RealityKit, for a part that keeps its shape.
+    static func resource(_ mesh: TinyMesh) -> MeshResource? {
         guard !mesh.positions.isEmpty, !mesh.indices.isEmpty else { return nil }
         var part = MeshResource.Part(id: "part", materialIndex: 0)
         part.positions = MeshBuffers.Positions(mesh.positions)
@@ -210,25 +225,6 @@ public enum TinyPersonLook {
         part.textureCoordinates = MeshBuffers.TextureCoordinates(mesh.uvs)
         part.triangleIndices = MeshBuffers.TriangleIndices(mesh.indices)
         var contents = MeshResource.Contents()
-        if skinned {
-            let rest = [Transform.identity] + TinyPerson.Bone.allCases.map { Transform(TinyPerson.rest[$0]) }
-            let parents: [Int?] = [nil] + TinyPerson.Bone.allCases.map { _ -> Int? in 0 }
-            guard let skeleton = MeshResource.Skeleton(id: "bones", jointNames: jointNames,
-                                                       inverseBindPoseMatrices: rest.map(\.matrix.inverse),
-                                                       restPoseTransforms: rest,
-                                                       parentIndices: parents)
-            else { return nil }
-            contents.skeletons = [skeleton]
-            part.skeletonID = skeleton.id
-            var influences: [MeshJointInfluence] = []
-            influences.reserveCapacity(mesh.positions.count * 2)
-            for (bones, weight) in zip(mesh.bones, mesh.weights) {
-                influences.append(MeshJointInfluence(jointIndex: Int(bones.x) + 1, weight: weight))
-                influences.append(MeshJointInfluence(jointIndex: Int(bones.y) + 1, weight: 1 - weight))
-            }
-            part.jointInfluences = MeshResource.JointInfluences(influences: MeshBuffers.JointInfluences(influences),
-                                                                influencesPerVertex: 2)
-        }
         contents.models = [MeshResource.Model(id: "model", parts: [part])]
         contents.instances = [MeshResource.Instance(id: "instance", model: "model")]
         return try? MeshResource.generate(from: contents)
@@ -297,10 +293,63 @@ public enum TinyPersonLook {
     }
 }
 
+/// One tiny person's body: triangles of their own, bent by the app (`TinyPerson.Bend`) straight into the memory the GPU reads.
+struct TinyPersonBody: Component {
+    let bend: TinyPerson.Bend
+    let mesh: LowLevelMesh
+    let resource: MeshResource
+
+    /// Which of the mesh's buffers holds what. The first two are new in every pose, the texture coordinates never change.
+    private enum Buffer { static let places = 0, facings = 1, uvs = 2 }
+
+    /// Nothing is drawn right until the first `apply`.
+    @MainActor
+    init?(_ bend: TinyPerson.Bend) {
+        guard bend.count > 0, !bend.indices.isEmpty else { return nil }
+        let three = 3 * MemoryLayout<Float>.stride
+        let shape = LowLevelMesh.Descriptor(
+            vertexCapacity: bend.count,
+            vertexAttributes: [
+                .init(semantic: .position, format: .float3, layoutIndex: Buffer.places, offset: 0),
+                .init(semantic: .normal, format: .float3, layoutIndex: Buffer.facings, offset: 0),
+                .init(semantic: .uv0, format: .float2, layoutIndex: Buffer.uvs, offset: 0),
+            ],
+            vertexLayouts: [
+                .init(bufferIndex: Buffer.places, bufferStride: three),
+                .init(bufferIndex: Buffer.facings, bufferStride: three),
+                .init(bufferIndex: Buffer.uvs, bufferStride: MemoryLayout<SIMD2<Float>>.stride),
+            ],
+            indexCapacity: bend.indices.count,
+            indexType: .uint32)
+        guard let mesh = try? LowLevelMesh(descriptor: shape) else { return nil }
+        mesh.replaceUnsafeMutableBytes(bufferIndex: Buffer.uvs) { out in bend.uvs.withUnsafeBytes { out.copyMemory(from: $0) } }
+        mesh.replaceUnsafeMutableIndices { out in bend.indices.withUnsafeBytes { out.copyMemory(from: $0) } }
+        let reach = TinyPerson.Bend.reach
+        mesh.parts.replaceAll([LowLevelMesh.Part(indexCount: bend.indices.count, topology: .triangle,
+                                                 bounds: BoundingBox(min: reach.min, max: reach.max))])
+        guard let resource = try? MeshResource(from: mesh) else { return nil }
+        self.bend = bend
+        self.mesh = mesh
+        self.resource = resource
+    }
+
+    @MainActor
+    func apply(_ pose: TinyPerson.Pose) {
+        mesh.replaceUnsafeMutableBytes(bufferIndex: Buffer.places) { out in
+            guard let out = out.bindMemory(to: Float.self).baseAddress else { return }
+            bend.places(in: pose, into: out)
+        }
+        mesh.replaceUnsafeMutableBytes(bufferIndex: Buffer.facings) { out in
+            guard let out = out.bindMemory(to: Float.self).baseAddress else { return }
+            bend.facings(in: pose, into: out)
+        }
+    }
+}
+
 /// One tiny person's moving parts, found once when it is placed, then set every frame from a `TinyPerson.Pose`.
 @MainActor
 public struct TinyPersonRig {
-    private let skin: ModelEntity?
+    private let body: TinyPersonBody?
     private let head: Entity?
     private let mitt: Entity?
     private let mittBone: TinyPerson.Bone
@@ -309,20 +358,20 @@ public struct TinyPersonRig {
     private let shown = Shown()
 
     public init(_ figure: Entity) {
-        skin = figure.findEntity(named: "skin") as? ModelEntity
+        body = figure.findEntity(named: "skin")?.components[TinyPersonBody.self]
         head = figure.findEntity(named: "head")
         let left = figure.findEntity(named: "mittLeft")
         mitt = left ?? figure.findEntity(named: "mittRight")
         mittBone = left == nil ? .foreRight : .foreLeft
     }
 
-    /// Bends the body to `pose` and turns the head. Every new pose costs RealityKit fresh memory for the skinning, so one that
-    /// nobody could tell from the last (someone breathing) is left until it adds up.
+    /// Bends the body to `pose` and turns the head. Every new pose is a few thousand vertices to work out and hand over, so one
+    /// that nobody could tell from the last (someone breathing) is left until it adds up.
     public func apply(_ pose: TinyPerson.Pose) {
         if let last = shown.pose, last.looksLike(pose) { return }
         shown.pose = pose
         head?.transform = Transform(pose.head)
-        skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map { Self.transform($0, pose) }
+        body?.apply(pose)
         mitt?.transform = Self.transform(mittBone, pose)
     }
 
