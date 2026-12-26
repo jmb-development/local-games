@@ -55,9 +55,6 @@ screens=(
 # <name>=<-LGDebugScreen value> <seconds of the match to play> <graphics tier, GraphicsTier.name>
 measures=(
   "measure-racing=watch:racing 120 high"
-  "measure-racing-cold=watch:racing 45 high -KTGNoWarmUp YES"
-  "measure-racing-2=watch:racing 45 high"
-  "measure-racing-cold-2=watch:racing 45 high -KTGNoWarmUp YES"
   "measure-racing-12=watch:racing 60 standard"   # what an iPhone 12 draws
   "measure-baseball=watch:baseball 120 high"
   "measure-party-board=watch:party-board 300 high"
@@ -252,7 +249,7 @@ measure() {
   restart || return
   if [ "$device" = ipad ] && [[ "$target" =~ $landscape ]]; then turn landscapeLeft; fi
   tries=0
-  launch "$1" "" -KTGGraphicsTier "$3" "${@:4}" || return
+  launch "$1" "" -KTGGraphicsTier "$3" || return
   began=$SECONDS last=$(date +%s)
   while [ "$(clock)" -lt "$2" ] && running "$pid" && [ $((SECONDS - began)) -lt "$measures_within" ]; do
     sleep 20
@@ -271,8 +268,8 @@ measure() {
 if [[ "$only" == measure* ]]; then
   for entry in "${measures[@]}"; do
     [[ "${entry%%=*}" =~ $only ]] || continue
-    read -r target seconds tier more <<<"${entry#*=}"
-    measure "${entry%%=*}" "$seconds" "$tier" $more
+    read -r target seconds tier <<<"${entry#*=}"
+    measure "${entry%%=*}" "$seconds" "$tier"
   done
   screens=()
 fi
