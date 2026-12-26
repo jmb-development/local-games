@@ -254,7 +254,7 @@ launch() {
 visit() {
   local screen=$1 waiting from shot at name holds=
   for shot in $shots; do holds="$holds ${shot%%=*}"; done
-  launch "$screen" "$holds" || return
+  launch "$screen" "$holds" ${plain:+-KTGGraphicsTier low} || return
   for shot in $shots; do
     at=${shot%%=*} name=$screen
     case "$shot" in *=*) name="$screen-${shot#*=}" ;; esac
@@ -320,10 +320,15 @@ for entry in ${screens[@]+"${screens[@]}"}; do
       turn portrait; turned=no
     fi
   fi
-  tries=2
+  tries=2 plain=""
   visit "$screen"
   while [ $? -eq 3 ]; do
     tries=$((tries - 1)) retries=$((retries - 1))
+    # What stops the driver is drawing the detailed surfaces, so the last try goes without them (docs/SCREENSHOTS.md).
+    if [ "$tries" -eq 0 ] || [ "$retries" -eq 0 ]; then
+      plain=yes
+      note "$screen: the last try is at the low graphics level (plain surfaces, no shadows, fewer props), so don't judge its look by it"
+    fi
     restart && visit "$screen"
   done
 done
