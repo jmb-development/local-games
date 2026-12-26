@@ -37,7 +37,20 @@ gh api -X POST repos/jmb-development/local-games/actions/workflows/screens.yml/d
   -f ref=<your branch> -f 'inputs[screens]=racing|home'
 ```
 
-On a Mac, take them yourself: build the app for the simulator in Debug, then
+## When the simulator stops the app
+
+CI's simulators now and then stop an app that draws 3D: the simulator's graphics driver (`MTLSimDriver`, "ended by METAL")
+loses the process it draws in. That driver isn't on a phone. The run restarts the simulator, takes that screen again, up to
+twice, and leaves a `NOTE`. Any other crash is a `PROBLEM`, and so is a third stop in a row. The run's log has every crash
+report in short, and how much memory the app used for each picture.
+
+To see how much memory whole matches use, run it with the pattern `measure` (or `measure-racing`). It takes no pictures. A
+simulator draws in a process beside the app, so add the two up. It is only near what a phone uses: Xcode's memory gauge
+with the app on a phone is the real number.
+
+## On a Mac
+
+Build the app for the simulator in Debug, then
 `scripts/ci-screenshots.sh <path to LocalGames.app> <folder> iphone 'racing|home'`.
 
 ## What a picture can't tell you
