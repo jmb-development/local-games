@@ -4,40 +4,11 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Colours of the kitchen table, from the shared kitchen palette (fixed: tables do not go dark).
+/// Colours the HUD borrows from the table (fixed: tables do not go dark).
 enum PartyColors {
-    static let tableLight = KitchenPalette.woodLight.color
-    static let tableDark = KitchenPalette.woodDark.color
     static let crumb = KitchenPalette.crust.color
-    /// The Golden Spoon and winners: the app's butter accent.
+    /// The golden spoon and winners: the app's butter accent.
     static let gold = DesignTokens.Accent.butter.light.color
-    static let cloth = KitchenPalette.linen.color
-    static let placemat = Color(paletteIndex: 6)
-    static let placemat2 = Color(paletteIndex: 7)
-
-    /// Colour of a board space.
-    static func space(_ kind: SpaceKind, ingredient: Ingredient?) -> Color {
-        switch kind {
-        case .start: return .white
-        case .crumbs, .sugarCube, .sugarBowl: return Color(paletteIndex: 2)
-        case .spill: return Color(paletteIndex: 0)
-        case .ingredient: return Color(paletteIndex: ingredient?.paletteIndex ?? 3)
-        case .fortune: return Color(paletteIndex: 4)
-        case .lazySusan: return Color(paletteIndex: 6)
-        case .duel: return Color(paletteIndex: 1)
-        case .toaster: return Color(paletteIndex: 5)
-        case .tipJar: return gold
-        }
-    }
-
-    static func tone(_ tone: PartyBoard.Tone) -> Color {
-        switch tone {
-        case .good: return Color(paletteIndex: 2)
-        case .bad: return Color(paletteIndex: 0)
-        case .neutral: return Color(paletteIndex: 1)
-        case .spoon: return gold
-        }
-    }
 }
 
 /// The Golden Spoon, drawn (SF Symbols has no spoon): an oval bowl on a slim handle.
@@ -93,49 +64,6 @@ struct ScorePair: View {
     }
 }
 
-/// The top strip: every player's character, spoons and crumbs, with a glow on whose turn it is.
-struct PartyStrip: View {
-    let seats: [PartyBoard.SeatView]
-    let players: [PlayerInfo]
-    let turn: PlayerID?
-    let me: PlayerID
-
-    var body: some View {
-        let compact = seats.count > 4
-        HStack(alignment: .top, spacing: compact ? 4 : 10) {
-            ForEach(seats) { seat in
-                let player = partyPlayer(seat.id, in: players)
-                VStack(spacing: 3) {
-                    PlayerAvatarView(player: player, size: compact ? 38 : 46, isHighlighted: seat.id == turn)
-                        .scaleEffect(seat.id == turn ? 1.08 : 1)
-                    Text(seat.id == me ? "You" : player.name)
-                        .font(.caption2.weight(seat.id == turn ? .heavy : .semibold))
-                        .lineLimit(1)
-                        .frame(maxWidth: compact ? 56 : 72)
-                    ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: compact)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(player: player).opacity(0.18), in: .capsule)
-                }
-                .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .fontDesign(.rounded)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .animation(.snappy, value: turn)
-        .animation(.snappy, value: seats)
-    }
-}
-
-/// Seconds since a minigame went live on this phone (what `Action.mark`/`.answer` report).
-struct MiniClock {
-    let start: Double
-    static func uptime() -> Double { ProcessInfo.processInfo.systemUptime }
-    func elapsed() -> Double { max(0, Self.uptime() - start) }
-}
-
 /// Throttles stick input to about 20 sends a second, numbering each send. A change that arrives inside the
 /// throttle window isn't dropped: it is held and sent when the window closes (a trailing send), so the host
 /// always ends up with the stick's latest position. Starting to move and coming back to rest always go at once,
@@ -143,6 +71,7 @@ struct MiniClock {
 @MainActor
 final class StickSender {
     static let interval = 0.045
+    private static func uptime() -> Double { ProcessInfo.processInfo.systemUptime }
     private var seq = 0
     private var lastSent: Double = 0
     private var last: (Double, Double) = (0, 0)
@@ -153,7 +82,7 @@ final class StickSender {
 
     func send(x: Double, y: Double, force: Bool = false, _ out: @escaping (PartyBoard.Action) -> Void) {
         self.out = out
-        let now = MiniClock.uptime()
+        let now = Self.uptime()
         let changed = PartyStick.needsSend(x: x, y: y, lastX: last.0, lastY: last.1)
         guard force || changed else {
             pending = nil   // back where the host already is
@@ -176,7 +105,7 @@ final class StickSender {
     private func flushPending() {
         trailing = nil
         guard let p = pending else { return }
-        emit(p.0, p.1, at: MiniClock.uptime())
+        emit(p.0, p.1, at: Self.uptime())
     }
 
     private func emit(_ x: Double, _ y: Double, at now: Double) {
@@ -187,55 +116,6 @@ final class StickSender {
         lastSent = now
         last = (x, y)
         out?(.stick(x: x, y: y, seq: seq))
-    }
-}
-
-/// A compact row of everyone in a minigame: each character lights up (with a tick) once that player is done,
-/// so the table sees who is still thinking. `labels` adds a little progress tag under a face ("2/3").
-struct DoneStrip: View {
-    /// The players in the minigame, in seat order.
-    let ids: [PlayerID]
-    let done: Set<PlayerID>
-    let players: [PlayerInfo]
-    let me: PlayerID
-    var labels: [PlayerID: String] = [:]
-
-    var body: some View {
-        let compact = ids.count > 4
-        HStack(spacing: compact ? 6 : 10) {
-            ForEach(ids, id: \.self) { id in
-                let player = partyPlayer(id, in: players)
-                let isDone = done.contains(id)
-                VStack(spacing: 2) {
-                    PlayerAvatarView(player: player, size: compact ? 28 : 32, isHighlighted: id == me && !isDone)
-                        .saturation(isDone ? 1 : 0.15)
-                        .opacity(isDone ? 1 : 0.55)
-                        .scaleEffect(isDone ? 1 : 0.88)
-                        .overlay(alignment: .bottomTrailing) {
-                            if isDone {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: compact ? 12 : 14, weight: .bold))
-                                    .foregroundStyle(KitchenPalette.chalk.color, AppTheme.Accent.sage)
-                                    .offset(x: 3, y: 3)
-                                    .transition(.scale.combined(with: .opacity))
-                            }
-                        }
-                    if let label = labels[id] {
-                        Text(label)
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(AppTheme.Ink.secondary)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(id == me ? "You" : player.name): \(isDone ? "done" : "still playing")"))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: done)
-        .fontDesign(.rounded)
     }
 }
 

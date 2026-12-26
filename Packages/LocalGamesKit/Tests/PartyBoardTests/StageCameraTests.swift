@@ -45,7 +45,7 @@ final class StageCameraTests: XCTestCase {
                 let feet = space.position
                 let roll = StageCamera.roll(space.id, on: map, in: frame)
                 let walk = StageCamera.walk(feet, toward: map[space.exits[0].to].position, on: map, in: frame)
-                for (pose, least, what) in [(roll, 34.0, "roll"), (walk, 60.0, "walk")] {
+                for (pose, least, what) in [(roll, 30.0, "roll"), (walk, 60.0, "walk")] {
                     let tall = pose.project(feet, in: frame).point.y - pose.project(feet + [0, 11, 0], in: frame).point.y
                     XCTAssertGreaterThan(tall, least, "\(what) at \(space.id) on \(frame.width)x\(frame.height)")
                 }

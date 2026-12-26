@@ -74,6 +74,12 @@ public struct BoardMap: Sendable, Identifiable {
         }
     }
 
+    /// What a way at a fork is called.
+    public struct Sign: Sendable, Hashable {
+        public let title: String
+        public let symbol: String
+    }
+
     public let id: String
     public let name: String
     public let spaces: [Space]
@@ -82,6 +88,8 @@ public struct BoardMap: Sendable, Identifiable {
     public let shops: [Stop]
     public let thieves: [Stop]
     public let trick: Trick
+    /// The ways at forks, by the space each starts with.
+    public let signs: [Int: Sign]
     /// The middle and half size (x, z) of what the whole-map shot holds.
     public let centre: SIMD3<Double>
     public let half: SIMD2<Double>

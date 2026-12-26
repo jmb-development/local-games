@@ -36,6 +36,7 @@ struct StagePerson {
     private var landedAt: Double?
     private var depth = StageBounce.land
     private var phase: Double
+    private var stride = 0.0
 
     init(_ player: PlayerInfo, at position: SIMD3<Double>) {
         self.position = position
@@ -161,9 +162,17 @@ struct StagePerson {
                 drive.look = Float(sin(time * 1.3)) * 0.3
             }
         }
+        draw(drive, at: time, dt: dt, turnTo: turnTo, height: height, lean: lean,
+             lookUp: isUp || slides ? 0.12 : mood == .sulking ? 0.02 : Self.lookUp, isMarked: isTurn)
+    }
+
+    /// Puts the figure in `drive`'s pose at `position`: turned toward `turnTo`, stretched to `height`, leaning into it, and
+    /// the ring at their feet bigger when they are `isMarked`.
+    private mutating func draw(_ drive: ToyFigure.Drive, at time: Double, dt: Double, turnTo: Double, height: Double = 1, lean: Double = 0,
+                               lookUp: Float, isMarked: Bool) {
         if var s = state {
             let yaw = s.turn(toward: Float(turnTo), delta: Float(dt), most: 14)
-            pose(drive, &s, lookUp: isUp || slides ? 0.12 : mood == .sulking ? 0.02 : Self.lookUp)
+            pose(drive, &s, lookUp: lookUp)
             state = s
             let width = Float(StageBounce.width(forHeight: height))
             body.scale = [width, Float(height), width]
@@ -174,9 +183,79 @@ struct StagePerson {
         shadow.position.y = 0.06 - lift
         KitchenProps.settleContactShadow(shadow, height: lift, unit: 1)
         ring.position.y = 0.1 - lift
-        let wide = isTurn ? 1.25 + 0.06 * Float(sin(time * 5)) : 1
+        let wide = isMarked ? 1.25 + 0.06 * Float(sin(time * 5)) : 1
         ring.scale = [wide, 1, wide]
         if butter.isEnabled { butter.position = [0, 13.4 + Float(sin(time * 3 + phase)) * 0.4, 0] }
+    }
+
+    /// How someone in a minigame is doing.
+    enum Going: Equatable {
+        case running, ramming, dazed, cheering, sulking
+        /// Pulling on a rope, leaning back this hard (0…1): with the rope on their left or right.
+        case pulling(Double, ropeLeft: Bool)
+        /// Off the edge or out of hearts, since this long.
+        case gone(Double)
+    }
+
+    /// How much bigger people are in a minigame than on the board: fewer things to see, further off.
+    static let arenaScale: Float = 1.35
+
+    /// Draws them in a minigame, at `spot` and moving at `velocity` (scene units a second).
+    mutating func run(time: Double, dt: Double, at spot: SIMD3<Double>, velocity: SIMD2<Double>, facing: Double, going: Going, isMe: Bool) {
+        position = spot
+        ground = 0
+        root.scale = .init(repeating: Self.arenaScale)
+        let speed = (velocity.x * velocity.x + velocity.y * velocity.y).squareRoot()
+        var turnTo = speed > 2 ? atan2(-velocity.y, velocity.x) : facing, lean = 0.0, lookUp = Self.lookUp
+        var drive = ToyFigure.Drive()
+        // Feet keep up with the ground: about 12 units a stride.
+        stride += speed * dt * 0.52
+        drive.run = Float(min(speed / 16, 1))
+        drive.stride = Float(stride)
+        var isShown = true
+        switch going {
+        case .running: lean = min(speed / 31, 1) * 0.12
+        case .ramming:
+            lean = 0.42
+            drive.glove = [1.5, 3.6, -0.6]
+            drive.hand = [1.5, 3.6, 0.6]
+            lookUp = 0.2
+        case .dazed:
+            isShown = Int(time * 9) % 2 == 0
+            drive.look = Float(sin(time * 12)) * 0.3
+        case .cheering:
+            let pump = Float(abs(sin(time * 8)))
+            drive.glove = [0.35, 4.9 + pump * 0.7, -1.0]
+            drive.hand = [0.35, 4.9 + pump * 0.7, 1.0]
+            turnTo = facing
+        case .sulking:
+            drive.crouch = 0.25
+            drive.lean = 0.3
+            turnTo = facing
+        case let .pulling(effort, ropeLeft):
+            let rope: Float = ropeLeft ? -1.25 : 1.25
+            turnTo = facing
+            lean = -0.16 - 0.34 * effort
+            drive.crouch = 0.35 + 0.2 * Float(effort)
+            drive.glove = [1.5, 2.9, rope]
+            drive.hand = [0.8, 2.9, rope]
+            drive.ankles = ([0.9, 0.5, -0.5], [-0.3, 0.5, 0.5])
+        case let .gone(age):
+            // Up and off, arms out, and away.
+            drive.glove = [0.3, 5.4, -1.7]
+            drive.hand = [0.3, 5.4, 1.7]
+            drive.run = 0.6
+            drive.stride = Float(time * 16)
+            position.y += 26 * age - 60 * age * age
+            isShown = age < 0.9
+        }
+        if body.isEnabled != isShown { body.isEnabled = isShown }
+        let isHere = if case .gone = going { false } else { true }
+        if ring.isEnabled != isHere {
+            ring.isEnabled = isHere
+            shadow.isEnabled = isHere
+        }
+        draw(drive, at: time, dt: dt, turnTo: turnTo, lean: lean, lookUp: lookUp, isMarked: isMe)
     }
 
     private func pose(_ drive: ToyFigure.Drive, _ s: inout ToyFigureState, lookUp: Float) {
@@ -228,6 +307,36 @@ struct StageDie {
         faces[number - 1].isEnabled = false
         faces[n - 1].isEnabled = true
         number = n
+    }
+}
+
+/// "+3" and the like, rising off someone's head.
+@MainActor
+struct StageWords {
+    let root = Entity()
+    private var words: [(entity: Entity, from: SIMD3<Float>, start: Double)] = []
+    private static let life = 1.5
+
+    mutating func say(_ text: String, over feet: SIMD3<Float>, good: Bool, at time: Double) {
+        let colour = good ? DesignTokens.Accent.sage.light : DesignTokens.Accent.tomato.light
+        guard let card = StageText.card(text, colour: colour, height: 6) else { return }
+        root.addChild(card)
+        words.append((card, feet + [0, 15.5, 0], time))
+    }
+
+    mutating func update(time: Double) {
+        for (k, word) in words.enumerated().reversed() {
+            let age = time - word.start
+            if age > Self.life {
+                word.entity.removeFromParent()
+                words.remove(at: k)
+                continue
+            }
+            let up = Float(1 - exp(-age * 3)) * 6
+            word.entity.position = word.from + [0, up, 0]
+            word.entity.scale = SIMD3(repeating: Float(min(1, age / 0.12)))
+            word.entity.components.set(OpacityComponent(opacity: Float(min(1, (Self.life - age) / 0.4))))
+        }
     }
 }
 

@@ -9,10 +9,10 @@ import RealtimeKit
 public struct PlateShove: Minigame {
     static let kind = MinigameKind.plateShove
     public static let startRadius = 100.0
-    public static let endRadius = 38.0
+    public static let endRadius = 44.0
     /// The plate shrinks from `startRadius` to `endRadius` over this many seconds.
     public static let shrinkSeconds = 18.0
-    public static let bodyRadius = 8.0
+    public static let bodyRadius = 10.0
     public static let maxSpeed = 58.0
     public static let accel = 120.0
     public static let dashSpeed = 120.0
@@ -42,6 +42,12 @@ public struct PlateShove: Minigame {
         bodies = Dictionary(uniqueKeysWithValues: zip(players, ring(players.count, radius: 50).map { Mover(p: $0) }))
     }
 
+    /// The speed a Dash leaves someone with: a burst where the stick points, or the way they are going, or inward.
+    static func dashed(_ v: Vec2, stick: Vec2, at p: Vec2) -> Vec2 {
+        let way = stick.length > dashAimThreshold ? stick.normalized : (v.length > 1 ? v.normalized : -p.normalized)
+        return (v + way * dashSpeed).clamped(length: dashSpeed * 1.2)
+    }
+
     public static func radius(at elapsed: Double) -> Double {
         let t = min(max(elapsed / shrinkSeconds, 0), 1)
         return startRadius + (endRadius - startRadius) * t
@@ -56,9 +62,7 @@ public struct PlateShove: Minigame {
         case let .stick(s, seq): bodies[player]?.setStick(s, seq: seq)
         case .dash:
             guard elapsed >= (dashReadyAt[player] ?? 0), var m = bodies[player] else { return }
-            let dir = m.stick.length > Self.dashAimThreshold ? m.stick.normalized : (m.v.length > 1 ? m.v.normalized : -m.p.normalized)
-            m.v += dir * Self.dashSpeed
-            m.v = m.v.clamped(length: Self.dashSpeed * 1.2)
+            m.v = Self.dashed(m.v, stick: m.stick, at: m.p)
             bodies[player] = m
             dashReadyAt[player] = elapsed + Self.dashCooldown
             heavyUntil[player] = elapsed + Self.dashHeavy

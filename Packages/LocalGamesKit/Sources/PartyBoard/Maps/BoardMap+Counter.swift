@@ -34,6 +34,9 @@ extension BoardMap {
             shops: [Stop(space: loop[6], position: [50, 0, 38], yaw: -0.6)],
             thieves: [Stop(space: shelf[4], position: [-35, shelfTop, -66], yaw: 0.65)],
             trick: .wash(to: loop[9]),
+            signs: [bridge[0]: Sign(title: "Spoon bridge", symbol: "drop.fill"), loop[10]: Sign(title: "Round the sink", symbol: "arrow.triangle.turn.up.right.diamond.fill"),
+                    board[0]: Sign(title: "Chopping board", symbol: "rectangle.fill"), loop[7]: Sign(title: "Along the sink", symbol: "arrow.up"),
+                    shelf[0]: Sign(title: "Toaster lift", symbol: "arrow.up.to.line"), loop[12]: Sign(title: "Behind the sink", symbol: "arrow.left")],
             centre: [0, 0, -8], half: [46, 72])
     }()
 

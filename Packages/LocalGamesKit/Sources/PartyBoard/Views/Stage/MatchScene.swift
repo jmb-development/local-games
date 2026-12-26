@@ -57,7 +57,7 @@ final class MatchScene {
     /// When the flood began.
     private var floodAt: Double?
     /// "+3" and the like, on their way up.
-    private var words: [(entity: Entity, from: SIMD3<Float>, start: Double)] = []
+    private var words = StageWords()
     /// When the shot last changed, and which it is.
     private var shot: (kind: StageShotKind, since: Double)?
 
@@ -117,6 +117,7 @@ final class MatchScene {
         bad = StageBurst(colours: [SpacePieces.Paint.jam, SpacePieces.Paint.jam.mixed(with: KitchenPalette.chalk, amount: 0.3)], size: 0.85, count: count)
         root.addChild(good.root)
         root.addChild(bad.root)
+        root.addChild(words.root)
         for _ in 0..<2 {
             let arrow = MapProps.arrow(colour: KitchenPalette.butter)
             arrow.isEnabled = false
@@ -258,12 +259,7 @@ final class MatchScene {
         }
     }
 
-    private func say(_ text: String, over feet: SIMD3<Float>, good: Bool) {
-        let colour = good ? DesignTokens.Accent.sage.light : DesignTokens.Accent.tomato.light
-        guard let card = StageText.card(text, colour: colour, height: 6) else { return }
-        root.addChild(card)
-        words.append((card, feet + [0, 15.5, 0], time))
-    }
+    private func say(_ text: String, over feet: SIMD3<Float>, good: Bool) { words.say(text, over: feet, good: good, at: time) }
 
     private func placeTraps(_ input: StageInput) {
         for (space, entity) in traps where !input.traps.contains(where: { $0.space == space }) {
@@ -308,7 +304,7 @@ final class MatchScene {
         updateSpoons()
         updateWater(input)
         updateThief()
-        updateWords()
+        words.update(time: time)
         good.update(time: time, dt: dt)
         bad.update(time: time, dt: dt)
         updateCamera(input, dt: dt)
@@ -404,21 +400,6 @@ final class MatchScene {
             if age > 1.6 { thiefAt = nil }
         }
         thief.position = home + [0, lift, 0]
-    }
-
-    private func updateWords() {
-        for (k, word) in words.enumerated().reversed() {
-            let age = time - word.start
-            if age > 1.5 {
-                word.entity.removeFromParent()
-                words.remove(at: k)
-                continue
-            }
-            let up = Float(1 - exp(-age * 3)) * 6
-            word.entity.position = word.from + [0, up, 0]
-            word.entity.scale = SIMD3(repeating: Float(min(1, age / 0.12)))
-            word.entity.components.set(OpacityComponent(opacity: Float(min(1, (1.5 - age) / 0.4))))
-        }
     }
 
     // MARK: Camera

@@ -13,7 +13,7 @@ final class PartyBoardBoardTests: XCTestCase {
         XCTAssertEqual(t.state.movedThisRound, t.ids)
         XCTAssertNil(t.state.turn)
         let panel = try XCTUnwrap(t.view.mini)
-        XCTAssertNil(panel.view, "the intro shows only the card")
+        XCTAssertNotNil(t.view.mini?.view, "everyone stands in their places behind the card")
         XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 60))
         XCTAssertEqual(t.view.mini?.results.count, 3)
         XCTAssertTrue(t.advance(until: { $0.phase == .roll }, limit: 10))

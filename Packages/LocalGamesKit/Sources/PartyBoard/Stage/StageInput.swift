@@ -64,9 +64,9 @@ public enum StageShotKind: Equatable, Sendable {
         let here = input.space(of: input.turn)
         func stop(_ stops: [BoardMap.Stop], at space: Int?) -> SIMD3<Double>? { stops.first { $0.space == space }?.position }
         switch input.phase {
-        case .opening, .rush, .miniIntro, .miniPlay, .miniResults, .finished:
+        case .opening, .rush, .miniIntro, .miniPlay, .miniResults:
             return .overview
-        case .finale:
+        case .finale, .finished:
             let first = input.seats.max { ($0.spoons, $0.crumbs) < ($1.spoons, $1.crumbs) }
             return first.map { .close($0.id) } ?? .overview
         case .roll:

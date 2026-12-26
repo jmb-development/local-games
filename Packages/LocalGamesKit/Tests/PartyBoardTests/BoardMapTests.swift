@@ -59,4 +59,12 @@ final class BoardMapTests: XCTestCase {
         // Standing on it already, the next time round.
         XCTAssertGreaterThan(map.hops(from: 5, to: 5) ?? 0, 5)
     }
+
+    func testEveryWayAtAForkHasASign() {
+        for map in BoardMap.all {
+            for space in map.spaces where space.isFork {
+                for exit in space.exits { XCTAssertNotNil(map.signs[exit.to], "\(map.id): \(space.id) to \(exit.to)") }
+            }
+        }
+    }
 }

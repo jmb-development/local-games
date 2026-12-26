@@ -86,6 +86,8 @@ public enum PartyBoard: GameDefinition {
     /// Extra host time after a tapping minigame's visible clock runs out, so the phones' last taps arrive.
     public static let lateInputGrace: TimeInterval = 1.0
 
+    static var ticksPerSecond: Double { Double(info.tickRate ?? 20) }
+
     // MARK: - Metadata
 
     public static let info = GameInfo(
@@ -460,7 +462,9 @@ public enum PartyBoard: GameDefinition {
         public var results: [MiniResultLine]
         /// Seconds of play the players see.
         public var duration: Double
-        enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", teams = "tm", view = "v", results = "r", duration = "du" }
+        /// Ticks of play so far in a real-time game, so phones can put its snapshots on an even timeline.
+        public var tick: Int?
+        enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", teams = "tm", view = "v", results = "r", duration = "du", tick = "t" }
 
         /// Seconds since play went live, from the host's whole-second countdown: `secs` changes exactly when
         /// `duration - elapsed` crosses a whole second, so the result is exact at that moment and at most a

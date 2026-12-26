@@ -11,12 +11,16 @@ extension PartyBoard {
         if let m = state.mini, [.miniIntro, .miniPlay, .miniResults].contains(state.phase) {
             let view: MiniView?
             switch state.phase {
+            // Everyone in their places behind the card.
+            case .miniIntro: view = m.game.view(elapsed: 0, final: false)
             case .miniPlay: view = m.game.view(elapsed: max(0, state.clock - state.miniStart), final: false)
             case .miniResults: view = m.game.view(elapsed: state.miniFrozen, final: true)
             default: view = nil
             }
             mini = MiniPanel(kind: m.kind, seq: state.miniSeq, teams: state.teams, view: view, results: state.miniResults,
-                             duration: m.game.duration)
+                             duration: m.game.duration,
+                             tick: state.phase == .miniPlay && m.kind.isRealtime
+                                 ? Int(((state.clock - state.miniStart) * ticksPerSecond).rounded()) : nil)
         }
         return PublicView(
             map: state.mapID, round: state.round, totalRounds: state.totalRounds, phase: state.phase, turn: state.turn,
