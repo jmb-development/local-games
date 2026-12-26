@@ -78,7 +78,7 @@ public enum TinyPaint {
                 return light(q.x * reach, q.y * reach)
             }
         }
-        static let open = FaceLight { _, _ in 1 }
+        public static let open = FaceLight { _, _ in 1 }
 
         func at(_ q: SIMD2<Float>) -> Float {
             let n = Self.side, g = simd_clamp((q / reach + 1) / 2 * Float(n - 1), .zero, SIMD2(repeating: Float(n) - 1.001))
@@ -174,11 +174,11 @@ public enum TinyPaint {
             lay(colour, at: c, within: r, soft: soft, most: most) { p in max(Self.oval(p, c, r), inside?(p) ?? -1) }
         }
         /// A brush line through `points`, `wide` across at each.
-        mutating func line(_ colour: RGB, _ points: [V], _ wide: [Float]) {
+        mutating func line(_ colour: RGB, _ points: [V], _ wide: [Float], soft: Float = 0) {
             var low = points[0], high = points[0]
             for p in points { low = pointwiseMin(low, p); high = pointwiseMax(high, p) }
             let r = wide.max() ?? 0
-            lay(colour, at: (low + high) / 2, within: (high - low) / 2 + r) { p in
+            lay(colour, at: (low + high) / 2, within: (high - low) / 2 + r, soft: soft) { p in
                 var d = Float.greatestFiniteMagnitude
                 for i in 0..<(points.count - 1) {
                     let a = points[i], ab = points[i + 1] - a
@@ -189,18 +189,18 @@ public enum TinyPaint {
             }
         }
         /// Part of an oval's outline from `from` to `to` (degrees up from its right).
-        mutating func arc(_ colour: RGB, _ c: V, _ r: V, _ from: Float, _ to: Float, _ wide: Float) {
+        mutating func arc(_ colour: RGB, _ c: V, _ r: V, _ from: Float, _ to: Float, _ wide: Float, soft: Float = 0) {
             let points = (0...20).map { i -> V in
                 let a = TinyField.radians(from + (to - from) * Float(i) / 20)
                 return c + V(cos(a), sin(a)) * r
             }
-            line(colour, points, [Float](repeating: wide, count: points.count))
+            line(colour, points, [Float](repeating: wide, count: points.count), soft: soft)
         }
         /// A curve from `a` past `b` to `c`, `middle` wide in its middle and `ends` at both ends.
-        mutating func stroke(_ colour: RGB, _ a: V, _ b: V, _ c: V, middle: Float, ends: Float) {
+        mutating func stroke(_ colour: RGB, _ a: V, _ b: V, _ c: V, middle: Float, ends: Float, soft: Float = 0) {
             let t = (0...20).map { Float($0) / 20 }
             line(colour, t.map { t in a * ((1 - t) * (1 - t)) + b * (2 * t * (1 - t)) + c * (t * t) },
-                 t.map { t in middle + (ends - middle) * pow(abs(2 * t - 1), 1.6) })
+                 t.map { t in middle + (ends - middle) * pow(abs(2 * t - 1), 1.6) }, soft: soft)
         }
 
         // MARK: The face itself
@@ -209,6 +209,10 @@ public enum TinyPaint {
             let mix = { (a: RGB, b: RGB, t: Float) in a * (1 - t) + b * t }
             let isDark = (skin.x + skin.y + skin.z) / 3 < 0.45
             let ink = RGB(0.13, 0.09, 0.09)
+            // The darker the skin, the more its dark features are set off by a lighter edge, or they vanish at a game's size:
+            // the whites of the eyes, a paler brow bone, lips.
+            let lift = TinyField.ease(0.56, 0.36, (skin.x + skin.y + skin.z) / 3)
+            let pale = mix(skin, [1, 0.80, 0.66], 0.42 * lift)
             let layout = TinyPerson.faceLayout(look.head), eye = layout.eye, my = layout.mouth
             let warm = mix(skin, isDark ? [0.72, 0.20, 0.16] : [0.93, 0.33, 0.30], 0.55)
             let sides: [Float] = [-1, 1]
@@ -231,18 +235,22 @@ public enum TinyPaint {
                 }
             }
             for s in sides {
-                eyes(look.eyes, s, eye, ink, isDark: isDark)
+                eyes(look.eyes, s, eye, ink, isDark: isDark, lift: lift, pale: pale)
                 if look.brows > 0 {
                     let fair = (hair.x + hair.y + hair.z) / 3 > 0.8
                     let colour = fair ? mix(hair, skin * 0.6, 0.55) : mix(hair, ink, 0.25)
                     let wide: Float = look.brows == 2 ? 0.12 : 0.078, up: Float = look.brows == 3 ? 0.08 : 0
                     let slant: Float = look.eyes == 8 ? 0.06 : 0
+                    let inner = V(s * (eye.x - 0.20), eye.y + 0.335 + up - slant), outer = V(s * (eye.x + 0.23), eye.y + 0.32 + up + slant * 0.6)
+                    if lift > 0, simd_length(colour - skin) < 0.45 {
+                        stroke(pale, inner, [s * eye.x, eye.y + 0.44 + up], outer, middle: wide + 0.10, ends: wide * 0.45 + 0.08, soft: 0.07)
+                    }
                     stroke(colour, [s * (eye.x - 0.20), eye.y + 0.335 + up - slant], [s * eye.x, eye.y + 0.44 + up],
                            [s * (eye.x + 0.23), eye.y + 0.32 + up + slant * 0.6], middle: wide, ends: wide * 0.45)
                 }
             }
-            if isDark { oval(skin * 0.80 + 0.18, [0, my], [0.27, 0.15], soft: 0.18, most: 0.5) }
-            mouth(look.mouth, my, lip: isDark ? [0.17, 0.045, 0.05] : [0.42, 0.12, 0.11])
+            let lips = mix(skin, [0.93, 0.52, 0.45], 0.62)
+            mouth(look.mouth, my, lip: mix([0.42, 0.12, 0.11], [0.12, 0.03, 0.035], lift), lips: lift > 0 ? mix(skin, lips, lift) : nil)
             if look.extra == 8 {   // A plaster across the nose.
                 let c = V(0, -0.25), turn = V(cos(0.12), sin(0.12))
                 let local = { (p: V) -> V in V(simd_dot(p - c, turn), simd_dot(p - c, V(-turn.y, turn.x))) }
@@ -259,16 +267,18 @@ public enum TinyPaint {
             }
         }
 
-        private mutating func eyes(_ kind: Int, _ s: Float, _ eye: V, _ ink: RGB, isDark: Bool) {
+        private mutating func eyes(_ kind: Int, _ s: Float, _ eye: V, _ ink: RGB, isDark: Bool, lift: Float, pale: RGB) {
             let c = V(s * eye.x, eye.y)
             if kind == 5 { return }   // Shades cover them.
-            // A little light round open eyes on dark skin, so they read from across a table.
-            if isDark, kind != 1, !(kind == 4 && s < 0) { oval(skin * 0.75 + 0.25, c + V(0, -0.03), [0.20, 0.25], soft: 0.14, most: 0.55) }
             if kind == 1 || (kind == 4 && s < 0) {   // Smiling shut, or the wink.
+                if lift > 0 { arc(pale, c + V(0, -0.09), [0.155, 0.15], 6, 174, 0.092 + 0.10, soft: 0.06) }
                 arc(ink, c + V(0, -0.09), [0.155, 0.15], 12, 168, 0.092)
                 return
             }
+            // The whites of the eye showing round it.
+            let white = skin * (1 - 0.86 * lift) + RGB(0.98, 0.94, 0.89) * (0.86 * lift)
             if kind == 7 {   // A plain bean.
+                if lift > 0 { oval(white, c, V(0.105, 0.175) + 0.042) }
                 oval(ink, c, [0.105, 0.175])
                 oval([1, 1, 1], c + V(-0.032, 0.075), [0.035, 0.042])
                 return
@@ -282,6 +292,10 @@ public enum TinyPaint {
             // Half shut, or narrowed: a lid straight across, lower toward the nose when focused.
             let lid: ((V) -> Float)? = kind == 2 ? { $0.y - (eye.y + 0.035) }
                 : kind == 8 ? { $0.y - (eye.y + 0.095 + 0.42 * (abs($0.x) - eye.x)) } : nil
+            if lift > 0, kind != 3 {
+                let wide = r + 0.046
+                oval(white, c, wide, inside: lid)
+            }
             oval(ink, c, r, inside: lid)
             let iris: RGB = isDark ? [0.31, 0.19, 0.13] : [0.37, 0.24, 0.16]
             let cut = lid.map { f in { (p: V) in max(f(p) + 0.035, Self.oval(p, c, r) + 0.012) } } ?? { Self.oval($0, c, r) + 0.012 }
@@ -304,26 +318,36 @@ public enum TinyPaint {
             }
         }
 
-        private mutating func mouth(_ kind: Int, _ y: Float, lip: RGB) {
+        private mutating func mouth(_ kind: Int, _ y: Float, lip: RGB, lips: RGB?) {
             let tongue = RGB(0.88, 0.42, 0.40)
             switch kind {
             case 1:   // A grin: the lower half of an oval, teeth across its top.
                 let c = V(0, y + 0.04), r = V(0.26, 0.245)
                 let open = { (p: V) -> Float in max(Self.oval(p, c, r), p.y - c.y) }
+                if let lips { lay(lips, at: c, within: r + 0.09, soft: 0.05) { open($0) - 0.055 } }
                 lay(lip, at: c, within: r + 0.02) { open($0) - 0.016 }
                 oval(tongue, c + V(0, -0.225), [0.17, 0.115], inside: open)
                 lay([1, 0.99, 0.965], at: c, within: r) { max(open($0) + 0.010, c.y - 0.068 - $0.y) }
-            case 2: oval(lip, [0, y], [0.095, 0.115])
+            case 2:
+                if let lips { oval(lips, [0, y], [0.15, 0.17], soft: 0.05) }
+                oval(lip, [0, y], [0.095, 0.115])
                 oval(tongue * 0.8, [0, y - 0.065], [0.055, 0.035])
-            case 3: stroke(lip, [-0.14, y - 0.02], [0.03, y - 0.10], [0.21, y + 0.06], middle: 0.052, ends: 0.045)
-            case 4: stroke(lip, [-0.13, y - 0.02], [0, y - 0.045], [0.13, y - 0.02], middle: 0.052, ends: 0.042)
+            case 3:
+                if let lips { stroke(lips, [-0.14, y - 0.02], [0.03, y - 0.10], [0.21, y + 0.06], middle: 0.135, ends: 0.10, soft: 0.05) }
+                stroke(lip, [-0.14, y - 0.02], [0.03, y - 0.10], [0.21, y + 0.06], middle: 0.052, ends: 0.045)
+            case 4:
+                if let lips { stroke(lips, [-0.13, y - 0.02], [0, y - 0.045], [0.13, y - 0.02], middle: 0.140, ends: 0.10, soft: 0.05) }
+                stroke(lip, [-0.13, y - 0.02], [0, y - 0.045], [0.13, y - 0.02], middle: 0.052, ends: 0.042)
             case 5:   // A smile with the tongue out.
                 let c = V(0.06, y - 0.12)
                 lay(tongue * 0.72, at: c, within: [0.12, 0.17]) { p in max(Self.oval(p, c, [0.098, 0.128]), p.y - (y - 0.05)) - 0.014 }
                 lay(tongue, at: c, within: [0.12, 0.17]) { p in max(Self.oval(p, c, [0.098, 0.128]), p.y - (y - 0.05)) }
                 line(tongue * 0.72, [c + V(0, 0.05), c + V(0, -0.03)], [0.016, 0.012])
+                if let lips { arc(lips, [0, y + 0.10], [0.20, 0.17], 205, 335, 0.125, soft: 0.05) }
                 arc(lip, [0, y + 0.10], [0.20, 0.17], 205, 335, 0.054)
-            default: arc(lip, [0, y + 0.09], [0.19, 0.16], 205, 335, 0.054)
+            default:
+                if let lips { arc(lips, [0, y + 0.09], [0.19, 0.16], 205, 335, 0.130, soft: 0.05) }
+                arc(lip, [0, y + 0.09], [0.19, 0.16], 205, 335, 0.054)
             }
         }
     }

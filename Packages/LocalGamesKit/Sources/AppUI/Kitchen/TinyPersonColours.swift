@@ -14,7 +14,10 @@ extension TinyPaint.Colours {
         }
         func mix(_ a: RGB, _ b: RGB, _ t: Float) -> RGB { a * (1 - t) + b * t }
         let ink = RGB(0.17, 0.14, 0.14), cream = RGB(0.97, 0.94, 0.87)
-        let skin = pick(AvatarPalettes.skinRGB, look.skin), hair = pick(AvatarPalettes.hairRGB, look.hairColor), shirt = rgb(paint)
+        // The darkest skins a little lighter than their swatch, because the kitchen's light draws them darker than it.
+        let tone = pick(AvatarPalettes.skinRGB, look.skin), deep = min(max((1.35 - (tone.x + tone.y + tone.z)) / 0.5, 0), 1)
+        let skin = mix(tone, tone * 1.25 + RGB(0.03, 0.02, 0.01), deep)
+        let hair = pick(AvatarPalettes.hairRGB, look.hairColor), shirt = rgb(paint)
         let hat = pick(AvatarPalettes.shirtRGB, AvatarPalettes.hatIndex(look))
         let sole = pick([AvatarPalettes.soleRGB], 0)
         return TinyPaint.Colours { swatch in
