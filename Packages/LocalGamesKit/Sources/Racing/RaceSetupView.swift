@@ -327,7 +327,7 @@ struct RaceSetupView: View {
         let build = KartBuild(code: savedBuild) ?? .standard
         return VStack(alignment: .leading, spacing: 0) {
             if pinsSummary {
-                KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
+                KartGarageSummary(build: build, driver: context.player(context.me), showsTitle: true)
                     .padding(AppTheme.Spacing.s)
                 Rectangle()
                     .fill(AppTheme.Line.hairline)
@@ -336,7 +336,7 @@ struct RaceSetupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                     if !pinsSummary {
-                        KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
+                        KartGarageSummary(build: build, driver: context.player(context.me), showsTitle: true)
                     }
                     KartGarageOptions(context: context, savedBuild: $savedBuild, wrapsChips: wrapsChips,
                                       edgeInset: AppTheme.Spacing.s)
@@ -365,7 +365,7 @@ struct RaceSetupView: View {
     private var garageCard: some View {
         let build = KartBuild(code: savedBuild) ?? .standard
         return VStack(alignment: .leading, spacing: 0) {
-            KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
+            KartGarageSummary(build: build, driver: context.player(context.me), showsTitle: true)
                 .padding(AppTheme.Spacing.s)
             Rectangle()
                 .fill(AppTheme.Line.hairline)
@@ -674,7 +674,8 @@ struct CupStandingsCard: View {
                     showGarage = true
                 } label: {
                     HStack(spacing: 6) {
-                        KartPreview(build: KartBuild(code: savedBuild) ?? .standard, colorIndex: colorIndex)
+                        KartPreview(build: KartBuild(code: savedBuild) ?? .standard, colorIndex: colorIndex,
+                                    look: context.player(context.me)?.displayLook)
                             .frame(width: 40, height: 26)
                         Text("Swap parts")
                     }
