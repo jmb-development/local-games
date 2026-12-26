@@ -4,345 +4,451 @@ import RealtimeKit
 
 // MARK: - Design: Placemat Party
 //
-// A party board game for 2–6 players on a kitchen table. Little vinyl characters race around a loop of 26
-// spaces drawn on the tabletop (two placemats, a cutlery bridge across the middle, a sugar-bowl shortcut and a
-// toaster that pops you across the table). Twelve rounds, about 15 minutes with four people.
+// A board game match of about fifteen minutes in a giant kitchen, for 2 to 6 players, played as the character each
+// person made. Turns, a die from 1 to 8, forks, and golden spoons to save up for.
 //
-// Scoring loop (our own):
-// - **Crumbs** are pocket money. You earn them on Crumb spaces, from minigames (placement pays 10/6/4/3/2/1),
-//   for passing the Napkin start (+3), from Fortune Cookies, duels and the Tip Jar.
-// - **Golden Spoons** win the game. There are three ways to earn one, none of them "buy it at a spot":
-//   1. **Recipe cards.** Everyone holds a secret recipe of three ingredients (Carrot, Herbs, Honey, Fish, Cheese,
-//      Egg). Landing on an ingredient you need collects it for free; *passing* one you need picks it up
-//      automatically for 4 crumbs if you can afford it. Finish the recipe: +1 spoon, +5 crumbs and a new card.
-//      Landing on an ingredient you don't need sells it to the neighbours for +2 crumbs.
-//   2. **Bake-offs** after rounds 4 and 8: a sealed-crumb auction. Everyone secretly bids; the highest bid wins
-//      a spoon and pays (into the Tip Jar); nobody else pays. Ties go to the bidder with fewer spoons, then by
-//      lot. After round 12 comes the **Grand Bake-off**, worth two spoons.
-//   3. **Awards** at the end: three secret awards are drawn when the game starts (from Minigame Maestro, Crumb
-//      Baron, Globetrotter, Fortune Hunter, Big Spender and Duelist) and revealed at the end, +1 spoon each to
-//      the leaders (ties all get it).
-//   Most spoons wins; crumbs break ties.
-// - Board spaces: Napkin start, Crumb pile (+3), Spill (−3 into the Tip Jar), ingredients, Fortune Cookie (one
-//   of five random events), Lazy Susan (swap places with a random player), Salt & Pepper Standoff (pick an
-//   opponent; both roll; the higher roll takes 5 crumbs), Toaster (launches you across the table and you take
-//   that space too), Tip Jar (take everything in it), plus the bridge's Sugar Cube (+5) and the Sugar Bowl (+2).
-// - Forks: at the Cutlery Bridge fork you choose the long placemat lane (more ingredients) or the short
-//   bridge; at the Sugar Bowl fork the shortcut costs a 3-crumb toll (offered only if you can pay).
+// - **Crumbs** are money. Cookies on the board, minigames, duels and passing the start pay them.
+// - **Golden spoons** win. One stands on the board and costs `spoonPrice` crumbs to whoever reaches it, then moves
+//   to another of the map's places. Leftover crumbs break ties.
+// - **Items** (`Item`) are held in the open, three at most: from the pantry (a shop you walk past), lunch bags and
+//   fortune cookies. One may be used before rolling; Butterfingers can be played on a rival at any time.
+// - **The thief** (on the counter, the Mouse) steals crumbs for a small fee, or a whole spoon for a lot.
+// - **The map** (`BoardMap`) is data: its spaces, forks, where things stand, and a trick of its own that is always
+//   told a turn ahead. The rules here know nothing about any one map.
+// - **Minigames**: one after everyone has moved. The colour of the space each player landed on sets the teams: two
+//   red and two blue play two against two, anything else is everyone for themselves.
+// - **The rush**: in the last rounds two spoons are out, cookies and spills count double and whoever is last gets a
+//   hand. Free items are also better for the players behind.
 //
-// A round: each player in seat order rolls one die (tap), moves (choosing a path at forks), and the space
-// resolves. Then everyone plays a minigame together; placement pays crumbs. Minigames are drawn at random
-// without repeats until the pool of fifteen is used up (so a twelve-round match never repeats one), and never
-// two of the same style back to back when the bag allows it.
+// Nobody can stall the table: every choice has a timer and a sensible answer when it runs out, and a player who has
+// let two run out in a row gets short ones.
 //
-// Idle players never stall the table: an unrolled die rolls itself after `rollTimeout`, forks and duels pick
-// automatically, bids default to zero, and minigames simply end on their clock.
+// The host runs `State` on its own clock (`State.clock`, 20 ticks a second), one Codable value so another phone can
+// take over mid-turn. Each thing that happens is shown for a moment (`Phase.event` with a `Note`) before play goes
+// on; `State.next` says how. Views carry the whole board, so a phone that joins late or missed one draws the truth.
 //
-// Architecture: `tickRate` 20 Hz, reliable views. Three minigames are real-time (the host simulates; inputs are
-// latest-state sticks with a sequence number, sent reliably) and every timer is measured on the host's tick
-// clock (`State.clock`), which makes the whole game deterministic under test. The host encodes the views after
-// every tick, but `HostSession` only *sends* a view when its bytes changed, so outside real-time minigames
-// the board costs nothing on the wire between events: the countdown in the view is whole seconds, so at most
-// one tiny update per second. During real-time minigames the public view is a compact snapshot (integer
-// coordinates, one-letter keys) that changes every tick. Inputs ride the tick loop's coalescing in
-// `HostSession` (a peer's plain input does not trigger its own broadcast). Timing minigames are measured on
-// each phone (`Action.mark`/`.answer` carry the seconds since play went live on that screen) and the host
-// clamps every reported time to what it saw itself, like Reflex's `Action.timed`.
-//
-// Files: rules in `PartyBoard+Rules.swift` (turns, movement, spaces), `PartyBoard+Minigames.swift` (minigame
-// flow and the `Minigame` protocol), `PartyBoard+BakeOff.swift` (auctions, awards, result), the board in
-// `PartyBoard+Board.swift`, views in `PartyBoard+Views.swift`, one file per minigame in `Minigames/`, the bot
-// in `PartyBoardBot.swift`, SwiftUI in `Views/`.
+// Files: `PartyBoard+Turns.swift` (turns, walking, choices), `PartyBoard+Spaces.swift` (what spaces and the map do),
+// `PartyBoard+Items.swift`, `PartyBoard+Minigames.swift`, `PartyBoard+Result.swift`, `PartyBoard+Views.swift`, maps
+// in `Maps/`, one file per minigame in `Minigames/`, the computer player in `PartyBoardBot.swift`.
 public enum PartyBoard: GameDefinition {
 
     // MARK: - Tuning
 
-    /// Rounds per match.
-    public static let totalRounds = 12
-    /// Bake-offs happen after these rounds; the last one is the Grand Bake-off.
-    public static let bakeOffRounds: Set<Int> = [4, 8, 12]
-    /// Spoons at stake in a normal / the grand bake-off.
-    public static let bakeOffStake = 1
-    public static let grandBakeOffStake = 2
+    public static let fullRounds = 10
+    public static let shortRounds = 6
     public static let startingCrumbs = 10
-    public static let startingJar = 5
-    /// Crumbs for passing or landing on the Napkin start.
-    public static let startBonus = 3
-    public static let crumbPile = 3
-    public static let spillLoss = 3
-    public static let sugarCubeBonus = 5
-    public static let sugarBowlBonus = 2
-    /// Price of a needed ingredient you pass over (picked up automatically when you can pay).
-    public static let passBuyPrice = 4
-    /// Landing on an ingredient you don't need.
-    public static let sellBonus = 2
-    public static let recipeSize = 3
-    public static let recipeBonusCrumbs = 5
-    public static let duelStake = 5
-    /// Crumbs for 1st…6th place in a minigame.
-    public static let minigamePayout = [10, 6, 4, 3, 2, 1]
-    /// Awards drawn per match.
-    public static let awardCount = 3
+    /// Crumbs for passing or landing on the start.
+    public static let startBonus = 5
+    public static let spoonPrice = 20
+    public static let dieSides = 8
+    /// What buttered fingers can roll at best.
+    public static let butterSides = 3
+    public static let maxItems = 3
+    public static let cookieCrumbs = 3
+    public static let spillCrumbs = 3
+    /// What a jam trap takes from the first rival to step on it, for the player who laid it.
+    public static let trapCrumbs = 6
+    /// What the thief charges, and takes, for crumbs.
+    public static let theftFee = 5
+    public static let theftTake = 8...14
+    /// What the thief charges for a spoon.
+    public static let spoonTheftFee = 30
+    public static let duelStake = 10
+    /// A lunch bag with full hands.
+    public static let fullHandsCrumbs = 3
+    /// The rush's gift to whoever is last (with a measuring cup).
+    public static let rushGift = 10
+    /// Crumbs for 1st to 6th in a minigame played everyone for themselves.
+    public static let minigamePayout = [10, 6, 4, 2, 2, 2]
+    /// Crumbs each for the winning team, the losing team and both teams on a draw.
+    public static let teamPayout = (win: 10, lose: 3, draw: 6)
 
-    // Timers (seconds of host tick clock).
+    // Timers (seconds of host clock).
+    public static let openingSeconds: TimeInterval = 4.5
     public static let rollTimeout: TimeInterval = 12
-    public static let forkTimeout: TimeInterval = 8
-    public static let duelTimeout: TimeInterval = 8
-    public static let bidTimeout: TimeInterval = 15
+    public static let askTimeout: TimeInterval = 12
+    /// The timers of a player who has let two in a row run out.
+    public static let awayTimeout: TimeInterval = 2.5
     /// The die tumbles this long before the piece moves.
-    public static let rollShow: TimeInterval = 0.8
-    /// Each hop of a piece.
-    public static let stepTime: TimeInterval = 0.22
-    public static let eventShow: TimeInterval = 1.8
-    /// Long enough to read a new game's how-to before the 3-2-1.
-    public static let miniIntroSeconds: TimeInterval = 5.5
-    /// Long enough to find yourself in the placings while the table chats about it.
-    public static let miniResultsSeconds: TimeInterval = 6.5
-    public static let bakeResultsSeconds: TimeInterval = 4.5
-    public static let awardsSeconds: TimeInterval = 8
-    /// Extra host time after a non-real-time minigame's visible clock runs out, so the phones' last taps arrive
-    /// (a phone's final batch leaves at its own buzzer, then rides one-way latency over a real call). Reported
-    /// times are clamped, so the grace can't buy anyone extra play time.
+    public static let rollShow: TimeInterval = 0.9
+    /// Standing still after a move, before what happens there.
+    public static let settleTime: TimeInterval = 0.15
+    /// How long an ordinary thing shows, and a big one.
+    public static let eventShow: TimeInterval = 1.6
+    public static let momentShow: TimeInterval = 3.2
+    public static let spoonShow: TimeInterval = 4
+    public static let rushShow: TimeInterval = 4.5
+    /// The card before a minigame the first time it comes up, and after that.
+    public static let miniIntroSeconds: TimeInterval = 5
+    public static let miniIntroAgainSeconds: TimeInterval = 3
+    public static let miniResultsSeconds: TimeInterval = 4.5
+    public static let finaleSeconds: TimeInterval = 6
+    public static let bonusShow: TimeInterval = 4
+    /// How many bonus spoons go out at the end.
+    public static let bonusSpoons = 2
+    /// Extra host time after a tapping minigame's visible clock runs out, so the phones' last taps arrive.
     public static let lateInputGrace: TimeInterval = 1.0
-    /// A reported time may exceed what the host measured by this much (actions land between ticks).
-    public static let reportSlack: TimeInterval = 0.1
+
+    static var ticksPerSecond: Double { Double(info.tickRate ?? 20) }
 
     // MARK: - Metadata
 
     public static let info = GameInfo(
         id: "party-board",
         title: "Placemat Party",
-        tagline: "Race around the kitchen table, cook up recipes and win the minigames.",
+        tagline: "Hop round a giant board, save up for golden spoons and win the minigames.",
         rules: """
-        Placemat Party is a board game on a kitchen table for 2 to 6 players. Twelve rounds; the most Golden Spoons wins (crumbs break ties).
+        Placemat Party is a board game for 2 to 6 players. Whoever has the most golden spoons at the end wins, and leftover crumbs break a tie.
 
-        Your turn: tap the die and hop that many spaces. At a fork you pick the way: the long placemat lane or the short Cutlery Bridge, and later the Sugar Bowl shortcut (a 3-crumb toll).
+        On your turn you can use one item, then you roll a die from 1 to 8 and hop that many spaces. At a fork you pick the way.
 
-        Crumbs are your pocket money. Crumb piles give 3, spills cost 3 (they go into the Tip Jar, and whoever lands on the Tip Jar takes it all). Passing the napkin start pays 3.
+        The golden spoon costs 20 crumbs. Reach it with enough and you can buy it. Then it moves somewhere else.
 
-        Recipe cards: you secretly hold a recipe of three ingredients. Land on an ingredient you need to collect it for free; pass over one you need and you pick it up for 4 crumbs if you can pay. Finish your recipe for a Golden Spoon, 5 crumbs and a new recipe.
+        Cookies give 3 crumbs and jam spills take 3. A lunch bag holds an item. A fortune cookie could hold anything. Salt and pepper start a duel: wait for the word, then tap. The faster tap takes up to 10 crumbs, and a tap too soon loses. Passing the start pays 5.
 
-        Fortune Cookies hide a surprise. The Lazy Susan swaps you with a random player. At a Salt & Pepper Standoff you pick a rival, both roll, and the higher roll takes 5 crumbs. The Toaster pops you across the table.
+        You can carry three items. Buy them as you walk past the shop (the pantry, the lemonade stand or the farm stand), or find them on the board.
+        Double dice: roll two dice.
+        Measuring cup: pick the exact number you move.
+        Jam trap: leave it where you stand. The first rival to step on it loses 6 crumbs to you.
+        Swap: trade places with anyone.
+        Oven mitt: blocks one theft or trap by itself.
+        Butterfingers: play it on a rival at any time, and their next roll is 3 at most.
 
-        After everyone has moved, all players play a minigame together: grab crumbs, shove rivals off a shrinking plate, dodge rolling peas, flip pancakes, stop a hidden egg timer, slide an ice cube, count sprinkles, remember a shopping list, whisk like mad, blow the biggest bubble, win a team noodle tug, flick cookies onto a plate, trace icing on a cake, tap popping popcorn or repeat the spice jars. First place earns 10 crumbs, then 6, 4, 3, 2, 1.
+        The Mouse (the Raccoon at the cookout, the Magpie in the garden) steals crumbs from someone for 5 crumbs, or a golden spoon for 30.
 
-        Bake-offs after rounds 4 and 8: everyone secretly bids crumbs and the highest bid wins a Golden Spoon (only the winner pays). After round 12 the Grand Bake-off is worth two spoons.
+        On the counter, landing on a tap space makes the sink gurgle. After the next player's turn it floods and washes everyone off the spoon bridge.
 
-        At the end three secret awards are revealed, each worth a spoon: Minigame Maestro, Crumb Baron, Globetrotter, Fortune Hunter, Big Spender or Duelist.
+        At the cookout, the grill lid opens and shuts every two rounds, and while it is shut the way over the grill is closed. Landing on a flame space makes the coals glow. After the next player's turn they flare and throw everyone on the grill to the front of the table.
 
-        Don't worry about slow players: dice roll themselves after a few seconds.
+        In the garden, the golden spoon hides under a flowerpot. Walk past a pot to lift it, and everyone sees what is there. Landing on a drop space shakes the hose, and after the next player's turn it sweeps everyone off the carrot plank.
+
+        After everyone has moved, you all play a minigame for crumbs. If two of you landed on red spaces and two on blue, it's two against two. If just one of you landed on a colour, it can be one against everyone.
+
+        In the last rounds there are two golden spoons, cookies and spills count double, and whoever is last gets a hand.
+
+        After the last round everyone races up a giant cake. Run round the cherries or hop over them. The first one up wins a golden spoon, and then two bonus spoons go out for things like winning the most minigames or using the most items.
+
+        Nobody can hold up the table: every choice has a timer.
         """,
         quickStart: [
-            QuickStep(symbol: "fork.knife", text: "Hop round the table and collect Golden Spoons"),
-            QuickStep(symbol: "dice.fill", text: "Tap Roll the die, then play a minigame each round"),
-            QuickStep(symbol: "trophy.fill", text: "Most Golden Spoons after 12 rounds wins"),
+            QuickStep(symbol: "dice.fill", text: "Roll, hop and pick your way round the map"),
+            QuickStep(symbol: "fork.knife", text: "Save 20 crumbs and reach the golden spoon to buy it"),
+            QuickStep(symbol: "trophy.fill", text: "Most golden spoons at the end wins"),
         ],
         symbol: "fork.knife.circle.fill",
         categories: [.party, .kids],
         minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 15,
-        tickRate: 20)
+        tickRate: 20, wireVersion: 2)
+
+    public static let lengthSetting = GameSetting(
+        id: "length", title: "Length",
+        choices: [
+            .init(id: "short", title: "Short", detail: "Six rounds, about 10 minutes."),
+            .init(id: "full", title: "Full", detail: "Ten rounds, about 15 to 20 minutes."),
+        ], defaultChoice: "full")
+
+    /// Which kitchen the match is in. "surprise" draws one.
+    public static let mapSetting = GameSetting(
+        id: "map", title: "Map",
+        choices: [
+            .init(id: "surprise", title: "Surprise", detail: "A different map every time, drawn when you start."),
+            .init(id: BoardMap.counter.id, title: "Counter", detail: "The kitchen counter. Mind the sink: it floods."),
+            .init(id: BoardMap.garden.id, title: "Garden", detail: "The golden spoon hides under a flowerpot. Mind the hose."),
+            .init(id: BoardMap.cookout.id, title: "Cookout", detail: "The picnic table. The grill lid opens and shuts, and the coals flare."),
+        ], defaultChoice: "surprise")
+
+    public static var settings: [GameSetting] { [mapSetting, lengthSetting] }
 
     // MARK: - Phases
 
     public enum Phase: String, Codable, Sendable, Hashable {
-        /// Waiting for `turn` to roll.
+        /// The map is shown before the first turn.
+        case opening
+        /// Waiting for `turn` to use an item or roll.
         case roll
-        /// The die tumbles and the piece hops along `PublicView.path`.
+        /// The die tumbles.
+        case rolling
+        /// The piece hops along `PublicView.path`.
         case moving
-        /// `turn` is at a fork and picks a path (`PublicView.forkOptions`).
-        case fork
-        /// `turn` landed on a Standoff and picks an opponent.
+        /// `turn` has a choice to make (`PublicView.ask`).
+        case ask
+        /// Two players wait for the word (`PublicView.duel`).
         case duel
-        /// What happened on the space (`PublicView.note`).
+        /// Something happened (`PublicView.note`).
         case event
         case miniIntro
         case miniPlay
         case miniResults
-        /// Everyone bids crumbs secretly.
-        case bakeOff
-        case bakeResults
-        /// End-of-game awards.
-        case awards
+        /// The last rounds are announced (`PublicView.note`).
+        case rush
+        /// The winner is shown.
+        case finale
         case finished
+
+        /// Whether the board is what the table is looking at.
+        public var isBoard: Bool {
+            switch self {
+            case .opening, .roll, .rolling, .moving, .ask, .duel, .event, .rush, .finale: return true
+            case .miniIntro, .miniPlay, .miniResults, .finished: return false
+            }
+        }
+    }
+
+    /// What follows an event.
+    public enum Next: String, Codable, Sendable, Hashable {
+        /// Back to waiting for the roll (an item was used).
+        case roll
+        /// On with the walk (something was met on the way).
+        case walk
+        case endTurn
+        /// The next player, or the minigame.
+        case nextTurn
+        /// The next bonus spoon, or the end.
+        case bonus
     }
 
     public enum EndReason: String, Codable, Sendable, Hashable {
         case completed, playersLeft, notEnoughPlayers
     }
 
-    /// One player's board state (host only).
-    public struct Racer: Codable, Sendable, Hashable {
-        public var space: Int = 0
-        public var crumbs: Int = PartyBoard.startingCrumbs
-        public var spoons: Int = 0
-        public var recipe: [Ingredient] = []
-        public var collected: [Ingredient] = []
-        // Award stats.
-        public var moved = 0
-        public var fortunes = 0
-        public var minigameWins = 0
-        public var spent = 0
-        public var duelsWon = 0
-        public var recipesDone = 0
-
-        public var missing: [Ingredient] { recipe.filter { !collected.contains($0) } }
-        public func needs(_ ingredient: Ingredient) -> Bool { recipe.contains(ingredient) && !collected.contains(ingredient) }
-    }
+    /// The colour of the space someone landed on; it sets the minigame's teams.
+    public enum Side: String, Codable, Sendable, Hashable { case blue = "b", red = "r" }
 
     // MARK: - State
+
+    /// One player on the board.
+    public struct Racer: Codable, Sendable, Hashable {
+        public var space = 0
+        public var crumbs = PartyBoard.startingCrumbs
+        public var spoons = 0
+        public var items: [Item] = []
+        /// Butterfingers played on them, until their next roll.
+        public var buttered = false
+        /// This round's landing colour.
+        public var side: Side?
+        /// Timers run out in a row.
+        public var missed = 0
+        // What the bonus spoons and the result look at.
+        public var moved = 0
+        public var minigameWins = 0
+        public var spent = 0
+        public var itemsUsed = 0
+        public var badLandings = 0
+        public var duelsWon = 0
+        public var stolen = 0
+    }
+
+    public struct Trap: Codable, Sendable, Hashable {
+        public var space: Int
+        public var owner: PlayerID
+        enum CodingKeys: String, CodingKey { case space = "s", owner = "o" }
+    }
 
     /// Host-only state.
     public struct State: Codable, Sendable {
         public var rng: GameRNG
+        /// Everyone who started, in turn order.
         public var seats: [PlayerID]
         public var names: [PlayerID: String]
-        /// Players still in the match, in seat order.
+        /// Players still in the match, in turn order.
         public var active: [PlayerID]
         public var racers: [PlayerID: Racer]
+        public var mapID: String
         public var round = 1
-        public var phase: Phase = .roll
+        public var totalRounds: Int
+        public var phase: Phase = .opening
         /// Host clock: the sum of every tick's elapsed time.
         public var clock: TimeInterval = 0
-        /// When the current phase ends (or its idle timeout fires).
+        /// When the current phase ends (or its timer runs out).
         public var deadline: TimeInterval = 0
         /// Whose board turn it is.
         public var turn: PlayerID?
         /// Who already moved this round.
         public var movedThisRound: [PlayerID] = []
-        public var die: Int?
-        /// Bumped on every roll (views animate the die when it changes).
+        /// An item has been used this turn.
+        public var usedItem = false
+        /// How many dice the coming roll has.
+        public var diceCount = 1
+        public var dice: [Int] = []
+        /// Bumped on every roll (views throw the dice when it changes).
         public var rollSeq = 0
-        /// The spaces hopped in the current move segment, starting with the departure space.
+        public var stepsLeft = 0
+        /// The spaces hopped in the current stretch, starting with the one left.
         public var path: [Int] = []
         /// Bumped whenever `path` is replaced.
         public var pathSeq = 0
-        /// Steps still to walk after a fork choice.
-        public var pendingSteps = 0
-        /// The current turn's event lines (collected while walking and on landing).
-        public var turnLines: [NoteLine] = []
+        /// The piece just stopped on its space: what stands there is still to be met.
+        public var arrived = false
+        /// What is still to be met on the space.
+        public var meets: [Meet] = []
+        public var ask: Ask?
+        public var askSeq = 0
+        public var duel: Duel?
+        /// What follows the event showing.
+        public var next: Next = .endTurn
         public var note: Note?
         public var noteSeq = 0
-        public var jar: Int = PartyBoard.startingJar
+        /// The golden spoons out now, as indices into the map's `spoonStops`.
+        public var spoons: [Int] = []
+        /// Where the spoons hide (`BoardMap.hidesSpoons`): the pots lifted since they last hid.
+        public var lifted: [Int] = []
+        public var traps: [Trap] = []
+        /// Turns until the map's trick goes off, once it is set going.
+        public var trickIn: Int?
         // Minigames.
-        public var miniBag: [MinigameKind] = []
-        /// Every minigame played so far this match, oldest first (`drawMinigame` steers away from recent ones).
+        /// Every minigame played so far, oldest first.
         public var miniHistory: [MinigameKind] = []
         public var miniSeq = 0
         public var mini: MiniState?
+        /// The two teams, when this round's minigame has them.
+        public var teams: [[PlayerID]]?
         public var miniStart: TimeInterval = 0
         /// Seconds of play when the current minigame ended (its results show that moment).
         public var miniFrozen: TimeInterval = 0
         public var miniResults: [MiniResultLine] = []
-        // Bake-off.
-        public var bids: [PlayerID: Int] = [:]
-        public var bakeResult: BakeResult?
-        // Awards.
-        public var awardPicks: [AwardKind] = []
-        public var awards: [AwardLine] = []
         public var endReason: EndReason?
+        /// The bonus spoons still to give out at the end.
+        public var bonuses: [Bonus] = []
 
         public func racer(_ id: PlayerID) -> Racer { racers[id] ?? Racer() }
-        public var isBakeOffRound: Bool { PartyBoard.bakeOffRounds.contains(round) }
-        public var stake: Int { round >= PartyBoard.totalRounds ? PartyBoard.grandBakeOffStake : PartyBoard.bakeOffStake }
+        public var map: BoardMap { .named(mapID) }
+        /// The map's gate is shut this round.
+        public var isGateShut: Bool { map.isShut(round: round) }
+        /// The spoons people can see, and the pots still down.
+        public var spoonsInSight: [Int] { map.hidesSpoons ? spoons.filter(lifted.contains) : spoons }
+        public var potsDown: [Int]? { map.hidesSpoons ? map.spoonStops.indices.filter { !lifted.contains($0) } : nil }
+        public var isRush: Bool { PartyBoard.isRush(round: round, of: totalRounds) }
+    }
+
+    /// Something standing at a space.
+    public enum Meet: String, Codable, Sendable, Hashable { case trap, start, pot, spoon, shop, thief }
+
+    /// The last rounds: three of ten, two of six.
+    public static func isRush(round: Int, of total: Int) -> Bool { round > total - min(3, total / 3) }
+
+    // MARK: - Choices
+
+    /// A choice `turn` has to make. Every kind is a list to pick from.
+    public struct Ask: Codable, Sendable, Equatable {
+        public enum Kind: String, Codable, Sendable { case fork, spoon, shop, thief, duel }
+
+        /// One thing to pick. What it holds goes with the ask's kind.
+        public struct Option: Codable, Sendable, Equatable {
+            /// A fork: the space that way.
+            public var to: Int?
+            public var item: Item?
+            /// Whom to steal from or fight.
+            public var player: PlayerID?
+            /// The thief: a spoon rather than crumbs.
+            public var spoon: Bool?
+            /// What it costs.
+            public var price: Int?
+            enum CodingKeys: String, CodingKey { case to = "t", item = "i", player = "p", spoon = "g", price = "c" }
+
+            public init(to: Int? = nil, item: Item? = nil, player: PlayerID? = nil, spoon: Bool? = nil, price: Int? = nil) {
+                self.to = to
+                self.item = item
+                self.player = player
+                self.spoon = spoon
+                self.price = price
+            }
+        }
+
+        public var seq: Int
+        public var kind: Kind
+        public var options: [Option]
+        enum CodingKeys: String, CodingKey { case seq = "q", kind = "k", options = "o" }
+
+        /// Whether picking nothing is allowed.
+        public var canSkip: Bool { kind != .fork && kind != .duel }
     }
 
     // MARK: - Actions
 
     public enum Action: Codable, Sendable, Hashable {
-        /// Tap the die on your turn.
+        /// Roll on your turn.
         case roll
-        /// At a fork: the index into `PublicView.forkOptions`.
-        case path(Int)
-        /// At a Standoff: the rival.
-        case duel(PlayerID)
-        /// Bake-off: crumbs bid (0 = pass).
-        case bid(Int)
-        /// Real-time minigames: the stick (each axis −1…1, length clamped to 1). Latest state wins; `seq`
-        /// increases with every send (0 = unnumbered) so a late, reordered input is ignored.
+        /// Use an item: `on` is the rival (Swap, Butterfingers), `number` the steps (Measuring cup).
+        case use(Item, on: PlayerID?, number: Int?)
+        /// Answer the ask numbered `ask`: an index into its options, nil for "no thanks".
+        case pick(Int?, ask: Int)
+        /// Real-time minigames: the stick (each axis −1…1, length clamped to 1). Latest state wins; `seq` goes up
+        /// with every send (0 = unnumbered) so a late, reordered input is ignored.
         case stick(x: Double, y: Double, seq: Int)
-        /// Plate Shove: a short burst in the stick's direction.
+        /// Bumper Pan: a short burst in the stick's direction.
         case dash
-        /// Timing minigames: mark `index` (pancake pan, throw…) at `t` seconds since play went live on this
-        /// phone. The host clamps `t` to what it measured itself.
-        case mark(Int, t: Double)
-        /// Choice minigames: option/cell `index`, `t` seconds after play went live on this phone.
-        case answer(Int, t: Double)
-        /// Whisk Race, Noodle Tug: my total taps so far (batched).
+        /// Noodle Tug: my total taps so far (batched).
         case taps(Int)
-        /// Cookie Flick: throw cookie `index` with this flick (x across, y away from me; length 0…1).
-        case fling(Int, x: Double, y: Double)
-        /// Icing Trace: one finger stroke, flattened `[x0, y0, x1, y1, …]` in hundredths of the cake (0…100).
-        case trace([Int])
+        /// A duel: tapped this many thousandths of a second after the word came on my phone, nil for before it did.
+        case draw(Int?)
     }
 
     // MARK: - Views
 
-    /// One player on the board strip.
+    /// One player on the board.
     public struct SeatView: Codable, Sendable, Equatable, Identifiable {
         public var id: PlayerID
         public var space: Int
         public var crumbs: Int
         public var spoons: Int
-        /// Ingredients collected on the current recipe (the recipe itself is private).
-        public var recipe: Int
-        enum CodingKeys: String, CodingKey { case id = "i", space = "s", crumbs = "c", spoons = "g", recipe = "r" }
+        public var items: [Item]
+        public var buttered: Bool
+        public var side: Side?
+        enum CodingKeys: String, CodingKey {
+            case id = "i", space = "s", crumbs = "c", spoons = "g", items = "h", buttered = "b", side = "d"
+        }
     }
 
     public enum Tone: String, Codable, Sendable, Hashable { case good, bad, neutral, spoon }
 
-    /// One line of a toast. Every phone shows the same event, so the text is a template phrased per viewer:
+    /// What kind of thing a note is about; the stage picks its camera move and effect by it.
+    public enum Moment: String, Codable, Sendable, Hashable, CaseIterable {
+        case start, crumbs, spill, bag, fortune, trickSet, trick, trapSet, trap, blocked, swap, butter, bought, pot, spoon,
+             theft, spoonTheft, duel, rush, gate, bonus
+    }
+
+    /// One line of a note. Every phone shows the same event, so the text is a template phrased per viewer:
     /// `{A}`/`{a}` stand for the note's player and `{B}`/`{b}` for `other`; a phone reads "You"/"you" for itself
     /// and the player's name for everyone else (uppercase token: capitalised, for the start of a sentence).
+    /// `{a's}`/`{b's}` read "your" or "Ada's". Verbs are in the past tense, so they fit both.
     public struct NoteLine: Codable, Sendable, Equatable {
         public var text: String
         public var other: PlayerID?
-        /// The note player's own wording when the line holds a secret (which ingredient of their recipe). It is
-        /// stripped from the public view and only reaches that player's phone through `PrivateView.note`.
-        public var secret: String?
-        enum CodingKeys: String, CodingKey { case text = "t", other = "b", secret = "s" }
+        enum CodingKeys: String, CodingKey { case text = "t", other = "b" }
 
-        public init(_ text: String, other: PlayerID? = nil, secret: String? = nil) {
+        public init(_ text: String, other: PlayerID? = nil) {
             self.text = text
             self.other = other
-            self.secret = secret
         }
     }
 
-    /// What just happened, as a toast. `title` and `lines` are templates (see `NoteLine`); show them with
-    /// `phrased(for:name:)`.
+    /// What just happened. `title` and `lines` are templates (see `NoteLine`); show them with `phrased(for:name:)`.
     public struct Note: Codable, Sendable, Equatable {
         public var seq: Int
+        public var moment: Moment
         public var player: PlayerID?
         /// Who `{b}` in the title names.
         public var other: PlayerID?
         public var title: String
         public var lines: [NoteLine]
-        public var symbol: String
         public var tone: Tone
+        /// Crumbs `player` gained or lost.
+        public var crumbs: Int?
+        public var item: Item?
+        /// The space it happened on, when that isn't where `player` now stands.
+        public var space: Int?
+        /// Everyone the map's trick or gate moved.
+        public var swept: [PlayerID]?
         enum CodingKeys: String, CodingKey {
-            case seq = "q", player = "p", other = "b", title = "t", lines = "l", symbol = "y", tone = "o"
-        }
-
-        /// True when some line carries a secret for the note's player.
-        public var hasSecrets: Bool { lines.contains { $0.secret != nil } }
-
-        /// The note as everyone may see it (secrets removed).
-        public var publicVersion: Note {
-            var n = self
-            n.lines = lines.map { NoteLine($0.text, other: $0.other) }
-            return n
+            case seq = "q", moment = "m", player = "p", other = "b", title = "t", lines = "l", tone = "o", crumbs = "c",
+                 item = "i", space = "s", swept = "w"
         }
 
         /// Title and lines as `viewer` reads them ("You" for themselves, names for everyone else). A nil viewer
-        /// (a spectator) reads names everywhere. Secrets are used only when `viewer` is the note's player.
+        /// (a spectator) reads names everywhere.
         public func phrased(for viewer: PlayerID?, name: (PlayerID) -> String?) -> (title: String, lines: [String]) {
-            let mine = viewer != nil && viewer == player
-            let title = PartyBoard.phrase(self.title, actor: player, other: other, viewer: viewer, name: name)
-            let lines = self.lines.map { line in
-                PartyBoard.phrase(mine ? (line.secret ?? line.text) : line.text, actor: player, other: line.other,
-                                  viewer: viewer, name: name)
-            }
-            return (title, lines)
+            (PartyBoard.phrase(title, actor: player, other: other, viewer: viewer, name: name),
+             lines.map { PartyBoard.phrase($0.text, actor: player, other: $0.other, viewer: viewer, name: name) })
         }
     }
 
@@ -350,22 +456,22 @@ public enum PartyBoard: GameDefinition {
     public static func phrase(_ text: String, actor: PlayerID?, other: PlayerID?, viewer: PlayerID?,
                               name: (PlayerID) -> String?) -> String {
         guard text.contains("{") else { return text }
-        // (Capitalised, mid-sentence) forms for the actor and the other player.
-        var forms: [(String, String)] = []
-        for id in [actor, other] {
+        var out = text
+        for (letter, id) in [("A", actor), ("B", other)] {
+            // Capitalised, mid-sentence and "whose".
+            let form: (String, String, String)
             if let id, id == viewer {
-                forms.append(("You", "you"))
+                form = ("You", "you", "your")
             } else if let id, let n = name(id) {
-                forms.append((n, n))
+                form = (n, n, n + "'s")
             } else {
-                forms.append(id == nil ? ("Someone", "someone") : ("A player", "a player"))
+                form = id == nil ? ("Someone", "someone", "someone's") : ("A player", "a player", "a player's")
             }
+            out = out.replacingOccurrences(of: "{\(letter)}", with: form.0)
+                .replacingOccurrences(of: "{\(letter.lowercased())}", with: form.1)
+                .replacingOccurrences(of: "{\(letter.lowercased())'s}", with: form.2)
         }
-        return text
-            .replacingOccurrences(of: "{A}", with: forms[0].0)
-            .replacingOccurrences(of: "{a}", with: forms[0].1)
-            .replacingOccurrences(of: "{B}", with: forms[1].0)
-            .replacingOccurrences(of: "{b}", with: forms[1].1)
+        return out
     }
 
     public struct MiniResultLine: Codable, Sendable, Equatable, Identifiable {
@@ -373,8 +479,10 @@ public enum PartyBoard: GameDefinition {
         public var place: Int
         public var crumbs: Int
         public var detail: String
+        /// They won a golden spoon too (the Cake Climb).
+        public var spoon: Bool?
         public var id: PlayerID { player }
-        enum CodingKeys: String, CodingKey { case player = "p", place = "r", crumbs = "c", detail = "d" }
+        enum CodingKeys: String, CodingKey { case player = "p", place = "r", crumbs = "c", detail = "d", spoon = "g" }
     }
 
     /// The minigame panel in the public view.
@@ -382,91 +490,77 @@ public enum PartyBoard: GameDefinition {
         public var kind: MinigameKind
         /// Which minigame of the match (1-based); bots and views key per-game memory on it.
         public var seq: Int
+        /// The two teams, when it is played in teams.
+        public var teams: [[PlayerID]]?
         /// The live game state (during `.miniPlay`, and frozen during results).
         public var view: MiniView?
         public var results: [MiniResultLine]
-        /// Seconds of play the players see (constant per game). With `PublicView.secs` a phone that joins
-        /// mid-game works out how long play has been live (`liveElapsed(secs:)`).
-        public var duration: Double?
-        enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", view = "v", results = "r", duration = "du" }
-
-        /// Seconds since play went live, from the host's whole-second countdown: `secs` changes exactly when
-        /// `duration - elapsed` crosses a whole second, so the result is exact at that moment and at most a
-        /// second early in between.
-        public func liveElapsed(secs: Int?) -> Double? {
-            guard let duration, let secs else { return nil }
-            return min(duration, max(0, duration - Double(secs)))
-        }
-    }
-
-    public struct BidLine: Codable, Sendable, Equatable, Identifiable {
-        public var player: PlayerID
-        public var bid: Int
-        public var id: PlayerID { player }
-    }
-
-    public struct BakeResult: Codable, Sendable, Equatable {
-        public var bids: [BidLine]
-        public var winner: PlayerID?
-        public var stake: Int
-    }
-
-    public struct BakePanel: Codable, Sendable, Equatable {
-        public var stake: Int
-        public var isGrand: Bool
-        /// Who has bid so far (not how much).
-        public var bidders: [PlayerID]
-        public var result: BakeResult?
-    }
-
-    public struct AwardLine: Codable, Sendable, Equatable, Identifiable {
-        public var kind: AwardKind
-        public var winners: [PlayerID]
-        public var value: Int
-        public var id: AwardKind { kind }
+        /// Seconds of play the players see.
+        public var duration: Double
+        /// Ticks of play so far in a real-time game, so phones can put its snapshots on an even timeline.
+        public var tick: Int?
+        enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", teams = "tm", view = "v", results = "r", duration = "du", tick = "t" }
     }
 
     public struct PublicView: Codable, Sendable, Equatable {
+        public var map: String
         public var round: Int
         public var totalRounds: Int
         public var phase: Phase
         public var turn: PlayerID?
         /// Whole seconds left on the current timer (nil when nothing is timed).
         public var secs: Int?
-        /// Players still in the match, in seat order.
+        /// Players still in the match, in turn order.
         public var seats: [SeatView]
-        public var die: Int?
+        /// How many dice the coming roll has, and what the last one showed.
+        public var diceCount: Int
+        public var dice: [Int]
         public var rollSeq: Int
+        public var stepsLeft: Int
+        /// `turn` has used an item this turn.
+        public var usedItem: Bool
         public var path: [Int]
         public var pathSeq: Int
-        /// At a fork: the next space of each option.
-        public var forkOptions: [Int]?
+        public var ask: Ask?
+        public var duel: DuelView?
         public var note: Note?
-        public var jar: Int
+        /// Where golden spoons stand, as indices into the map's `spoonStops`: the ones people can see.
+        public var spoons: [Int]
+        /// Where they hide: the pots nobody has lifted yet.
+        public var pots: [Int]?
+        public var traps: [Trap]
+        /// The map's trick is about to go off.
+        public var trickSet: Bool
         public var mini: MiniPanel?
-        public var bake: BakePanel?
-        public var awards: [AwardLine]?
         enum CodingKeys: String, CodingKey {
-            case round = "rd", totalRounds = "n", phase = "ph", turn = "tu", secs = "s", seats = "p", die = "d",
-                 rollSeq = "rs", path = "mv", pathSeq = "ms", forkOptions = "fo", note = "ev", jar = "j",
-                 mini = "mg", bake = "bk", awards = "aw"
+            case map = "m", round = "rd", totalRounds = "n", phase = "ph", turn = "tu", secs = "s", seats = "p",
+                 diceCount = "dc", dice = "d", rollSeq = "rs", stepsLeft = "sl", usedItem = "ui", path = "mv",
+                 pathSeq = "ms", ask = "a", duel = "du", note = "ev", spoons = "g", pots = "po", traps = "tr", trickSet = "ts", mini = "mg"
         }
 
         public func seat(_ id: PlayerID) -> SeatView? { seats.first { $0.id == id } }
-        public var isBakeOffNext: Bool { PartyBoard.bakeOffRounds.contains(round) }
+        /// What this match's map calls its things.
+        public var words: BoardMap.Words { BoardMap.named(map).words }
+        public var isRush: Bool { PartyBoard.isRush(round: round, of: totalRounds) }
+
+        /// Where to make for: a golden spoon in sight, or any pot one could be under.
+        public var goals: [Int] { spoons.isEmpty ? pots ?? [] : spoons }
+        /// Nobody knows where the golden spoon is.
+        public var isSearching: Bool { spoons.isEmpty && pots != nil }
+
+        /// How many hops from `space` (going by `exit`, at a fork) to the nearest of them.
+        public func hopsToSpoon(from space: Int, by exit: BoardMap.Exit? = nil) -> Int? {
+            let map = BoardMap.named(self.map), shut = map.isShut(round: round)
+            return goals.compactMap { index in
+                let goal = map.spoonStops[index].space
+                return exit.map { map.hops(from: space, by: $0, to: goal, shut: shut) } ?? map.hops(from: space, to: goal, shut: shut)
+            }.min()
+        }
     }
 
     public struct PrivateView: Codable, Sendable, Equatable {
-        public var recipe: [Ingredient]
-        public var collected: [Ingredient]
-        public var crumbs: Int
-        /// Bake-off: my sealed bid, once placed.
-        public var myBid: Int?
-        /// Minigame details only I see (my picks, my flips…).
+        /// Minigame details only I see (that I'm out, my own tally).
         public var mini: MiniPrivate?
-        /// The current toast with my secret lines (which ingredient I collected), when it is about me and holds
-        /// any. Phones show it instead of `PublicView.note` when the `seq` matches.
-        public var note: Note?
     }
 }
 

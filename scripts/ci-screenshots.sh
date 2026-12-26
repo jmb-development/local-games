@@ -13,7 +13,8 @@ bundle=com.jmb.ktg
 mkdir -p "$out"
 
 # <name>=<-LGDebugScreen value> <picture>...
-# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played),
+# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played;
+# for play:party-board:<moment>, the seconds its 3D scene has been there),
 # then "=<what it shows>" when a screen gets more than one. watch: plays the whole table, this phone's seat too, always
 # from the same start. over: is a match's results.
 screens=(
@@ -31,7 +32,24 @@ screens=(
   "bumper=watch:bumper 10"
   "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
-  "party-board=watch:party-board 12=board 27=minigame"
+  "party-board=watch:party-board 12=board 48=minigame"
+  "placemat-turn=play:party-board:turn 5"
+  "placemat-garden=play:party-board:garden 5"
+  "placemat-hose=play:party-board:hose 2"
+  "placemat-shop=play:party-board:shop 5"
+  "placemat-cookout=play:party-board:cookout 5"
+  "placemat-flare=play:party-board:flare 2"
+  "placemat-duel=play:party-board:duel 1"
+  "placemat-pan=play:party-board:pan 4"
+  "placemat-peas=play:party-board:peas 5"
+  "placemat-tug=play:party-board:tug 4"
+  "placemat-laps=play:party-board:laps 4"
+  "placemat-icing=play:party-board:icing 6"
+  "placemat-kickoff=play:party-board:kickoff 3"
+  "placemat-pin=play:party-board:pin 2"
+  "placemat-cake=play:party-board:cake 2"
+  "placemat-bonus=play:party-board:bonus 3"
+  "placemat-finale=play:party-board:finale 4"
   "chess=watch:chess 25"
   "memory-match=watch:memory-match 22"
   "sketch=watch:sketch 13=drawing 43=guessing"
@@ -104,6 +122,13 @@ landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games p
 # A simulator's apps are ordinary processes on the Mac.
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
 
+# A problem, and the last things the app or the simulator said about it.
+crashed() {
+  problem "$1"
+  xcrun simctl spawn "$udid" log show --last 1m --style compact \
+    --predicate 'process == "LocalGames" AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -15 | cut -c1-400
+}
+
 # How many seconds in the screen is.
 clock() {
   case "$target" in
@@ -116,7 +141,7 @@ snap() {   # $1 the picture's name, $2 the app's process
   local picture="$out/$device-$1.jpg"
   xcrun simctl io "$udid" screenshot --type=png "$work/$1.png" >/dev/null 2>&1
   # Checked after the picture, so it is a picture of the app.
-  running "$2" || problem "$1: the app crashed"
+  running "$2" || crashed "$1: the app crashed"
   # Sharp enough to read, small enough that a set of them is a few megabytes.
   if sips -Z 1300 -s format jpeg -s formatOptions 65 "$work/$1.png" --out "$picture" >/dev/null 2>&1; then
     taken=$((taken + 1))
@@ -142,7 +167,7 @@ visit() {
     if running "$pid"; then
       problem "$screen: didn't open in $opens_within seconds"
     else
-      problem "$screen: crashed while opening ($launched)"
+      crashed "$screen: crashed while opening ($launched)"
     fi
     return
   fi
@@ -182,9 +207,12 @@ xcrun simctl shutdown "$udid"
 
 [ "$taken" -gt 0 ] || problem "No pictures taken: does '$only' match a screen?"
 if [ -s "$problems" ]; then
-  # What the crash reports say, if there are any.
+  # What the crash reports say, if there are any: macOS takes a moment to write one.
+  sleep 10
   for report in "$HOME"/Library/Logs/DiagnosticReports/LocalGames*.ips; do
-    [ -e "$report" ] && cp "$report" "$out/"
+    [ -e "$report" ] || continue
+    cp "$report" "$out/"
+    python3 -I "$(dirname "$0")/ci-crash-report.py" "$report"
   done
 fi
 echo "$taken pictures, $(du -sh "$out" | cut -f1)"

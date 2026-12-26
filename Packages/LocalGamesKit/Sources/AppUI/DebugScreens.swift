@@ -17,11 +17,18 @@ public enum DebugScreens {
     static let friendCount = 3
 
     /// The screen asked for on the command line.
-    public static let requested: String? = {
+    public nonisolated static let requested: String? = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-LGDebugScreen"), i + 1 < args.count else { return nil }
         return args[i + 1]
     }()
+
+    /// The third part of `play:<game>:<variant>`: a moment in the middle of a match that game sets up
+    /// by itself (`PartyBoard.Staging`).
+    public nonisolated static let variant: String? = requested.flatMap { screen in
+        let parts = screen.split(separator: ":")
+        return parts.count > 2 ? String(parts[2]) : nil
+    }
 
     /// This phone's player on every debug screen, instead of the one saved on the phone.
     static let profile: PlayerProfile = {
@@ -43,6 +50,12 @@ public enum DebugScreens {
         try? Data("\(seconds)".utf8).write(to: URL(fileURLWithPath: readyFile), options: .atomic)
     }
 
+    /// A game says its 3D scene is on screen. In the middle of a match (`variant`) that is when the screen counts as open:
+    /// a slow simulator takes many seconds to build one.
+    public static func stageIsUp() {
+        if variant != nil { markReady() }
+    }
+
     /// Made-up friends join over this instead of the radio, on the screens that need them.
     private static var room = InMemoryNetwork()
     private static var friends: [ClientSession] = []
@@ -59,11 +72,11 @@ public enum DebugScreens {
     ///
     /// - `lobby`, `lobby:<game>`: hosting, alone
     /// - `friends:<game>`: the lobby with three friends in it
-    /// - `play:<game>`: a match against the computer, waiting for you
+    /// - `play:<game>`: a match against the computer, waiting for you (`play:<game>:<variant>`: see `variant`)
     /// - `watch:<game>`: a match that plays itself, this phone's seat included
     /// - `over:<game>`: the results of a finished match
     public static func open(_ screen: String, in model: AppModel, ready: @escaping @MainActor () -> Void = {}) -> Bool {
-        let parts = screen.split(separator: ":", maxSplits: 1).map(String.init)
+        let parts = screen.split(separator: ":").map(String.init)
         let game = parts.count > 1 ? model.games.first { $0.id == parts[1] } : nil
         if parts.count > 1 && game == nil { return false }
         switch (parts.first, game) {

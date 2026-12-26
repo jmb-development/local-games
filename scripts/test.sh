@@ -28,7 +28,7 @@ labs='^(HoldEm|Cheat|CrazyEights|Werewolf|Reflex|TicTacToe|Minefield|Cards|Menta
 # over many camera or ball-flight cases. New classes named like the first group land in the slow tier on their own.
 # GameCore's own bot tests stay in the PR tier: they are quick unit tests of the bot engine every game uses.
 sims='^(?!GameCoreTests\.)[A-Za-z]+Tests\.[A-Za-z]*(Bot|Learning|Fuzz|Soak|Benchmark|Arena|Competitive)Tests/'
-sweeps='\.(BaseballFollowCamera[A-Za-z]*|BaseballFlightBalance|BaseballFlight|BaseballFoulPop|BaseballChase|PartyBoardCameraComposition|PartyBoardIPadCamera|TrackGenerator|SteeringFeel|RaceScatter)Tests/'
+sweeps='\.(BaseballFollowCamera[A-Za-z]*|BaseballFlightBalance|BaseballFlight|BaseballFoulPop|BaseballChase|TrackGenerator|SteeringFeel|RaceScatter)Tests/'
 
 tier=pr
 case "${1:-}" in

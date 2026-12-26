@@ -2,6 +2,7 @@ import Foundation
 import GameCore
 import RealtimeKit
 @testable import Baseball
+@testable import PartyBoard
 @testable import PerkDuel
 
 /// Messages a run of computer players doesn't send, played out by hand so the recorded shape has them too.
@@ -12,8 +13,83 @@ enum WireShapeScripts {
             try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() + spoonBallStick()
                 + spoonBallStickBobble() + spoonBallRundown()
         },
+        "party-board": { try placematMoments() },
         "splat-pack": { try splatPackFourAtTheTable() },
     ]
+
+    /// Placemat Party's rarer notes and its last minigame, whichever map and luck the recorded match draws: an item found, a trap sprung, a
+    /// duel, and people moved by the map.
+    static func placematMoments() throws -> [(Data, String)] {
+        typealias P = PartyBoard
+        let players = [PlayerInfo].sample(3)
+        func note(_ happen: (inout P.State, PlayerID, PlayerID) -> Void) throws -> (Data, String) {
+            var state = P.initialState(players: players, seed: 7)
+            state.mapID = BoardMap.cookout.id
+            state.turn = state.active[0]
+            state.racers[state.active[0]]?.space = 24
+            happen(&state, state.active[0], state.active[1])
+            return (try GameCoding.encoder.encode(P.publicView(state)), "public")
+        }
+        return try [
+            note { s, _, _ in _ = P.land(&s) },
+            try note { s, me, rival in
+                s.traps = [P.Trap(space: 24, owner: rival)]
+                _ = P.springTrap(&s, me)
+            },
+            try note { s, me, rival in _ = P.duel(&s, me, rival) },
+            try note { s, me, rival in
+                _ = P.duel(&s, me, rival)
+                s.clock = (s.duel?.goAt ?? 0) + 0.5
+                _ = P.draw(&s, rival, after: 400)
+            },
+            (try GameCoding.encoder.encode(P.Action.draw(400)), "action"),
+            try note { s, _, _ in _ = P.trickGoesOff(&s) },
+            try note { s, me, _ in
+                s.racers[me]?.itemsUsed = 1
+                s.bonuses = [.items]
+                _ = P.nextBonus(&s)
+            },
+            // What can be picked at the shop and from the thief.
+            try note { s, me, _ in
+                s.racers[me]?.crumbs = 50
+                s.meets = [.shop]
+                _ = P.carryOn(&s)
+            },
+            try note { s, me, rival in
+                s.racers[me]?.crumbs = 50
+                s.racers[rival]?.spoons = 1
+                s.meets = [.thief]
+                _ = P.carryOn(&s)
+            },
+            // The garden, where the spoon hides.
+            try note { s, me, _ in
+                s.mapID = BoardMap.garden.id
+                s.racers[me]?.space = 3
+                _ = P.liftPot(&s, me)
+            },
+            // The Cake Climb, and its results with the golden spoon in them.
+            try note { s, _, _ in
+                _ = P.startClimb(&s)
+                P.startMinigamePlay(&s)
+            },
+            try note { s, _, _ in
+                _ = P.startClimb(&s)
+                P.startMinigamePlay(&s)
+                _ = P.endMinigame(&s)
+            },
+        ] + ((MinigameKind.pool + [.rollingPin]).flatMap { kind in
+            // Every minigame a few seconds in, with something in the air, and what a player alone hears.
+            var state = P.initialState(players: players, seed: 7)
+            P.begin(kind, &state, intro: 1)
+            P.startMinigamePlay(&state)
+            func tick(_ times: Int) { for _ in 0..<times { _ = P.tick(&state, elapsed: 0.05) } }
+            tick(60)
+            if kind != .noodleTug { _ = try P.miniInput(&state, .dash, from: state.active[0]) }
+            tick(3)
+            return [(try GameCoding.encoder.encode(P.publicView(state)), "public"),
+                    (try GameCoding.encoder.encode(P.privateView(state, for: state.active[0])), "private")]
+        })
+    }
 
     /// Splat Pack with four at the table: a round on a map's wider cut (`wd`), with a splat on the floor (`k`). The
     /// recorded run is one phone and one computer player, which never plays a wider cut.

@@ -2,334 +2,502 @@ import XCTest
 import GameCore
 @testable import PartyBoard
 
-/// Board layout, movement, forks and every space type.
+/// Turns, walking, choices, spaces, items, the thief, the map's trick and the rush.
 final class PartyBoardBoardTests: XCTestCase {
 
-    // MARK: Layout
+    // MARK: Turns and walking
 
-    func testBoardShape() {
-        XCTAssertEqual(Board.spaces.count, 30)
-        for s in Board.spaces {
-            XCTAssertEqual(Board.spaces[s.id].id, s.id)
-            XCTAssertFalse(s.next.isEmpty)
-            XCTAssertTrue(s.next.allSatisfy { Board.spaces.indices.contains($0) })
-            XCTAssertTrue((0...1).contains(s.x) && (0...Board.aspect).contains(s.y), "space \(s.id) off the table")
-            XCTAssertEqual(s.kind == .ingredient, s.ingredient != nil)
-        }
-        XCTAssertEqual(Board.space(Board.bridgeFork).next, [7, Board.bridgeEntry])
-        XCTAssertEqual(Board.space(Board.sugarFork).next, [19, Board.sugarBowlSpace])
-        XCTAssertEqual(Board.spaces.filter { $0.next.count > 1 }.count, 2)
-        XCTAssertEqual(Board.space(28).next, [Board.bridgeExit])
-        XCTAssertEqual(Board.space(Board.sugarBowlSpace).next, [0])
-        XCTAssertEqual(Board.space(Board.toasterSpace).launchTo, Board.toasterTarget)
-        for ing in Ingredient.allCases {
-            XCTAssertEqual(Board.spaces(with: ing).count, 2, "\(ing) should have two spaces")
-        }
-        // Spaces don't sit on top of each other.
-        for a in Board.spaces {
-            for b in Board.spaces where b.id > a.id {
-                XCTAssertGreaterThan(hypot(a.x - b.x, a.y - b.y), 0.05, "spaces \(a.id) and \(b.id) overlap")
-            }
-        }
-    }
-
-    func testSetup() {
-        let t = Table(players: 4, seed: 9)
-        XCTAssertEqual(t.state.phase, .roll)
+    func testSeatOrderThenMinigameForEveryone() throws {
+        var t = Table(players: 3, seed: 4)
+        try t.playToMinigame()
+        XCTAssertEqual(t.state.movedThisRound, t.ids)
+        XCTAssertNil(t.state.turn)
+        let panel = try XCTUnwrap(t.view.mini)
+        XCTAssertNotNil(t.view.mini?.view, "everyone stands in their places behind the card")
+        XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 60))
+        XCTAssertEqual(t.view.mini?.results.count, 3)
+        XCTAssertTrue(t.advance(until: { $0.phase == .roll }, limit: 10))
+        XCTAssertEqual(t.state.round, 2)
         XCTAssertEqual(t.state.turn, t[0])
-        XCTAssertEqual(t.state.round, 1)
-        XCTAssertEqual(t.state.awardPicks.count, PB.awardCount)
-        XCTAssertEqual(Set(t.state.awardPicks).count, PB.awardCount)
-        XCTAssertEqual(Set(t.state.miniBag), Set(MinigameKind.allCases))
-        for id in t.ids {
-            let r = t.state.racer(id)
-            XCTAssertEqual(r.crumbs, PB.startingCrumbs)
-            XCTAssertEqual(r.space, 0)
-            XCTAssertEqual(r.recipe.count, PB.recipeSize)
-            XCTAssertEqual(Set(r.recipe).count, PB.recipeSize)
+    }
+
+    func testTheOrderIsDrawnButALessonStartsWithThePerson() {
+        let players = [PlayerInfo].sample(4)
+        let orders = Set((1...12 as ClosedRange<UInt64>).map { PB.initialState(players: players, seed: $0).active })
+        XCTAssertGreaterThan(orders.count, 3)
+        for seed in 1...12 as ClosedRange<UInt64> {
+            let s = PB.initialState(players: players, seed: seed, settings: GameSetting.withLesson([:]))
+            XCTAssertEqual(s.active, players.map(\.id))
         }
-        XCTAssertEqual(t.privateView(t[1]).recipe, t.state.racer(t[1]).recipe)
     }
 
-    func testOnePlayerCannotStart() {
-        let t = Table(players: 1)
-        XCTAssertEqual(t.state.phase, .finished)
-        XCTAssertEqual(t.state.endReason, .notEnoughPlayers)
-        XCTAssertNotNil(t.result)
+    func testTheHostPicksTheLength() {
+        let players = [PlayerInfo].sample(2)
+        XCTAssertEqual(PB.initialState(players: players, seed: 1).totalRounds, 10)
+        XCTAssertEqual(PB.initialState(players: players, seed: 1, settings: ["length": "short"]).totalRounds, 6)
+        XCTAssertEqual((1...10).filter { PB.isRush(round: $0, of: 10) }, [8, 9, 10])
+        XCTAssertEqual((1...6).filter { PB.isRush(round: $0, of: 6) }, [5, 6])
     }
 
-    // MARK: Movement
-
-    func testRollMovesAndAnimates() throws {
-        var t = Table(players: 2, seed: 3)
-        let p = t[0]
-        try t.send(.roll, as: p)
-        let die = try XCTUnwrap(t.state.die)
-        XCTAssertTrue((1...6).contains(die))
-        XCTAssertEqual(t.state.phase, .moving)
-        XCTAssertEqual(t.state.path.first, 0)
-        XCTAssertEqual(t.state.path.count, die + 1)
-        XCTAssertEqual(t.state.racer(p).space, die)
-        XCTAssertEqual(t.state.racer(p).moved, die)
-        XCTAssertEqual(t.view.rollSeq, 1)
-        // The die shows, the piece hops, then the space resolves.
-        t.advance(until: { $0.phase != .moving })
-        XCTAssertEqual(t.state.phase, .event)   // spaces 1–6 hold no choices
-    }
-
-    func testPassingTheNapkinPaysAndLandingToo() {
+    func testAMoveStopsAtAForkAndGoesOnTheWayPicked() throws {
         var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = []
-        t.move(p, from: 24, steps: 3)
-        XCTAssertEqual(t.state.racer(p).space, 1)
-        XCTAssertEqual(t.state.path, [24, 25, 0, 1])
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + PB.startBonus)
-        t.move(p, from: 25, steps: 1)
-        XCTAssertEqual(t.state.racer(p).space, 0)
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + 2 * PB.startBonus)
+        t.state.spoons = [0]
+        t.state.racers[t[0]]?.crumbs = 0
+        t.move(t[0], from: 8, steps: 4)
+        t.settle()
+        XCTAssertEqual(t.state.phase, .ask)
+        XCTAssertEqual(t.state.ask?.kind, .fork)
+        XCTAssertEqual(t.view.stepsLeft, 3)
+        XCTAssertThrowsError(try t.pick(nil, as: t[0]), "a fork has to be answered")
+        XCTAssertThrowsError(try t.pick(0, as: t[1]))
+        let bridge = try XCTUnwrap(t.state.ask?.options.firstIndex { t.state.map[$0.to!].isRisky })
+        try t.pick(bridge, as: t[0])
+        XCTAssertEqual(t.state.path, [9, 23, 24, 25])
+        XCTAssertEqual(t.state.racer(t[0]).space, 25)
     }
 
-    func testForkStopsAndAsks() throws {
+    func testAStaleOrDoubledPickIsIgnored() throws {
         var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = []
-        t.move(p, from: 4, steps: 4)
-        XCTAssertEqual(t.state.racer(p).space, 6)
-        XCTAssertEqual(t.state.pendingSteps, 2)
-        XCTAssertEqual(t.state.phase, .moving)
-        t.advance(until: { $0.phase != .moving })
-        XCTAssertEqual(t.state.phase, .fork)
-        XCTAssertEqual(t.view.forkOptions, [7, Board.bridgeEntry])
-        XCTAssertThrowsError(try t.send(.path(2), as: p))
-        XCTAssertThrowsError(try t.send(.path(0), as: t[1]))
-        try t.send(.path(1), as: p)             // the Cutlery Bridge
-        XCTAssertEqual(t.state.path, [6, 26, 27])
-        XCTAssertEqual(t.state.racer(p).space, 27)
-        t.advance(until: { $0.phase != .moving })
+        t.move(t[0], from: 9, steps: 3)
+        let seq = try XCTUnwrap(t.state.ask).seq
+        try t.send(.pick(0, ask: seq), as: t[0])
+        let before = t.state.pathSeq
+        XCTAssertNoThrow(try t.send(.pick(0, ask: seq), as: t[0]))
+        XCTAssertEqual(t.state.pathSeq, before)
+    }
+
+    func testPassingTheStartPaysOnTheWay() {
+        var t = Table(players: 2)
+        t.move(t[0], from: 22, steps: 3)
+        t.settle()
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, PB.startingCrumbs + PB.startBonus, "paid as the piece gets there")
+        t.advance(until: { $0.phase == .event })
+        XCTAssertEqual(t.state.racer(t[0]).space, 2)
+    }
+
+    func testTheToasterThrowsAndTheTowelSlides() {
+        let map = BoardMap.counter
+        XCTAssertEqual(map.seconds(along: [11, 30]), BoardMap.seconds(.launch))
+        XCTAssertEqual(map.seconds(along: [10, 11]), BoardMap.seconds(.hop))
+    }
+
+    // MARK: Golden spoons
+
+    func testBuyingASpoonMovesItAndTheWalkGoesOn() throws {
+        var t = Table(players: 2)
+        let stop = t.state.map.spoonStops[1].space
+        t.state.spoons = [1]
+        t.state.racers[t[0]]?.crumbs = 25
+        t.move(t[0], from: stop - 1, steps: 3)
+        t.settle()
+        XCTAssertEqual(t.state.ask?.kind, .spoon)
+        XCTAssertEqual(t.state.stepsLeft, 2)
+        try t.pick(0, as: t[0])
+        XCTAssertEqual(t.state.racer(t[0]).spoons, 1)
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 5)
+        XCTAssertNotEqual(t.state.spoons, [1])
+        XCTAssertEqual(t.view.note?.moment, .spoon)
+        XCTAssertEqual(t.view.note?.space, stop)
+        t.advance(until: { $0.phase == .moving })
+        XCTAssertEqual(t.state.racer(t[0]).space, stop + 2)
+    }
+
+    func testASpoonOutOfReachDoesntAsk() {
+        var t = Table(players: 2)
+        let stop = t.state.map.spoonStops[1].space
+        t.state.spoons = [1]
+        t.state.racers[t[0]]?.crumbs = PB.spoonPrice - 1
+        t.state.racers[t[0]]?.space = stop
+        XCTAssertEqual(StageInput(t.view).crumbsShort(t[0], on: t.state.map), 1)
+        XCTAssertNil(StageInput(t.view).crumbsShort(t[1], on: t.state.map))
+        t.move(t[0], from: stop - 1, steps: 2)
+        t.advance(until: { $0.phase == .ask || $0.phase == .event })
         XCTAssertEqual(t.state.phase, .event)
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + PB.sugarCubeBonus)
+        XCTAssertEqual(t.state.racer(t[0]).space, stop + 1)
     }
 
-    func testBridgeRejoinsTheLoop() {
+    func testAnIdlePlayerStillBuysTheSpoon() {
         var t = Table(players: 2)
-        let p = t[0]
-        t.move(p, from: 6, steps: 5, firstStep: Board.bridgeEntry)
-        XCTAssertEqual(t.state.path, [6, 26, 27, 28, 13, 14])
-    }
-
-    func testStandingOnAForkAsksFirst() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.move(p, from: 6, steps: 3)
-        XCTAssertEqual(t.state.racer(p).space, 6)
-        XCTAssertEqual(t.state.pendingSteps, 3)
-        XCTAssertEqual(t.state.path, [6])
-    }
-
-    func testIdleForkTakesTheFirstPath() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.move(p, from: 5, steps: 2)
-        t.advance(until: { $0.phase == .fork })
-        t.advance(PB.forkTimeout + 0.2)
-        XCTAssertEqual(t.state.racer(p).space, 7)   // the placemat lane
-    }
-
-    func testSugarBowlTollAndShortcut() throws {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = []
-        t.move(p, from: 16, steps: 4)
-        t.advance(until: { $0.phase == .fork })
-        XCTAssertEqual(t.view.forkOptions, [19, Board.sugarBowlSpace])
-        let jar = t.state.jar
-        try t.send(.path(1), as: p)
-        XCTAssertEqual(t.state.path, [18, 29, 0])
-        // −3 toll, +3 for the napkin.
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs - Board.sugarToll + PB.startBonus)
-        XCTAssertEqual(t.state.jar, jar + Board.sugarToll)
-        XCTAssertEqual(t.state.racer(p).spent, Board.sugarToll)
-    }
-
-    func testNoFerryWithoutTheToll() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.crumbs = 2
-        t.move(p, from: 16, steps: 4)
-        XCTAssertEqual(t.state.pendingSteps, 0, "a fork you can't pay for is no choice")
-        XCTAssertEqual(t.state.racer(p).space, 20)
+        t.state.spoons = [1]
+        t.state.racers[t[0]]?.crumbs = 20
+        let stop = t.state.map.spoonStops[1].space
+        t.move(t[0], from: stop - 1, steps: 1)
+        t.advance(until: { $0.phase == .event }, limit: 30)
+        XCTAssertEqual(t.state.racer(t[0]).spoons, 1)
     }
 
     // MARK: Spaces
 
-    /// Puts `p` on `space` as the current player and resolves the landing.
-    func land(_ t: inout Table, _ p: PlayerID, on space: Int) {
-        t.state.turn = p
-        t.state.turnLines = []
-        t.state.racers[p]?.space = space
-        _ = PB.land(&t.state)
-    }
-
-    func testCrumbPileAndSpill() {
+    func testCookiesAndSpillsCountDoubleInTheRush() {
         var t = Table(players: 2)
-        let p = t[0]
-        land(&t, p, on: 1)
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + PB.crumbPile)
-        XCTAssertEqual(t.state.phase, .event)
-        XCTAssertEqual(t.view.note?.tone, .good)
-        let jar = t.state.jar
-        land(&t, p, on: 8)
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + PB.crumbPile - PB.spillLoss)
-        XCTAssertEqual(t.state.jar, jar + PB.spillLoss)
-        XCTAssertEqual(t.view.note?.tone, .bad)
-        t.state.racers[p]?.crumbs = 1
-        land(&t, p, on: 16)
-        XCTAssertEqual(t.state.racer(p).crumbs, 0, "a spill never goes below zero")
+        t.land(t[0], on: t.space(.crumbs))
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 13)
+        XCTAssertEqual(t.state.racer(t[0]).side, .blue)
+        t.land(t[0], on: t.space(.spill))
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 10)
+        XCTAssertEqual(t.state.racer(t[0]).side, .red)
+        t.state.round = t.state.totalRounds
+        t.land(t[0], on: t.space(.crumbs))
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 16)
+        t.state.racers[t[0]]?.crumbs = 2
+        t.land(t[0], on: t.space(.spill))
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 0, "never below nothing")
     }
 
-    func testTipJar() {
+    func testALunchBagHoldsAnItemOrCrumbsForFullHands() {
         var t = Table(players: 2)
-        let p = t[0]
-        t.state.jar = 11
-        land(&t, p, on: 24)
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + 11)
-        XCTAssertEqual(t.state.jar, 0)
+        t.land(t[0], on: t.space(.bag))
+        XCTAssertEqual(t.state.racer(t[0]).items.count, 1)
+        XCTAssertEqual(t.view.note?.item, t.state.racer(t[0]).items[0])
+        t.state.racers[t[0]]?.items = [.trap, .trap, .trap]
+        t.land(t[0], on: t.space(.bag))
+        XCTAssertEqual(t.state.racer(t[0]).items.count, 3)
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, PB.startingCrumbs + PB.fullHandsCrumbs)
     }
 
-    func testSugarBowlSpace() {
-        var t = Table(players: 2)
-        land(&t, t[0], on: Board.sugarBowlSpace)
-        XCTAssertEqual(t.state.racer(t[0]).crumbs, PB.startingCrumbs + PB.sugarBowlBonus)
+    func testWhoeverIsBehindFindsBetterItems() {
+        var t = Table(players: 4)
+        t.state.racers[t[0]]?.spoons = 2
+        let first = Set((0..<40).map { _ in PB.drawItem(for: t[0], &t.state) })
+        let last = Set((0..<40).map { _ in PB.drawItem(for: t[3], &t.state) })
+        XCTAssertFalse(first.contains(.cup) || first.contains(.swap))
+        XCTAssertTrue(last.isSuperset(of: [.cup, .swap]))
     }
 
-    func testIngredientNeededAndNot() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = [.carrot, .fish, .egg]
-        land(&t, p, on: 2)   // carrot
-        XCTAssertEqual(t.state.racer(p).collected, [.carrot])
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs)
-        XCTAssertEqual(t.view.seat(p)?.recipe, 1)
-        land(&t, p, on: 2)   // carrot again: not needed any more
-        XCTAssertEqual(t.state.racer(p).collected, [.carrot])
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs + PB.sellBonus)
-    }
-
-    func testRecipeCompletionScoresASpoon() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = [.carrot, .fish, .egg]
-        t.state.racers[p]?.collected = [.carrot, .fish]
-        land(&t, p, on: 14)  // egg
-        let r = t.state.racer(p)
-        XCTAssertEqual(r.spoons, 1)
-        XCTAssertEqual(r.recipesDone, 1)
-        XCTAssertEqual(r.crumbs, PB.startingCrumbs + PB.recipeBonusCrumbs)
-        XCTAssertEqual(r.collected, [])
-        XCTAssertEqual(r.recipe.count, PB.recipeSize)
-        XCTAssertLessThanOrEqual(Set(r.recipe).intersection([.carrot, .fish, .egg]).count, 1, "a fresh card")
-        XCTAssertEqual(t.view.note?.tone, .spoon)
-    }
-
-    func testPassingANeededIngredientBuysIt() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = [.carrot, .herbs, .egg]
-        t.move(p, from: 1, steps: 4)       // passes carrot (2) and herbs (4)? lands on 5
-        XCTAssertEqual(t.state.racer(p).space, 5)
-        XCTAssertEqual(t.state.racer(p).collected, [.carrot, .herbs])
-        XCTAssertEqual(t.state.racer(p).crumbs, PB.startingCrumbs - 2 * PB.passBuyPrice)
-        XCTAssertEqual(t.state.racer(p).spent, 2 * PB.passBuyPrice)
-    }
-
-    func testPassingWithoutCrumbsBuysNothing() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[p]?.recipe = [.carrot, .herbs, .egg]
-        t.state.racers[p]?.crumbs = 3
-        t.move(p, from: 1, steps: 2)
-        XCTAssertEqual(t.state.racer(p).collected, [])
-        XCTAssertEqual(t.state.racer(p).crumbs, 3)
-    }
-
-    func testLazySusanSwaps() {
-        var t = Table(players: 2)
-        let (a, b) = (t[0], t[1])
-        t.state.racers[b]?.space = 9
-        land(&t, a, on: 20)
-        XCTAssertEqual(t.state.racer(a).space, 9)
-        XCTAssertEqual(t.state.racer(b).space, 20)
-    }
-
-    func testToasterLaunchesAndResolvesTheTarget() {
-        var t = Table(players: 2)
-        let p = t[0]
-        t.state.racers[t[1]]?.space = Board.toasterTarget   // so a fortune swap would leave us there too
-        land(&t, p, on: Board.toasterSpace)
-        XCTAssertEqual(t.state.racer(p).space, Board.toasterTarget)
-        XCTAssertEqual(t.state.racer(p).fortunes, 1, "the target is a Fortune Cookie, and it opens")
-        XCTAssertTrue(t.state.turnLines.first?.text.contains("toaster") ?? false)
-        XCTAssertEqual(t.state.phase, .event)
-    }
-
-    func testFortuneEvents() {
+    /// Two of three face up; the third has nothing to do with it.
+    private func duel() throws -> Table {
         var t = Table(players: 3)
-        let (a, b, c) = (t[0], t[1], t[2])
-        t.state.turn = a
-        _ = PB.applyFortune(.stash, &t.state, a)
-        XCTAssertEqual(t.state.racer(a).crumbs, PB.startingCrumbs + 6)
-        let jar = t.state.jar
-        _ = PB.applyFortune(.butterfingers, &t.state, a)
-        XCTAssertEqual(t.state.racer(a).crumbs, PB.startingCrumbs + 2)
-        XCTAssertEqual(t.state.jar, jar + 4)
-        t.state.racers[b]?.crumbs = 1
-        _ = PB.applyFortune(.potluck, &t.state, a)
-        XCTAssertEqual(t.state.racer(a).crumbs, PB.startingCrumbs + 2 + 3)
-        XCTAssertEqual(t.state.racer(b).crumbs, 0)
-        XCTAssertEqual(t.state.racer(c).crumbs, PB.startingCrumbs - 2)
-        t.state.racers[a]?.space = 3
-        t.state.racers[b]?.space = 11
-        t.state.racers[c]?.space = 11
-        _ = PB.applyFortune(.swap, &t.state, a)
-        XCTAssertEqual(t.state.racer(a).space, 11)
-        t.state.racers[a]?.recipe = [.honey, .fish, .cheese]
-        t.state.racers[a]?.collected = [.honey, .fish]
-        _ = PB.applyFortune(.secretIngredient, &t.state, a)
-        XCTAssertEqual(t.state.racer(a).spoons, 1, "the secret ingredient completes the recipe")
-    }
-
-    func testStandoffWithTwoPlayersResolvesAtOnce() {
-        var t = Table(players: 2, seed: 5)
-        let (a, b) = (t[0], t[1])
-        land(&t, a, on: 10)
-        XCTAssertEqual(t.state.phase, .event)
-        let total = t.state.racer(a).crumbs + t.state.racer(b).crumbs
-        XCTAssertEqual(total, 2 * PB.startingCrumbs, "crumbs only change hands")
-        let diff = abs(t.state.racer(a).crumbs - t.state.racer(b).crumbs)
-        XCTAssertTrue(diff == 0 || diff == 2 * PB.duelStake)
-        XCTAssertEqual(t.state.racer(a).duelsWon + t.state.racer(b).duelsWon, diff == 0 ? 0 : 1)
-    }
-
-    func testStandoffPicksARival() throws {
-        var t = Table(players: 3, seed: 5)
-        let (a, b) = (t[0], t[1])
-        land(&t, a, on: 10)
+        t.state.racers[t[1]]?.crumbs = 4
+        t.land(t[0], on: t.space(.duel))
+        XCTAssertEqual(t.state.ask?.options.map(\.player), [t[1], t[2]])
+        try t.pick(0, as: t[0])
         XCTAssertEqual(t.state.phase, .duel)
-        XCTAssertThrowsError(try t.send(.duel(a), as: a), "not yourself")
-        XCTAssertThrowsError(try t.send(.duel(b), as: b), "not your standoff")
-        XCTAssertThrowsError(try t.send(.duel(PlayerID("ghost")), as: a))
-        try t.send(.duel(b), as: a)
-        XCTAssertEqual(t.state.phase, .event)
-        XCTAssertTrue(t.title(of: t.view.note, for: a).contains(t.players[1].name))
+        XCTAssertEqual(t.view.duel, .init(challenger: t[0], rival: t[1], isLive: false, done: []))
+        XCTAssertEqual(StageShotKind.now(StageInput(t.view)), .pair(t[0], t[1]))
+        return t
     }
 
-    func testIdleStandoffPicksTheRichest() {
-        var t = Table(players: 3, seed: 5)
-        let a = t[0]
-        t.state.racers[t[2]]?.crumbs = 40
-        land(&t, a, on: 10)
-        t.advance(PB.duelTimeout + 0.1)
-        XCTAssertTrue(t.title(of: t.view.note, for: a).contains(t.players[2].name))
+    func testTheFasterTapWinsADuel() throws {
+        for (mine, theirs, won) in [(300, 420, true), (510, 330, false)] {
+            var t = try duel()
+            XCTAssertTrue(t.advance(until: { $0.clock >= ($0.duel?.goAt ?? .infinity) }, limit: PB.duelWait.upperBound + 0.1))
+            XCTAssertEqual(t.view.duel?.isLive, true)
+            t.advance(0.6)
+            try t.send(.draw(mine), as: t[0])
+            XCTAssertEqual(t.state.phase, .duel, "the other's may be on its way")
+            try t.send(.draw(100), as: t[2])
+            try t.send(.draw(theirs), as: t[1])
+            XCTAssertEqual(t.state.phase, .event)
+            XCTAssertEqual(t.state.racer(t[0]).crumbs, won ? 14 : 0)
+            XCTAssertEqual(t.state.racer(t[1]).crumbs, won ? 0 : 14)
+            XCTAssertEqual(t.state.racer(t[won ? 0 : 1]).duelsWon, 1)
+            XCTAssertNil(t.view.duel)
+        }
+    }
+
+    func testATapTooSoonLosesAndNobodyIsFasterThanAPersonCanBe() throws {
+        var t = try duel()
+        // The finger that picked the rival may still be there.
+        try t.send(.draw(nil), as: t[0])
+        try t.send(.draw(nil), as: t[1])
+        XCTAssertEqual(t.state.phase, .duel)
+        XCTAssertEqual(t.state.duel?.times, [:])
+        t.advance(PB.duelSettle + 0.05)
+        try t.send(.draw(nil), as: t[0])
+        XCTAssertEqual(t.state.note?.title, "{A} tapped too soon")
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 0)
+        t = try duel()
+        t.advance(PB.duelSettle + 0.05)
+        try t.send(.draw(250), as: t[1])
+        XCTAssertEqual(t.state.note?.title, "{B} tapped too soon", "no word yet, whatever the phone says")
+        t = try duel()
+        t.advance(until: { $0.clock >= ($0.duel?.goAt ?? .infinity) }, limit: 5)
+        t.advance(0.5)
+        try t.send(.draw(20), as: t[1])
+        XCTAssertEqual(t.state.note?.title, "{B} tapped too soon", "nobody is that quick")
+    }
+
+    func testADuelEndsWhoeverTaps() throws {
+        var t = try duel()
+        XCTAssertTrue(t.advance(until: { $0.phase == .event }, limit: PB.duelWait.upperBound + PB.duelWindow + 0.2))
+        XCTAssertEqual(t.state.note?.title, "Nobody tapped")
+        XCTAssertEqual(t.ids.map { t.state.racer($0).crumbs }, [10, 4, 10])
+        t = try duel()
+        t.advance(until: { $0.clock >= ($0.duel?.goAt ?? .infinity) }, limit: 5)
+        t.advance(0.4)
+        try t.send(.draw(350), as: t[1])
+        XCTAssertTrue(t.advance(until: { $0.phase == .event }, limit: PB.duelGrace + 0.1))
+        XCTAssertEqual(t.state.racer(t[1]).crumbs, 14)
+        // Either of them leaving ends it.
+        for k in 0...1 {
+            t = try duel()
+            t.leave(t[k])
+            XCTAssertNil(t.state.duel)
+            XCTAssertEqual(t.state.phase, .roll)
+        }
+        t = try duel()
+        t.leave(t[2])
+        XCTAssertEqual(t.state.phase, .duel)
+    }
+
+    func testEveryFortuneKeepsTheBooksStraight() {
+        for fortune in PB.Fortune.allCases {
+            var t = Table(players: 3)
+            t.state.racers[t[1]]?.crumbs = 30
+            t.state.racers[t[2]]?.crumbs = 0
+            PB.apply(fortune, to: t[0], &t.state)
+            XCTAssertTrue(t.ids.allSatisfy { t.state.racer($0).crumbs >= 0 })
+            XCTAssertEqual(t.view.note?.moment, .fortune)
+            switch fortune {
+            case .leaderPays:
+                XCTAssertEqual(t.state.racer(t[1]).crumbs, 22)
+                XCTAssertEqual(t.state.racer(t[2]).crumbs, 8)
+            case .butter:
+                XCTAssertEqual(t.ids.map { t.state.racer($0).buttered }, [false, true, true])
+            case .jackpot, .crumble, .item: break
+            }
+        }
+    }
+
+    // MARK: Items
+
+    func testDoubleDiceRollTwo() throws {
+        var t = Table(players: 2)
+        t.state.racers[t[0]]?.items = [.doubleDice, .cup]
+        try t.send(.use(.doubleDice, on: nil, number: nil), as: t[0])
+        XCTAssertEqual(t.state.phase, .roll)
+        XCTAssertEqual(t.view.diceCount, 2)
+        XCTAssertThrowsError(try t.send(.use(.cup, on: nil, number: 4), as: t[0]), "one item a turn")
+        try t.send(.roll, as: t[0])
+        XCTAssertEqual(t.view.dice.count, 2)
+        XCTAssertEqual(t.view.stepsLeft, t.view.dice.reduce(0, +))
+        XCTAssertEqual(t.view.seat(t[0])?.items, [.cup])
+    }
+
+    func testTheMeasuringCupMovesExactly() throws {
+        var t = Table(players: 2)
+        t.state.racers[t[0]]?.items = [.cup]
+        t.state.racers[t[0]]?.buttered = true
+        XCTAssertThrowsError(try t.send(.use(.cup, on: nil, number: 9), as: t[0]))
+        XCTAssertThrowsError(try t.send(.use(.cup, on: nil, number: nil), as: t[0]))
+        try t.send(.use(.cup, on: nil, number: 5), as: t[0])
+        XCTAssertEqual(t.state.phase, .rolling)
+        t.advance(until: { $0.phase == .event })
+        XCTAssertEqual(t.state.racer(t[0]).space, 5)
+        XCTAssertFalse(t.state.racer(t[0]).buttered)
+    }
+
+    func testAJamTrapPaysWhoeverLaidIt() throws {
+        var t = Table(players: 2)
+        t.state.racers[t[0]]?.items = [.trap]
+        XCTAssertThrowsError(try t.send(.use(.trap, on: nil, number: nil), as: t[0]), "not on the start")
+        let spot = t.space(.crumbs)
+        t.state.racers[t[0]]?.space = spot
+        try t.send(.use(.trap, on: nil, number: nil), as: t[0])
+        XCTAssertEqual(t.view.traps, [PB.Trap(space: spot, owner: t[0])])
+        t.move(t[0], from: spot - 1, steps: 1)
+        t.settle()
+        XCTAssertEqual(t.state.traps.count, 1, "not for its owner")
+        t.move(t[1], from: spot - 1, steps: 2)
+        t.settle()
+        XCTAssertEqual(t.view.note?.moment, .trap, "walking over it is enough")
+        XCTAssertEqual(t.state.racer(t[1]).crumbs, 4)
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 10 + 3 + 6)
+        XCTAssertTrue(t.state.traps.isEmpty)
+        t.advance(until: { $0.phase == .moving })
+        XCTAssertEqual(t.state.racer(t[1]).space, spot + 1, "then the walk goes on")
+    }
+
+    func testSwapTradesPlaces() throws {
+        var t = Table(players: 3)
+        t.state.racers[t[0]]?.items = [.swap]
+        t.state.racers[t[2]]?.space = 14
+        XCTAssertThrowsError(try t.send(.use(.swap, on: t[0], number: nil), as: t[0]))
+        try t.send(.use(.swap, on: t[2], number: nil), as: t[0])
+        XCTAssertEqual(t.state.racer(t[0]).space, 14)
+        XCTAssertEqual(t.state.racer(t[2]).space, 0)
+        t.advance(until: { $0.phase == .roll })
+        XCTAssertEqual(t.state.turn, t[0], "then they roll")
+        XCTAssertTrue(t.view.usedItem)
+    }
+
+    func testButterfingersWorkOnAnyonesTurn() throws {
+        var t = Table(players: 3)
+        t.state.racers[t[1]]?.items = [.butter, .butter]
+        try t.send(.use(.butter, on: t[0], number: nil), as: t[1])
+        XCTAssertEqual(t.state.phase, .roll, "the turn carries on")
+        XCTAssertEqual(t.view.seat(t[0])?.buttered, true)
+        XCTAssertThrowsError(try t.send(.use(.butter, on: t[0], number: nil), as: t[1]))
+        try t.send(.roll, as: t[0])
+        XCTAssertLessThanOrEqual(t.view.stepsLeft, PB.butterSides)
+        XCTAssertEqual(t.view.seat(t[0])?.buttered, false)
+        t.forceMinigame(.peaDodge)
+        XCTAssertThrowsError(try t.send(.use(.butter, on: t[2], number: nil), as: t[1]))
+    }
+
+    func testTheOvenMittBlocksTrapsAndTheThief() throws {
+        var t = Table(players: 2)
+        t.state.racers[t[1]]?.items = [.mitt]
+        XCTAssertThrowsError(try t.send(.use(.mitt, on: nil, number: nil), as: t[1]))
+        t.state.traps = [PB.Trap(space: 1, owner: t[0])]
+        t.move(t[1], from: 0, steps: 2)
+        t.settle()
+        XCTAssertEqual(t.view.note?.moment, .blocked)
+        XCTAssertEqual(t.state.racer(t[1]).crumbs, 10)
+        XCTAssertEqual(t.state.racer(t[1]).items, [])
+
+        t.state.racers[t[1]]?.items = [.mitt]
+        t.state.racers[t[1]]?.spoons = 1
+        t.state.racers[t[0]]?.crumbs = 40
+        t.state.turn = t[0]
+        _ = PB.stealSpoon(&t.state, t[0], from: t[1])
+        XCTAssertEqual(t.state.racer(t[1]).spoons, 1)
+        XCTAssertEqual(t.state.racer(t[1]).items, [])
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 10, "the Mouse keeps the fee")
+    }
+
+    func testThePantrySellsWhatYouCanAfford() throws {
+        var t = Table(players: 2)
+        let shop = t.state.map.shops[0].space
+        t.state.racers[t[0]]?.crumbs = 4
+        t.move(t[0], from: shop - 1, steps: 1)
+        t.settle()
+        let ask = try XCTUnwrap(t.state.ask)
+        XCTAssertEqual(ask.kind, .shop)
+        XCTAssertTrue(ask.options.allSatisfy { $0.price! <= 4 })
+        try t.pick(0, as: t[0])
+        XCTAssertEqual(t.state.racer(t[0]).items.first, ask.options[0].item)
+        XCTAssertEqual(t.view.note?.moment, .fortune, "then the space it stands by")
+
+        t.state.racers[t[1]]?.items = [.mitt, .mitt, .mitt]
+        t.move(t[1], from: shop - 1, steps: 1)
+        t.settle()
+        XCTAssertNotEqual(t.state.phase, .ask, "full hands walk past")
+    }
+
+    // MARK: The thief
+
+    func testTheMouseStealsCrumbsOrASpoon() throws {
+        var t = Table(players: 3)
+        let den = t.state.map.thieves[0].space
+        t.state.racers[t[0]]?.crumbs = 40
+        t.state.racers[t[1]]?.crumbs = 20
+        t.state.racers[t[1]]?.spoons = 1
+        t.state.racers[t[2]]?.crumbs = 0
+        t.move(t[0], from: den - 1, steps: 1)
+        t.settle()
+        let ask = try XCTUnwrap(t.state.ask)
+        XCTAssertEqual(ask.kind, .thief)
+        XCTAssertEqual(ask.options, [.init(player: t[1], spoon: true, price: 30), .init(player: t[1], price: 5)])
+        var other = t
+        try t.pick(0, as: t[0])
+        XCTAssertEqual(t.state.racer(t[0]).spoons, 1)
+        XCTAssertEqual(t.state.racer(t[1]).spoons, 0)
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 10)
+        try other.pick(1, as: t[0])
+        let taken = 20 - other.state.racer(t[1]).crumbs
+        XCTAssertTrue(PB.theftTake.contains(taken))
+        XCTAssertEqual(other.state.racer(t[0]).crumbs, 35 + taken)
+    }
+
+    // MARK: The flood
+
+    func testTheSinkFloodsOneTurnAfterTheTap() throws {
+        var t = Table(players: 3)
+        let bridge = t.space(.crumbs, risky: true)
+        t.state.racers[t[1]]?.space = bridge
+        t.state.racers[t[2]]?.space = 30   // the shelf is dry
+        t.state.traps = [PB.Trap(space: bridge, owner: t[2]), PB.Trap(space: 3, owner: t[2])]
+        t.land(t[0], on: t.space(.trick))
+        XCTAssertEqual(t.view.note?.moment, .trickSet)
+        XCTAssertTrue(t.view.trickSet)
+        let second = t[1]
+        t.advance(until: { $0.phase == .roll && $0.turn == second })
+        XCTAssertEqual(t.state.racer(t[1]).space, bridge, "they get a turn to get off")
+        // They only get as far as the far end of the bridge.
+        t.state.racers[t[1]]?.space = bridge - 1
+        t.move(t[1], from: bridge - 1, steps: 1)
+        t.advance(until: { $0.note?.moment == .trick }, limit: 30)
+        XCTAssertEqual(t.view.note?.swept, [t[1]])
+        XCTAssertEqual(t.state.racer(t[1]).space, 9)
+        XCTAssertEqual(t.state.racer(t[2]).space, 30)
+        XCTAssertEqual(t.state.traps.map(\.space), [3])
+        XCTAssertFalse(t.view.trickSet)
+        t.advance(until: { $0.phase == .roll })
+        XCTAssertEqual(t.state.turn, t[2])
+    }
+
+    // MARK: The rush and the end
+
+    func testTheRushPutsOutASecondSpoonAndHelpsWhoeverIsLast() throws {
+        var t = Table(players: 3)
+        t.state.round = 7
+        t.state.racers[t[2]]?.crumbs = 1
+        t.effects += PB.nextRound(&t.state)
+        XCTAssertEqual(t.state.phase, .rush)
+        XCTAssertEqual(Set(t.view.spoons).count, 2)
+        XCTAssertEqual(t.state.racer(t[2]).crumbs, 11)
+        XCTAssertEqual(t.state.racer(t[2]).items, [.cup])
+        t.advance(until: { $0.phase == .roll })
+        XCTAssertEqual(t.state.round, 8)
+        t.effects += PB.nextRound(&t.state)
+        XCTAssertEqual(t.state.phase, .roll, "announced once")
+    }
+
+    func testTheMatchEndsAfterTheLastRound() {
+        var t = Table(players: 2)
+        t.state.round = t.state.totalRounds
+        t.effects += PB.nextRound(&t.state)
+        // The cake for everyone, then the winner.
+        XCTAssertEqual(t.state.phase, .miniIntro)
+        XCTAssertEqual(t.state.mini?.kind, .cakeClimb)
+        XCTAssertNil(t.state.teams)
+        XCTAssertTrue(t.advance(until: { $0.phase == .finale }, limit: 90))
+        XCTAssertNil(t.result)
+        t.advance(PB.finaleSeconds + 0.1)
+        XCTAssertNotNil(t.result)
+    }
+
+    // MARK: Teams
+
+    func testLandingColoursMakeTheTeams() {
+        var t = Table(players: 4)
+        func sides(_ s: [PB.Side]) { for (id, side) in zip(t.players.map(\.id), s) { t.state.racers[id]?.side = side } }
+        sides([.red, .blue, .red, .blue])
+        XCTAssertEqual(PB.drawTeams(t.state), [[t[0], t[2]], [t[1], t[3]]])
+        sides([.red, .blue, .blue, .blue])
+        XCTAssertNil(PB.drawTeams(t.state))
+        sides([.red, .blue, .red, .blue])
+        for _ in 0..<6 {
+            _ = PB.startMinigame(&t.state)
+            XCTAssertTrue(PB.teamGames.contains(t.state.mini!.kind))
+            if let tug = t.game(NoodleTug.self) { XCTAssertEqual(tug.teams, t.state.teams) }
+        }
+    }
+
+    func testTeamsArePaidTogether() {
+        let ids = ["a", "b", "c", "d"].map { PlayerID($0) }
+        func out(_ s: Double) -> MiniOutcome { MiniOutcome(score: s, detail: "", failed: s == 0) }
+        let lines = PB.rank([ids[0]: out(9), ids[1]: out(5), ids[2]: out(0), ids[3]: out(6)],
+                            teams: [[ids[0], ids[2]], [ids[1], ids[3]]], addsUp: true)
+        XCTAssertEqual(lines.map(\.player), [ids[1], ids[3], ids[0], ids[2]])
+        XCTAssertEqual(lines.map(\.place), [1, 1, 2, 2])
+        XCTAssertEqual(lines.map(\.crumbs), [10, 10, 3, 3])
+        let draw = PB.rank([ids[0]: out(4), ids[1]: out(4)], teams: [[ids[0]], [ids[1]]], addsUp: true)
+        XCTAssertEqual(draw.map(\.crumbs), [6, 6])
+        // A side's own score counts the same with one of them gone, and a side with nobody left loses.
+        let short = PB.rank([ids[0]: out(3), ids[1]: out(2), ids[3]: out(2)], teams: [[ids[0], ids[2]], [ids[1], ids[3]]], addsUp: false)
+        XCTAssertEqual(short.map(\.player), [ids[0], ids[1], ids[3]])
+        XCTAssertEqual(short.map(\.place), [1, 2, 2])
+        let alone = PB.rank([ids[0]: out(0), ids[2]: out(0)], teams: [[ids[0], ids[2]], [ids[1], ids[3]]], addsUp: false)
+        XCTAssertEqual(alone.map(\.place), [1, 1])
+    }
+
+    func testMinigamesTakeTurns() {
+        var t = Table(players: 3)
+        var seen: [MinigameKind] = []
+        for _ in 0..<12 { seen.append(PB.drawMinigame(&t.state)) }
+        XCTAssertEqual(Set(seen.prefix(4)).count, 4)
+        for (a, b) in zip(seen, seen.dropFirst()) { XCTAssertNotEqual(a, b) }
     }
 }

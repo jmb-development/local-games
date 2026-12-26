@@ -1,46 +1,45 @@
 import Foundation
 
 public extension LessonCatalog {
-    /// The ids Placemat Party reports (`PartyBoardView`, `BoardActionBar`).
+    /// The ids Placemat Party reports (`PartyBoardView`, `BoardTray`).
     enum PartyBoardStep {
         public static let roll = "roll"
         public static let land = "land"
-        public static let recipe = "recipe"
+        public static let spoon = "spoon"
         public static let minigame = "minigame"
         public static let placing = "placing"
+        public static let items = "items"
         public static let forks = "forks"
-        public static let bakeOff = "bake-off"
         public static let win = "win"
     }
 
-    /// Placemat Party against an easy computer: rolling, the spaces, the secret recipe, the minigame after each
-    /// round (each has its own intro card, and the coach card stays out of the way while it plays), crumbs from
-    /// placing, forks, bake-offs and how to win. The computer plays from the first step (the board runs on a
-    /// clock, so it would otherwise stand still).
+    /// Placemat Party against an easy computer: rolling, the spaces, the golden spoon, the minigame after each round (each
+    /// has its own card, and the coach card stays out of the way while it plays), crumbs from placing, items, forks and
+    /// how to win. The computer plays from the first step (the board runs on a clock, so it would otherwise stand still).
     static let partyBoard: [LessonStep] = [
         LessonStep(PartyBoardStep.roll, "Roll",
-                   "On your turn, tap Roll the die. Your character hops that many spaces.",
+                   "On your turn, tap Roll. Your character hops that many spaces.",
                    symbol: "dice.fill", computersJoin: true),
         LessonStep(PartyBoardStep.land, "Spaces",
-                   "Crumb piles give you crumbs and spills take some. The row at the top says what happened.",
+                   "Cookies give you crumbs and jam spills take some. The row at the top says what happened.",
                    symbol: "mappin.and.ellipse"),
-        LessonStep(PartyBoardStep.recipe, "Recipe",
-                   "Your secret recipe is at the bottom. Collect its three ingredients for a Golden Spoon.",
-                   symbol: "list.bullet.rectangle.fill", advance: .next),
+        LessonStep(PartyBoardStep.spoon, "Golden spoon",
+                   "Reach the golden spoon with 20 crumbs and you can buy it. Then it moves somewhere else.",
+                   symbol: "fork.knife", advance: .next),
         LessonStep(PartyBoardStep.minigame, "Minigame",
                    "Once everyone has moved, you all play a minigame. Its card shows you how.",
                    symbol: "gamecontroller.fill"),
         LessonStep(PartyBoardStep.placing, "Placing",
-                   "First place earns 10 crumbs, second 6, and so on. Crumbs pay for ingredients and bake-off bids.",
+                   "First place earns 10 crumbs, second 6, and so on. Crumbs buy golden spoons and items.",
                    symbol: "medal.fill", advance: .next),
+        LessonStep(PartyBoardStep.items, "Items",
+                   "Lunch bags and the pantry give you items. Tap one before you roll to use it.",
+                   symbol: "bag.fill", advance: .next),
         LessonStep(PartyBoardStep.forks, "Forks",
-                   "At a fork, pick a path at the bottom or tap its ringed space. The Sugar Bowl shortcut costs 3 crumbs.",
+                   "Where the path splits, tap the sign for the way you want. It says how far the golden spoon is.",
                    symbol: "arrow.triangle.branch", advance: .next),
-        LessonStep(PartyBoardStep.bakeOff, "Bake-offs",
-                   "After rounds 4 and 8, everyone bids crumbs in secret. The highest bid wins a Golden Spoon.",
-                   symbol: "birthday.cake.fill", advance: .next),
         LessonStep(PartyBoardStep.win, "Win",
-                   "Most Golden Spoons after 12 rounds wins. Crumbs break a tie.",
+                   "After the last round you race up a cake for one more spoon. Then the most golden spoons wins.",
                    symbol: "trophy.fill", advance: .next),
     ]
 }

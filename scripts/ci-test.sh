@@ -29,7 +29,7 @@ jobs=${CI_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 # Keep these in step with scripts/test.sh.
 labs='^(HoldEm|Cheat|CrazyEights|Werewolf|Reflex|TicTacToe|Minefield|Cards|MentalPoker)Tests\.'
 sims='^(?!GameCoreTests\.)[A-Za-z]+Tests\.[A-Za-z]*(Bot|Learning|Fuzz|Soak|Benchmark|Arena|Competitive)Tests/'
-sweeps='\.(BaseballFollowCamera[A-Za-z]*|BaseballFlightBalance|BaseballFlight|BaseballFoulPop|BaseballChase|PartyBoardCameraComposition|PartyBoardIPadCamera|TrackGenerator|SteeringFeel|RaceScatter)Tests/'
+sweeps='\.(BaseballFollowCamera[A-Za-z]*|BaseballFlightBalance|BaseballFlight|BaseballFoulPop|BaseballChase|TrackGenerator|SteeringFeel|RaceScatter)Tests/'
 
 list=$(swift test list --skip-build -c "$config" --scratch-path "$scratch" 2>/dev/null) || {
     echo "Couldn't list the tests: build them first (see the top of this script)" >&2
