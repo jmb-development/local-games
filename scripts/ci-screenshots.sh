@@ -155,9 +155,10 @@ crashed() {
     sleep 1   # for all of it
     cp "$report" "$out/"
     python3 -I "$here/ci-crash-report.py" "$report" >&2
-    # The process the simulator draws in, if it crashed too: that may say why.
-    find "$reports" -name 'MTLSimDriver*.ips' -newer "$work/launched" \
+    # The process the simulator draws in, if it crashed too, or what macOS stopped for want of memory: that may say why.
+    find "$reports" -name 'SimMetalHost*.ips' -newer "$work/launched" \
       -exec cp {} "$out/" \; -exec python3 -I "$here/ci-crash-report.py" {} \; >&2 2>/dev/null
+    find /Library/Logs/DiagnosticReports -name 'JetsamEvent*' -newer "$work/launched" 2>/dev/null >&2
     if [ "$tries" -gt 0 ] && [ "$retries" -gt 0 ] && grep -q MTLSimulator_encountered_XPC_error "$report"; then
       note "$1, because the simulator's graphics driver stopped: tried again"
       return 3
@@ -165,7 +166,8 @@ crashed() {
   fi
   problem "$1"
   xcrun simctl spawn "$udid" log show --last 1m --style compact \
-    --predicate 'process == "LocalGames" AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -15 | cut -c1-400
+    --predicate 'process == "LocalGames" AND (messageType == error OR messageType == fault)' 2>/dev/null |
+    grep -v 'compose failure' | tail -15 | cut -c1-400
   return 1
 }
 
@@ -259,9 +261,10 @@ measure() {
   running "$pid" || { crashed "$1: the app crashed $(clock) seconds in"; return; }
   echo "   $1, all of it: $(python3 -I "$here/ci-memory.py" since "$memory" "$launched_at")"
   # The exact peaks, which a look every few seconds can miss.
-  for process in "$pid" $(pgrep MTLSimDriver); do
+  for process in "$pid" $(pgrep -if simmetalhost); do
     echo "   $1, $(ps -o comm= -p "$process" | sed 's|.*/||'): $(sudo -n footprint "$process" 2>/dev/null | grep -i 'phys_footprint' | tr -s ' \n\t' ' ')"
   done
+  top -l 1 -o mem -n 12 -stats mem,command | tail -12 | sed 's/^/      /'   # what else is on this Mac
   taken=$((taken + 1))
 }
 

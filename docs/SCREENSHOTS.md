@@ -45,8 +45,8 @@ twice, and leaves a `NOTE`. Any other crash is a `PROBLEM`, and so is a third st
 report in short, and how much memory the app used for each picture.
 
 To see how much memory whole matches use, run it with the pattern `measure` (or `measure-racing`). It takes no pictures. A
-simulator draws in a process beside the app, so add the two up. It is only near what a phone uses: Xcode's memory gauge
-with the app on a phone is the real number.
+simulator draws in a process beside the app, so an app's memory on a phone is about the app's plus what the graphics grew
+by. Xcode's memory gauge with the app on a phone is the real number.
 
 ## On a Mac
 

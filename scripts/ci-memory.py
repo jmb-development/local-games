@@ -4,8 +4,9 @@
     scripts/ci-memory.py watch <file>           adds a line every few seconds, until it is stopped
     scripts/ci-memory.py since <file> <time>    the most since then, in words
 
-A simulator draws in a process of its own beside the app (MTLSimDriverHost), so the app's textures and meshes count there.
-On a phone they count as the app's. App and graphics together is the nearest thing to what a phone would show.
+A simulator draws in a process of its own beside the app (SimMetalHost), so the app's textures and meshes count there. On a
+phone they count as the app's. That process stays from one launch to the next and draws the rest of the simulator too, so
+the app's part of it is about what it grew by.
 """
 import re
 import subprocess
@@ -22,19 +23,19 @@ def megabytes(text):
 
 
 def look():
-    """The app's memory, the biggest graphics process's, every graphics process's, and what the Mac has unused."""
+    """The app's memory, the simulator's graphics process's, and what the Mac has unused, in MB."""
     top = subprocess.run(["top", "-l", "1", "-o", "mem", "-n", "40", "-stats", "mem,command"],
-                         capture_output=True, text=True, errors="replace", timeout=60).stdout
+                         capture_output=True, text=True, errors="replace", timeout=20).stdout
     unused = re.search(r"([\d.]+[BKMG]) unused", top)
-    app, graphics = 0, [0]
+    app = graphics = 0
     for line in top.splitlines():
         mem, _, command = line.strip().partition(" ")
         command = command.strip()
         if command.startswith("LocalGames"):
             app = max(app, megabytes(mem))
-        elif command.startswith("MTLSimDriver"):
-            graphics.append(megabytes(mem))
-    return app, max(graphics), sum(graphics), megabytes(unused[1]) if unused else 0
+        elif "simmetal" in command.lower():
+            graphics += megabytes(mem)
+    return app, graphics, megabytes(unused[1]) if unused else 0
 
 
 def watch(path):
@@ -54,9 +55,8 @@ def since(path, start):
     rows = [row for row in rows if row[0] >= start]
     if not rows:
         return "memory not measured"
-    both = max(rows, key=lambda row: row[1] + row[2])
-    return "at most %d MB (app %d, graphics %d), all graphics %d, at least %d unused on the Mac" % (
-        both[1] + both[2], both[1], both[2], max(row[3] for row in rows), min(row[4] for row in rows))
+    return "app at most %d MB, graphics %d to %d, at least %d unused on the Mac" % (
+        max(row[1] for row in rows), min(row[2] for row in rows), max(row[2] for row in rows), min(row[3] for row in rows))
 
 
 if sys.argv[1] == "watch":
