@@ -296,6 +296,30 @@ if [[ "$only" == measure* ]]; then
   screens=()
 fi
 
+# Temporary: which graphics tier makes the simulator stop, in the two scenes that keep doing it.
+if [[ "$only" == trial* ]]; then
+  for round in 1 2 3 4; do
+    for tier in high standard low; do
+      for trial in "play:party-board:laps 25" "watch:racing 36"; do
+        read -r target seconds <<<"$trial"
+        [[ "$target" == *racing ]] && [ "$round" -gt 3 ] && continue
+        [ "$SECONDS" -lt "$ends_within" ] || break 3
+        tries=0
+        if ! launch "trial" "" -KTGGraphicsTier "$tier"; then echo "TRIAL $target $tier $round: stopped while opening"; restart; continue; fi
+        began=$SECONDS
+        while [ "$(clock)" -lt "$seconds" ] && running "$pid" && [ $((SECONDS - began)) -lt 240 ]; do sleep 1; done
+        now=$(clock)
+        if running "$pid"; then
+          echo "TRIAL $target $tier $round: fine, $now s in, $((SECONDS - launch)) s after launch"; taken=$((taken + 1))
+        else
+          echo "TRIAL $target $tier $round: STOPPED, $now s in, $((SECONDS - launch)) s after launch"; restart
+        fi
+      done
+    done
+  done
+  screens=()
+fi
+
 for entry in ${screens[@]+"${screens[@]}"}; do
   screen=${entry%%=*}
   [[ "$screen" =~ $only ]] || continue
