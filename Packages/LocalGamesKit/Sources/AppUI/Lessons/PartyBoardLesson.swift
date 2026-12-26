@@ -39,7 +39,7 @@ public extension LessonCatalog {
                    "Where the path splits, tap the sign for the way you want. It says how far the golden spoon is.",
                    symbol: "arrow.triangle.branch", advance: .next),
         LessonStep(PartyBoardStep.win, "Win",
-                   "Most golden spoons after the last round wins. Crumbs break a tie.",
+                   "After the last round you race up a cake for one more spoon. Then the most golden spoons wins.",
                    symbol: "trophy.fill", advance: .next),
     ]
 }

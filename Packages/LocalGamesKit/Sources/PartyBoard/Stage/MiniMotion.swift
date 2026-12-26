@@ -12,7 +12,12 @@ public struct MiniFrame: Equatable, Sendable {
         public var out = false
         /// Just been hit: blinks.
         public var hit = false
+        /// Dashing (Bumper Pan) or in the air (Cake Climb).
         public var dashing = false
+        /// Tumbling: their legs aren't theirs for a moment.
+        public var down = false
+        /// The Cake Climb: first, second and so on at the top; 0 while climbing.
+        public var place = 0
         /// Crumbs or hearts.
         public var count: Int?
     }
@@ -47,6 +52,9 @@ public struct MiniFrame: Equatable, Sendable {
         case let .peaDodge(v):
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), out: $0.lives <= 0, hit: $0.safe, count: $0.lives) },
                       things: v.peas.map { Thing(id: $0.id, p: at($0.x, $0.y)) })
+        case let .cakeClimb(v):
+            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), hit: $0.safe && !$0.down, dashing: $0.hop, down: $0.down, place: $0.place) },
+                      things: v.cherries.map { Thing(id: $0.id, p: at($0.x, $0.y)) })
         case .noodleTug: return nil
         }
     }
@@ -58,7 +66,7 @@ public struct MiniFrame: Equatable, Sendable {
         var out = b
         for i in out.bodies.indices {
             // Nobody glides in from where they went over the edge.
-            if let from = a.body(out.bodies[i].id), from.out == out.bodies[i].out { out.bodies[i].p = from.p.lerp(to: out.bodies[i].p, t) }
+            if let from = a.body(out.bodies[i].id), from.out == out.bodies[i].out, from.place == out.bodies[i].place { out.bodies[i].p = from.p.lerp(to: out.bodies[i].p, t) }
         }
         for i in out.things.indices {
             if let from = a.things.first(where: { $0.id == out.things[i].id }) { out.things[i].p = from.p.lerp(to: out.things[i].p, t) }
@@ -75,8 +83,10 @@ public struct MiniMotion: Sendable {
     /// How my character runs, by the game's own numbers.
     struct Legs: Sendable {
         var maxSpeed: Double, accel: Double, drag = 0.0
-        /// How far from the middle the floor holds me: a circle, or a square.
-        var limit: Double?, isSquare = false
+        /// How far from the middle the floor holds me: a circle, or a box.
+        var limit: Double?, box: Vec2?
+        /// The button's burst or hop: how often, and how long it lasts.
+        var cooldown = PlateShove.dashCooldown, burst = PlateShove.dashHeavy
     }
 
     let legs: Legs?
@@ -85,12 +95,16 @@ public struct MiniMotion: Sendable {
     /// Where my character has been drawn lately, oldest first.
     private var trail: [Vec2] = []
     private var dashed = -10.0
+    private var isDown = false
 
     public init(_ kind: MinigameKind) {
         switch kind {
         case .crumbGrab: legs = Legs(maxSpeed: CrumbGrab.maxSpeed, accel: CrumbGrab.accel, limit: CrumbGrab.plateRadius - CrumbGrab.bodyRadius)
-        case .peaDodge: legs = Legs(maxSpeed: PeaDodge.maxSpeed, accel: PeaDodge.accel, limit: PeaDodge.half - PeaDodge.bodyRadius, isSquare: true)
+        case .peaDodge: legs = Legs(maxSpeed: PeaDodge.maxSpeed, accel: PeaDodge.accel, box: Vec2(PeaDodge.half - PeaDodge.bodyRadius, PeaDodge.half - PeaDodge.bodyRadius))
         case .plateShove: legs = Legs(maxSpeed: PlateShove.maxSpeed, accel: PlateShove.accel, drag: 0.6)
+        case .cakeClimb:
+            legs = Legs(maxSpeed: CakeClimb.maxSpeed, accel: CakeClimb.accel, box: Vec2(CakeClimb.halfWidth - CakeClimb.bodyRadius, CakeClimb.bottom - CakeClimb.bodyRadius),
+                        cooldown: CakeClimb.hopCooldown, burst: CakeClimb.hopSeconds)
         case .noodleTug: legs = nil
         }
     }
@@ -99,11 +113,12 @@ public struct MiniMotion: Sendable {
         buffer.insert(frame, tick: tick, receivedAt: time)
     }
 
-    /// Bumper Pan's Dash, felt at once; the host decides what it hits. False while it is still recovering.
+    /// Bumper Pan's Dash and the Cake Climb's Hop, felt at once; the host decides what it hits. False while it is still
+    /// recovering.
     public mutating func dash(stick: Vec2, at time: Double) -> Bool {
-        guard time - dashed >= PlateShove.dashCooldown, let m = mine else { return false }
+        guard let legs, time - dashed >= legs.cooldown, let m = mine, !isDown else { return false }
         dashed = time
-        mine?.v = PlateShove.dashed(m.v, stick: stick, at: m.p)
+        if legs.limit == nil, legs.box == nil { mine?.v = PlateShove.dashed(m.v, stick: stick, at: m.p) }
         return true
     }
 
@@ -117,19 +132,27 @@ public struct MiniMotion: Sendable {
         }
         // Mine is drawn as it is now, not a tenth of a second ago.
         frame.bodies[k].out = latest.out
-        guard !latest.out else {
+        frame.bodies[k].place = latest.place
+        frame.bodies[k].down = latest.down
+        isDown = latest.down
+        guard !latest.out, latest.place == 0 else {
             frame.bodies[k].p = latest.p
             mine = nil
             trail = []
             return frame
         }
         var m = mine ?? Mover(p: latest.p)
-        m.stick = stick.clamped(length: 1)
-        m.steer(dt: dt, maxSpeed: legs.maxSpeed, accel: legs.accel)
-        m.v *= max(0, 1 - legs.drag * dt)
-        if let limit = legs.limit {
-            m.p = legs.isSquare ? Vec2(min(max(m.p.x, -limit), limit), min(max(m.p.y, -limit), limit)) : m.p.clamped(length: limit)
+        if latest.down {
+            // Knocked down: I go where the host has me going, whatever my thumb says.
+            m.v = velocity(of: me)
+            m.p += m.v * dt
+        } else {
+            m.stick = stick.clamped(length: 1)
+            m.steer(dt: dt, maxSpeed: legs.maxSpeed, accel: legs.accel)
         }
+        m.v *= max(0, 1 - legs.drag * dt)
+        if let limit = legs.limit { m.p = m.p.clamped(length: limit) }
+        if let box = legs.box { m.p = Vec2(min(max(m.p.x, -box.x), box.x), min(max(m.p.y, -box.y), box.y)) }
         // The host is a little behind. Where it has me is fine as long as it is somewhere I have just been; anything else
         // (a bump, a knock) is news, and I ease over to it.
         var near = m.p
@@ -151,7 +174,7 @@ public struct MiniMotion: Sendable {
         mine = m
         frame.bodies[k].p = m.p
         frame.bodies[k].hit = latest.hit
-        frame.bodies[k].dashing = latest.dashing || time - dashed < PlateShove.dashHeavy
+        frame.bodies[k].dashing = latest.dashing || time - dashed < legs.burst && !latest.down
         frame.bodies[k].count = latest.count
         return frame
     }

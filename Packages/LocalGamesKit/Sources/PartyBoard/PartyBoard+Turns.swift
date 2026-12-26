@@ -183,6 +183,7 @@ extension PartyBoard {
     }
 
     static func afterEvent(_ state: inout State) -> [GameEffect] {
+        if state.next == .bonus { return nextBonus(&state) }
         guard let me = state.turn else { return nextTurn(&state) }
         switch state.next {
         case .roll:
@@ -190,7 +191,7 @@ extension PartyBoard {
             return []
         case .walk: return carryOn(&state)
         case .endTurn: return endTurn(&state)
-        case .nextTurn: return nextTurn(&state)
+        case .nextTurn, .bonus: return nextTurn(&state)
         }
     }
 
@@ -400,13 +401,15 @@ extension PartyBoard {
     }
 
     static func nextRound(_ state: inout State) -> [GameEffect] {
+        let climbed = state.mini?.kind == .cakeClimb
         state.mini = nil
         state.miniResults = []
         state.teams = nil
         if state.round >= state.totalRounds {
+            guard climbed else { return startClimb(&state) }
             state.turn = nil
-            setPhase(&state, .finale, for: finaleSeconds)
-            return [.haptic(.success, players: ranking(state).first.map { [$0] } ?? [])]
+            state.bonuses = drawBonuses(&state)
+            return nextBonus(&state)
         }
         let before = state.isRush
         state.round += 1

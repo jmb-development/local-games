@@ -51,6 +51,9 @@ final class MatchScene {
     private var spoonPlaces: [SIMD3<Float>] = []
     /// A spoon on its way into someone's hands: which, whose, since when; then it turns up at its next place.
     private var flight: (spoon: Int, to: PlayerID, start: Double)?
+    /// A bonus spoon coming down to someone, since when.
+    private var prize: (to: PlayerID, start: Double)?
+    private var prizeSpoon: Entity?
     private var traps: [Int: Entity] = [:]
     private var arrows: [Entity] = []
     private var thief: Entity?
@@ -212,7 +215,7 @@ final class MatchScene {
                 let won = note.tone != .bad
                 if id == note.player { return won ? .cheering : .sulking }
                 if id == note.other { return won ? .sulking : .cheering }
-            case .spoon:
+            case .spoon, .bonus:
                 if id == note.player { return .cheering }
             default:
                 if id == note.player { return note.tone == .bad ? .sulking : (note.crumbs ?? 0) > 5 ? .cheering : .standing }
@@ -241,6 +244,9 @@ final class MatchScene {
             if let me = note.player, let k = old.spoons.firstIndex(where: { map.spoonStops[$0].space == note.space }) {
                 flight = (k, me, time)
             }
+        case .bonus:
+            good.go(at: at, time: time + 1.2, up: 48, out: 16)
+            if let me = note.player { prize = (me, time) }
         case .theft, .spoonTheft:
             thiefAt = time
             if let rival = note.other, let them = people[rival] {
@@ -321,6 +327,7 @@ final class MatchScene {
         }
         updateDice(input)
         updateSpoons()
+        updatePrize(input)
         updateWater(input)
         updateGrill(input, dt: dt)
         updateThief()
@@ -385,6 +392,26 @@ final class MatchScene {
                 spoon.scale = SIMD3(repeating: grown)
             }
         }
+    }
+
+    /// A bonus spoon comes down out of the air over whoever won it and stays there while they cheer.
+    private func updatePrize(_ input: StageInput) {
+        guard let p = prize, let who = people[p.to], input.note?.moment == .bonus, input.phase == .event else {
+            prizeSpoon.map { Self.show($0, false) }
+            return
+        }
+        let spoon = prizeSpoon ?? {
+            let e = MapProps.goldenSpoon()
+            Self.stand(of: e, shows: false)
+            root.addChild(e)
+            prizeSpoon = e
+            return e
+        }()
+        Self.show(spoon, true)
+        let t = Float(min((time - p.start) / 1.2, 1)), ease = 1 - (1 - t) * (1 - t) * (1 - t)
+        spoon.position = SIMD3<Float>(who.position) + [0, 11.5 + 48 * (1 - ease) + Float(sin(time * 2)) * 0.4, 0]
+        spoon.orientation = simd_quatf(angle: Float(time * 3.2), axis: [0, 1, 0])
+        spoon.scale = .init(repeating: 0.7)
     }
 
     /// The sink: calm, gurgling once the tap has been set off, over the bridge in a flood, and back down.
@@ -473,7 +500,10 @@ final class MatchScene {
             if let leg, leg.step == .hop { at.y = min(leg.from.y, leg.to.y) }
             goal = StageCamera.walk(at, toward: leg?.to ?? at + [0, 0, 1], on: map, in: frame)
             pace = 4.5
-        case let .close(id): goal = StageCamera.meeting(feet(id, input), [], on: map, in: frame)
+        case let .close(id):
+            // Room for the spoon coming down.
+            let isPrize = input.note?.moment == .bonus && input.phase == .event
+            goal = StageCamera.meeting(feet(id, input), isPrize ? [feet(id, input)] : [], height: 29, on: map, in: frame)
         case let .meeting(id, other): goal = StageCamera.meeting(feet(id, input), [other], on: map, in: frame)
         case let .pair(a, b): goal = StageCamera.meeting(feet(a, input), [feet(b, input)], height: StageCamera.personHeight, reach: 4, on: map, in: frame)
         case .trick: goal = StageCamera.trick(map, in: frame)

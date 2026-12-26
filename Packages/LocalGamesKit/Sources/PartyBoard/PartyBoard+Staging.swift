@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import GameCore
+import RealtimeKit
 
 /// Test builds only: matches that start in the middle of something, to look at one moment of the board without playing up
 /// to it. `-LGDebugScreen play:party-board:<name>` starts the app in one (docs/SCREENSHOTS.md).
@@ -23,13 +24,13 @@ extension PartyBoard {
         /// The rush being announced over the whole map.
         case rush
         /// A minigame's own screen.
-        case crumbs, pan, peas, tug
+        case crumbs, pan, peas, tug, cake
         /// The cookout: your turn, at the fork by the grill, on the cooler, the lid coming down and the coals flaring.
         case cookout, grill, raccoon, lid, flare
         /// How a minigame went.
         case results
-        /// The end.
-        case finale
+        /// A bonus spoon, and the end.
+        case bonus, finale
     }
 
     /// The match `players` are in at `staging`, `me` being the first of them.
@@ -96,13 +97,23 @@ extension PartyBoard {
         case .pan: stage(.plateShove, &s)
         case .peas: stage(.peaDodge, &s)
         case .tug: stage(.noodleTug, &s)
+        case .cake:
+            stage(.cakeClimb, &s)
+            for id in s.active { _ = try? miniInput(&s, .stick(Vec2(0, -1), seq: 0), from: id) }
+            for _ in 0..<70 where s.phase == .miniPlay { _ = tick(&s, elapsed: 0.05) }
+        case .bonus:
+            s.turn = nil
+            s.racers[me]?.minigameWins = 4
+            s.bonuses = [.minigames]
+            _ = nextBonus(&s)
         case .results:
             stage(.crumbGrab, &s)
             for _ in 0..<600 where s.phase == .miniPlay { _ = tick(&s, elapsed: 0.05) }
         case .finale:
             s.round = s.totalRounds
             s.racers[me]?.spoons = 3
-            _ = nextRound(&s)
+            s.turn = nil
+            _ = nextBonus(&s)
         }
         // The board waits to be looked at. Minigames play on.
         if s.phase != .miniPlay { s.deadline += 3600 }

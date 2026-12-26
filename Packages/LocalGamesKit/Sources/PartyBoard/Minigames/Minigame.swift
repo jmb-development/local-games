@@ -5,6 +5,11 @@ import RealtimeKit
 /// Every minigame in the pool.
 public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     case crumbGrab, plateShove, peaDodge, noodleTug
+    /// The match's last: played once, after the last round.
+    case cakeClimb
+
+    /// What a round can draw.
+    public static let pool: [MinigameKind] = [.crumbGrab, .plateShove, .peaDodge, .noodleTug]
 
     public var title: String {
         switch self {
@@ -12,6 +17,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .plateShove: return "Bumper Pan"
         case .peaDodge: return "Pea Roll"
         case .noodleTug: return "Noodle Tug"
+        case .cakeClimb: return "Cake Climb"
         }
     }
 
@@ -21,6 +27,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .plateShove: return "Shove the others off the edge. Dash to ram. Three slips and you're out. Last one in the pan wins."
         case .peaDodge: return "Dodge the rolling peas. Three hits and you're out."
         case .noodleTug: return "Two teams, one noodle. Tap fast to pull the knot over your line."
+        case .cakeClimb: return "Race to the top. Hop over the cherries. First one up wins a golden spoon."
         }
     }
 
@@ -28,7 +35,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     public var teamHowTo: String {
         switch self {
         case .crumbGrab: return "Pick up crumbs with your team. All your piles count together."
-        case .plateShove, .peaDodge, .noodleTug: return howTo
+        case .plateShove, .peaDodge, .noodleTug, .cakeClimb: return howTo
         }
     }
 
@@ -38,6 +45,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .plateShove: return "frying.pan.fill"
         case .peaDodge: return "circle.hexagongrid.fill"
         case .noodleTug: return "arrow.left.arrow.right.circle.fill"
+        case .cakeClimb: return "birthday.cake.fill"
         }
     }
 
@@ -51,6 +59,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .plateShove: return 5
         case .peaDodge: return 2
         case .noodleTug: return 0
+        case .cakeClimb: return 7
         }
     }
 }
@@ -113,6 +122,7 @@ public enum MiniState: Codable, Sendable {
     case plateShove(PlateShove)
     case peaDodge(PeaDodge)
     case noodleTug(NoodleTug)
+    case cakeClimb(CakeClimb)
 
     init(kind: MinigameKind, players: [PlayerID], teams: [[PlayerID]]? = nil, rng: inout GameRNG) {
         switch kind {
@@ -120,6 +130,7 @@ public enum MiniState: Codable, Sendable {
         case .plateShove: self = .plateShove(PlateShove(players: players, rng: &rng))
         case .peaDodge: self = .peaDodge(PeaDodge(players: players, rng: &rng))
         case .noodleTug: self = .noodleTug(teams.map(NoodleTug.init(teams:)) ?? NoodleTug(players: players, rng: &rng))
+        case .cakeClimb: self = .cakeClimb(CakeClimb(players: players, rng: &rng))
         }
     }
 
@@ -129,6 +140,7 @@ public enum MiniState: Codable, Sendable {
         case let g as PlateShove: self = .plateShove(g)
         case let g as PeaDodge: self = .peaDodge(g)
         case let g as NoodleTug: self = .noodleTug(g)
+        case let g as CakeClimb: self = .cakeClimb(g)
         default: preconditionFailure("Unknown minigame \(type(of: game))")
         }
     }
@@ -139,6 +151,7 @@ public enum MiniState: Codable, Sendable {
         case let .plateShove(g): return g
         case let .peaDodge(g): return g
         case let .noodleTug(g): return g
+        case let .cakeClimb(g): return g
         }
     }
 
@@ -158,6 +171,7 @@ public enum MiniView: Codable, Sendable, Equatable {
     case plateShove(PlateShove.View)
     case peaDodge(PeaDodge.View)
     case noodleTug(NoodleTug.View)
+    case cakeClimb(CakeClimb.View)
 }
 
 // MARK: - Shared helpers

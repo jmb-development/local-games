@@ -11,7 +11,7 @@ extension PartyBoard {
 
     /// The games a table with no teams draws from: tug only where the sides are worth having.
     static func openGames(players: Int) -> [MinigameKind] {
-        players == 2 || players % 2 == 1 ? MinigameKind.allCases : MinigameKind.allCases.filter { $0 != .noodleTug }
+        players == 2 || players % 2 == 1 ? MinigameKind.pool : MinigameKind.pool.filter { $0 != .noodleTug }
     }
 
     /// Red against blue when as many landed on one colour as on the other.
@@ -40,11 +40,25 @@ extension PartyBoard {
         let kind = drawMinigame(&state)
         state.turn = nil
         state.path = []
+        begin(kind, &state, intro: isNew.contains(kind) ? miniIntroAgainSeconds : miniIntroSeconds)
+        return []
+    }
+
+    static func begin(_ kind: MinigameKind, _ state: inout State, intro: TimeInterval) {
         state.miniSeq += 1
         state.miniResults = []
         state.mini = MiniState(kind: kind, players: state.active, teams: state.teams, rng: &state.rng)
-        setPhase(&state, .miniIntro, for: isNew.contains(kind) ? miniIntroAgainSeconds : miniIntroSeconds)
-        return []
+        setPhase(&state, .miniIntro, for: intro)
+    }
+
+    /// After the last round: everyone up the cake for one more golden spoon.
+    static func startClimb(_ state: inout State) -> [GameEffect] {
+        state.teams = nil
+        state.turn = nil
+        state.path = []
+        state.miniHistory.append(.cakeClimb)
+        begin(.cakeClimb, &state, intro: miniIntroSeconds)
+        return [.haptic(.success, players: [])]
     }
 
     static func startMinigamePlay(_ state: inout State) {
@@ -89,6 +103,10 @@ extension PartyBoard {
         for line in state.miniResults {
             state.racers[line.player]?.crumbs += line.crumbs
             if line.place == 1 { state.racers[line.player]?.minigameWins += 1 }   // a non-score never places 1st
+        }
+        if mini.kind == .cakeClimb, let first = state.miniResults.firstIndex(where: { $0.place == 1 }) {
+            state.miniResults[first].spoon = true
+            state.racers[state.miniResults[first].player]?.spoons += 1
         }
         // The results show the game as it ended.
         state.miniFrozen = min(state.clock - state.miniStart, mini.game.duration)

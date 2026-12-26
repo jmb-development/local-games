@@ -384,7 +384,11 @@ final class PartyBoardBoardTests: XCTestCase {
         var t = Table(players: 2)
         t.state.round = t.state.totalRounds
         t.effects += PB.nextRound(&t.state)
-        XCTAssertEqual(t.state.phase, .finale)
+        // The cake for everyone, then the winner.
+        XCTAssertEqual(t.state.phase, .miniIntro)
+        XCTAssertEqual(t.state.mini?.kind, .cakeClimb)
+        XCTAssertNil(t.state.teams)
+        XCTAssertTrue(t.advance(until: { $0.phase == .finale }, limit: 90))
         XCTAssertNil(t.result)
         t.advance(PB.finaleSeconds + 0.1)
         XCTAssertNotNil(t.result)

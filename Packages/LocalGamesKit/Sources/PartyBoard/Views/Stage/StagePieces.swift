@@ -191,6 +191,8 @@ struct StagePerson {
     /// How someone in a minigame is doing.
     enum Going: Equatable {
         case running, ramming, dazed, cheering, sulking
+        /// Over a cherry, knees up; and head over heels after one.
+        case hopping, tumbling
         /// Pulling on a rope, leaning back this hard (0…1): with the rope on their left or right.
         case pulling(Double, ropeLeft: Bool)
         /// Off the edge or out of hearts, since this long.
@@ -201,9 +203,9 @@ struct StagePerson {
     static let arenaScale: Float = 1.35
 
     /// Draws them in a minigame, at `spot` and moving at `velocity` (scene units a second).
-    mutating func run(time: Double, dt: Double, at spot: SIMD3<Double>, velocity: SIMD2<Double>, facing: Double, going: Going, isMe: Bool) {
+    mutating func run(time: Double, dt: Double, at spot: SIMD3<Double>, velocity: SIMD2<Double>, facing: Double, going: Going, isMe: Bool, ground: Double = 0) {
         position = spot
-        ground = 0
+        self.ground = ground
         root.scale = .init(repeating: Self.arenaScale)
         let speed = (velocity.x * velocity.x + velocity.y * velocity.y).squareRoot()
         var turnTo = speed > 2 ? atan2(-velocity.y, velocity.x) : facing, lean = 0.0, lookUp = Self.lookUp
@@ -220,6 +222,18 @@ struct StagePerson {
             drive.glove = [1.5, 3.6, -0.6]
             drive.hand = [1.5, 3.6, 0.6]
             lookUp = 0.2
+        case .hopping:
+            drive.glove = [0.6, 4.6, -1.5]
+            drive.hand = [0.6, 4.6, 1.5]
+            drive.ankles = ([0.6, 1.4, -0.5], [-0.2, 1.7, 0.5])
+            lean = 0.1
+        case .tumbling:
+            // Facing up the cake still, arms out, going over backwards.
+            turnTo = .pi / 2
+            lean = -0.75
+            drive.glove = [0.2, 4.4, -1.9]
+            drive.hand = [0.2, 4.4, 1.9]
+            drive.look = Float(sin(time * 14)) * 0.35
         case .dazed:
             isShown = Int(time * 9) % 2 == 0
             drive.look = Float(sin(time * 12)) * 0.3

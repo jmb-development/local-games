@@ -36,8 +36,11 @@ enum ArenaScenery {
             root.addChild(board([46, 150]))
             root.addChild(soup())
             root.addChild(cloth(y: counter + 0.1))
+        case .cakeClimb:
+            counter = -12
+            root.addChild(CakeScenery.build())
         }
-        let room = KitchenRoom.build(around: [62, 62], unit: 1, enclosure: .back, counter: kind == .plateShove ? .stone : .butcherBlock, props: true, haze: true, seed: kind.paletteIndex)
+        let room = KitchenRoom.build(around: kind == .cakeClimb ? [90, 230] : [62, 62], unit: 1, enclosure: .back, counter: kind == .plateShove ? .stone : .butcherBlock, props: true, haze: true, seed: kind.paletteIndex)
         room.position.y = counter
         root.addChild(room)
         root.addChild(dressing(kind, y: counter))
@@ -163,6 +166,7 @@ enum ArenaScenery {
             stand(KitchenProps.pottedHerb(unit: 1.4), 50, -64)
             stand(KitchenProps.cherryTomato(unit: 4.2), 36, -34)
             stand(KitchenProps.cherryTomato(unit: 3.6), 45, -26, turn: 1)
+        case .cakeClimb: break
         }
         return root
     }

@@ -83,6 +83,9 @@ public enum PartyBoard: GameDefinition {
     public static let miniIntroAgainSeconds: TimeInterval = 3
     public static let miniResultsSeconds: TimeInterval = 4.5
     public static let finaleSeconds: TimeInterval = 6
+    public static let bonusShow: TimeInterval = 4
+    /// How many bonus spoons go out at the end.
+    public static let bonusSpoons = 2
     /// Extra host time after a tapping minigame's visible clock runs out, so the phones' last taps arrive.
     public static let lateInputGrace: TimeInterval = 1.0
 
@@ -111,13 +114,17 @@ public enum PartyBoard: GameDefinition {
         Oven mitt: blocks one theft or trap by itself.
         Butterfingers: play it on a rival at any time, and their next roll is 3 at most.
 
-        The Mouse on the shelf steals crumbs from someone for 5 crumbs, or a golden spoon for 30.
+        The Mouse (or the Raccoon, at the cookout) steals crumbs from someone for 5 crumbs, or a golden spoon for 30.
 
         On the counter, landing on a tap space makes the sink gurgle. After the next player's turn it floods and washes everyone off the spoon bridge.
+
+        At the cookout, the grill lid opens and shuts every two rounds, and while it is shut the way over the grill is closed. Landing on a flame space makes the coals glow. After the next player's turn they flare and throw everyone on the grill to the front of the table.
 
         After everyone has moved, you all play a minigame for crumbs. If two of you landed on red spaces and two on blue, it's two against two.
 
         In the last rounds there are two golden spoons, cookies and spills count double, and whoever is last gets a hand.
+
+        After the last round everyone races up a giant cake. Run round the cherries or hop over them. The first one up wins a golden spoon, and then two bonus spoons go out for things like winning the most minigames or using the most items.
 
         Nobody can hold up the table: every choice has a timer.
         """,
@@ -191,6 +198,8 @@ public enum PartyBoard: GameDefinition {
         case endTurn
         /// The next player, or the minigame.
         case nextTurn
+        /// The next bonus spoon, or the end.
+        case bonus
     }
 
     public enum EndReason: String, Codable, Sendable, Hashable {
@@ -290,6 +299,8 @@ public enum PartyBoard: GameDefinition {
         public var miniFrozen: TimeInterval = 0
         public var miniResults: [MiniResultLine] = []
         public var endReason: EndReason?
+        /// The bonus spoons still to give out at the end.
+        public var bonuses: [Bonus] = []
 
         public func racer(_ id: PlayerID) -> Racer { racers[id] ?? Racer() }
         public var map: BoardMap { .named(mapID) }
@@ -380,7 +391,7 @@ public enum PartyBoard: GameDefinition {
     /// What kind of thing a note is about; the stage picks its camera move and effect by it.
     public enum Moment: String, Codable, Sendable, Hashable, CaseIterable {
         case start, crumbs, spill, bag, fortune, trickSet, trick, trapSet, trap, blocked, swap, butter, bought, spoon,
-             theft, spoonTheft, duel, rush, gate
+             theft, spoonTheft, duel, rush, gate, bonus
     }
 
     /// One line of a note. Every phone shows the same event, so the text is a template phrased per viewer:
@@ -457,8 +468,10 @@ public enum PartyBoard: GameDefinition {
         public var place: Int
         public var crumbs: Int
         public var detail: String
+        /// They won a golden spoon too (the Cake Climb).
+        public var spoon: Bool?
         public var id: PlayerID { player }
-        enum CodingKeys: String, CodingKey { case player = "p", place = "r", crumbs = "c", detail = "d" }
+        enum CodingKeys: String, CodingKey { case player = "p", place = "r", crumbs = "c", detail = "d", spoon = "g" }
     }
 
     /// The minigame panel in the public view.

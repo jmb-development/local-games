@@ -164,7 +164,12 @@ private struct MiniStrip: View {
             PlayerAvatarView(player: player, size: 28, isHighlighted: id == me)
                 .saturation(isOut ? 0.1 : 1)
                 .opacity(isOut ? 0.5 : 1)
-            if panel.kind == .peaDodge || panel.kind == .plateShove {
+            if panel.kind == .cakeClimb {
+                if let body {
+                    Text(body.place > 0 ? StandingsFormatter.ordinal(body.place) : "\(Int(CakeClimb.height(body.p.y) * 100))%")
+                        .font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }
+            } else if panel.kind == .peaDodge || panel.kind == .plateShove {
                 HStack(spacing: 1) {
                     ForEach(0..<PeaDodge.lives, id: \.self) { k in
                         Image(systemName: k < (body?.count ?? 0) ? "heart.fill" : "heart")
@@ -233,7 +238,7 @@ private struct MiniControls: View {
         if panel.kind == .noodleTug {
             TugPad(context: context, scene: scene, tint: tint)
         } else if context.privateView.mini?.done == true {
-            Text("You're out. Watch how it ends.")
+            Text(panel.kind == .cakeClimb ? "You're up! Watch the others." : "You're out. Watch how it ends.")
                 .font(.headline.weight(.bold))
                 .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
@@ -247,11 +252,11 @@ private struct MiniControls: View {
                     scene.stick = Vec2(x, y)
                     sender.send(x: x, y: y, force: x == 0 && y == 0) { context.send($0) }
                 }
-                if panel.kind == .plateShove {
+                if panel.kind == .plateShove || panel.kind == .cakeClimb {
                     Button(action: dash) {
                         VStack(spacing: 2) {
-                            Image(systemName: "bolt.fill").font(.system(size: 30, weight: .heavy))
-                            Text("Dash").font(.headline.weight(.bold))
+                            Image(systemName: isHop ? "arrow.up" : "bolt.fill").font(.system(size: 30, weight: .heavy))
+                            Text(isHop ? "Hop" : "Dash").font(.headline.weight(.bold))
                         }
                         .fontDesign(.rounded)
                     }
@@ -265,13 +270,15 @@ private struct MiniControls: View {
         }
     }
 
+    private var isHop: Bool { panel.kind == .cakeClimb }
+
     private func dash() {
         guard scene.dash() else { return }
         dashes += 1
         context.send(.dash)
         withAnimation(.easeOut(duration: 0.1)) { recovering = true }
         Task {
-            try? await Task.sleep(for: .seconds(PlateShove.dashCooldown))
+            try? await Task.sleep(for: .seconds(isHop ? CakeClimb.hopCooldown : PlateShove.dashCooldown))
             withAnimation(.snappy) { recovering = false }
         }
     }
@@ -356,6 +363,7 @@ private struct MiniResultsCard: View {
                     Text(line.player == me ? "You" : partyPlayer(line.player, in: players).name).font(.headline.weight(.bold)).lineLimit(1)
                     Text(line.detail).font(.caption).foregroundStyle(AppTheme.Ink.secondary).lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
+                    if line.spoon == true { SpoonIcon(size: 26) }
                     Text("+\(line.crumbs)").font(.headline.weight(.heavy)).monospacedDigit()
                     Image(systemName: "circle.grid.2x2.fill").font(.caption).foregroundStyle(PartyColors.crumb)
                 }

@@ -17,7 +17,7 @@ enum WireShapeScripts {
         "splat-pack": { try splatPackFourAtTheTable() },
     ]
 
-    /// Placemat Party's rarer notes, whichever map and luck the recorded match draws: an item found, a trap sprung, a
+    /// Placemat Party's rarer notes and its last minigame, whichever map and luck the recorded match draws: an item found, a trap sprung, a
     /// duel, and people moved by the map.
     static func placematMoments() throws -> [(Data, String)] {
         typealias P = PartyBoard
@@ -38,6 +38,21 @@ enum WireShapeScripts {
             },
             try note { s, me, rival in _ = P.duel(&s, me, rival) },
             try note { s, _, _ in _ = P.trickGoesOff(&s) },
+            try note { s, me, _ in
+                s.racers[me]?.itemsUsed = 1
+                s.bonuses = [.items]
+                _ = P.nextBonus(&s)
+            },
+            // The Cake Climb, and its results with the golden spoon in them.
+            try note { s, _, _ in
+                _ = P.startClimb(&s)
+                P.startMinigamePlay(&s)
+            },
+            try note { s, _, _ in
+                _ = P.startClimb(&s)
+                P.startMinigamePlay(&s)
+                _ = P.endMinigame(&s)
+            },
         ]
     }
 

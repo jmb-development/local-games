@@ -10,6 +10,7 @@ import RealtimeKit
 ///   Crumb Grab chases the best value-for-distance crumb; Plate Shove keeps to the middle and rams rivals
 ///   outward, dashing when lined up; Pea Roll predicts each pea's path (`peaLookahead`) and steers away from
 ///   near misses while drifting back to the middle.
+/// - Cake Climb: runs up and round what is coming, hopping the cherries it notices in time.
 /// - Noodle Tug: taps 5.5 to 12.5 times a second.
 struct MiniMemory: Sendable {
     var seq = 0
@@ -21,6 +22,7 @@ struct MiniMemory: Sendable {
     var stickSeq = 0
     var nextLookAt: TimeInterval = 0
     var lastDashAt: TimeInterval = -10
+    var nextHopAt: TimeInterval = 0
     var peaHistory: [Int: Vec2] = [:]
     var peaVelocity: [Int: Vec2] = [:]
     var lastPeaTime: TimeInterval = 0
@@ -48,6 +50,7 @@ extension PartyBoardBot {
         case let .crumbGrab(v): return steer(now: now) { bot in bot.crumbGrabAim(v) }
         case let .plateShove(v): return plateShove(v, now: now)
         case let .peaDodge(v): return steer(now: now) { bot in bot.peaDodgeAim(v, now: now) }
+        case let .cakeClimb(v): return cakeClimb(v, now: now)
         case .noodleTug:
             let t = now - mini.seenAt
             guard t <= NoodleTug.seconds, now - mini.lastTapSend >= NoodleTug.batchInterval else { return .wait }
@@ -133,6 +136,35 @@ extension PartyBoardBot {
         }
         if dash { mini.lastDashAt = now }
         return sendStick(now: now, extra: dash ? [.dash] : [])
+    }
+
+    /// Up, round whatever is in the way, hopping what can't be gone round in time.
+    mutating func cakeClimb(_ v: CakeClimb.View, now: TimeInterval) -> BotDecision<PartyBoard.Action> {
+        guard let body = v.bodies.first(where: { $0.id == me }), body.place == 0 else { return .wait }
+        let p = Self.point(body.x, body.y), wide = CakeClimb.bodyRadius + CakeClimb.cherryRadius
+        // A cherry about to arrive: closing at both speeds.
+        let near = v.cherries.map { Self.point($0.x, $0.y) }.filter { abs($0.x - p.x) < wide && $0.y < p.y && p.y - $0.y < 40 }
+        var hop = false
+        if !near.isEmpty, !body.hop, !body.down, now - mini.lastDashAt > CakeClimb.hopCooldown, now >= mini.nextHopAt {
+            // A weak player sees it late or not at all.
+            mini.nextHopAt = now + 0.35
+            hop = !skill.blunders(&rng, weakest: 0.65, strongest: 0.08)
+        }
+        if now >= mini.nextLookAt {
+            mini.nextLookAt = now + reactionInterval * Double.random(in: 0.8...1.2, using: &rng)
+            var dir = Vec2(0, -1)
+            let ahead = v.cherries.map { Self.point($0.x, $0.y) }.map { ($0, wide + 5, 95.0) }
+                + CakeClimb.candles.map { ($0, CakeClimb.bodyRadius + CakeClimb.candleRadius + 4, 42.0) }
+            for (q, clear, reach) in ahead where q.y < p.y + 4 && p.y - q.y < reach && abs(q.x - p.x) < clear {
+                let side = abs(p.x - q.x) < 1 ? (q.x > 0 ? -1.0 : 1) : (p.x < q.x ? -1 : 1)
+                // Away from it, unless that is off the edge.
+                let room = side < 0 ? p.x + CakeClimb.halfWidth : CakeClimb.halfWidth - p.x
+                dir.x += (room > CakeClimb.bodyRadius + 6 ? side : -side) * (1 - (p.y - q.y) / reach * 0.4) * skill.scaled(weakest: 0.5, strongest: 1.3)
+            }
+            mini.stick = dir.normalized.rotated(by: MiniMath.gaussian(&rng, sd: aimError * 0.6)) * max(0.82, stickStrength)
+        }
+        if hop { mini.lastDashAt = now }
+        return sendStick(now: now, extra: hop ? [.dash] : [])
     }
 
     mutating func peaDodgeAim(_ v: PeaDodge.View, now: TimeInterval) -> Vec2? {

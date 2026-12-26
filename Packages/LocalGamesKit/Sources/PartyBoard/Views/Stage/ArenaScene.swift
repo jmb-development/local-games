@@ -37,6 +37,9 @@ final class ArenaScene {
     private var people: [PlayerID: StagePerson] = [:]
     private var speeds: [PlayerID: SIMD2<Double>] = [:]
     private var goneAt: [PlayerID: Double] = [:]
+    /// The Cake Climb: who is in the air since when, who is tumbling and who is up.
+    private var hopAt: [PlayerID: Double] = [:]
+    private var downed: Set<PlayerID> = [], up: Set<PlayerID> = []
     private var needsDressing = true
     private var things: [Int: Entity] = [:]
     private var lastCounts: [PlayerID: Int] = [:]
@@ -71,6 +74,7 @@ final class ArenaScene {
         case .plateShove: (food, sting) = ([KitchenPalette.butter, KitchenPalette.chalk], [HexColor(0xF6A23C), KitchenPalette.chalk])
         case .peaDodge: (food, sting) = ([KitchenPalette.leaf], [KitchenPalette.leaf, KitchenPalette.leaf.mixed(with: KitchenPalette.chalk, amount: 0.4)])
         case .noodleTug: (food, sting) = ([KitchenPalette.butter], [HexColor(0xD9482B)])
+        case .cakeClimb: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.chalk, CakeScenery.pink])
         }
         good = StageBurst(colours: food, size: 0.8, count: count)
         bad = StageBurst(colours: sting, size: 1, count: count)
@@ -166,7 +170,7 @@ final class ArenaScene {
         if id == me || change != 1 { words.say(change > 0 ? "+\(change)" : "\(change)", over: at + [0, 5, 0], good: change > 0, at: time) }
     }
 
-    /// Bumper Pan's Dash. False while it is still recovering.
+    /// Bumper Pan's Dash, the Cake Climb's Hop. False while it is still recovering.
     func dash() -> Bool { motion.dash(stick: stick, at: time) }
 
     // MARK: Each frame
@@ -189,7 +193,7 @@ final class ArenaScene {
             updateArena(view, panel, dt: dt)
         }
         let goal = self.view(of: me.flatMap { people[$0]?.position })
-        let pose = spring.step(to: goal, dt: dt, pace: 3)
+        let pose = spring.step(to: goal, dt: dt, pace: kind == .cakeClimb && phase == .miniPlay ? 6 : 3)
         camera.look(at: SIMD3<Float>(pose.target), from: SIMD3<Float>(pose.eye), relativeTo: nil)
     }
 
@@ -220,13 +224,18 @@ final class ArenaScene {
                 going = .gone(age)
             } else if phase == .miniResults {
                 going = panel.results.first { $0.player == body.id }?.place == 1 ? .cheering : .sulking
+            } else if body.down {
+                going = .tumbling
+            } else if body.place > 0 {
+                going = .cheering
             } else if body.dashing {
-                going = .ramming
+                going = kind == .cakeClimb ? .hopping : .ramming
             } else if body.hit {
                 going = .dazed
             }
+            let floor = kind == .cakeClimb ? climb(body, &spot, from: before, dt: dt) : 0
             speeds[body.id] = v
-            people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me)
+            people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me, ground: floor)
         }
         updateThings(now)
         if let floor, let warning {
@@ -240,6 +249,35 @@ final class ArenaScene {
         }
     }
 
+    /// Puts `spot` on the cake, in the air if they are hopping, and says what happens to them there. Answers the height of
+    /// the cake under them.
+    private func climb(_ body: MiniFrame.Body, _ spot: inout SIMD3<Double>, from before: SIMD3<Double>, dt: Double) -> Double {
+        if body.place > 0 {
+            // The last few steps to a place beside the spoon.
+            if !up.contains(body.id) {
+                up.insert(body.id)
+                good.go(at: SIMD3<Float>(before), time: time, up: 40, out: 14)
+                words.say(["1st!", "2nd", "3rd"].indices.contains(body.place - 1) ? ["1st!", "2nd", "3rd"][body.place - 1] : "Up!",
+                          over: SIMD3<Float>(before) + [0, 5, 0], good: true, at: time)
+            }
+            spot = before + (spot - before) * (1 - exp(-6 * dt))
+        }
+        if body.down != downed.contains(body.id) {
+            if body.down {
+                downed.insert(body.id)
+                bad.go(at: SIMD3<Float>(before), time: time, up: 34, out: 16)
+            } else {
+                downed.remove(body.id)
+            }
+        }
+        let floor = CakeScenery.height(at: spot.z / Self.scale)
+        if body.dashing, hopAt[body.id] == nil { hopAt[body.id] = time }
+        if !body.dashing { hopAt[body.id] = nil }
+        let age = hopAt[body.id].map { min((time - $0) / CakeClimb.hopSeconds, 1) } ?? 0
+        spot.y = floor + sin(age * .pi) * 11 + (body.down ? 3 : 0)
+        return floor
+    }
+
     private func updateThings(_ now: MiniFrame) {
         for (id, entity) in things where !now.things.contains(where: { $0.id == id }) {
             entity.removeFromParent()
@@ -251,7 +289,11 @@ final class ArenaScene {
             if let old = things[thing.id] {
                 entity = old
             } else {
-                entity = kind == .peaDodge ? KitchenProps.pea(unit: Float(PeaDodge.peaRadius * Self.scale) / 0.45) : crumb(gold: thing.gold)
+                switch kind {
+                case .peaDodge: entity = KitchenProps.pea(unit: Float(PeaDodge.peaRadius * Self.scale) / 0.45)
+                case .cakeClimb: entity = cherry()
+                default: entity = crumb(gold: thing.gold)
+                }
                 entity.scale = .init(repeating: 0.05)
                 entity.position = at
                 root.addChild(entity)
@@ -259,13 +301,35 @@ final class ArenaScene {
             }
             let grown = entity.scale.x + (1 - entity.scale.x) * 0.2
             entity.scale = .init(repeating: grown)
-            if kind == .peaDodge {
+            if kind == .cakeClimb {
+                let r = Float(CakeClimb.cherryRadius * Self.scale), roll = Float(thing.p.y * Self.scale) / r
+                // It drops off each step and bounces once.
+                let along = (CakeClimb.length / 2 - thing.p.y) / CakeClimb.step, past = 1 - (along - along.rounded(.down))
+                let bounce = past > 0.16 && past < 0.62 ? sin((past - 0.16) / 0.46 * .pi) * 2.6 : 0
+                entity.position = at + [0, Float(CakeScenery.height(at: thing.p.y) + bounce) + r, 0]
+                entity.orientation = simd_quatf(angle: roll, axis: [1, 0, 0]) * simd_quatf(angle: Float(thing.id) * 1.7, axis: [0, 0, 1])
+            } else if kind == .peaDodge {
                 entity.position = at
             } else {
                 entity.position = at + [0, thing.gold ? 1 + Float(sin(time * 4 + Double(thing.id))) * 0.5 : 0, 0]
                 if thing.gold { entity.orientation = simd_quatf(angle: Float(time * 2), axis: [0, 1, 0]) }
             }
         }
+    }
+
+    /// A cherry with its stalk, built once.
+    private var cherryModel: Entity?
+
+    private func cherry() -> Entity {
+        if let cherryModel { return cherryModel.clone(recursive: true) }
+        var b = KitchenBatch()
+        let r = Float(CakeClimb.cherryRadius * Self.scale)
+        b.add("cherry", KitchenMaterial.glazedFood(HexColor(0xC01F33))) { $0.sphere(radius: r, segments: 26, rings: 18, place: .init(scale: [1.04, 0.96, 1.04])) }
+        b.add("shine", KitchenMaterial.glazedFood(HexColor(0xF2818C))) { $0.sphere(radius: r * 0.3, segments: 12, rings: 8, place: .init(at: [r * 0.42, r * 0.62, r * 0.42], scale: [1, 0.6, 1])) }
+        b.add("stalk", KitchenMaterial.matteFood(KitchenPalette.leaf)) { $0.tube([[0, r * 0.9, 0], [0.6, r * 1.6, 0], [2, r * 2.3, 0.3]], radius: 0.32, sides: 8, reference: [0, 0, 1]) }
+        let e = b.entity(name: "cherry", shadows: true)
+        cherryModel = e
+        return e.clone(recursive: true)
     }
 
     /// The two crumbs, built once.
@@ -322,6 +386,7 @@ final class ArenaScene {
     // MARK: Camera
 
     private func view(of mine: SIMD3<Double>?) -> StagePose {
+        if kind == .cakeClimb { return climbView(of: mine) }
         let r = Double(ArenaScenery.half)
         var subject: [SIMD3<Double>]
         if kind == .noodleTug {
@@ -333,6 +398,24 @@ final class ArenaScene {
         // A little toward me, so the picture lives.
         if let mine, !calm, kind != .noodleTug { subject = subject.map { $0 + SIMD3(mine.x, 0, mine.z) * 0.12 } }
         return StageCamera.fit(subject, azimuth: 0, elevation: kind == .noodleTug ? 0.62 : 0.92, nearest: 60, in: frame)
+    }
+
+    /// The whole cake to begin with, then the steps ahead of me, and the top once anyone's place there is what matters.
+    private func climbView(of mine: SIMD3<Double>?) -> StagePose {
+        let half = Double(CakeScenery.half), front = Double(CakeScenery.frontZ), top = Double(CakeScenery.steps) * Double(CakeScenery.rise)
+        if phase == .miniResults || me.map(up.contains) == true {
+            return StageCamera.fit([[-half, top, -front - 6], [half, top, -front - 6], [0, top, -front + 6], [0, top + 32, -front - 40]],
+                                   azimuth: 0, elevation: 0.42, nearest: 60, in: frame)
+        }
+        if phase == .miniIntro, time < 2.4 {
+            return StageCamera.fit([[-half, 0, front], [half, 0, front], [0, top + 24, -front - 40]], azimuth: 0, elevation: 0.62, nearest: 60, in: frame)
+        }
+        // Anyone only watching goes up with whoever leads.
+        let lead = people.values.map(\.position).filter { $0.z > -front }.min { $0.z < $1.z }
+        let z = (mine ?? lead)?.z ?? front - 7, ahead = max(z - 78, -front - 34)
+        func floor(_ z: Double) -> Double { CakeScenery.height(at: z / Self.scale) }
+        return StageCamera.fit([[-half, floor(z), z], [half, floor(z), z], [0, floor(z + 14), z + 14], [0, floor(ahead) + 10, ahead]],
+                               azimuth: 0, elevation: 0.7, nearest: 60, in: frame)
     }
 }
 #endif
