@@ -96,7 +96,9 @@ enum GardenScenery {
         b.add("fronds", KitchenMaterial.matteFood(Paint.leaf)) {
             for k in 0..<5 {
                 let a = Float(k) * 1.256 + p.x, out = SIMD3<Float>(cos(a), 0, sin(a))
-                $0.tube([p, p + out * 0.5 + [0, tall * 0.6, 0], p + out * 1.7 + [0, tall, 0]], radius: 0.24, sides: 5, reference: [0.3, 0, 1])
+                let bend: SIMD3<Float> = p + out * 0.5 + SIMD3<Float>(0, tall * 0.6, 0)
+                let tip: SIMD3<Float> = p + out * 1.7 + SIMD3<Float>(0, tall, 0)
+                $0.tube([p, bend, tip], radius: 0.24, sides: 5, reference: [0.3, 0, 1])
             }
         }
     }
@@ -130,7 +132,8 @@ enum GardenScenery {
         b.add("tomato", KitchenMaterial.glazedFood(KitchenPalette.tomato)) {
             for k in 0..<5 {
                 let a = Float(k) * 2.1 + 0.6
-                $0.sphere(radius: 0.8, segments: 12, rings: 8, place: Place(at: p + [cos(a) * 1.8, 2 + Float(k) * 1.6, sin(a) * 1.8]))
+                let off = SIMD3<Float>(cos(a) * 1.8, 2 + Float(k) * 1.6, sin(a) * 1.8)
+                $0.sphere(radius: 0.8, segments: 12, rings: 8, place: Place(at: p + off))
             }
         }
     }
@@ -159,7 +162,10 @@ enum GardenScenery {
             }
             for k in 0..<6 {
                 let a = Float(k) / 6 * 2 * .pi + 0.5, out = SIMD3<Float>(cos(a), 0, sin(a))
-                $0.tube([at + out * (r - 1) + [0, 4.5, 0], at + out * (r + 4) + [0, 1.4, 0], at + out * (r + 8) + [0, 0.1, 0]], radius: 1.7, sides: 10, reference: [0, 1, 0])
+                let near: SIMD3<Float> = at + out * (r - 1) + SIMD3<Float>(0, 4.5, 0)
+                let bend: SIMD3<Float> = at + out * (r + 4) + SIMD3<Float>(0, 1.4, 0)
+                let tip: SIMD3<Float> = at + out * (r + 8) + SIMD3<Float>(0, 0.1, 0)
+                $0.tube([near, bend, tip], radius: 1.7, sides: 10, reference: [0, 1, 0])
             }
         }
         b.add("rings", KitchenMaterial.matteFood(Paint.rings)) { $0.cylinder(radius: r - 1, height: 0.4, segments: 40, place: Place(at: at + [0, stumpTop - 0.18, 0])) }

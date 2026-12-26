@@ -140,9 +140,15 @@ public enum StageCamera {
 
     /// Someone about to roll: them, and the road ahead of them.
     public static func roll(_ space: Int, on map: BoardMap, in frame: StageFrame) -> StagePose {
-        let feet = map[space].position
-        return fit(person(at: feet, height: dieHeight + 4) + road(from: space, on: map), azimuth: azimuth(for: feet, on: map),
-                   elevation: 0.66, in: frame)
+        let feet = map[space].position, turn = azimuth(for: feet, on: map)
+        var subject = person(at: feet, height: dieHeight + 4) + road(from: space, on: map)
+        if frame.aspect > 0.6 {
+            // An iPad has the width to keep them nearer the middle: some of the way the road runs off to, on their other side.
+            let right = SIMD3(cos(turn), 0, -sin(turn)), sides = subject.map { dot($0 - feet, right) }
+            let far = max(sides.max() ?? 0, 0), near = min(sides.min() ?? 0, 0)
+            subject.append(feet - right * ((far + near) * 0.55))
+        }
+        return fit(subject, azimuth: turn, elevation: 0.66, in: frame)
     }
 
     /// Someone walking, at `feet`, on their way from space to space.

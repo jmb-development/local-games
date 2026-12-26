@@ -21,6 +21,9 @@ final class ArenaScene {
     /// Noodle Tug: my taps so far, ahead of the host's count.
     var taps = 0
     var subscription: EventSubscription?
+    /// Told once, when the arena has been drawn a few times: whatever covers it can go.
+    var onUp: (() -> Void)?
+    private var drawn = 0
 
     /// Scene units to the host's.
     static let scale = 0.5
@@ -180,6 +183,10 @@ final class ArenaScene {
         let dt = min(max(delta, 0), 0.1)
         time += dt
         guard let panel, let view = panel.view else { return }
+        if let up = onUp {
+            drawn += 1
+            if drawn > 3 { onUp = nil; up() }
+        }
         if needsDressing {
             needsDressing = false
             for id in Array(people.keys) { people[id]?.dress(partyPlayer(id, in: players)) }
@@ -233,7 +240,7 @@ final class ArenaScene {
             } else if body.hit {
                 going = .dazed
             }
-            let floor = kind == .cakeClimb ? climb(body, &spot, from: before, dt: dt) : 0
+            let floor = kind == .cakeClimb ? climb(body, &spot, from: before, isNew: speeds[body.id] == nil, dt: dt) : 0
             speeds[body.id] = v
             people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me, ground: floor)
         }
@@ -251,8 +258,12 @@ final class ArenaScene {
 
     /// Puts `spot` on the cake, in the air if they are hopping, and says what happens to them there. Answers the height of
     /// the cake under them.
-    private func climb(_ body: MiniFrame.Body, _ spot: inout SIMD3<Double>, from before: SIMD3<Double>, dt: Double) -> Double {
-        if body.place > 0 {
+    private func climb(_ body: MiniFrame.Body, _ spot: inout SIMD3<Double>, from before: SIMD3<Double>, isNew: Bool, dt: Double) -> Double {
+        if isNew {
+            // Joined in the middle of it: nothing that has happened happens again.
+            if body.place > 0 { up.insert(body.id) }
+            if body.down { downed.insert(body.id) }
+        } else if body.place > 0 {
             // The last few steps to a place beside the spoon.
             if !up.contains(body.id) {
                 up.insert(body.id)
@@ -274,7 +285,7 @@ final class ArenaScene {
         if body.dashing, hopAt[body.id] == nil { hopAt[body.id] = time }
         if !body.dashing { hopAt[body.id] = nil }
         let age = hopAt[body.id].map { min((time - $0) / CakeClimb.hopSeconds, 1) } ?? 0
-        spot.y = floor + sin(age * .pi) * 11 + (body.down ? 3 : 0)
+        spot.y = floor + sin(age * .pi) * 11 + (body.down && phase == .miniPlay ? 3 : 0)
         return floor
     }
 

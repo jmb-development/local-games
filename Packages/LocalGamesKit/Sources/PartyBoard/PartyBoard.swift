@@ -96,7 +96,7 @@ public enum PartyBoard: GameDefinition {
     public static let info = GameInfo(
         id: "party-board",
         title: "Placemat Party",
-        tagline: "Hop round a giant kitchen, save up for golden spoons and win the minigames.",
+        tagline: "Hop round a giant board, save up for golden spoons and win the minigames.",
         rules: """
         Placemat Party is a board game for 2 to 6 players. Whoever has the most golden spoons at the end wins, and leftover crumbs break a tie.
 
@@ -106,7 +106,7 @@ public enum PartyBoard: GameDefinition {
 
         Cookies give 3 crumbs and jam spills take 3. A lunch bag holds an item. A fortune cookie could hold anything. Salt and pepper start a duel: you both roll, and the higher roll takes up to 10 crumbs. Passing the start pays 5.
 
-        You can carry three items. Buy them as you walk past the pantry, or find them on the board.
+        You can carry three items. Buy them as you walk past the shop (the pantry, the lemonade stand or the farm stand), or find them on the board.
         Double dice: roll two dice.
         Measuring cup: pick the exact number you move.
         Jam trap: leave it where you stand. The first rival to step on it loses 6 crumbs to you.
@@ -131,7 +131,7 @@ public enum PartyBoard: GameDefinition {
         Nobody can hold up the table: every choice has a timer.
         """,
         quickStart: [
-            QuickStep(symbol: "dice.fill", text: "Roll, hop and pick your way round the kitchen"),
+            QuickStep(symbol: "dice.fill", text: "Roll, hop and pick your way round the map"),
             QuickStep(symbol: "fork.knife", text: "Save 20 crumbs and reach the golden spoon to buy it"),
             QuickStep(symbol: "trophy.fill", text: "Most golden spoons at the end wins"),
         ],

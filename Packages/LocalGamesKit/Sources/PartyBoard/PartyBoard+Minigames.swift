@@ -56,6 +56,7 @@ extension PartyBoard {
         state.teams = nil
         state.turn = nil
         state.path = []
+        state.trickIn = nil   // set off on the last turn: there is no next one
         state.miniHistory.append(.cakeClimb)
         begin(.cakeClimb, &state, intro: miniIntroSeconds)
         // The further behind, the higher up they start.

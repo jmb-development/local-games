@@ -13,7 +13,8 @@ bundle=com.jmb.ktg
 mkdir -p "$out"
 
 # <name>=<-LGDebugScreen value> <picture>...
-# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played),
+# A picture is the seconds after the screen has opened to take it at (for watch:, the seconds the match has been played;
+# for play:party-board:<moment>, the seconds its 3D scene has been there),
 # then "=<what it shows>" when a screen gets more than one. watch: plays the whole table, this phone's seat too, always
 # from the same start. over: is a match's results.
 screens=(
@@ -32,24 +33,24 @@ screens=(
   "baseball=watch:baseball 12=early 27=later"
   "football=watch:football 12"
   "party-board=watch:party-board 12=board 48=minigame"
-  "placemat-turn=play:party-board:turn 8"
-  "placemat-fork=play:party-board:fork 8"
-  "placemat-garden=play:party-board:garden 8"
-  "placemat-pot=play:party-board:pot 8"
-  "placemat-hose=play:party-board:hose 3"
-  "placemat-shop=play:party-board:shop 8"
-  "placemat-cookout=play:party-board:cookout 8"
-  "placemat-grill=play:party-board:grill 8"
-  "placemat-flare=play:party-board:flare 3"
-  "placemat-duel=play:party-board:duel 8"
-  "placemat-crumbs=play:party-board:crumbs 5"
+  "placemat-turn=play:party-board:turn 5"
+  "placemat-fork=play:party-board:fork 6"
+  "placemat-garden=play:party-board:garden 5"
+  "placemat-pot=play:party-board:pot 5"
+  "placemat-hose=play:party-board:hose 2"
+  "placemat-shop=play:party-board:shop 5"
+  "placemat-cookout=play:party-board:cookout 5"
+  "placemat-grill=play:party-board:grill 6"
+  "placemat-flare=play:party-board:flare 2"
+  "placemat-duel=play:party-board:duel 5"
+  "placemat-crumbs=play:party-board:crumbs 4"
   "placemat-pan=play:party-board:pan 4"
-  "placemat-peas=play:party-board:peas 6"
-  "placemat-tug=play:party-board:tug 5"
+  "placemat-peas=play:party-board:peas 5"
+  "placemat-tug=play:party-board:tug 4"
   "placemat-cake=play:party-board:cake 2"
-  "placemat-bonus=play:party-board:bonus 5"
-  "placemat-results=play:party-board:results 6"
-  "placemat-finale=play:party-board:finale 8"
+  "placemat-bonus=play:party-board:bonus 3"
+  "placemat-results=play:party-board:results 3"
+  "placemat-finale=play:party-board:finale 4"
   "chess=watch:chess 25"
   "memory-match=watch:memory-match 22"
   "sketch=watch:sketch 13=drawing 43=guessing"

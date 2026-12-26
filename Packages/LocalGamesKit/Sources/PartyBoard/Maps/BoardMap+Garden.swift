@@ -34,7 +34,7 @@ extension BoardMap {
             thieves: [Stop(space: stump[2], position: [-33, stumpTop, -54], yaw: 0.2)],
             trick: .sweep(to: loop[5]),
             words: Words(shop: "the farm stand", thief: "Magpie", trickSet: "The hose starts to shake", trickAlready: "The hose is already shaking",
-                         trickWarning: "It goes off after the next turn. Get off the plank", trick: "The hose went off",
+                         trickWarning: "It goes off after the next turn. Get off the plank", trickNow: "It goes off right after this turn", trick: "The hose went off",
                          caught: "Everyone on the plank was swept back", missed: "Nobody was on the plank", trickSoon: "The hose goes off next turn",
                          trickSymbol: "drop.fill"),
             signs: [plank[0]: Sign(title: "Carrot plank", symbol: "arrow.left"), loop[6]: Sign(title: "Along the bed", symbol: "arrow.up"),

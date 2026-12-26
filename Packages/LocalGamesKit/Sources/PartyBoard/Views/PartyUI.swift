@@ -60,9 +60,42 @@ struct ScorePair: View {
         .font((compact ? Font.caption2 : Font.caption).weight(.bold))
         .monospacedDigit()
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(spoons) golden \(spoons == 1 ? "spoon" : "spoons"), \(crumbs) crumbs"))
+    }
+}
+
+/// Over a 3D scene until it has been drawn: its name on the kitchen wall, so nobody looks at an empty screen.
+struct StageCover: View {
+    let title: String
+    let symbol: String
+    let isUp: Bool
+    /// The name comes only when there is a wait: back from a minigame the board is there at once.
+    @State private var isSlow = false
+
+    var body: some View {
+        ZStack {
+            KitchenPalette.wall.color
+            VStack(spacing: AppTheme.Spacing.xs) {
+                Image(systemName: symbol).font(.system(size: 44, weight: .bold)).foregroundStyle(AppTheme.Accent.boxRed)
+                Text(title).textRole(.displaySmall).multilineTextAlignment(.center).foregroundStyle(AppTheme.Ink.primary)
+            }
+            .padding(AppTheme.Spacing.l)
+            .opacity(isSlow ? 1 : 0)
+        }
+        .opacity(isUp ? 0 : 1)
+        .animation(.easeOut(duration: 0.3), value: isUp)
+        .animation(.easeIn(duration: 0.2), value: isSlow)
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            isSlow = true
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        #if DEBUG
+        .onChange(of: isUp) { _, up in if up { DebugScreens.stageIsUp() } }
+        #endif
     }
 }
 

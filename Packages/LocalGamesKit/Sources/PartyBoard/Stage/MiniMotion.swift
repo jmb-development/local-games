@@ -85,6 +85,8 @@ public struct MiniMotion: Sendable {
         var maxSpeed: Double, accel: Double, drag = 0.0
         /// How far from the middle the floor holds me: a circle, or a box.
         var limit: Double?, box: Vec2?
+        /// The cake: candles in the way, and no edge at the top.
+        var isCake = false
         /// The button's burst or hop: how often, and how long it lasts.
         var cooldown = PlateShove.dashCooldown, burst = PlateShove.dashHeavy
     }
@@ -104,7 +106,7 @@ public struct MiniMotion: Sendable {
         case .plateShove: legs = Legs(maxSpeed: PlateShove.maxSpeed, accel: PlateShove.accel, drag: 0.6)
         case .cakeClimb:
             legs = Legs(maxSpeed: CakeClimb.maxSpeed, accel: CakeClimb.accel, box: Vec2(CakeClimb.halfWidth - CakeClimb.bodyRadius, CakeClimb.bottom - CakeClimb.bodyRadius),
-                        cooldown: CakeClimb.hopCooldown, burst: CakeClimb.hopSeconds)
+                        isCake: true, cooldown: CakeClimb.hopCooldown, burst: CakeClimb.hopSeconds)
         case .noodleTug: legs = nil
         }
     }
@@ -152,7 +154,8 @@ public struct MiniMotion: Sendable {
         }
         m.v *= max(0, 1 - legs.drag * dt)
         if let limit = legs.limit { m.p = m.p.clamped(length: limit) }
-        if let box = legs.box { m.p = Vec2(min(max(m.p.x, -box.x), box.x), min(max(m.p.y, -box.y), box.y)) }
+        if legs.isCake { CakeClimb.roundCandles(&m) }
+        if let box = legs.box { m.p = Vec2(min(max(m.p.x, -box.x), box.x), min(max(m.p.y, legs.isCake ? CakeClimb.top : -box.y), box.y)) }
         // The host is a little behind. Where it has me is fine as long as it is somewhere I have just been; anything else
         // (a bump, a knock) is news, and I ease over to it.
         var near = m.p

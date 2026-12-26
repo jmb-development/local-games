@@ -85,8 +85,8 @@ public struct BoardMap: Sendable, Identifiable {
         public let shop: String
         /// "Mouse", after "the" or "The".
         public let thief: String
-        /// The trick set going, set going again, and what to do about it.
-        public let trickSet: String, trickAlready: String, trickWarning: String
+        /// The trick set going and what to do about it; set going again, which can only be on the turn it goes off after.
+        public let trickSet: String, trickAlready: String, trickWarning: String, trickNow: String
         /// The trick going off, with someone there and with nobody.
         public let trick: String, caught: String, missed: String
         /// The badge while it is about to go off.

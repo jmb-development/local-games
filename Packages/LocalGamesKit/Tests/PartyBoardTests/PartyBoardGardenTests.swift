@@ -85,6 +85,7 @@ final class PartyBoardGardenTests: XCTestCase {
         t.state.round = t.state.totalRounds - 3
         _ = PB.nextRound(&t.state)
         XCTAssertEqual(t.state.phase, .rush)
+        XCTAssertEqual(t.state.note?.lines.first?.text, "A second golden spoon is hiding")
         XCTAssertEqual(Set(t.state.spoons).count, 2)
         XCTAssertEqual(t.view.spoons, [1])
         XCTAssertEqual(t.state.lifted, [1])

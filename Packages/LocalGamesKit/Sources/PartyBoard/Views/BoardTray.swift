@@ -61,7 +61,7 @@ struct BoardTray: View {
                 choice(ask)
             } else if let item = aiming, canUse(item) {
                 aim(item)
-            } else {
+            } else if view.phase != .finale, view.phase != .finished {
                 items(myTurn: mine && view.phase == .roll)
                 if mine && view.phase == .roll { rollButton }
             }

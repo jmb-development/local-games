@@ -69,6 +69,9 @@ final class MatchScene {
     private lazy var words = StageWords()
     /// When the shot last changed, and which it is.
     private var shot: (kind: StageShotKind, since: Double)?
+    /// Told once, when the stage has been drawn a few times: whatever covers it can go.
+    var onUp: (() -> Void)?
+    private var drawn = 0
 
     // MARK: The view it hangs in
 
@@ -160,6 +163,8 @@ final class MatchScene {
     func apply(_ new: StageInput) {
         let old = input
         input = new
+        // Heard before `setUp`, so the map comes from here too.
+        map = BoardMap.named(new.map)
         for seat in new.seats where people[seat.id] == nil {
             let person = StagePerson(partyPlayer(seat.id, in: players), at: footing(seat.space))
             people[seat.id] = person
@@ -172,9 +177,11 @@ final class MatchScene {
         placeTraps(new)
 
         guard let old else {
-            // First sight, or back from a minigame: everyone where they are, nothing replayed.
+            // First sight, or back from a minigame: everyone where they are, and nothing replayed but a show that starts right
+            // after one (a bonus spoon, the lid), whose people are still where they were last drawn.
+            let show = new.phase == .event ? new.note.flatMap { [.bonus, .gate, .trick].contains($0.moment) ? $0 : nil } : nil
             for id in Array(people.keys) { people[id]?.walk = nil }
-            for id in Array(people.keys) {
+            for id in Array(people.keys) where show?.swept?.contains(id) != true {
                 let spot = rest(id, in: new)
                 people[id]?.position = spot
             }
@@ -182,9 +189,12 @@ final class MatchScene {
             for spoon in spoons { Self.stand(of: spoon, shows: true) }
             rolledAt = nil
             trickAt = nil
+            prize = nil
             placeSpoons(new)
             shot = nil
             control.showsMap = false
+            if show?.moment == .gate, lidUp == nil { lidUp = map.isShut(round: new.round) ? 1 : 0 }
+            if let show { play(show, new, new) }
             for id in Array(people.keys) { people[id]?.mood = mood(of: id, new) }
             return
         }
@@ -324,6 +334,10 @@ final class MatchScene {
         let dt = min(max(delta, 0), 0.1)
         time += dt
         guard let input else { return }
+        if let up = onUp {
+            drawn += 1
+            if drawn > 3 { onUp = nil; up() }
+        }
         if needsDressing {
             needsDressing = false
             for id in Array(people.keys) { people[id]?.dress(partyPlayer(id, in: players)) }
@@ -397,6 +411,11 @@ final class MatchScene {
             } else {
                 spoon.position = spoonPlaces[k] + [0, Float(sin(time * 2 + Double(k))) * 0.35, 0]
                 spoon.orientation = turn
+                // Taller than the pot it was under: it comes up once the pot is on its way.
+                if map.hidesSpoons, let under = input?.spoons, under.indices.contains(k), potsUp.indices.contains(under[k]), potsUp[under[k]] < 0.45 {
+                    spoon.scale = .init(repeating: 0.01)
+                    continue
+                }
                 let grown = spoon.scale.x + (1 - spoon.scale.x) * 0.12
                 spoon.scale = SIMD3(repeating: grown)
             }
@@ -449,7 +468,8 @@ final class MatchScene {
     /// The grill: its lid up or down, the coals glowing once they are set off, and the flare.
     private func updateGrill(_ input: StageInput, dt: Double) {
         guard let lid = stage?.lid else { return }
-        let goal = map.isShut(round: input.round) ? 0.0 : 1
+        // The rush is announced before the lid moves.
+        let goal = map.isShut(round: input.phase == .rush ? max(input.round - 1, 1) : input.round) ? 0.0 : 1
         var up = lidUp ?? goal
         // Nobody is shut in: it waits while they jump out.
         if gateAt.map({ time - $0 > 0.7 }) ?? true { up += min(max(goal - up, -dt / 0.55), dt / 0.8) }
@@ -486,8 +506,12 @@ final class MatchScene {
             potsUp[k] += min(max(goal - potsUp[k], -dt / 0.6), dt / 0.6)
             let stop = map.spoonStops[k], home = SIMD3<Float>(stop.position), t = Float(potsUp[k]), ease = t * t * (3 - 2 * t)
             // Off to the far side of the path, on its side.
-            let way = home - SIMD3<Float>(map[stop.space].position), out = simd_normalize(SIMD3<Float>(way.x, 0, way.z)), aside = SIMD3<Float>(-out.z, 0, out.x)
-            pot.position = home + (out * 5 + aside * 9) * ease + [0, sin(t * .pi) * 15 + 5.6 * ease, 0]
+            let way = home - SIMD3<Float>(map[stop.space].position)
+            let out: SIMD3<Float> = simd_normalize(SIMD3<Float>(way.x, 0, way.z))
+            let aside = SIMD3<Float>(-out.z, 0, out.x)
+            let across: SIMD3<Float> = (out * 5 + aside * 9) * ease
+            let lift: Float = sin(t * .pi) * 15 + 5.6 * ease
+            pot.position = home + across + SIMD3<Float>(0, lift, 0)
             pot.orientation = simd_quatf(angle: ease * 1.75, axis: simd_normalize(simd_cross([0, 1, 0], aside)))
         }
         guard let nozzle = stage.nozzle, let jet = stage.jet else { return }

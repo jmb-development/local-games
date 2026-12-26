@@ -85,6 +85,15 @@ public struct CakeClimb: Minigame {
     /// Where someone who is up stands: beside the golden spoon, in the order they came.
     static func podium(_ place: Int) -> Vec2 { Vec2([-16.0, 16, -32, 32, -44, 44][min(place, 5)], top - 26) }
 
+    /// Nobody runs through a candle. My own phone goes by this too (`MiniMotion`).
+    static func roundCandles(_ m: inout Mover) {
+        for candle in candles where m.p.distance(to: candle) < bodyRadius + candleRadius {
+            let away = m.p - candle, n = away.length > 0.01 ? away.normalized : Vec2(1, 0)
+            m.p = candle + n * (bodyRadius + candleRadius)
+            m.v -= n * min(0, m.v.dot(n))
+        }
+    }
+
     private var climbing: [PlayerID] { order.filter { upAt[$0] == nil && bodies[$0] != nil } }
 
     mutating func apply(_ input: MiniInput, from player: PlayerID, elapsed: TimeInterval) throws {
@@ -109,16 +118,14 @@ public struct CakeClimb: Minigame {
             } else {
                 m.steer(dt: dt, maxSpeed: Self.maxSpeed, accel: Self.accel)
             }
-            for candle in Self.candles where m.p.distance(to: candle) < Self.bodyRadius + Self.candleRadius {
-                let away = m.p - candle, n = away.length > 0.01 ? away.normalized : Vec2(1, 0)
-                m.p = candle + n * (Self.bodyRadius + Self.candleRadius)
-                m.v -= n * min(0, m.v.dot(n))
-            }
+            Self.roundCandles(&m)
             m.p = Vec2(min(max(m.p.x, -side), side), min(m.p.y, Self.bottom - Self.bodyRadius))
             if m.p.y <= Self.top {
-                // To the hundredth, so two in one tick still have an order.
-                upAt[id] = elapsed - min(dt, (Self.top - m.p.y) / max(1, -m.v.y))
-                m.p = Self.podium(upAt.count - 1)
+                // By when they crossed the line, not by tick, and never two at once: only one can win.
+                var when = elapsed - min(dt, (Self.top - m.p.y) / max(1, -m.v.y))
+                while upAt.values.contains(when) { when = when.nextUp }
+                m.p = Self.podium((0..<6).first { k in !upAt.keys.contains { bodies[$0]?.p == Self.podium(k) } } ?? 5)
+                upAt[id] = when
                 m.v = .zero
             }
             bodies[id] = m
@@ -187,7 +194,7 @@ public struct CakeClimb: Minigame {
         var out: [PlayerID: MiniOutcome] = [:]
         for id in order {
             if let t = upAt[id] {
-                out[id] = MiniOutcome(score: 10_000 - MiniMath.hundredths(t), detail: "Up in \(String(format: "%.1f", t)) s")
+                out[id] = MiniOutcome(score: 10_000 - t, detail: "Up in \(String(format: "%.1f", t)) s")
             } else {
                 let far = Self.height(bodies[id]?.p.y ?? Self.bottom)
                 out[id] = MiniOutcome(score: MiniMath.hundredths(far * 100), detail: "\(Int(far * 100))% of the way up")

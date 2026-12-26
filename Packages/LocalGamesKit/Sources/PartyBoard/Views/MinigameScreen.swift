@@ -74,6 +74,7 @@ private struct ArenaView: View {
     let players: [PlayerInfo]
     let me: PlayerID
     let frame: StageFrame
+    @State private var isUp = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Moment: Equatable {
@@ -88,6 +89,7 @@ private struct ArenaView: View {
             await ToyFigureLook.prewarm(StagePerson.requests(players))
             scene.setUp(kind)
             content.add(scene.root)
+            scene.onUp = { isUp = true }
             scene.subscription?.cancel()
             // Weak: the scene owns the subscription.
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
@@ -100,7 +102,7 @@ private struct ArenaView: View {
         .onChange(of: Moment(panel: panel, phase: phase), initial: true) { _, new in scene.apply(new.panel, phase: new.phase) }
         .onChange(of: frame, initial: true) { _, new in scene.set(new) }
         .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
-        .background(KitchenPalette.wall.color)
+        .overlay { StageCover(title: kind.title, symbol: kind.symbol, isUp: isUp) }
         .accessibilityElement()
         .accessibilityLabel(Text(kind.title))
     }
@@ -186,7 +188,15 @@ private struct MiniStrip: View {
         .animation(.snappy, value: body?.count)
         .animation(.snappy, value: isOut)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(id == me ? "You" : player.name): \(isOut ? "out" : body?.count.map(String.init) ?? "playing")"))
+        .accessibilityLabel(Text("\(id == me ? "You" : player.name): \(spoken(body, isOut: isOut))"))
+    }
+
+    private func spoken(_ body: MiniFrame.Body?, isOut: Bool) -> String {
+        guard let body else { return "playing" }
+        if panel.kind == .cakeClimb {
+            return body.place > 0 ? "\(StandingsFormatter.ordinal(body.place)) to the top" : "\(Int(CakeClimb.height(body.p.y) * 100)) percent of the way up"
+        }
+        return isOut ? "out" : body.count.map(String.init) ?? "playing"
     }
 }
 
@@ -373,7 +383,7 @@ private struct MiniResultsCard: View {
                     if line.place == 1 { RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous).fill(AppTheme.Accent.butter.opacity(0.45)) }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(StandingsFormatter.ordinal(line.place)), \(line.player == me ? "you" : partyPlayer(line.player, in: players).name), \(line.detail), \(line.crumbs) crumbs"))
+                .accessibilityLabel(Text("\(StandingsFormatter.ordinal(line.place)), \(line.player == me ? "you" : partyPlayer(line.player, in: players).name), \(line.detail), \(line.crumbs) crumbs\(line.spoon == true ? " and a golden spoon" : "")"))
             }
         }
         .fontDesign(.rounded)

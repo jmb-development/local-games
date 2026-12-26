@@ -77,6 +77,7 @@ private struct StageView: View {
     let frame: StageFrame
     /// This view's claim on the shared scene (`MatchScene.claim`).
     @State private var owner = UUID()
+    @State private var isUp = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -90,6 +91,7 @@ private struct StageView: View {
             anchor.name = "board"
             content.add(anchor)
             scene.mount(on: anchor, owner: owner)
+            scene.onUp = { isUp = true }
             scene.subscription?.cancel()
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
                 let delta = event.deltaTime
@@ -102,7 +104,7 @@ private struct StageView: View {
         .onChange(of: input, initial: true) { _, new in scene.apply(new) }
         .onChange(of: frame, initial: true) { _, new in scene.set(new) }
         .onChange(of: reduceMotion, initial: true) { _, new in scene.calm = new }
-        .background(KitchenPalette.wall.color)
+        .overlay { StageCover(title: map.name, symbol: "map.fill", isUp: isUp) }
         .accessibilityElement()
         .accessibilityLabel(Text("The board"))
     }
@@ -117,6 +119,21 @@ private struct SeatStrip: View {
     let me: PlayerID
 
     var body: some View {
+        // Everyone the same way: pictures beside the numbers where there is room (an iPad, a table of two or three), else
+        // over them.
+        ViewThatFits(in: .horizontal) {
+            if view.seats.count <= 4 { row(stacked: false) }
+            row(stacked: true)
+        }
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(AppTheme.Spacing.xxs)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .animation(.snappy, value: view.turn)
+        .animation(.snappy, value: view.seats)
+    }
+
+    private func row(stacked: Bool) -> some View {
         HStack(spacing: AppTheme.Spacing.xxs) {
             VStack(spacing: 0) {
                 Text("Round").textRole(.hudCaption)
@@ -132,15 +149,9 @@ private struct SeatStrip: View {
             .accessibilityLabel(Text("Round \(view.round) of \(view.totalRounds)"))
             ForEach(view.seats) { seat in
                 SeatCell(seat: seat, player: partyPlayer(seat.id, in: players), isMe: seat.id == me, isTurn: seat.id == view.turn,
-                         crowded: view.seats.count > 4)
+                         stacked: stacked)
             }
         }
-        .foregroundStyle(AppTheme.Ink.primary)
-        .padding(AppTheme.Spacing.xxs)
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .padding(.horizontal, AppTheme.Spacing.s)
-        .animation(.snappy, value: view.turn)
-        .animation(.snappy, value: view.seats)
     }
 }
 
@@ -149,25 +160,22 @@ private struct SeatCell: View {
     let player: PlayerInfo
     let isMe: Bool
     let isTurn: Bool
-    let crowded: Bool
+    let stacked: Bool
 
     var body: some View {
         let name = isMe ? "You" : player.name
         VStack(spacing: 2) {
-            // Side by side where there is room (an iPad, a table of two or three), else one over the other.
-            ViewThatFits(in: .horizontal) {
-                if !crowded {
-                    HStack(spacing: 4) {
-                        PlayerAvatarView(player: player, size: 28)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(name).font(.caption2.weight(.bold)).lineLimit(1)
-                            ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
-                        }
+            if stacked {
+                PlayerAvatarView(player: player, size: 24)
+                ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
+            } else {
+                HStack(spacing: 4) {
+                    PlayerAvatarView(player: player, size: 28)
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Never wider than the numbers under it need.
+                        Text(name).font(.caption2.weight(.bold)).lineLimit(1).frame(idealWidth: 46, alignment: .leading)
+                        ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
                     }
-                }
-                VStack(spacing: 1) {
-                    PlayerAvatarView(player: player, size: 22)
-                    ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
                 }
             }
             // What they hold, in the open: three small slots.

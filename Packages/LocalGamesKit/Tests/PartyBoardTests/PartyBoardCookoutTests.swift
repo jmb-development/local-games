@@ -84,7 +84,17 @@ final class PartyBoardCookoutTests: XCTestCase {
         XCTAssertTrue(t.advance(until: { $0.phase == .event }, limit: 6))
         XCTAssertEqual(t.state.note?.moment, .trickSet)
         XCTAssertEqual(t.state.racer(t[1]).space, grill + 2, "a turn to get off first")
-        t.state.trickIn = 0
+        XCTAssertEqual(t.state.note?.lines.first?.text, map.words.trickWarning)
+        let second = t[1]
+        XCTAssertTrue(t.advance(until: { $0.phase == .roll && $0.turn == second }, limit: 6), "the next turn comes first")
+        XCTAssertEqual(t.state.trickIn, 0)
+        // Someone setting it off again now hears how little time there is.
+        var again = t
+        _ = PB.setTrick(&again.state, again[1])
+        XCTAssertEqual(again.state.note?.lines.first?.text, map.words.trickNow)
+        // They stay put, and it goes off after them.
+        t.state.phase = .event
+        t.state.racers[t[1]]?.space = grill + 2
         _ = PB.trickGoesOff(&t.state)
         XCTAssertEqual(t.state.racer(t[1]).space, map.trick.to)
         XCTAssertEqual(t.state.note?.swept, [t[1]])

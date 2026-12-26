@@ -149,8 +149,8 @@ enum ArenaScenery {
         }
         switch kind {
         case .crumbGrab:
-            stand(KitchenProps.fork(unit: 4.4), -84, 6)
-            stand(KitchenProps.knife(unit: 4.4), 84, 6)
+            stand(KitchenProps.fork(unit: 4.4), -70, 6, turn: .pi / 2)
+            stand(KitchenProps.knife(unit: 4.4), 70, 6, turn: .pi / 2)
             stand(KitchenProps.breadLoaf(unit: 2.2), -52, -78, turn: 0.4)
             stand(KitchenProps.mug(unit: 2.6, tint: KitchenPalette.glazes[3], coffee: true), 62, -74, turn: -0.6)
         case .plateShove:

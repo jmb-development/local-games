@@ -126,7 +126,7 @@ extension PartyBoard {
             // Next, whether they can pay for it.
             state.meets.insert(.spoon, at: 0)
             let short = spoonPrice - state.racer(me).crumbs
-            post(&state, .pot, by: me, "{A} found the golden spoon!", lines: short > 0 ? [NoteLine("{A} needed \(short) more crumbs to buy it")] : [], tone: .spoon, space: at)
+            post(&state, .pot, by: me, "{A} found the golden spoon!", lines: short > 0 ? [NoteLine("{A} needed \(short) more \(short == 1 ? "crumb" : "crumbs") to buy it")] : [], tone: .spoon, space: at)
             show(&state, for: momentShow, then: .walk)
             return [.haptic(.success, players: [])]
         }
@@ -231,7 +231,7 @@ extension PartyBoard {
         let already = state.trickIn != nil
         if !already { state.trickIn = 1 }
         let words = state.map.words
-        post(&state, .trickSet, by: me, already ? words.trickAlready : words.trickSet, lines: [NoteLine(words.trickWarning)], tone: .bad)
+        post(&state, .trickSet, by: me, already ? words.trickAlready : words.trickSet, lines: [NoteLine(already ? words.trickNow : words.trickWarning)], tone: .bad)
         show(&state, for: eventShow + 0.6, then: .endTurn)
         return already ? [] : [.haptic(.warning, players: [])]
     }
@@ -284,8 +284,9 @@ extension PartyBoard {
         }
         state.turn = nil
         let left = state.totalRounds - state.round + 1
+        let spoons = !state.map.hidesSpoons ? "Two golden spoons are out" : state.lifted.isEmpty ? "Two golden spoons are hiding" : "A second golden spoon is hiding"
         post(&state, .rush, by: last, "Last \(left) rounds!",
-             lines: [NoteLine(state.map.hidesSpoons ? "Two golden spoons are hiding" : "Two golden spoons are out"), NoteLine("Cookies and spills count double"),
+             lines: [NoteLine(spoons), NoteLine("Cookies and spills count double"),
                      NoteLine("{A} got \(rushGift) crumbs\(gotCup ? " and a measuring cup" : "")")], tone: .spoon, crumbs: rushGift, item: gotCup ? .cup : nil)
         setPhase(&state, .rush, for: rushShow)
     }

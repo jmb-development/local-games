@@ -39,9 +39,10 @@ extension PartyBoard {
         return Array(state.rng.shuffled(earned).prefix(bonusSpoons))
     }
 
-    /// Who gets it. A tie goes to whoever is further behind.
+    /// Who gets it. A tie goes to whoever is further behind. Nil when whoever earned it has left.
     static func winner(of bonus: Bonus, _ state: State) -> PlayerID? {
         let best = state.active.map { bonus.score(state.racer($0)) }.max() ?? 0
+        guard best > 0 else { return nil }
         return ranking(state).last { bonus.score(state.racer($0)) == best }
     }
 

@@ -53,7 +53,8 @@ can land on a countdown or a pause. That is not a bug.
 ## Adding a screen
 
 The list is in `scripts/ci-screenshots.sh`: a name, what to open, and when to take each picture. That is seconds after
-the screen has opened or, for `watch:`, seconds of the match played: the match stops there until its picture is taken.
+the screen has opened (in the middle of a Placemat match, after its 3D scene is there) or, for `watch:`, seconds of the
+match played: the match stops there until its picture is taken.
 What it opens is the app's debug launch argument, which works in Xcode's scheme arguments too (test builds only, never
 the App Store build):
 

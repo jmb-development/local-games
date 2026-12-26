@@ -75,7 +75,7 @@ final class PartyBoardClimbTests: XCTestCase {
             for (id, body) in game(t).bodies where game(t).upAt[id] == nil {
                 XCTAssertLessThanOrEqual(abs(body.p.x), CakeClimb.halfWidth)
                 XCTAssertLessThanOrEqual(body.p.y, CakeClimb.bottom)
-                for candle in CakeClimb.candles { XCTAssertGreaterThan(body.p.distance(to: candle), CakeClimb.bodyRadius) }
+                for candle in CakeClimb.candles { XCTAssertGreaterThan(body.p.distance(to: candle), CakeClimb.bodyRadius + CakeClimb.candleRadius - 1.5, "pushed a touch by a neighbour at most") }
             }
             XCTAssertLessThanOrEqual(game(t).cherries.count, CakeClimb.maxCherries)
         }
@@ -131,15 +131,69 @@ final class PartyBoardClimbTests: XCTestCase {
     }
 
     func testSomeoneLeavingDuringTheEndDoesNotStopIt() {
+        for moment in [PB.Phase.miniIntro, .miniPlay, .miniResults, .event, .finale] {
+            var t = Table(players: 3)
+            for id in t.ids { t.state.racers[id]?.itemsUsed = 1 }
+            t.state.racers[t[1]]?.duelsWon = 1
+            t.state.round = t.state.totalRounds
+            _ = PB.nextRound(&t.state)
+            XCTAssertTrue(t.advance(until: { $0.phase == moment }, limit: 90), "\(moment)")
+            t.effects += PB.playerLeft(t[1], state: &t.state)
+            XCTAssertTrue(t.advance(until: { $0.phase == .finished }, limit: 90), "\(moment)")
+        }
+    }
+
+    func testABonusOnlySomeoneWhoLeftHadEarnedGoesToNobody() {
         var t = Table(players: 3)
-        t.state.round = t.state.totalRounds
-        _ = PB.nextRound(&t.state)
-        XCTAssertTrue(t.advance(until: { $0.phase == .miniPlay }, limit: 8))
-        t.effects += PB.playerLeft(t[1], state: &t.state)
-        XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 45))
-        XCTAssertEqual(t.state.miniResults.count, 2)
-        t.state.racers[t[0]]?.itemsUsed = 1
-        XCTAssertTrue(t.advance(until: { $0.phase == .finished }, limit: 60))
+        t.state.turn = nil
+        t.state.racers[t[1]]?.duelsWon = 2
+        t.state.bonuses = [.duels]
+        _ = PB.playerLeft(t[1], state: &t.state)
+        XCTAssertNil(PB.winner(of: .duels, t.state))
+        _ = PB.nextBonus(&t.state)
+        XCTAssertEqual(t.state.phase, .finale)
+        XCTAssertEqual(t.state.active.map { t.state.racer($0).spoons }, [0, 0])
+    }
+
+    func testTwoUpInTheSameTickAreFirstAndSecond() {
+        var t = climb(3)
+        change(&t) { g in
+            g.cherries = []
+            for (k, id) in g.order.prefix(2).enumerated() {
+                g.bodies[id]?.p = Vec2(k == 0 ? -20 : 20, CakeClimb.top + 0.5)
+                g.bodies[id]?.v = Vec2(0, -CakeClimb.maxSpeed)
+                g.bodies[id]?.setStick(Vec2(0, -1), seq: 1)
+            }
+        }
+        t.advance(0.05)
+        XCTAssertEqual(game(t).upAt.count, 2)
+        XCTAssertEqual(Set(game(t).upAt.values).count, 2)
+        // Whoever was first leaves: the next one up doesn't stand where the second already does.
+        let second = game(t).bodies[t[1]]!.p
+        change(&t) { g in
+            g.remove(g.order[0])
+            g.bodies[g.order[1]]?.p = Vec2(0, CakeClimb.top - 1)
+        }
+        t.advance(0.05)
+        XCTAssertNotEqual(game(t).bodies[t[2]]!.p, second)
+        _ = PB.endMinigame(&t.state)
+        XCTAssertEqual(t.state.miniResults.map(\.place).prefix(2), [1, 2])
+        XCTAssertEqual(t.state.miniResults.filter { $0.spoon == true }.count, 1)
+    }
+
+    /// My character is held out of the candles on my own phone too, and gets all the way to the top.
+    func testMyClimbGoesRoundCandlesAndOverTheTop() {
+        let me = PlayerID("me"), candle = CakeClimb.candles[3]
+        for (from, straightUp) in [(candle + Vec2(2, 30), false), (Vec2(-40, CakeClimb.top + 12), true)] {
+            var motion = MiniMotion(.cakeClimb), y = from.y
+            for k in 0..<8 { motion.insert(MiniFrame(bodies: [.init(id: me, p: from)]), tick: k, at: Double(k) * 0.05) }
+            for k in 0..<40 {
+                guard let p = motion.frame(at: 0.36 + Double(k) * 0.01, dt: 0.01, me: me, stick: Vec2(0, -1))?.body(me)?.p else { return XCTFail("nobody there") }
+                XCTAssertGreaterThan(p.distance(to: candle), CakeClimb.bodyRadius + CakeClimb.candleRadius - 1.5)
+                y = min(y, p.y)
+            }
+            XCTAssertLessThan(y, straightUp ? CakeClimb.top + 5 : from.y - 5)
+        }
     }
 
     /// My character hops at once and tumbles where the host has it going.

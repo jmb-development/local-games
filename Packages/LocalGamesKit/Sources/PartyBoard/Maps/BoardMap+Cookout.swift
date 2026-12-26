@@ -40,7 +40,7 @@ extension BoardMap {
             gate: Gate(every: 2, out: loop[18], shuts: "The grill lid comes down", opens: "The grill lid is up", closed: "No way over the grill for 2 rounds",
                        open: "The way over the grill is open for 2 rounds", letOut: "Everyone on the grill got out in time"),
             words: Words(shop: "the lemonade stand", thief: "Raccoon", trickSet: "The coals start to glow", trickAlready: "The coals are already glowing",
-                         trickWarning: "They flare after the next turn. Get off the grill", trick: "The coals flared up",
+                         trickWarning: "They flare after the next turn. Get off the grill", trickNow: "They flare right after this turn", trick: "The coals flared up",
                          caught: "Everyone on the grill was thrown to the front", missed: "Nobody was on the grill", trickSoon: "The coals flare next turn",
                          trickSymbol: "flame.fill"),
             signs: [grill[0]: Sign(title: "Over the grill", symbol: "flame.fill"), loop[12]: Sign(title: "Round the grill", symbol: "arrow.triangle.turn.up.right.diamond.fill"),

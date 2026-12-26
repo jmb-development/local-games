@@ -50,6 +50,12 @@ public enum DebugScreens {
         try? Data("\(seconds)".utf8).write(to: URL(fileURLWithPath: readyFile), options: .atomic)
     }
 
+    /// A game says its 3D scene is on screen. In the middle of a match (`variant`) that is when the screen counts as open:
+    /// a slow simulator takes many seconds to build one.
+    public static func stageIsUp() {
+        if variant != nil { markReady() }
+    }
+
     /// Made-up friends join over this instead of the radio, on the screens that need them.
     private static var room = InMemoryNetwork()
     private static var friends: [ClientSession] = []
