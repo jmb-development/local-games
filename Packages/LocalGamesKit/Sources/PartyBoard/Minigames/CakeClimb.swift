@@ -62,6 +62,15 @@ public struct CakeClimb: Minigame {
         for k in 0..<5 { roll(from: Self.top + 40 + Double(k) * 78, rng: &rng) }
     }
 
+    /// Whoever is last sets off this far up, and the rest in between by how they stand (`order` is first to last).
+    public static let headStart = step * 1.6
+
+    mutating func giveHeadStarts(_ order: [PlayerID]) {
+        for (place, id) in order.enumerated() where order.count > 1 {
+            bodies[id]?.p.y -= Self.headStart * Double(place) / Double(order.count - 1)
+        }
+    }
+
     /// The cherries come every so often, quicker once people are well up.
     static func spawnInterval(at elapsed: Double) -> Double { max(0.75, 1.15 - elapsed * 0.02) }
 

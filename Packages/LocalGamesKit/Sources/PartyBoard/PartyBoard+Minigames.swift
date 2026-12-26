@@ -58,6 +58,11 @@ extension PartyBoard {
         state.path = []
         state.miniHistory.append(.cakeClimb)
         begin(.cakeClimb, &state, intro: miniIntroSeconds)
+        // The further behind, the higher up they start.
+        if case var .cakeClimb(cake)? = state.mini {
+            cake.giveHeadStarts(ranking(state))
+            state.mini = .cakeClimb(cake)
+        }
         return [.haptic(.success, players: [])]
     }
 

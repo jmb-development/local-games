@@ -118,6 +118,18 @@ final class PartyBoardClimbTests: XCTestCase {
         XCTAssertEqual(t.ids.map { t.state.racer($0).spoons }, [2, 1, 1])
     }
 
+    func testWhoeverIsBehindStartsHigherUp() {
+        var t = Table(players: 3)
+        t.state.round = t.state.totalRounds
+        t.state.racers[t[1]]?.spoons = 2
+        t.state.racers[t[0]]?.spoons = 1
+        _ = PB.nextRound(&t.state)
+        let up = t.ids.map { game(t).bodies[$0]!.p.y }
+        XCTAssertGreaterThan(up[1], up[0])
+        XCTAssertGreaterThan(up[0], up[2])
+        XCTAssertEqual(up[1] - up[2], CakeClimb.headStart, accuracy: 0.01)
+    }
+
     func testSomeoneLeavingDuringTheEndDoesNotStopIt() {
         var t = Table(players: 3)
         t.state.round = t.state.totalRounds
