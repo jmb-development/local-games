@@ -248,7 +248,7 @@ extension TinyPerson {
                 // And they are drawn in, so a leg set wide or a turn of the hips keeps them under the shirt.
                 let c = shinJoint.point([0, -d, 0])
                 m.positions[i] = c + (m.positions[i] - c) * (isTop ? 0.76 : 0.86)
-                m.normals[i] = simd_normalize(m.normals[i] + thighJoint.rotation.act([0, 0.35, 0]))
+                m.normals[i] = simd_normalize(m.normals[i] + simd_normalize(m.positions[i] - c) + thighJoint.rotation.act([0, 0.35, 0]))
             }
             let toShin = TinyMesh.Bind.to(.shin(side))
             let cuff = around(detail(18, 11)) { a in
