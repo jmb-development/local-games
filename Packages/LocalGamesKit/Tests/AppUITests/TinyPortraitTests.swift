@@ -27,6 +27,7 @@ final class TinyPortraitTests: XCTestCase {
 
     /// The lit part of a face is the tone its player picked, and people of neighbouring tones never swap places.
     func testSkinMatchesItsSwatch() {
+        XCTAssertEqual(AvatarPalettes.skinInSceneRGB.count, AvatarLook.skinCount)
         var last = Float.infinity
         for tone in 0..<AvatarLook.skinCount {
             let p = picture(AvatarLook(head: 0, skin: tone, hair: 1), size: 96), n = p.size
@@ -42,8 +43,10 @@ final class TinyPortraitTests: XCTestCase {
             }
             face.sort { $0.sum() < $1.sum() }
             XCTAssertGreaterThan(face.count, 400, "tone \(tone)")
-            let lit = face[face.count * 3 / 4], off = lit - swatch
-            XCTAssertLessThan(max(off.max(), -off.min()), 0.07, "tone \(tone): \(lit) for \(swatch)")
+            // Nor is the rest of it much darker.
+            let lit = face[face.count * 3 / 4], dim = face[face.count / 4], off = lit / swatch
+            XCTAssertLessThan(max(off.max() - 1, 1 - off.min()), 0.12, "tone \(tone): \(lit) for \(swatch)")
+            XCTAssertGreaterThan(dim.sum() / swatch.sum(), 0.74, "tone \(tone): \(dim) for \(swatch)")
             XCTAssertLessThan(lit.sum(), last, "tone \(tone)")
             last = lit.sum()
         }

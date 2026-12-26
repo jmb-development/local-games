@@ -169,20 +169,21 @@ extension TinyPerson.HeadBuilder {
         case 4: bun(cut)
         case 5: mohawk(cut)
         case 6: spiky(cut)
-        default: if cut == 1 { cropped(back: -0.55) }
+        default: if cut == 1 { cropped(back: -0.55, proud: 0.4) }
         }
     }
 
     /// Hair clipped close to the head. All that shows of it under a cap is a band round the back, where smooth it would look
     /// like part of the cap, so there it is short hair with an edge of tips; in the hair's own colour when there is
-    /// longer hair on top.
-    private mutating func cropped(front: Float = 0.64, side: Float = -0.10, back: Float, thick: Float = 0.018, under: TinyPerson.Swatch = .buzz) {
+    /// longer hair on top. `proud` is how far those locks stand off the head, 1 for a finger's width.
+    private mutating func cropped(front: Float = 0.64, side: Float = -0.10, back: Float, thick: Float = 0.018, under: TinyPerson.Swatch = .buzz,
+                                  proud: Float = 1) {
         guard isUnderHat else { return shell(front: front, side: side, back: back, thick: thick, .buzz) }
-        shell(front: 0.56, side: side, back: back + 0.06, thick: 0.05, wide: 1.22, under, comb: (26, 0.014, 6))
+        shell(front: 0.56, side: side, back: back + 0.06, thick: 0.05 * proud, wide: 1.22, under, comb: (26, 0.014, 6))
         for (i, phi) in stride(from: Float(66), through: 294, by: 15.2).enumerated() {
             let edge = hairline(phi, front: 0.56, side: side, back: back + 0.06, wide: 1.22)
-            lock([(edge - 34, phi - 3, 0.03), (edge - 15, phi, 0.085), (edge + (i % 2 == 0 ? Float(5) : 9), phi + 4, 0.02)],
-                 wide: [0.09, 0.145, 0.03], thick: [0.05, 0.075, 0.025], under)
+            lock([(edge - 34, phi - 3, 0.03 * proud), (edge - 15, phi, 0.085 * proud), (edge + (i % 2 == 0 ? Float(5) : 9) * proud, phi + 4, 0.02 * proud)],
+                 wide: [0.09, 0.145, 0.03], thick: [0.05 * proud, 0.075 * proud, 0.025 * proud], under)
         }
     }
 
