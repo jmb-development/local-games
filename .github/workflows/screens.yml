@@ -43,7 +43,7 @@ jobs:
   pictures:
     name: Screens (${{ matrix.device }})
     runs-on: xcode-27
-    timeout-minutes: 80
+    timeout-minutes: 115
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +59,7 @@ jobs:
       - name: Build
         run: scripts/ci-build-app.sh Debug "$RUNNER_TEMP/derived"
       - name: Open the screens
-        timeout-minutes: 60
+        timeout-minutes: 95
         env:
           SCREENS: ${{ inputs.screens }}
         run: |

@@ -78,7 +78,7 @@ measures=(
   "measure-party-board=watch:party-board 300 high"
 )
 retries=6             # screens taken again in all, after the simulator's graphics driver stopped the app
-ends_within=3000      # seconds for all of it, inside the workflow's limit, so that what is missing gets said
+ends_within=5100      # seconds for all of it, inside the workflow's limit, so that what is missing gets said
 measures_within=360   # seconds a match being measured gets
 settle=4           # seconds a match that has been stopped for its picture gets to finish loading and drawing
 plays_within=300   # seconds a match gets to reach its next picture: racing has run at a sixth of its speed there
@@ -158,8 +158,9 @@ landscape='^watch:(racing|splat-pack|bumper|baseball|football)$'   # the games p
 running() { [[ "$1" =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null; }
 
 # The app stopped: $1 says when. A problem, unless its crash report says that the simulator's own graphics driver lost the
-# process it draws in, and there is a try left. That happens on CI's Macs in any 3D game now and then, and that driver isn't
-# on a phone. Returns 3 to try again.
+# process it draws in, and there is a try left. That happens on CI's Macs in any 3D game now and then: the Mac's graphics
+# stop taking the simulator's work after errors ("SubmissionsIgnored" in SimMetalHost's own report). None of that is on a
+# phone. Returns 3 to try again.
 crashed() {
   local report="" waited=0
   # macOS takes a moment to write the report.
@@ -176,7 +177,7 @@ crashed() {
     # The process the simulator draws in, if it crashed too, or what macOS stopped for want of memory: that may say why.
     find "$reports" -name 'SimMetalHost*.ips' -newer "$work/launched" \
       -exec cp {} "$out/" \; -exec python3 -I "$here/ci-crash-report.py" {} \; >&2 2>/dev/null
-    find /Library/Logs/DiagnosticReports -name 'JetsamEvent*' -newer "$work/launched" 2>/dev/null >&2
+    find /Library/Logs/DiagnosticReports -name 'JetsamEvent*' -newer "$work/launched" >&2 2>/dev/null
     if [ "$tries" -gt 0 ] && [ "$retries" -gt 0 ] && grep -q MTLSimulator_encountered_XPC_error "$report"; then
       note "$1, because the simulator's graphics driver stopped: tried again"
       return 3
