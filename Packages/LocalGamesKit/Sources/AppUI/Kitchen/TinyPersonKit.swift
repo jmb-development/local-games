@@ -27,13 +27,14 @@ public struct TinyPersonKit: Hashable, Sendable {
         self.isSeated = isSeated
     }
 
-    /// A player in their own colour, with their mark.
-    public static func player(_ player: PlayerInfo, isSeated: Bool = false) -> TinyPersonKit {
-        .player(colorIndex: player.colorIndex, isSeated: isSeated)
+    /// A player in their own colour, with their mark: its deep shade, or `isBright` where nothing else near them is that
+    /// colour.
+    public static func player(_ player: PlayerInfo, isBright: Bool = false, isSeated: Bool = false) -> TinyPersonKit {
+        .player(colorIndex: player.colorIndex, isBright: isBright, isSeated: isSeated)
     }
-    public static func player(colorIndex: Int, isSeated: Bool = false) -> TinyPersonKit {
+    public static func player(colorIndex: Int, isBright: Bool = false, isSeated: Bool = false) -> TinyPersonKit {
         let index = PlayerTint.wrappedIndex(colorIndex)
-        return TinyPersonKit(shirt: PlayerTint(buttonIndex: index).hex, mark: index, isSeated: isSeated)
+        return TinyPersonKit(shirt: (isBright ? PlayerTint(index: index) : PlayerTint(buttonIndex: index)).hex, mark: index, isSeated: isSeated)
     }
 
     func person(_ look: AvatarLook) -> TinyPerson.Person {

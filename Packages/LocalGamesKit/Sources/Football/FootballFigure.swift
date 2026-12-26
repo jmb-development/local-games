@@ -300,8 +300,8 @@ public enum KickaboutFigure {
         if footR != ankleR { setLeg(&pose, .right, ankle: footR, bend: bendR) }
         shown.pose = pose
         // The tiny person doing the same, its feet where these went.
-        drive.glove = left != base.handLeft || drive.glove != nil ? left : nil
-        drive.hand = right != base.handRight || drive.hand != nil ? right : nil
+        drive.glove = left
+        drive.hand = right
         drive.ankles = (footL, footR)
         shown.person = TinyPerson.pose(game: drive)
         shown.personLift = dive * diveLift + slide * TinyPerson.settle(shown.person, tip: shown.tip, roll: shown.roll)

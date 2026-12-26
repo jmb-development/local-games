@@ -16,10 +16,11 @@ public enum TinyPersonLook {
     private static var materials: [String: any RealityKit.Material] = [:]
     private static var values: [String: TextureResource] = [:]
     private static var mitts: [String: MeshResource] = [:]
-    /// The up-close ones made so far, oldest first: a player trying on hats makes a new one with every tap, each with a
-    /// texture of a few megabytes, so only the last few are kept.
-    private static var closeUps: [(figure: String, shape: String, paint: String)] = []
-    private static let mostCloseUps = 8
+    /// The ones made so far, oldest first. Each has a texture of a megabyte or more, a player trying on hats makes a new
+    /// one with every tap and every match brings new teammates, so only the last few are kept (one that is on screen
+    /// stays until its game lets go of it).
+    private static var made: [TinyPerson.Detail: [(figure: String, shape: String, paint: String)]] = [:]
+    private static func most(_ detail: TinyPerson.Detail) -> Int { detail == .close ? 8 : 40 }
 
     // MARK: In a game
 
@@ -57,12 +58,21 @@ public enum TinyPersonLook {
     /// the field only clones. Those already built are skipped.
     public static func prewarm(_ requests: [Request]) async {
         var seen = Set<Request>()
-        for request in requests {
+        let todo = requests.filter { seen.insert($0).inserted }
+        // A few at a time, so a team is ready soon but the game's own work still gets a turn.
+        for start in stride(from: 0, to: todo.count, by: 3) {
             if Task.isCancelled { return }
-            guard seen.insert(request).inserted else { continue }
-            _ = await made(request.kit.person(request.look), colours: request.kit.colours(request.look), detail: .game,
-                           scale: request.scale)
-            await Task.yield()
+            await withTaskGroup(of: Void.self) { group in
+                for request in todo[start..<min(start + 3, todo.count)] {
+                    group.addTask {
+                        await prepare(request.kit.person(request.look), request.kit.colours(request.look), .game)
+                    }
+                }
+            }
+            for request in todo[start..<min(start + 3, todo.count)] {
+                _ = figure(request)
+                await Task.yield()
+            }
         }
     }
 
@@ -98,14 +108,12 @@ public enum TinyPersonLook {
         }
         TinyPersonRig(root).apply(TinyPerson.standing)
         figures[key] = root
-        if detail == .close {
-            closeUps.append((key, shape, paint))
-            if closeUps.count > mostCloseUps {
-                let old = closeUps.removeFirst()
-                figures[old.figure] = nil
-                if !closeUps.contains(where: { $0.paint == old.paint }) { materials[old.paint] = nil }
-                if !closeUps.contains(where: { $0.shape == old.shape }) { meshes[old.shape] = nil }
-            }
+        made[detail, default: []].append((key, shape, paint))
+        if made[detail]!.count > most(detail) {
+            let old = made[detail]!.removeFirst()
+            figures[old.figure] = nil
+            if !made[detail]!.contains(where: { $0.paint == old.paint }) { materials[old.paint] = nil }
+            if !made[detail]!.contains(where: { $0.shape == old.shape }) { meshes[old.shape] = nil }
         }
         return root.clone(recursive: true)
     }
@@ -114,18 +122,21 @@ public enum TinyPersonLook {
     /// every tap never waits for them.
     static func made(_ person: TinyPerson.Person, colours: TinyPaint.Colours, detail: TinyPerson.Detail,
                      scale: Float = 1) async -> Entity {
-        let (shape, paint) = keys(person, colours, detail)
-        if meshes[shape] == nil || materials[paint] == nil {
-            let light = meshes[shape]?.light
-            let (model, bitmap) = await Task.detached(priority: .userInitiated) {
-                let model = light == nil ? TinyPerson.model(person, detail) : nil
-                return (model, TinyPaint.bitmap(person.look, colours, light: light ?? model?.faceLight ?? .open,
-                                                size: textureSize(detail)))
-            }.value
-            if let model, meshes[shape] == nil { keep(model, key: shape) }
-            if materials[paint] == nil { _ = material(bitmap, key: paint) }
-        }
+        await prepare(person, colours, detail)
         return figure(person, colours: colours, detail: detail, scale: scale)
+    }
+
+    private static func prepare(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours, _ detail: TinyPerson.Detail) async {
+        let (shape, paint) = keys(person, colours, detail)
+        guard meshes[shape] == nil || materials[paint] == nil else { return }
+        let light = meshes[shape]?.light
+        let (model, bitmap) = await Task.detached(priority: .userInitiated) {
+            let model = light == nil ? TinyPerson.model(person, detail) : nil
+            return (model, TinyPaint.bitmap(person.look, colours, light: light ?? model?.faceLight ?? .open,
+                                            size: textureSize(detail)))
+        }.value
+        if let model, meshes[shape] == nil { keep(model, key: shape) }
+        if materials[paint] == nil { _ = material(bitmap, key: paint) }
     }
 
     private static func keys(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours,

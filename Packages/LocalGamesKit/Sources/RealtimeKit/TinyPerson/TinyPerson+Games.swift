@@ -32,7 +32,10 @@ extension TinyPerson {
             let target = clear(target, of: chest.point([0, neckUp + headUp, 0]), half: [1.22, 1.16, 1.30])
             guard touch < 1 else { return target }
             let from = toy.point([0, ToyFigure.shoulderUp, side.sign * ToyFigure.shoulderHalf])
-            var p = chest.point([0, shoulderUp, side.sign * shoulderHalf]) + (target - from) * armShare
+            let way = target - from
+            var p = chest.point([0, shoulderUp, side.sign * shoulderHalf]) + way * armShare
+            // Hanging, a little further out and forward: these arms go round a wider shirt.
+            p += chest.rotation.act([0.14, 0.05, side.sign * 0.19]) * TinyField.ease(0.9, 1.8, -chest.rotation.conjugate.act(way).y)
             p = clear(p, of: chest.point([0, neckUp + headUp, 0]), half: [1.34, 1.30, 1.42])
             p = chest.point(clear(chest.rotation.conjugate.act(p - chest.position), of: [0, 0.35, 0], half: [0.86, 1.05, 0.92]))
             return p + (target - p) * max(touch, 0)

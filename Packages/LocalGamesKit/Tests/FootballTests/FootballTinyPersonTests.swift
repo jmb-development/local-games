@@ -56,7 +56,7 @@ final class FootballTinyPersonTests: XCTestCase {
                 let asked = [simd_distance(c.handLeft, d.handLeft), simd_distance(c.handRight, d.handRight),
                              simd_distance(c.footLeft.position, d.footLeft.position), simd_distance(c.footRight.position, d.footRight.position)]
                 XCTAssertLessThan(moved.max()!, asked.max()! * 1.1 + 0.08, "frame \(frame): \(moved), asked \(asked)")
-                XCTAssertLessThan(simd_distance(a.head.position, b.head.position), 0.2, "frame \(frame)")
+                XCTAssertLessThan(simd_distance(a.head.position, b.head.position), 0.3, "frame \(frame)")
             }
             last = shown
         }

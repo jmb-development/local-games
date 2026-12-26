@@ -85,7 +85,7 @@ private struct StageView: View {
         RealityView { content in
             content.camera = .virtual
             // Everyone's character built ahead, off the main thread, so the scene only clones them.
-            await ToyFigureLook.prewarm(StagePerson.requests(players))
+            await TinyPersonLook.prewarm(StagePerson.requests(players))
             scene.setUp(map)
             let anchor = Entity()
             anchor.name = "board"

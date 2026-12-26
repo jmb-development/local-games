@@ -89,7 +89,7 @@ private struct ArenaView: View {
         let scene = self.scene, players = self.players, kind = panel.kind
         RealityView { content in
             content.camera = .virtual
-            await ToyFigureLook.prewarm(StagePerson.requests(players))
+            await TinyPersonLook.prewarm(StagePerson.requests(players))
             scene.setUp(kind)
             content.add(scene.root)
             scene.onUp = { isUp = true }
