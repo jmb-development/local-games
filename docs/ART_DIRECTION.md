@@ -528,12 +528,13 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 - **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
   drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk
   rarity uses tiers of ink/terracotta/butter, not new hues.
-- **Placemat Party** (3D board, `Views/Board3DScene.swift`; maths in `PartyBoard+Board3D.swift`). A linen placemat
-  with a terracotta border on a wooden table, crockery round it but never on the near side. Spaces are glazed tiles,
-  one shape per kind (`TileShape`) plus colour and a printed symbol; the Cutlery Bridge is a table knife. Players are
-  kit figurines (avatar skin) that hop the host's path; tabletop camera follows the mover, pulls back between turns,
-  pinch or the whole-board button for the full board. Portrait (most minigames are), HUD floating at the edges.
-  Minigames stay 2D and inherit the same table and HUD rules.
+- **Placemat Party** (3D, `PartyBoard/Views/Stage`; shots in `Stage/StageCamera.swift`). A giant kitchen the players are
+  tiny in, never a printed board: each map (`Maps/BoardMap+<Name>.swift`) is a place with real things to walk over and
+  one trick of its own. The counter has a sink that floods, a wooden spoon for a bridge, a toaster that throws you up to
+  a shelf and a towel to slide down. Spaces are small food you stand on, one shape and colour per kind
+  (`SpacePieces`). People are the shared toy figure in their own look, bigger than life so faces read. The camera takes
+  the shot for the moment (`StageShotKind`) inside the part of the screen the HUD leaves free. Minigames (`ArenaScene`)
+  happen on a plate, a pan and a chopping board in the same kitchen, upright, with the controls under the arena.
 - **Bumper Pan** (2D Canvas). Frying pan in `castIron`-dark #2E2D2C with a warmer rim highlight; heat shown as a
   terracotta-to-butter radial glow shrinking with the usable area; butter patch in `butter` at 0.6 with a soft sheen
   line. Pucks are `toyFill` discs in player bright with a deep rim and the avatar; cast iron pickup dark matte, jelly

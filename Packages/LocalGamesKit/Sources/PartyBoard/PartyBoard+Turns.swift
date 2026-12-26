@@ -1,5 +1,6 @@
 import Foundation
 import GameCore
+import AppUI
 import RealtimeKit
 
 extension PartyBoard {
@@ -10,6 +11,13 @@ extension PartyBoard {
     }
 
     public static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        #if DEBUG
+        if let staging = DebugScreens.variant.flatMap(Staging.init) { return staged(staging, players: players, seed: seed) }
+        #endif
+        return freshState(players: players, seed: seed, settings: settings)
+    }
+
+    static func freshState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
         var rng = GameRNG(seed: seed)
         var ids: [PlayerID] = []
         var names: [PlayerID: String] = [:]

@@ -32,7 +32,7 @@ extension PartyBoard {
 
     /// The match `players` are in at `staging`, `me` being the first of them.
     public static func staged(_ staging: Staging, players: [PlayerInfo], seed: UInt64 = 5) -> State {
-        var s = initialState(players: players, seed: seed, settings: GameSetting.withLesson([:]))
+        var s = freshState(players: players, seed: seed, settings: GameSetting.withLesson([:]))
         guard let me = s.active.first else { return s }
         let others = Array(s.active.dropFirst())
         let spaces = [24, 13, 2, 28, 19], crumbs = [7, 21, 9, 3, 12], spoons = [1, 2, 0, 1, 0]
@@ -81,6 +81,8 @@ extension PartyBoard {
             s.racers[me]?.spoons = 3
             _ = nextRound(&s)
         }
+        // The board waits to be looked at. Minigames play on.
+        if s.phase != .miniPlay { s.deadline += 3600 }
         return s
     }
 

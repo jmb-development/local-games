@@ -17,14 +17,15 @@ public enum DebugScreens {
     static let friendCount = 3
 
     /// The screen asked for on the command line.
-    public static let requested: String? = {
+    public nonisolated static let requested: String? = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-LGDebugScreen"), i + 1 < args.count else { return nil }
         return args[i + 1]
     }()
 
-    /// The third part of `play:<game>:<variant>`: a picture that game sets up by itself (Placemat Party's new board).
-    public static let variant: String? = requested.flatMap { screen in
+    /// The third part of `play:<game>:<variant>`: a moment in the middle of a match that game sets up
+    /// by itself (`PartyBoard.Staging`).
+    public nonisolated static let variant: String? = requested.flatMap { screen in
         let parts = screen.split(separator: ":")
         return parts.count > 2 ? String(parts[2]) : nil
     }
