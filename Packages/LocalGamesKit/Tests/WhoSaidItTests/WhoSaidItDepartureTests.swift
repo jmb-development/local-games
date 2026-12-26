@@ -256,7 +256,7 @@ final class WhoSaidItDepartureTests: XCTestCase {
     }
 
     func testLeavingOverTheFinalScoresKeepsThemAndTheResults() throws {
-        var sim = Sim(playerCount: 3)
+        var sim = Sim(playerCount: 4)
         var played = sim
         try played.playToEnd()
         while sim.state.phase != .gameOver {
@@ -267,11 +267,15 @@ final class WhoSaidItDepartureTests: XCTestCase {
             default: try sim.readyAll()
             }
         }
-        for p in sim.ids.dropLast() { try sim.playerLeft(p) }
-        try sim.seeFinalScores()
-        XCTAssertFalse(sim.state.endedEarly)
-        XCTAssertEqual(sim.result?.headline, played.result?.headline)
-        XCTAssertEqual(sim.result?.winners, played.result?.winners)
+        try sim.playerLeft(sim[0])
+        XCTAssertNil(sim.result, "the three still here go on looking")
+        for p in [sim[1], sim[2]] {
+            try sim.playerLeft(p)
+            // At once, or the host would make a winner of whoever is still there.
+            XCTAssertFalse(sim.state.endedEarly)
+            XCTAssertEqual(sim.result?.headline, played.result?.headline)
+            XCTAssertEqual(sim.result?.winners, played.result?.winners)
+        }
     }
 
     func testLeavingTwiceOrAsAStrangerIsIgnored() throws {

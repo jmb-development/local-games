@@ -65,6 +65,16 @@ final class ChessPresentationTests: XCTestCase {
         XCTAssertEqual(ChessPresentation.lostKing(view(outcome: .checkmate(winner: .black)), in: p)?.name, "e1")
     }
 
+    func testTheLostKingIsMarkedEvenWhenTheOtherOneIsInCheck() throws {
+        // White gives check with the queen, then resigns: the cross is White's, not the checked king's.
+        let p = try Position(fen: "4k3/8/8/8/8/8/4Q3/4K3 b - - 0 1")
+        let check = Square("e8"), lost = ChessPresentation.lostKing(view(outcome: .resignation(winner: .black)), in: p)
+        XCTAssertEqual(ChessPresentation.checkedKing(in: p), check)
+        XCTAssertEqual(ChessPresentation.markedKing(lost: lost, in: p), Square("e1"))
+        XCTAssertEqual(ChessPresentation.markedKing(lost: nil, in: p), check, "nobody has lost: the king in check")
+        XCTAssertNil(ChessPresentation.markedKing(lost: nil, in: Position()))
+    }
+
     func testADroppedPieceStaysOnlyWhereItMayMove() throws {
         let p = Position()
         let e2 = Square("e2")!

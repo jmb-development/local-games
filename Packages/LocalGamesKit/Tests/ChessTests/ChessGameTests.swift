@@ -83,15 +83,19 @@ final class ChessGameTests: XCTestCase {
         XCTAssertEqual(sim.publicView(), before, "the same position is still up when the results come")
     }
 
-    func testLeavingDuringTheFinalPositionKeepsTheOutcomeAndTheResults() throws {
+    func testLeavingDuringTheFinalPositionBringsTheRealResultAtOnce() throws {
         // The loser leaving isn't what won it, and the winner leaving doesn't lose it.
         for leaversAreWinners in [[false], [true], [false, true]] {
             var (sim, white, black) = try mated()
-            for winner in leaversAreWinners { try sim.playerLeft(winner ? black : white) }
+            try sim.playerLeft(PlayerID("nobody"))
+            XCTAssertNil(sim.result, "not one of the players")
+            for winner in leaversAreWinners {
+                try sim.playerLeft(winner ? black : white)
+                // At once, or the host would make a winner of whoever is still there.
+                XCTAssertEqual(sim.result?.winners, [black])
+                XCTAssertTrue(sim.result?.headline.hasSuffix("wins by checkmate") ?? false)
+            }
             XCTAssertEqual(sim.publicView().outcome, .checkmate(winner: .black))
-            try waitForResults(&sim)
-            XCTAssertEqual(sim.result?.winners, [black])
-            XCTAssertTrue(sim.result?.headline.hasSuffix("wins by checkmate") ?? false)
         }
     }
 

@@ -261,7 +261,12 @@ extension WhoSaidIt {
         guard state.seats.contains(player), !state.departed.contains(player) else { return [] }
         state.departed.insert(player)
         state.active.removeAll { $0 == player }
-        guard state.phase != .gameOver else { return [] }
+        if state.phase == .gameOver {
+            // The match was played to its end, so its scores stand. With too few players to go on, the results come
+            // now, before the host ends the match its own way (`HostSession.playerLeftMatch`).
+            if state.active.count < minimumActivePlayers { state.finished = true }
+            return []
+        }
         var effects: [GameEffect] = [.announce("\(name(state, player)) left the game")]
 
         if state.active.count < minimumActivePlayers {

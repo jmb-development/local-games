@@ -197,13 +197,14 @@ public enum Chess: GameDefinition {
             return []
 
         case let .playerLeft(player):
-            // Leaving once the game is decided (a look at the final position included) changes nothing: the tick
-            // that brings the results is already on its way.
-            guard state.outcome == nil, let seat = state.seats.firstIndex(of: player) else { return [] }
+            guard let seat = state.seats.firstIndex(of: player) else { return [] }
+            // The results come at once: after a forfeit nothing ended on the board, so there is nothing to look at
+            // first. A game already decided keeps its outcome, and its result must be out before the host sees one
+            // player left and calls them the winner (`HostSession.playerLeftMatch`).
+            state.finished = true
+            guard state.outcome == nil else { return [] }
             state.outcome = .forfeit(winner: seat == 0 ? .black : .white)
             state.drawOfferBy = nil
-            // Nothing ended on the board, so there is nothing to look at first.
-            state.finished = true
             return [.announce("\(name(player, state)) left the game")]
         }
     }
@@ -272,7 +273,7 @@ public enum Chess: GameDefinition {
         return PrivateView(color: seat == 0 ? .white : .black)
     }
 
-    /// Non-nil once the final position has been seen (at once when a player left).
+    /// Non-nil once the final position has been seen (at once when a player leaves, during that look too).
     public static func result(_ state: State) -> GameResult? {
         guard state.finished, let outcome = state.outcome else { return nil }
         let detail = { (seat: Int) in seat == 0 ? "White" : "Black" }

@@ -13,8 +13,11 @@ public struct MemoryOutcomeHold: Equatable, Sendable {
     public private(set) var live: MemoryMatch.PublicView
     /// The last view whose outcome has been shown.
     private var settled: MemoryMatch.PublicView
+    /// The outcome of the second card still turning over. Kept from the view that brought it, because a player leaving
+    /// meanwhile puts their own event in the next one.
+    private var held: Landed?
     /// A second card is still turning over.
-    public private(set) var isHolding = false
+    public var isHolding: Bool { held != nil }
     /// Goes up with every second card, so each one gets its own wait.
     public private(set) var flips = 0
     /// The last outcome shown (a pair or a miss), for the haptic that goes with it.
@@ -39,13 +42,13 @@ public struct MemoryOutcomeHold: Equatable, Sendable {
             // Nothing has happened yet in this match, so nothing can be waiting.
             live = view
             settled = view
-            isHolding = false
+            held = nil
             return
         }
         if view.lastEvent?.serial != live.lastEvent?.serial, let event = view.lastEvent, event.kind != .left {
             land()
             live = view
-            isHolding = true
+            held = Landed(event: event, clearedBoard: view.isComplete)
             flips += 1
         } else {
             live = view
@@ -55,11 +58,9 @@ public struct MemoryOutcomeHold: Equatable, Sendable {
 
     /// The second card lies face up: its outcome may show.
     public mutating func land() {
-        guard isHolding else { return }
-        isHolding = false
-        if live.lastEvent != settled.lastEvent, let event = live.lastEvent, event.kind != .left {
-            landed = Landed(event: event, clearedBoard: live.isComplete)
-        }
+        guard let outcome = held else { return }
+        held = nil
+        landed = outcome
         settled = live
     }
 

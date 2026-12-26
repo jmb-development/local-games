@@ -122,7 +122,31 @@ final class MemoryOutcomeHoldTests: XCTestCase {
         XCTAssertEqual(hold.shown.currentPlayer, sim.current, "the turn has moved on")
         hold.land()
         XCTAssertEqual(hold.shown, sim.view)
-        XCTAssertNil(hold.landed, "their miss was never settled, so nobody feels it")
+        let landed = try XCTUnwrap(hold.landed)
+        for p in sim.ids where p != me { XCTAssertNil(Look.outcomeHaptic(landed, me: p), "their miss is only theirs to feel") }
+    }
+
+    func testSomeoneElseLeavingWhileMyPairTurnsOver() throws {
+        for last in [false, true] {
+            var sim = Sim(playerCount: 2, seed: 5)
+            let me = try XCTUnwrap(sim.current)
+            let other = try XCTUnwrap(sim.ids.first { $0 != me })
+            if last { try sim.match(7) }
+            var hold = MemoryOutcomeHold(sim.view)
+            let pair = try XCTUnwrap(sim.faceDownPair())
+            try turn(&sim, &hold, pair)
+            try sim.playerLeft(other)
+            hold.receive(sim.view)
+            XCTAssertTrue(hold.isHolding)
+            XCTAssertNil(hold.landed, "still turning over")
+            XCTAssertEqual(looks(hold, pair), [.faceUp, .faceUp])
+            hold.land()
+            XCTAssertEqual(hold.shown, sim.view)
+            let landed = try XCTUnwrap(hold.landed, "I still feel my pair")
+            XCTAssertEqual(landed.event.kind, .match)
+            XCTAssertEqual(landed.clearedBoard, last)
+            XCTAssertEqual(Look.outcomeHaptic(landed, me: me), .success)
+        }
     }
 
     func testJoiningMidGameHoldsNothing() throws {

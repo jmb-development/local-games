@@ -45,7 +45,8 @@ skipped with a toast.
 - Their pack vote, answer, guess and Next tap are dropped; guesses that pointed at them are handed back.
 - Their answers still waiting to be guessed are dropped (nobody could ask them about it). If the answer on screen
   is theirs, the game moves to the next answer.
-- Below 3 players the match ends with the scores so far ("Too few players left").
+- Below 3 players the match ends with the scores so far ("Too few players left"). Over the final scores it brings the
+  results at once, unchanged.
 
 ## Text safety
 

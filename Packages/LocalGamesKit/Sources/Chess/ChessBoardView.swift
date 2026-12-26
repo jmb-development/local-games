@@ -98,8 +98,8 @@ struct ChessBoardView: View {
     // MARK: Layers
 
     private func playArea(cell: CGFloat) -> some View {
-        let check = checkedKing
-        let markedKing = check ?? lostKing
+        let check = ChessPresentation.checkedKing(in: position)
+        let markedKing = ChessPresentation.markedKing(lost: lostKing, in: position)
         return ZStack(alignment: .topLeading) {
             ChessBoardMarks(flipped: flipped, lastMove: lastMove, selected: selected,
                             targets: targets.map { ChessBoardMarks.Target(square: $0.to, isCapture: isCapture($0)) },
@@ -253,10 +253,6 @@ struct ChessBoardView: View {
     private var hoverTarget: Square? {
         guard dragFrom != nil, let over = dragOver, targets.contains(where: { $0.to == over }) else { return nil }
         return over
-    }
-
-    private var checkedKing: Square? {
-        position.isInCheck ? position.kingSquare(of: position.sideToMove) : nil
     }
 
     /// Ends a drag that will never reach `onEnded`: the piece goes back to its square.
