@@ -171,6 +171,33 @@ final class BumperHitFeelTests: XCTestCase {
         }
     }
 
+    /// Somebody beside me who leaves the match is gone at once and for good, not back for a frame while the delayed
+    /// snapshots still have them.
+    func testARivalWhoLeftNearMeStaysGone() throws {
+        var s = fightState(players: 3, positions: [Vec2(0, 0), Vec2(90, 0), Vec2(-200, 0)])
+        s.contestants = 3
+        let me = s.pucks[0].id, other = s.pucks[1].id
+        let client = BumperClient(me: me)
+        var gone = false, frames = 0
+        for tick in 0..<40 {
+            let step = Double(tick) * Bumper.dt
+            if tick == 20 { s.pucks[1].hasLeft = true; s.pucks[1].status = .out }
+            simulate(&s, steps: 1)
+            var view = Bumper.publicView(s)
+            view.tick = tick + 1
+            client.receive(view, Bumper.PrivateView(), at: step)
+            for half in 0...1 {
+                let puck = client.frame(at: step + Double(half) / 60)?.view.puck(other)
+                if tick < 20 { XCTAssertEqual(puck?.isActive ?? true, true) }
+                guard tick >= 20 else { continue }
+                if puck?.isActive != true { gone = true }
+                XCTAssertFalse(gone && puck?.isActive == true, "back at step \(tick)")
+                frames += 1
+            }
+        }
+        XCTAssertTrue(gone && frames > 10)
+    }
+
     /// My prediction bounces my toy off another just as the host does.
     func testAPredictedBumpIsTheHosts() throws {
         for (first, effect) in [(true, nil), (false, Bumper.PickupKind.iron), (true, .jelly)] as [(Bool, Bumper.PickupKind?)] {

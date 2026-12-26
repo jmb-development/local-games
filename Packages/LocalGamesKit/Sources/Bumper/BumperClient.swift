@@ -730,7 +730,10 @@ public final class BumperClient {
             (lead.shift, lead.speed, lead.weight) = (.zero, .zero, 0)   // a new round's line-up: nothing to ease
         } else {
             var goal = Vec2.zero, weight = 0.0
-            if let fallen = fallen(now, at: time) {
+            if now == nil {
+                // Left the match: stays gone (below) until the snapshots' timeline has caught up.
+                (goal, weight) = (lead.shift, lead.weight)
+            } else if let fallen = fallen(now, at: time) {
                 // Knocked off near me, it goes over the edge on my timeline too, however the round went on: back on
                 // the snapshots' it would slide back onto the pan first.
                 weight = lead.weight
