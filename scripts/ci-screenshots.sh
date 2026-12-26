@@ -50,6 +50,7 @@ screens=(
   "placemat-laps=play:party-board:laps 4"
   "placemat-icing=play:party-board:icing 6"
   "placemat-kickoff=play:party-board:kickoff 3"
+  "placemat-pin=play:party-board:pin 2"
   "placemat-cake=play:party-board:cake 2"
   "placemat-bonus=play:party-board:bonus 3"
   "placemat-results=play:party-board:results 3"

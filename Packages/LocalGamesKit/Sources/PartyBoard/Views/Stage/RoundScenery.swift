@@ -189,6 +189,58 @@ enum RoundScenery {
         return b.entity(name: "dollop", shadows: true)
     }
 
+    // MARK: Rolling Pin
+
+    /// A sheet of rolled dough on a floured board.
+    static func dough() -> Entity {
+        var b = KitchenBatch()
+        let w = Float(RollingPin.halfWidth) * scale, h = Float(RollingPin.halfLength) * scale, dough = HexColor(0xF1DDB0)
+        b.add("dough", KitchenMaterial.matteFood(dough)) {
+            $0.box([w * 2 + 5, 1.6, h * 2 + 5], corner: 0.78, segments: 5, place: Place(at: [0, -0.8, 0]))
+            // Its edge is never quite straight.
+            for k in 0..<34 {
+                let t = Float(k) / 17 - 1, side: Float = k % 2 == 0 ? 1 : -1, r = 3 + Float((k * 5) % 4) * 0.5
+                $0.sphere(radius: r, segments: 14, rings: 8, place: Place(at: [side * (w + 1.2), -0.85, t * h], scale: [0.9, 0.26, 1.3]))
+                $0.sphere(radius: r, segments: 14, rings: 8, place: Place(at: [t * w, -0.85, side * (h + 1.4)], scale: [1.3, 0.26, 0.9]))
+            }
+        }
+        b.add("flour", KitchenMaterial.matteFood(KitchenPalette.chalk)) {
+            for k in 0..<30 {
+                let a = Float(k) * 2.4, r = 6 + Float((k * 17) % 40)
+                $0.lathe([[0.9 + Float(k % 4) * 0.5, 0.01], [0, 0.06]], segments: 12, place: Place(at: [cos(a) * min(r, w - 3), 0.01, sin(a) * r * 1.15]))
+            }
+        }
+        // Shapes already cut out of the corners.
+        b.add("cut", KitchenMaterial.matteFood(dough.mixed(with: HexColor(0xA9713F), amount: 0.4))) {
+            for (x, z, r) in [(Float(-28), Float(-40), Float(4.6)), (28, 41, 4.6), (27, -43, 3.4), (-29, 42, 3.4)] { $0.lathe([[r, 0.02], [0, 0.03]], segments: 28, place: Place(at: [x, 0, z])) }
+        }
+        return b.entity(name: "dough", shadows: true)
+    }
+
+    /// The pin, lying across x with its middle at the middle, so it turns about x as it rolls.
+    static func rollingPin() -> Entity {
+        var b = KitchenBatch()
+        let half = Float(RollingPin.halfSpan) * scale, r = Float(RollingPin.pinRadius) * scale, across = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        b.add("wood", KitchenMaterial.toyPaint(HexColor(0xD49A5B))) {
+            $0.lathe([[0, -half], [r * 0.86, -half], [r, -half + 1.1], [r, half - 1.1], [r * 0.86, half], [0, half]], segments: 40, place: Place(turn: across))
+        }
+        b.add("band", KitchenMaterial.toyPaint(HexColor(0xB4702F))) {
+            // Rings and a few long marks, so everyone sees it turn.
+            for x in [-half * 0.62, half * 0.62] { $0.lathe([[r + 0.06, x - 0.7], [r + 0.1, x], [r + 0.06, x + 0.7]], segments: 40, place: Place(turn: across)) }
+            for k in 0..<6 {
+                let a = Float(k) / 6 * 2 * .pi, long = half * (k % 2 == 0 ? 0.7 : 0.45)
+                $0.box([long, 0.16, 0.6], corner: 0.07, place: Place(at: [Float(k % 3) * 3 - 3, cos(a) * (r + 0.02), sin(a) * (r + 0.02)], turn: simd_quatf(angle: a, axis: [1, 0, 0])))
+            }
+        }
+        b.add("handle", KitchenMaterial.toyPaint(KitchenPalette.tomato)) {
+            for x in [Float(-1), 1] {
+                $0.lathe([[0, 0], [r * 0.3, 0], [r * 0.34, 1.6], [r * 0.44, 3.4], [r * 0.36, 5.2], [0, 5.8]], segments: 20,
+                         place: Place(at: [x * half, 0, 0], turn: simd_quatf(angle: -x * .pi / 2, axis: [0, 0, 1])))
+            }
+        }
+        return b.entity(name: "pin", shadows: true)
+    }
+
     // MARK: Kick-Off
 
     /// The lines on the board, breadsticks along its sides and across its corners, and a goal at each end.

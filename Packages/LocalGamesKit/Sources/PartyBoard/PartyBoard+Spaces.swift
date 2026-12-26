@@ -166,25 +166,6 @@ extension PartyBoard {
         return [.haptic(.heavy, players: [me, rival])]
     }
 
-    // MARK: - Duels
-
-    /// Salt and pepper: both roll (again on a tie); the higher roll takes up to `duelStake` of the other's crumbs.
-    static func duel(_ state: inout State, _ me: PlayerID, _ rival: PlayerID) -> [GameEffect] {
-        var mine = 0, theirs = 0
-        while mine == theirs {
-            mine = state.rng.int(in: 1...dieSides)
-            theirs = state.rng.int(in: 1...dieSides)
-        }
-        let (winner, loser) = mine > theirs ? (me, rival) : (rival, me)
-        let taken = take(duelStake, from: loser, to: winner, &state)
-        state.racers[winner]?.duelsWon += 1
-        post(&state, .duel, by: me, other: rival, "{A} rolled \(mine), {b} rolled \(theirs)",
-             lines: [winner == me ? NoteLine("{A} won \(taken) crumbs") : NoteLine("{B} won \(taken) crumbs", other: rival)],
-             tone: winner == me ? .good : .bad, crumbs: winner == me ? taken : -taken, dice: [mine, theirs])
-        show(&state, for: momentShow + 0.4, then: .endTurn)
-        return [.haptic(.medium, players: [me, rival])]
-    }
-
     // MARK: - Fortune cookies
 
     public enum Fortune: CaseIterable, Sendable { case jackpot, crumble, item, leaderPays, butter }

@@ -28,6 +28,12 @@ extension PartyBoard.PublicView {
             case .duel: return (say("Pick someone to duel", "{A} is picking a rival"), nil)
             case nil: return ("", nil)
             }
+        case .duel:
+            guard let duel else { return ("", nil) }
+            if let viewer, duel.has(viewer) {
+                return duel.done.contains(viewer) ? ("Tapped!", nil) : duel.isLive ? ("Tap!", nil) : ("Wait for it...", "Tap too soon and you lose")
+            }
+            return (PartyBoard.phrase("{A} and {b} are duelling", actor: duel.challenger, other: duel.rival, viewer: nil, name: name), nil)
         case .event, .rush:
             guard let note else { return ("", nil) }
             let words = note.phrased(for: viewer, name: name)

@@ -7,6 +7,8 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     case crumbGrab, plateShove, peaDodge, noodleTug
     /// Rounds from the app's other games: a race, an icing fight and a kickabout.
     case lapDash, icingSplat, kickOff
+    /// One against everyone, when the spaces say so (`PartyBoard.drawTeams`): never drawn from the pool.
+    case rollingPin
     /// The match's last: played once, after the last round.
     case cakeClimb
 
@@ -22,6 +24,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .lapDash: return "Lap Dash"
         case .icingSplat: return "Icing Splat"
         case .kickOff: return "Kick-Off"
+        case .rollingPin: return "Rolling Pin"
         case .cakeClimb: return "Cake Climb"
         }
     }
@@ -35,16 +38,20 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .lapDash: return "Three laps round the loaf. Peppers make you fast and butter makes you spin. First one home wins."
         case .icingSplat: return "Ice the biscuit in your colour, over everyone else's. Splat throws a dollop that trips up rivals. Most icing wins."
         case .kickOff: return "Get the tomato into the far goal. Kick when you're close to it. First to three goals wins."
+        case .rollingPin: return "Run round the rolling pin or hop over it. If anyone has a heart left at the end, all of you win."
         case .cakeClimb: return "Race to the top and hop over the cherries. First one up wins a golden spoon. If you're behind, you start higher."
         }
     }
+
+    /// How it reads to the one the others play against.
+    public var soloHowTo: String { self == .rollingPin ? "You're on the rolling pin. Slide it into place and Roll. Flatten everyone to win." : howTo }
 
     /// How it reads when it is played two against two.
     public var teamHowTo: String {
         switch self {
         case .crumbGrab: return "Pick up crumbs with your team. All your piles count together."
         case .icingSplat: return "Ice the biscuit with your partner, over the other team's. Splat throws a dollop that trips them up. Most icing wins."
-        case .plateShove, .peaDodge, .noodleTug, .cakeClimb, .lapDash, .kickOff: return howTo
+        case .plateShove, .peaDodge, .noodleTug, .cakeClimb, .lapDash, .kickOff, .rollingPin: return howTo
         }
     }
 
@@ -58,6 +65,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .lapDash: return "flag.checkered"
         case .icingSplat: return "paintbrush.fill"
         case .kickOff: return "soccerball"
+        case .rollingPin: return "cylinder.fill"
         }
     }
 
@@ -66,12 +74,16 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         let title: String, symbol: String, cooldown: TimeInterval
     }
 
+    /// The one the others play against has another.
+    var soloButton: Button? { self == .rollingPin ? Button(title: "Roll", symbol: "arrow.up.arrow.down", cooldown: RollingPin.windup + RollingPin.rest) : button }
+
     var button: Button? {
         switch self {
         case .plateShove: return Button(title: "Dash", symbol: "bolt.fill", cooldown: PlateShove.dashCooldown)
         case .cakeClimb: return Button(title: "Hop", symbol: "arrow.up", cooldown: CakeClimb.hopCooldown)
         case .icingSplat: return Button(title: "Splat", symbol: "drop.fill", cooldown: IcingSplat.throwCooldown)
         case .kickOff: return Button(title: "Kick", symbol: "soccerball", cooldown: KickOff.cooldown)
+        case .rollingPin: return Button(title: "Hop", symbol: "arrow.up", cooldown: RollingPin.hopCooldown)
         case .crumbGrab, .peaDodge, .noodleTug, .lapDash: return nil
         }
     }
@@ -90,6 +102,7 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .lapDash: return 1
         case .icingSplat: return 6
         case .kickOff: return 4
+        case .rollingPin: return 5
         }
     }
 }
@@ -156,6 +169,7 @@ public enum MiniState: Codable, Sendable {
     case lapDash(LapDash)
     case icingSplat(IcingSplat)
     case kickOff(KickOff)
+    case rollingPin(RollingPin)
 
     init(kind: MinigameKind, players: [PlayerID], teams: [[PlayerID]]? = nil, rng: inout GameRNG) {
         switch kind {
@@ -167,6 +181,13 @@ public enum MiniState: Codable, Sendable {
         case .lapDash: self = .lapDash(LapDash(players: players, rng: &rng))
         case .icingSplat: self = .icingSplat(teams.map(IcingSplat.init(sides:)) ?? IcingSplat(players: players, rng: &rng))
         case .kickOff: self = .kickOff(teams.map(KickOff.init(teams:)) ?? KickOff(players: players, rng: &rng))
+        case .rollingPin:
+            // The side of one is on the pin.
+            if let teams, let solo = teams.first(where: { $0.count == 1 })?.first {
+                self = .rollingPin(RollingPin(solo: solo, runners: teams.flatMap { $0 }.filter { $0 != solo }))
+            } else {
+                self = .rollingPin(RollingPin(players: players, rng: &rng))
+            }
         }
     }
 
@@ -180,6 +201,7 @@ public enum MiniState: Codable, Sendable {
         case let g as LapDash: self = .lapDash(g)
         case let g as IcingSplat: self = .icingSplat(g)
         case let g as KickOff: self = .kickOff(g)
+        case let g as RollingPin: self = .rollingPin(g)
         default: preconditionFailure("Unknown minigame \(type(of: game))")
         }
     }
@@ -194,6 +216,7 @@ public enum MiniState: Codable, Sendable {
         case let .lapDash(g): return g
         case let .icingSplat(g): return g
         case let .kickOff(g): return g
+        case let .rollingPin(g): return g
         }
     }
 
@@ -217,6 +240,7 @@ public enum MiniView: Codable, Sendable, Equatable {
     case lapDash(LapDash.View)
     case icingSplat(IcingSplat.View)
     case kickOff(KickOff.View)
+    case rollingPin(RollingPin.View)
 }
 
 // MARK: - Shared helpers

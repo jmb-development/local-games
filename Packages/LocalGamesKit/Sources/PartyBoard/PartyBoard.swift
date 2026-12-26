@@ -104,7 +104,7 @@ public enum PartyBoard: GameDefinition {
 
         The golden spoon costs 20 crumbs. Reach it with enough and you can buy it. Then it moves somewhere else.
 
-        Cookies give 3 crumbs and jam spills take 3. A lunch bag holds an item. A fortune cookie could hold anything. Salt and pepper start a duel: you both roll, and the higher roll takes up to 10 crumbs. Passing the start pays 5.
+        Cookies give 3 crumbs and jam spills take 3. A lunch bag holds an item. A fortune cookie could hold anything. Salt and pepper start a duel: wait for the word, then tap. The faster tap takes up to 10 crumbs, and a tap too soon loses. Passing the start pays 5.
 
         You can carry three items. Buy them as you walk past the shop (the pantry, the lemonade stand or the farm stand), or find them on the board.
         Double dice: roll two dice.
@@ -122,7 +122,7 @@ public enum PartyBoard: GameDefinition {
 
         In the garden, the golden spoon hides under a flowerpot. Walk past a pot to lift it, and everyone sees what is there. Landing on a drop space shakes the hose, and after the next player's turn it sweeps everyone off the carrot plank.
 
-        After everyone has moved, you all play a minigame for crumbs. If two of you landed on red spaces and two on blue, it's two against two.
+        After everyone has moved, you all play a minigame for crumbs. If two of you landed on red spaces and two on blue, it's two against two. If just one of you landed on a colour, it can be one against everyone.
 
         In the last rounds there are two golden spoons, cookies and spills count double, and whoever is last gets a hand.
 
@@ -172,6 +172,8 @@ public enum PartyBoard: GameDefinition {
         case moving
         /// `turn` has a choice to make (`PublicView.ask`).
         case ask
+        /// Two players wait for the word (`PublicView.duel`).
+        case duel
         /// Something happened (`PublicView.note`).
         case event
         case miniIntro
@@ -186,7 +188,7 @@ public enum PartyBoard: GameDefinition {
         /// Whether the board is what the table is looking at.
         public var isBoard: Bool {
             switch self {
-            case .opening, .roll, .rolling, .moving, .ask, .event, .rush, .finale: return true
+            case .opening, .roll, .rolling, .moving, .ask, .duel, .event, .rush, .finale: return true
             case .miniIntro, .miniPlay, .miniResults, .finished: return false
             }
         }
@@ -281,6 +283,7 @@ public enum PartyBoard: GameDefinition {
         public var meets: [Meet] = []
         public var ask: Ask?
         public var askSeq = 0
+        public var duel: Duel?
         /// What follows the event showing.
         public var next: Next = .endTurn
         public var note: Note?
@@ -376,6 +379,8 @@ public enum PartyBoard: GameDefinition {
         case dash
         /// Noodle Tug: my total taps so far (batched).
         case taps(Int)
+        /// A duel: tapped this many thousandths of a second after the word came on my phone, nil for before it did.
+        case draw(Int?)
     }
 
     // MARK: - Views
@@ -430,15 +435,13 @@ public enum PartyBoard: GameDefinition {
         /// Crumbs `player` gained or lost.
         public var crumbs: Int?
         public var item: Item?
-        /// A duel's rolls: `player`'s and `other`'s.
-        public var dice: [Int]?
         /// The space it happened on, when that isn't where `player` now stands.
         public var space: Int?
         /// Everyone the map's trick or gate moved.
         public var swept: [PlayerID]?
         enum CodingKeys: String, CodingKey {
             case seq = "q", moment = "m", player = "p", other = "b", title = "t", lines = "l", tone = "o", crumbs = "c",
-                 item = "i", dice = "d", space = "s", swept = "w"
+                 item = "i", space = "s", swept = "w"
         }
 
         /// Title and lines as `viewer` reads them ("You" for themselves, names for everyone else). A nil viewer
@@ -519,6 +522,7 @@ public enum PartyBoard: GameDefinition {
         public var path: [Int]
         public var pathSeq: Int
         public var ask: Ask?
+        public var duel: DuelView?
         public var note: Note?
         /// Where golden spoons stand, as indices into the map's `spoonStops`: the ones people can see.
         public var spoons: [Int]
@@ -531,7 +535,7 @@ public enum PartyBoard: GameDefinition {
         enum CodingKeys: String, CodingKey {
             case map = "m", round = "rd", totalRounds = "n", phase = "ph", turn = "tu", secs = "s", seats = "p",
                  diceCount = "dc", dice = "d", rollSeq = "rs", stepsLeft = "sl", usedItem = "ui", path = "mv",
-                 pathSeq = "ms", ask = "a", note = "ev", spoons = "g", pots = "po", traps = "tr", trickSet = "ts", mini = "mg"
+                 pathSeq = "ms", ask = "a", duel = "du", note = "ev", spoons = "g", pots = "po", traps = "tr", trickSet = "ts", mini = "mg"
         }
 
         public func seat(_ id: PlayerID) -> SeatView? { seats.first { $0.id == id } }

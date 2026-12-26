@@ -39,7 +39,7 @@ struct MinigameScreen: View {
                 Group {
                     switch view.phase {
                     case .miniIntro:
-                        MiniIntroCard(kind: panel.kind, isTeams: panel.teams != nil, secs: view.secs ?? 0)
+                        MiniIntroCard(kind: panel.kind, isTeams: panel.teams != nil, isSolo: isSolo(panel), secs: view.secs ?? 0)
                     case .miniResults:
                         MiniResultsCard(panel: panel, players: context.players, me: context.me)
                     default:
@@ -56,6 +56,9 @@ struct MinigameScreen: View {
         .toolbarBackground(AppTheme.Surface.base, for: .navigationBar)
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)
     }
+
+    /// Everyone is against me.
+    private func isSolo(_ panel: PartyBoard.MiniPanel) -> Bool { if case let .rollingPin(v)? = panel.view { v.solo == context.me } else { false } }
 
     /// The same all the way through, so the arena never moves under the players as cards come and go.
     private var frame: StageFrame {
@@ -179,7 +182,7 @@ private struct MiniStrip: View {
     private func cell(_ id: PlayerID, _ body: MiniFrame.Body?) -> some View {
         let player = partyPlayer(id, in: players), isOut = body.map { $0.out && ($0.count ?? 0) <= 0 } ?? false
         // One over the other when the table is full.
-        let layout = players.count > 4 ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 3))
+        let layout = players.count > 4 || panel.kind == .rollingPin ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 3))
         return layout {
             PlayerAvatarView(player: player, size: 28, isHighlighted: id == me)
                 .saturation(isOut ? 0.1 : 1)
@@ -196,9 +199,9 @@ private struct MiniStrip: View {
                 }
             } else if panel.kind == .icingSplat {
                 Text("\(body?.count ?? 0)%").font(.subheadline.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            } else if panel.kind == .peaDodge || panel.kind == .plateShove {
+            } else if panel.kind == .peaDodge || panel.kind == .plateShove || panel.kind == .rollingPin, body?.count != nil {
                 HStack(spacing: 1) {
-                    ForEach(0..<PeaDodge.lives, id: \.self) { k in
+                    ForEach(0..<(panel.kind == .rollingPin ? RollingPin.startHearts(runners: players.count - 1) : PeaDodge.lives), id: \.self) { k in
                         Image(systemName: k < (body?.count ?? 0) ? "heart.fill" : "heart")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(AppTheme.Accent.tomato)
@@ -233,13 +236,14 @@ private struct MiniStrip: View {
 private struct MiniIntroCard: View {
     let kind: MinigameKind
     let isTeams: Bool
+    let isSolo: Bool
     let secs: Int
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.m) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(isTeams && kind != .noodleTug ? "\(kind.title) in teams" : kind.title).textRole(.displaySmall)
-                Text(isTeams ? kind.teamHowTo : kind.howTo)
+                Text(isTeams && kind != .noodleTug && kind != .rollingPin ? "\(kind.title) in teams" : kind.title).textRole(.displaySmall)
+                Text(isSolo ? kind.soloHowTo : isTeams ? kind.teamHowTo : kind.howTo)
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -290,7 +294,7 @@ private struct MiniControls: View {
                     let way = scene.onFloor(scene.stick)
                     sender.send(x: way.x, y: way.y, force: x == 0 && y == 0) { context.send($0) }
                 }
-                if let button = panel.kind.button {
+                if let button = isSolo ? panel.kind.soloButton : panel.kind.button {
                     Button { press(button) } label: {
                         VStack(spacing: 2) {
                             Image(systemName: button.symbol).font(.system(size: 30, weight: .heavy))
@@ -307,6 +311,8 @@ private struct MiniControls: View {
             .onDisappear { scene.stick = Vec2(0, 0) }
         }
     }
+
+    private var isSolo: Bool { if case let .rollingPin(v)? = panel.view { v.solo == context.me } else { false } }
 
     private func press(_ button: MinigameKind.Button) {
         guard scene.dash() else { return }

@@ -37,6 +37,12 @@ enum WireShapeScripts {
                 _ = P.springTrap(&s, me)
             },
             try note { s, me, rival in _ = P.duel(&s, me, rival) },
+            try note { s, me, rival in
+                _ = P.duel(&s, me, rival)
+                s.clock = (s.duel?.goAt ?? 0) + 0.5
+                _ = P.draw(&s, rival, after: 400)
+            },
+            (try GameCoding.encoder.encode(P.Action.draw(400)), "action"),
             try note { s, _, _ in _ = P.trickGoesOff(&s) },
             try note { s, me, _ in
                 s.racers[me]?.itemsUsed = 1
@@ -71,7 +77,7 @@ enum WireShapeScripts {
                 P.startMinigamePlay(&s)
                 _ = P.endMinigame(&s)
             },
-        ] + (MinigameKind.pool.flatMap { kind in
+        ] + ((MinigameKind.pool + [.rollingPin]).flatMap { kind in
             // Every minigame a few seconds in, with something in the air, and what a player alone hears.
             var state = P.initialState(players: players, seed: 7)
             P.begin(kind, &state, intro: 1)

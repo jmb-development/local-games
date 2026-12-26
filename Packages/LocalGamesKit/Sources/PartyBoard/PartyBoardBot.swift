@@ -24,6 +24,10 @@ public struct PartyBoardBot: GameBot {
     var sentKey: String?
     /// The turn (round and player) for which Butterfingers has been thought about.
     var butterKey: String?
+    /// The duel being fought: which, when the word was seen, and how long after it to tap.
+    var drawKey: String?
+    var drawSeen: TimeInterval?
+    var drawAfter = 0.0
     /// Memory for the current minigame.
     var mini = MiniMemory()
 
@@ -53,11 +57,36 @@ public struct PartyBoardBot: GameBot {
             return decide("ask-\(ask.seq)", now: ctx.now, range: BotThinkTime.turn) { bot in
                 .pick(bot.choose(ask, v, mine), ask: ask.seq)
             }
+        case .duel:
+            return drawBot(v, now: ctx.now)
         case .miniPlay:
             return playMinigame(ctx)
         case .opening, .rolling, .moving, .event, .miniIntro, .miniResults, .rush, .finale, .finished:
             return .wait
         }
+    }
+
+    /// A duel: taps a moment after the word, and now and then jumps before it when it isn't much good.
+    mutating func drawBot(_ v: PartyBoard.PublicView, now: TimeInterval) -> BotDecision<PartyBoard.Action> {
+        guard let duel = v.duel, duel.has(me), !duel.done.contains(me) else { return .wait }
+        let key = "duel-\(v.round)-\(duel.challenger)"
+        guard sentKey != key else { return .wait }
+        if !duel.isLive {
+            // Thought about once, when they face up.
+            guard drawKey != key else { return .wait }
+            drawKey = key
+            drawSeen = nil
+            guard skill.blunders(&rng, weakest: 0.16, strongest: 0.02) else { return .wait }
+            sentKey = key
+            return .play(.draw(nil))
+        }
+        if drawSeen == nil {
+            drawSeen = now
+            drawAfter = min(max(MiniMath.gaussian(&rng, mean: skill.scaled(weakest: 0.72, strongest: 0.3), sd: skill.scaled(weakest: 0.14, strongest: 0.05)), 0.18), 1.6)
+        }
+        guard let seen = drawSeen, now - seen >= drawAfter else { return .wait }
+        sentKey = key
+        return .play(.draw(Int(drawAfter * 1000)))
     }
 
     /// Plans `make()` once per `key` after a think delay, then sends it once when due.

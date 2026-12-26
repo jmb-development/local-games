@@ -210,6 +210,9 @@ final class MatchScene {
             people[me]?.go(walk)
         }
         if let note = new.note, note.seq != old.note?.seq { play(note, new, old) }
+        if let duel = new.duel, duel.isLive, old.duel?.isLive != true {
+            for id in [duel.challenger, duel.rival] { if let at = people[id]?.position { words.say("!", over: SIMD3<Float>(at), good: false, at: time) } }
+        }
         if flight == nil { placeSpoons(new) }
         for id in Array(people.keys) { people[id]?.mood = mood(of: id, new) }
     }
@@ -218,6 +221,7 @@ final class MatchScene {
     private func mood(of id: PlayerID, _ input: StageInput) -> StagePerson.Mood {
         switch input.phase {
         case .ask: return id == input.turn ? .thinking : .standing
+        case .duel: return input.duel?.has(id) == true ? .ready : .standing
         case .finale: return id == input.seats.max(by: { ($0.spoons, $0.crumbs) < ($1.spoons, $1.crumbs) })?.id ? .cheering : .standing
         case .event:
             guard let note = input.note else { return .standing }

@@ -26,7 +26,9 @@ extension PartyBoard {
             map: state.mapID, round: state.round, totalRounds: state.totalRounds, phase: state.phase, turn: state.turn,
             secs: countdown(state), seats: seats, diceCount: state.diceCount, dice: state.dice, rollSeq: state.rollSeq,
             stepsLeft: state.stepsLeft, usedItem: state.usedItem, path: state.path, pathSeq: state.pathSeq,
-            ask: state.phase == .ask ? state.ask : nil, note: state.note, spoons: state.spoonsInSight, pots: state.potsDown, traps: state.traps,
+            ask: state.phase == .ask ? state.ask : nil,
+            duel: state.phase == .duel ? state.duel.map { DuelView(challenger: $0.challenger, rival: $0.rival, isLive: state.clock >= $0.goAt, done: $0.times.keys.sorted { $0.rawValue < $1.rawValue }) } : nil,
+            note: state.note, spoons: state.spoonsInSight, pots: state.potsDown, traps: state.traps,
             trickSet: state.trickIn != nil, mini: mini)
     }
 

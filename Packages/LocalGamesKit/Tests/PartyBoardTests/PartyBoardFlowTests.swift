@@ -149,7 +149,7 @@ final class PartyBoardFlowTests: XCTestCase {
         try t.send(.pick(1, ask: old.seq), as: t[0])
         XCTAssertEqual(t.state.phase, .ask, "the old question is gone")
         try t.pick(0, as: t[0])
-        XCTAssertEqual(t.state.phase, .event)
+        XCTAssertEqual(t.state.phase, .duel)
     }
 
     func testLeavingDuringTheFloodGoesOnToTheNextTurn() {

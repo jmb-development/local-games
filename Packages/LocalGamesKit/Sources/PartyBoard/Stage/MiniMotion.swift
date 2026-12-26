@@ -76,6 +76,11 @@ public struct MiniFrame: Equatable, Sendable {
         case let .kickOff(v):
             self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), dashing: $0.kick) },
                       things: v.ball.count == 2 ? [Thing(id: 0, p: at(v.ball[0], v.ball[1]))] : [])
+        case let .rollingPin(v):
+            let pin = at(v.x, v.y)
+            self.init(bodies: v.bodies.map { Body(id: $0.id, p: at($0.x, $0.y), out: $0.hearts <= 0, hit: $0.safe && !$0.down, dashing: $0.hop, down: $0.down, count: $0.hearts) }
+                        + (v.solo.map { [Body(id: $0, p: pin, dashing: v.move != .lying)] } ?? []),
+                      things: [Thing(id: 0, p: pin, gold: v.move == .shivering)])
         case .noodleTug: return nil
         }
     }
@@ -119,7 +124,13 @@ public struct MiniMotion: Sendable {
         }
     }
 
-    let legs: Legs?
+    private(set) var legs: Legs?
+    /// The other side's, for whoever everyone plays against.
+    private var soloLegs: Legs?
+    /// I am that one: my "body" is the pin, which only goes side to side under my thumb and rolls when the host says.
+    public var isSolo = false {
+        didSet { if isSolo, let own = soloLegs { (legs, soloLegs) = (own, nil) } }
+    }
     private var buffer = SnapshotBuffer<MiniFrame>(capacity: 24, delay: 0.1, tickInterval: 1 / PartyBoard.ticksPerSecond, adaptive: .standard)
     private var mine: Mover?
     /// Where my character has been drawn lately, oldest first.
@@ -146,6 +157,9 @@ public struct MiniMotion: Sendable {
             legs = Legs(maxSpeed: KickOff.maxSpeed, accel: KickOff.accel, hold: { KickOff.hold(&$0, radius: KickOff.bodyRadius, bounce: 0) },
                         cooldown: KickOff.cooldown, burst: 0.3)
             chasesBall = true
+        case .rollingPin:
+            legs = Legs(maxSpeed: RollingPin.maxSpeed, accel: RollingPin.accel, hold: RollingPin.holdRunner, cooldown: RollingPin.hopCooldown, burst: RollingPin.hopSeconds)
+            soloLegs = Legs(maxSpeed: RollingPin.slideSpeed, accel: RollingPin.slideAccel, hold: RollingPin.holdPin, cooldown: 0.3, burst: 0)
         case .noodleTug: legs = nil
         }
     }
@@ -188,17 +202,24 @@ public struct MiniMotion: Sendable {
             m.v = velocity(of: me)
             m.p += m.v * dt
         } else {
-            m.stick = stick.clamped(length: 1)
+            m.stick = isSolo ? Vec2(stick.clamped(length: 1).x, 0) : stick.clamped(length: 1)
             let pace = (latest.dashing ? legs.boost : nil) ?? (legs.maxSpeed, legs.accel)
             m.steer(dt: dt, maxSpeed: pace.maxSpeed, accel: pace.accel)
         }
         m.v *= max(0, 1 - legs.drag * dt)
+        if isSolo {
+            m.p.y = frame.bodies[k].p.y
+            if latest.dashing {
+                m.p.x = latest.p.x
+                m.v = .zero
+            }
+        }
         legs.hold(&m)
         // The host is a little behind. Where it has me is fine as long as it is somewhere I have just been; anything else
         // (a bump, a knock) is news, and I ease over to it.
         var near = m.p
         for p in trail where p.distanceSquared(to: latest.p) < near.distanceSquared(to: latest.p) { near = p }
-        let off: Vec2 = latest.p - near
+        let off: Vec2 = isSolo ? Vec2(latest.p.x - near.x, 0) : latest.p - near
         if off.length > 40 {
             m.p = latest.p
             m.v = Vec2(0, 0)
@@ -217,6 +238,8 @@ public struct MiniMotion: Sendable {
         frame.bodies[k].hit = latest.hit
         frame.bodies[k].dashing = latest.dashing || legs.boost == nil && time - dashed < legs.burst && !latest.down
         frame.bodies[k].count = latest.count
+        // The pin goes where whoever is on it goes.
+        if isSolo, !frame.things.isEmpty { frame.things[0].p = m.p }
         return frame
     }
 

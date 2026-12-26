@@ -57,7 +57,9 @@ struct BoardTray: View {
         let view = context.publicView
         let mine = view.turn == context.me
         VStack(spacing: AppTheme.Spacing.xs) {
-            if mine, let ask = view.ask {
+            if let duel = view.duel, duel.has(context.me) {
+                DuelPad(isLive: duel.isLive, isDone: duel.done.contains(context.me)) { context.send(.draw($0)) }
+            } else if mine, let ask = view.ask {
                 choice(ask)
             } else if let item = aiming, canUse(item) {
                 aim(item)
@@ -244,7 +246,7 @@ struct BoardTray: View {
                 Button("No thanks") { pick(nil) }.buttonStyle(.capsuleSecondary)
             }
         case .duel:
-            panel("Salt and pepper duel", detail: "You both roll. The higher roll takes up to \(PartyBoard.duelStake) crumbs.") {
+            panel("Salt and pepper duel", detail: "Wait for the word, then tap. The faster tap takes up to \(PartyBoard.duelStake) crumbs.") {
                 people(ask.options.compactMap { $0.player.flatMap(context.publicView.seat) }) { seat in
                     ask.options.firstIndex { $0.player == seat.id }.map { pick($0) }
                 }
@@ -305,6 +307,46 @@ struct BoardTray: View {
         .frame(maxWidth: .infinity)
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+/// A duel's big button: grey until the word comes, then red. The first touch counts, by this phone's own clock from when the word
+/// showed here, so a slow connection costs nobody a duel.
+private struct DuelPad: View {
+    let isLive: Bool
+    let isDone: Bool
+    let draw: (Int?) -> Void
+    @State private var liveAt: ContinuousClock.Instant?
+    @State private var tapped = false
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        let fill = isLive ? AppTheme.Accent.boxRed : AppTheme.Surface.oat, over = tapped || isDone
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+        VStack(spacing: 2) {
+            Image(systemName: over ? "checkmark" : isLive ? "hand.tap.fill" : "hourglass").font(.system(size: 34, weight: .bold))
+            Text(over ? "Tapped!" : isLive ? "Tap!" : "Wait for it...").textRole(.bigButton)
+        }
+        .foregroundStyle(Color.readableLabel(on: fill, in: environment))
+        .frame(maxWidth: .infinity, minHeight: 132)
+        .background(fill, in: shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.ink, lineWidth: AppTheme.Stroke.ink) }
+        .opacity(over ? 0.7 : 1)
+        .contentShape(.rect)
+        .gesture(DragGesture(minimumDistance: 0).onChanged { _ in tap() })
+        .onChange(of: isLive, initial: true) { _, live in if live, liveAt == nil { liveAt = .now } }
+        .sensoryFeedback(.impact(weight: .heavy), trigger: isLive)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(isLive ? "Tap!" : "Wait for it"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { tap() }
+    }
+
+    private func tap() {
+        guard !tapped, !isDone else { return }
+        tapped = true
+        guard isLive, let liveAt else { return draw(nil) }
+        let gone = liveAt.duration(to: .now)
+        draw(Int(gone.components.seconds) * 1000 + Int(gone.components.attoseconds / 1_000_000_000_000_000))
     }
 }
 #endif

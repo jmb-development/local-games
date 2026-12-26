@@ -50,8 +50,14 @@ enum ArenaScenery {
             counter = -4
             root.addChild(board([90, 124]))
             root.addChild(RoundScenery.pitch())
+        case .rollingPin:
+            counter = -5.6
+            root.addChild(RoundScenery.dough())
+            let under = board([96, 126])
+            under.position.y = -1.6
+            root.addChild(under)
         }
-        let room = KitchenRoom.build(around: kind == .cakeClimb ? [90, 230] : kind == .lapDash || kind == .kickOff ? [62, 76] : [62, 62], unit: 1, enclosure: .back, counter: kind == .plateShove ? .stone : .butcherBlock, props: true, haze: true, seed: kind.paletteIndex)
+        let room = KitchenRoom.build(around: kind == .cakeClimb ? [90, 230] : kind == .lapDash || kind == .kickOff || kind == .rollingPin ? [62, 76] : [62, 62], unit: 1, enclosure: .back, counter: kind == .plateShove ? .stone : .butcherBlock, props: true, haze: true, seed: kind.paletteIndex)
         room.position.y = counter
         root.addChild(room)
         root.addChild(dressing(kind, y: counter))
@@ -184,6 +190,9 @@ enum ArenaScenery {
             stand(KitchenProps.jar(unit: 1.9, fill: HexColor(0xE86A92)), -56, -76)
             stand(KitchenProps.jar(unit: 1.6, fill: HexColor(0x6FB7D6)), -36, -84)
             stand(KitchenProps.woodenSpoon(unit: 2), 38, -76, turn: 0.5)
+        case .rollingPin:
+            stand(KitchenProps.jar(unit: 1.9, fill: KitchenPalette.chalk), -50, -86)
+            stand(KitchenProps.bowl(unit: 2.6, tint: KitchenPalette.glazes[1]), 38, -88)
         case .kickOff:
             stand(KitchenProps.saltShaker(unit: 2.2), -52, -84)
             stand(KitchenProps.cherryTomato(unit: 4), 40, -86)

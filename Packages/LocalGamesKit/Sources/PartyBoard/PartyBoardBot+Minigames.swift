@@ -11,7 +11,8 @@ import RealtimeKit
 ///   outward, dashing when lined up; Pea Roll predicts each pea's path (`peaLookahead`) and steers away from
 ///   near misses while drifting back to the middle. Lap Dash follows the middle of the track round the butter and over
 ///   the peppers; Icing Splat makes for the nearest icing that isn't its own and throws at rivals; Kick-Off's nearest player
-///   goes for the tomato from behind it while a partner hangs back.
+///   goes for the tomato from behind it while a partner hangs back. On the Rolling Pin it lines up whoever it would catch
+///   most of and rolls; under it, it steps round the nearer end or hops when that is too far.
 /// - Cake Climb: runs up and round what is coming, hopping the cherries it notices in time.
 /// - Noodle Tug: taps 5.5 to 12.5 times a second.
 struct MiniMemory: Sendable {
@@ -25,6 +26,7 @@ struct MiniMemory: Sendable {
     var nextLookAt: TimeInterval = 0
     var lastDashAt: TimeInterval = -10
     var nextHopAt: TimeInterval = 0
+    var lastPinY: Double?
     var peaHistory: [Int: Vec2] = [:]
     var peaVelocity: [Int: Vec2] = [:]
     var lastPeaTime: TimeInterval = 0
@@ -56,6 +58,7 @@ extension PartyBoardBot {
         case let .lapDash(v): return steer(now: now, steadiness: 0.45) { bot in bot.lapDashAim(v) }
         case let .icingSplat(v): return icingSplat(v, now: now)
         case let .kickOff(v): return kickOff(v, now: now)
+        case let .rollingPin(v): return v.solo == me ? rollPin(v, now: now) : dodgePin(v, now: now)
         case .noodleTug:
             let t = now - mini.seenAt
             guard t <= NoodleTug.seconds, now - mini.lastTapSend >= NoodleTug.batchInterval else { return .wait }
@@ -257,6 +260,56 @@ extension PartyBoardBot {
         }
         if kick { mini.lastDashAt = now }
         return sendStick(now: now, extra: kick ? [.dash] : [])
+    }
+
+    /// On the pin: across to where it would catch the most, then off it goes.
+    mutating func rollPin(_ v: RollingPin.View, now: TimeInterval) -> BotDecision<PartyBoard.Action> {
+        var roll = false
+        let x = Double(v.x) / 10, room = RollingPin.halfWidth - RollingPin.halfSpan
+        if now >= mini.nextLookAt {
+            mini.nextLookAt = now + reactionInterval * Double.random(in: 0.8...1.2, using: &rng)
+            // Those already flat get up in time to be worth waiting for, not aiming at.
+            let targets = v.bodies.filter { $0.hearts > 0 && !$0.safe }.map { Double($0.x) / 10 }
+            func caught(at spot: Double) -> Double {
+                targets.reduce(0) { $0 + max(0, 1 - max(abs($1 - spot) - RollingPin.halfSpan * 0.35, 0) / (RollingPin.halfSpan * 0.65)) }
+            }
+            let best = stride(from: -room, through: room, by: 4).max { caught(at: $0) - abs($0 - x) * 0.002 < caught(at: $1) - abs($1 - x) * 0.002 } ?? 0
+            mini.stick = Vec2(min(max((best - x) / 10, -1), 1) * stickStrength, 0)
+            if v.move == .lying, now - mini.lastDashAt > RollingPin.windup + RollingPin.rest, abs(best - x) < 9, caught(at: x) > 0.4 {
+                roll = !skill.blunders(&rng, weakest: 0.6, strongest: 0.15)
+            }
+        }
+        if roll { mini.lastDashAt = now }
+        return sendStick(now: now, extra: roll ? [.dash] : [])
+    }
+
+    mutating func dodgePin(_ v: RollingPin.View, now: TimeInterval) -> BotDecision<PartyBoard.Action> {
+        guard let body = v.bodies.first(where: { $0.id == me }), body.hearts > 0, !body.down else { return .wait }
+        let p = Self.point(body.x, body.y), pin = Self.point(v.x, v.y), reach = RollingPin.halfSpan + RollingPin.bodyRadius + 2
+        let toward = v.move == .rolling ? (mini.lastPinY.map { pin.y - $0 } ?? 0) : pin.y > 0 ? -1 : 1
+        mini.lastPinY = pin.y
+        let gap = (p.y - pin.y) * (toward < 0 ? -1 : 1), isUnder = abs(p.x - pin.x) < reach
+        var hop = false
+        if v.move == .rolling, isUnder, gap > 0, !body.hop, now >= mini.nextHopAt {
+            // Up just before it arrives, sooner or later by how good they are.
+            let due = gap / RollingPin.rollSpeed - RollingPin.hopSeconds * 0.45
+            if due < 0.06 {
+                mini.nextHopAt = now + 0.6
+                hop = !skill.blunders(&rng, weakest: 0.75, strongest: 0.2)
+            }
+        }
+        if now >= mini.nextLookAt {
+            mini.nextLookAt = now + reactionInterval * Double.random(in: 0.8...1.2, using: &rng)
+            // Round the nearer end that has room.
+            let ends = [pin.x - reach - 4, pin.x + reach + 4].filter { abs($0) < RollingPin.halfWidth - RollingPin.bodyRadius }
+            var goal = Vec2(p.x, 0)
+            if isUnder, let end = ends.min(by: { abs($0 - p.x) < abs($1 - p.x) }) { goal.x = end }
+            // In the middle, there is time whichever end it comes from.
+            let way = goal - p
+            mini.stick = way.length > 4 ? way.normalized.rotated(by: MiniMath.gaussian(&rng, sd: aimError * 0.8)) * stickStrength : .zero
+        }
+        if hop { mini.lastDashAt = now }
+        return sendStick(now: now, extra: hop ? [.dash] : [])
     }
 
     mutating func peaDodgeAim(_ v: PeaDodge.View, now: TimeInterval) -> Vec2? {

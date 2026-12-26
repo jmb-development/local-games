@@ -1,6 +1,7 @@
 # Wire shape of Placemat Party, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
 #   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
 version 2
+action.draw._0:num
 action.pick._0:num
 action.pick.ask:num
 action.stick.seq:num
@@ -17,9 +18,12 @@ public.a.o[].t:num
 public.a.q:num
 public.d[]:num
 public.dc:num
+public.du.a:str
+public.du.b:str
+public.du.d[]:str
+public.du.l:num
 public.ev.b:str
 public.ev.c:num
-public.ev.d[]:num
 public.ev.i:str
 public.ev.l[].b:str
 public.ev.l[].t:str
@@ -107,6 +111,17 @@ public.mg.v.plateShove._0.b[].s:num
 public.mg.v.plateShove._0.b[].x:num
 public.mg.v.plateShove._0.b[].y:num
 public.mg.v.plateShove._0.r:num
+public.mg.v.rollingPin._0.b[].d:num
+public.mg.v.rollingPin._0.b[].h:num
+public.mg.v.rollingPin._0.b[].i:str
+public.mg.v.rollingPin._0.b[].l:num
+public.mg.v.rollingPin._0.b[].s:num
+public.mg.v.rollingPin._0.b[].x:num
+public.mg.v.rollingPin._0.b[].y:num
+public.mg.v.rollingPin._0.m:str
+public.mg.v.rollingPin._0.o:str
+public.mg.v.rollingPin._0.x:num
+public.mg.v.rollingPin._0.y:num
 public.ms:num
 public.mv[]:num
 public.n:num

@@ -29,6 +29,15 @@ extension PartyBoard {
         return red.count == blue.count ? [red, blue] : nil
     }
 
+    /// One against everyone, when just one landed on their colour: about every other time, and not two rounds running.
+    static func drawSolo(_ state: inout State) -> [[PlayerID]]? {
+        guard state.active.count >= 3, state.miniHistory.last != .rollingPin else { return nil }
+        let red = state.active.filter { state.racer($0).side == .red }
+        let blue = state.active.filter { state.racer($0).side != .red }
+        guard let solo = red.count == 1 ? red : blue.count == 1 ? blue : nil, state.rng.int(in: 0...1) == 0 else { return nil }
+        return [solo, state.active.filter { !solo.contains($0) }]
+    }
+
     /// Draws from the games played least lately: never the last one again while there is another.
     static func drawMinigame(_ state: inout State) -> MinigameKind {
         let pool = state.teams == nil ? openGames(players: state.active.count) : teamGames
@@ -43,8 +52,14 @@ extension PartyBoard {
 
     static func startMinigame(_ state: inout State) -> [GameEffect] {
         state.teams = drawTeams(state)
-        let isNew = Set(state.miniHistory)
-        let kind = drawMinigame(&state)
+        let isNew = Set(state.miniHistory), kind: MinigameKind
+        if state.teams == nil, let sides = drawSolo(&state) {
+            state.teams = sides
+            kind = .rollingPin
+            state.miniHistory.append(kind)
+        } else {
+            kind = drawMinigame(&state)
+        }
         state.turn = nil
         state.path = []
         begin(kind, &state, intro: isNew.contains(kind) ? miniIntroAgainSeconds : miniIntroSeconds)

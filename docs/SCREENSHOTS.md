@@ -64,7 +64,7 @@ the App Store build):
 | `detail:<game>`, `computer:<game>` | the game's page, or its computer players sheet |
 | `lobby:<game>`, `friends:<game>` | the lobby, alone or with three made-up friends in it |
 | `play:<game>` | a match against the computer, waiting for you to play |
-| `play:party-board:<moment>` | Placemat Party in the middle of something: `turn`, `fork`, `shop`, `mouse`, `spoon`, `flood`, `duel`, `rush`, `cookout`, `grill`, `raccoon`, `lid`, `flare`, `garden`, `pot`, `magpie`, `hose`, `crumbs`, `pan`, `peas`, `tug`, `laps`, `icing`, `kickoff`, `cake`, `results`, `bonus`, `finale` (`PartyBoard.Staging`) |
+| `play:party-board:<moment>` | Placemat Party in the middle of something: `turn`, `fork`, `shop`, `mouse`, `spoon`, `flood`, `duel`, `rush`, `cookout`, `grill`, `raccoon`, `lid`, `flare`, `garden`, `pot`, `magpie`, `hose`, `crumbs`, `pan`, `peas`, `tug`, `laps`, `icing`, `kickoff`, `pin`, `cake`, `results`, `bonus`, `finale` (`PartyBoard.Staging`) |
 | `watch:<game>` | a match that plays itself, your seat too |
 | `over:<game>` | the results of a finished match |
 

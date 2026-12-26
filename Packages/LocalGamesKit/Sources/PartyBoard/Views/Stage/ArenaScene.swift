@@ -64,6 +64,8 @@ final class ArenaScene {
     private var isTurned = false
     private var score: [Int]?
     private var cheering: Set<PlayerID> = []
+    /// Rolling Pin: who is on it.
+    private var solo: PlayerID?
     private var rolled = simd_quatf(angle: 0, axis: [0, 1, 0])
     /// Noodle Tug: the noodle, and where its knot is drawn.
     private var noodle: Entity?
@@ -93,6 +95,7 @@ final class ArenaScene {
         case .cakeClimb: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.chalk, CakeScenery.pink])
         case .lapDash: (food, sting) = ([KitchenPalette.butter, HexColor(0xE8542A), KitchenPalette.chalk], [KitchenPalette.butter])
         case .icingSplat: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.chalk])
+        case .rollingPin: (food, sting) = ([KitchenPalette.chalk], [KitchenPalette.chalk, HexColor(0xF1DDB0)])
         case .kickOff: (food, sting) = (CakeScenery.sprinkles, [KitchenPalette.leaf])
         }
         good = StageBurst(colours: food, size: 0.8, count: count)
@@ -168,6 +171,10 @@ final class ArenaScene {
             lastCounts[body.id] = body.count
         }
         if case let .kickOff(v) = view { goals(v) }
+        if case let .rollingPin(v) = view {
+            solo = v.solo
+            if solo != nil, solo == me { motion.isSolo = true }
+        }
         if case let .icingSplat(v) = view, colours.isEmpty {
             for body in v.bodies where colours[body.side] == nil { colours[body.side] = PlayerTint(index: partyPlayer(body.id, in: players).colorIndex).hex }
         }
@@ -282,6 +289,10 @@ final class ArenaScene {
                 if body.place > 0, !up.contains(body.id) { arrive(body, at: before, isNew: speeds[body.id] == nil) }
             } else if phase == .miniResults {
                 going = panel.results.first { $0.player == body.id }?.place == 1 ? .cheering : .sulking
+            } else if body.id == solo {
+                going = .balancing(isRolling: body.dashing && !now.things.contains { $0.gold })
+            } else if kind == .rollingPin, body.down {
+                going = .flattened
             } else if body.down {
                 going = kind == .cakeClimb ? .tumbling : .slipping
             } else if body.place > 0 || cheering.contains(body.id) {
@@ -289,13 +300,14 @@ final class ArenaScene {
             } else if kind == .kickOff || kind == .icingSplat, body.dashing {
                 going = kind == .kickOff ? .kicking : .ramming
             } else if body.dashing {
-                going = kind == .cakeClimb ? .hopping : .ramming
+                going = kind == .cakeClimb || kind == .rollingPin ? .hopping : .ramming
             } else if body.hit {
                 going = .dazed
             }
+            let ground = kind == .rollingPin ? overPin(body, &spot) : 0
             let floor = kind == .cakeClimb ? climb(body, &spot, from: before, isNew: speeds[body.id] == nil, dt: dt) : 0
             speeds[body.id] = v
-            people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me, ground: floor)
+            people[body.id]?.run(time: time, dt: dt, at: spot, velocity: phase == .miniResults ? .zero : v, facing: -.pi / 2, going: going, isMe: body.id == me, ground: floor + ground)
         }
         updateThings(now, dt: dt)
         if kind == .icingSplat { updateIcing(now) }
@@ -336,6 +348,28 @@ final class ArenaScene {
         let age = hopAt[body.id].map { min((time - $0) / CakeClimb.hopSeconds, 1) } ?? 0
         spot.y = floor + sin(age * .pi) * 11 + (body.down && phase == .miniPlay ? 3 : 0)
         return floor
+    }
+
+    /// Rolling Pin: puts whoever is on the pin on top of it, and anyone hopping in the air. Answers the height under them.
+    private func overPin(_ body: MiniFrame.Body, _ spot: inout SIMD3<Double>) -> Double {
+        if body.id == solo {
+            let top = RollingPin.pinRadius * 2 * Self.scale
+            spot.y = top
+            return top
+        }
+        if body.down != downed.contains(body.id) {
+            if body.down {
+                downed.insert(body.id)
+                bad.go(at: SIMD3<Float>(spot), time: time, up: 22, out: 22)
+            } else {
+                downed.remove(body.id)
+            }
+        }
+        if body.dashing, hopAt[body.id] == nil { hopAt[body.id] = time }
+        if !body.dashing { hopAt[body.id] = nil }
+        let age = hopAt[body.id].map { min((time - $0) / RollingPin.hopSeconds, 1) } ?? 0
+        spot.y = sin(age * .pi) * 15
+        return 0
     }
 
     /// At the top or home: says so, unless it happened before I was looking.
@@ -403,6 +437,7 @@ final class ArenaScene {
                 case .cakeClimb: entity = cherry()
                 case .lapDash: entity = thing.gold ? RoundScenery.pepper() : RoundScenery.butter()
                 case .kickOff: entity = tomato()
+                case .rollingPin: entity = RoundScenery.rollingPin()
                 case .icingSplat:
                     let colour = colours[thing.side] ?? KitchenPalette.chalk
                     entity = RoundScenery.dollop(colour)
@@ -434,6 +469,13 @@ final class ArenaScene {
                 if far > 0.001, far < 20 { rolled = simd_quatf(angle: far / r, axis: simd_normalize(SIMD3<Float>(moved.z, 0, -moved.x))) * rolled }
                 entity.position = at + [0, r, 0]
                 entity.orientation = rolled
+            } else if kind == .rollingPin {
+                let r = Float(RollingPin.pinRadius * Self.scale)
+                // A shiver before it goes.
+                let shake = thing.gold ? Float(sin(time * 60)) * 0.45 : 0
+                entity.scale = .one
+                entity.position = at + [shake, r, 0]
+                entity.orientation = simd_quatf(angle: at.z / r, axis: [1, 0, 0])
             } else if kind == .icingSplat {
                 entity.scale = .one
                 entity.position = at + [0, 3 + sin(Float(thing.part) * .pi) * 13, 0]
@@ -540,6 +582,9 @@ final class ArenaScene {
         } else if kind == .lapDash {
             let x = (LapDash.bend + LapDash.width / 2 + 5) * Self.scale, z = (LapDash.straight + LapDash.bend + LapDash.width / 2 + 5) * Self.scale
             subject = [[-x, 0, 0], [x, 0, 0], [0, 0, z], [0, 8, -z]]
+        } else if kind == .rollingPin {
+            let x = (RollingPin.halfWidth + 6) * Self.scale, z = (RollingPin.halfLength + 4) * Self.scale
+            subject = [[-x, 0, z * 0.8], [x, 0, z * 0.8], [0, 0, z], [0, 24, -z]]
         } else if kind == .kickOff {
             let x = (KickOff.halfWidth + 4) * Self.scale, z = (KickOff.halfLength + 4) * Self.scale
             subject = [[-x, 0, z * 0.7], [x, 0, z * 0.7], [0, 0, z], [0, 8, -z - 4]]

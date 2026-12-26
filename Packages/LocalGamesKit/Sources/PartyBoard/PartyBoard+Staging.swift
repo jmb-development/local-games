@@ -24,7 +24,7 @@ extension PartyBoard {
         /// The rush being announced over the whole map.
         case rush
         /// A minigame's own screen.
-        case crumbs, pan, peas, tug, laps, icing, kickoff, cake
+        case crumbs, pan, peas, tug, laps, icing, kickoff, pin, cake
         /// The cookout: your turn, at the fork by the grill, on the cooler, the lid coming down and the coals flaring.
         case cookout, grill, raccoon, lid, flare
         /// The garden: your turn, at the pot with the spoon under it, up with the Magpie and the hose going off.
@@ -119,6 +119,7 @@ extension PartyBoard {
         case .laps: stage(.lapDash, &s)
         case .icing: stage(.icingSplat, &s)
         case .kickoff: stage(.kickOff, &s)
+        case .pin: stage(.rollingPin, &s)
         case .cake:
             stage(.cakeClimb, &s)
             for id in s.active { _ = try? miniInput(&s, .stick(Vec2(0, -1), seq: 0), from: id) }
@@ -157,6 +158,7 @@ extension PartyBoard {
         s.turn = nil
         s.miniSeq = 1
         s.teams = (kind == .noodleTug || kind == .kickOff) && s.active.count == 4 ? [Array(s.active.prefix(2)), Array(s.active.suffix(2))] : nil
+        if kind == .rollingPin, let last = s.active.last { s.teams = [[last], s.active.dropLast()] }
         s.mini = MiniState(kind: kind, players: s.active, teams: s.teams, rng: &s.rng)
         startMinigamePlay(&s)
     }

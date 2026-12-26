@@ -161,19 +161,73 @@ final class PartyBoardBoardTests: XCTestCase {
         XCTAssertTrue(last.isSuperset(of: [.cup, .swap]))
     }
 
-    func testADuelNeverTiesAndMovesCrumbs() throws {
-        for seed in 1...20 as ClosedRange<UInt64> {
-            var t = Table(players: 3, seed: seed)
-            t.state.racers[t[1]]?.crumbs = 4
-            t.land(t[0], on: t.space(.duel))
-            XCTAssertEqual(t.state.ask?.options.map(\.player), [t[1], t[2]])
-            try t.pick(0, as: t[0])
-            let dice = try XCTUnwrap(t.view.note?.dice)
-            XCTAssertNotEqual(dice[0], dice[1])
-            let won = dice[0] > dice[1]
+    /// Two of three face up; the third has nothing to do with it.
+    private func duel() throws -> Table {
+        var t = Table(players: 3)
+        t.state.racers[t[1]]?.crumbs = 4
+        t.land(t[0], on: t.space(.duel))
+        XCTAssertEqual(t.state.ask?.options.map(\.player), [t[1], t[2]])
+        try t.pick(0, as: t[0])
+        XCTAssertEqual(t.state.phase, .duel)
+        XCTAssertEqual(t.view.duel, .init(challenger: t[0], rival: t[1], isLive: false, done: []))
+        XCTAssertEqual(StageShotKind.now(StageInput(t.view)), .pair(t[0], t[1]))
+        return t
+    }
+
+    func testTheFasterTapWinsADuel() throws {
+        for (mine, theirs, won) in [(300, 420, true), (510, 330, false)] {
+            var t = try duel()
+            XCTAssertTrue(t.advance(until: { $0.clock >= ($0.duel?.goAt ?? .infinity) }, limit: PB.duelWait.upperBound + 0.1))
+            XCTAssertEqual(t.view.duel?.isLive, true)
+            t.advance(0.6)
+            try t.send(.draw(mine), as: t[0])
+            XCTAssertEqual(t.state.phase, .duel, "the other's may be on its way")
+            try t.send(.draw(100), as: t[2])
+            try t.send(.draw(theirs), as: t[1])
+            XCTAssertEqual(t.state.phase, .event)
             XCTAssertEqual(t.state.racer(t[0]).crumbs, won ? 14 : 0)
             XCTAssertEqual(t.state.racer(t[1]).crumbs, won ? 0 : 14)
+            XCTAssertEqual(t.state.racer(t[won ? 0 : 1]).duelsWon, 1)
+            XCTAssertNil(t.view.duel)
         }
+    }
+
+    func testATapTooSoonLosesAndNobodyCanSayTheyWereFasterThanTheyWere() throws {
+        var t = try duel()
+        try t.send(.draw(nil), as: t[0])
+        XCTAssertEqual(t.state.note?.title, "{A} tapped too soon")
+        XCTAssertEqual(t.state.racer(t[0]).crumbs, 0)
+        t = try duel()
+        try t.send(.draw(250), as: t[1])
+        XCTAssertEqual(t.state.note?.title, "{B} tapped too soon", "no word yet, whatever the phone says")
+        t = try duel()
+        t.advance(until: { $0.clock >= ($0.duel?.goAt ?? .infinity) }, limit: 5)
+        t.advance(0.5)
+        try t.send(.draw(20), as: t[1])
+        XCTAssertEqual(t.state.note?.title, "{B} tapped too soon", "nobody is that quick")
+    }
+
+    func testADuelEndsWhoeverTaps() throws {
+        var t = try duel()
+        XCTAssertTrue(t.advance(until: { $0.phase == .event }, limit: PB.duelWait.upperBound + PB.duelWindow + 0.2))
+        XCTAssertEqual(t.state.note?.title, "Nobody tapped")
+        XCTAssertEqual(t.ids.map { t.state.racer($0).crumbs }, [10, 4, 10])
+        t = try duel()
+        t.advance(until: { $0.clock >= ($0.duel?.goAt ?? .infinity) }, limit: 5)
+        t.advance(0.4)
+        try t.send(.draw(350), as: t[1])
+        XCTAssertTrue(t.advance(until: { $0.phase == .event }, limit: PB.duelGrace + 0.1))
+        XCTAssertEqual(t.state.racer(t[1]).crumbs, 14)
+        // Either of them leaving ends it.
+        for k in 0...1 {
+            t = try duel()
+            t.leave(t[k])
+            XCTAssertNil(t.state.duel)
+            XCTAssertEqual(t.state.phase, .roll)
+        }
+        t = try duel()
+        t.leave(t[2])
+        XCTAssertEqual(t.state.phase, .duel)
     }
 
     func testEveryFortuneKeepsTheBooksStraight() {

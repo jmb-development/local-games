@@ -15,6 +15,7 @@ public struct StageInput: Equatable, Sendable {
     public var path: [Int]
     public var pathSeq: Int
     public var ask: PartyBoard.Ask?
+    public var duel: PartyBoard.DuelView?
     public var note: PartyBoard.Note?
     public var spoons: [Int]
     public var pots: [Int]?
@@ -33,6 +34,7 @@ public struct StageInput: Equatable, Sendable {
         path = view.path
         pathSeq = view.pathSeq
         ask = view.ask
+        duel = view.duel
         note = view.note
         spoons = view.spoons
         pots = view.pots
@@ -88,6 +90,8 @@ public enum StageShotKind: Equatable, Sendable {
             case .shop: return .meeting(me, stop(map.shops, at: here) ?? map[here ?? 0].position)
             case .thief: return .meeting(me, stop(map.thieves, at: here) ?? map[here ?? 0].position)
             }
+        case .duel:
+            return input.duel.map { .pair($0.challenger, $0.rival) } ?? .overview
         case .event:
             guard let note = input.note else { return input.turn.map { .close($0) } ?? .overview }
             switch note.moment {

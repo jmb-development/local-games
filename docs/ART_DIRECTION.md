@@ -538,7 +538,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   (`SpacePieces`). People are the shared toy figure in their own look, bigger than life so faces read. The camera takes
   the shot for the moment (`StageShotKind`) inside the part of the screen the HUD leaves free. Minigames (`ArenaScene`)
   happen on a plate, a pan, a baking tray, a biscuit and chopping boards in the same kitchen (`RoundScenery`: sardine-tin cars on cookie
-  wheels round a loaf, icing in everyone's colour, a pitch walled with breadsticks), upright, with the controls under the arena. The last
+  wheels round a loaf, icing in everyone's colour, a pitch walled with breadsticks, a rolling pin
+  someone balances on), upright, with the controls under the arena. The last
   one is a race up a party cake (`CakeScenery`), its steps, candles and cherries all food.
 - **Bumper Pan** (2D Canvas). Frying pan in `castIron`-dark #2E2D2C with a warmer rim highlight; heat shown as a
   terracotta-to-butter radial glow shrinking with the usable area; butter patch in `butter` at 0.6 with a soft sheen

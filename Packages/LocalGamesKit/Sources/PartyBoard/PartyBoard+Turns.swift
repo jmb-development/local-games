@@ -98,6 +98,10 @@ extension PartyBoard {
             guard state.phase == .miniPlay, state.mini?.kind.isRealtime == true else { return [] }
             return try miniInput(&state, .dash, from: player)
 
+        case let .draw(after):
+            state.racers[player]?.missed = 0
+            return draw(&state, player, after: after)
+
         case let .taps(n):
             guard state.phase == .miniPlay else {
                 // Just after the buzzer is normal; before GO is not.
@@ -135,6 +139,8 @@ extension PartyBoard {
             guard let me = state.turn, let ask = state.ask else { return endTurn(&state) }
             missedTimer(&state)
             return answer(&state, ask, idleAnswer(state, ask, for: me))
+        case .duel:
+            return settleDuel(&state)
         case .event:
             return afterEvent(&state)
         case .miniIntro:
@@ -176,10 +182,10 @@ extension PartyBoard {
 
     static func post(_ state: inout State, _ moment: Moment, by player: PlayerID?, other: PlayerID? = nil, _ title: String,
                      lines: [NoteLine] = [], tone: Tone = .neutral, crumbs: Int? = nil, item: Item? = nil,
-                     dice: [Int]? = nil, space: Int? = nil, swept: [PlayerID]? = nil) {
+                     space: Int? = nil, swept: [PlayerID]? = nil) {
         state.noteSeq += 1
         state.note = Note(seq: state.noteSeq, moment: moment, player: player, other: other, title: title, lines: lines,
-                          tone: tone, crumbs: crumbs, item: item, dice: dice, space: space, swept: swept)
+                          tone: tone, crumbs: crumbs, item: item, space: space, swept: swept)
     }
 
     static func afterEvent(_ state: inout State) -> [GameEffect] {
@@ -440,6 +446,9 @@ extension PartyBoard {
             return []
         }
         switch state.phase {
+        case .duel where state.duel.map { $0.challenger == player || $0.rival == player } == true:
+            state.duel = nil
+            return endTurn(&state)
         case .roll, .rolling, .moving, .ask, .event:
             if state.turn == player {
                 return state.phase == .event && state.next == .nextTurn ? nextTurn(&state) : endTurn(&state)
@@ -455,7 +464,7 @@ extension PartyBoard {
         case .miniPlay:
             if state.mini?.game.isFinished(elapsed: state.clock - state.miniStart) == true { return endMinigame(&state) }
             return []
-        case .opening, .miniIntro, .miniResults, .rush, .finale, .finished:
+        case .duel, .opening, .miniIntro, .miniResults, .rush, .finale, .finished:
             return []
         }
     }

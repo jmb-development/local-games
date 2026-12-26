@@ -231,6 +231,111 @@ final class PartyBoardRoundsTests: XCTestCase {
         XCTAssertTrue(u.advance(until: { $0.phase == .miniResults }, limit: 1))
     }
 
+    // MARK: Rolling Pin
+
+    private func pin(_ body: (inout RollingPin) -> Void = { _ in }) -> Table {
+        var t = Table(players: 4)
+        t.state.teams = [[t[2]], [t[0], t[1], t[3]]]
+        t.state.turn = nil
+        PB.begin(.rollingPin, &t.state, intro: 0.1)
+        PB.startMinigamePlay(&t.state)
+        if case var .rollingPin(g)? = t.state.mini {
+            // Out of the way until a test says otherwise.
+            for (k, id) in g.runners.enumerated() { g.bodies[id]?.p = Vec2(-60, Double(k) * 30 - 30) }
+            g.pin.p.x = 20
+            body(&g)
+            t.state.mini = .rollingPin(g)
+        }
+        return t
+    }
+
+    func testTheOneAloneIsOnThePinAndItRollsToTheOtherEnd() throws {
+        var t = pin()
+        XCTAssertEqual(t.game(RollingPin.self)?.solo, t[2])
+        try t.send(.stick(x: 1, y: 1, seq: 1), as: t[2])
+        t.advance(0.6)
+        let slid = try XCTUnwrap(t.game(RollingPin.self)?.pin.p)
+        XCTAssertEqual(slid, Vec2(RollingPin.halfWidth - RollingPin.halfSpan, RollingPin.line))
+        try t.send(.dash, as: t[2])
+        XCTAssertEqual(t.game(RollingPin.self)?.move, .shivering, "a warning first")
+        t.advance(RollingPin.windup + 0.1)
+        XCTAssertEqual(t.game(RollingPin.self)?.move, .rolling)
+        t.advance(1.3)
+        XCTAssertEqual(t.game(RollingPin.self)?.move, .lying)
+        XCTAssertEqual(t.game(RollingPin.self)?.pin.p.y, -RollingPin.line)
+        XCTAssertEqual(t.game(RollingPin.self)?.flattened, 0, "all of them stood clear")
+        // Left alone it goes by itself.
+        t.advance(RollingPin.patience + RollingPin.windup + 0.1)
+        XCTAssertEqual(t.game(RollingPin.self)?.move, .rolling)
+    }
+
+    func testUnderThePinYouLoseAHeartUnlessYouHop() throws {
+        for hops in [false, true] {
+            var t = pin { g in
+                g.bodies[g.runners[0]]?.p = Vec2(20, 0)
+                g.move = .rolling
+                g.pin.p.y = 40
+            }
+            t.advance(0.05)
+            if hops { try t.send(.dash, as: t[0]) }
+            t.advance(0.45)
+            XCTAssertEqual(t.game(RollingPin.self)?.hearts[t[0]], RollingPin.startHearts(runners: 3) - (hops ? 0 : 1))
+            XCTAssertEqual(t.view.mini?.view.flatMap(MiniFrame.init)?.body(t[0])?.down, !hops)
+        }
+    }
+
+    func testEitherSideCanWinAndRunnersShareIt() {
+        var t = pin { g in for id in g.runners.dropLast() { g.hearts[id] = 0; g.outAt[id] = 1 } }
+        XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 30))
+        XCTAssertEqual(t.state.miniResults.filter { $0.place == 1 }.count, 3, "one heart left is enough for all of them")
+        t = pin { g in for id in g.runners { g.hearts[id] = 0; g.outAt[id] = 1 } }
+        XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 1))
+        XCTAssertEqual(t.state.miniResults.filter { $0.place == 1 }.map(\.player), [t[2]])
+        // Whoever is on the pin leaving ends it, for the runners.
+        t = pin()
+        t.leave(t[2])
+        XCTAssertTrue(t.advance(until: { $0.phase == .miniResults }, limit: 1))
+        XCTAssertEqual(t.state.miniResults.map(\.place), [1, 1, 1])
+    }
+
+    func testOneAgainstEveryoneComesFromTheSpacesAndNotTwiceRunning() {
+        var solos = 0
+        for seed in 1...40 as ClosedRange<UInt64> {
+            var t = Table(players: 4, seed: seed)
+            for (k, id) in t.ids.enumerated() { t.state.racers[id]?.side = k == 1 ? .red : .blue }
+            _ = PB.startMinigame(&t.state)
+            guard t.state.mini?.kind == .rollingPin else { continue }
+            solos += 1
+            XCTAssertEqual(t.state.teams?.first, [t[1]])
+            XCTAssertEqual(t.game(RollingPin.self)?.solo, t[1])
+            _ = PB.startMinigame(&t.state)
+            XCTAssertNotEqual(t.state.mini?.kind, .rollingPin)
+        }
+        XCTAssertTrue((8...32).contains(solos), "\(solos)")
+        var two = Table(players: 2)
+        two.state.racers[two[0]]?.side = .red
+        XCTAssertNil(PB.drawSolo(&two.state))
+    }
+
+    /// On the pin, my thumb slides it at once and only sideways, and it rolls when the host says.
+    func testMyPinSlidesAtOnceAndRollsWithTheHost() {
+        let me = PlayerID("me")
+        var motion = MiniMotion(.rollingPin)
+        motion.isSolo = true
+        func frame(_ y: Double, rolling: Bool) -> MiniFrame {
+            MiniFrame(bodies: [.init(id: me, p: Vec2(0, y), dashing: rolling)], things: [.init(id: 0, p: Vec2(0, y))])
+        }
+        for k in 0..<8 { motion.insert(frame(RollingPin.line, rolling: false), tick: k, at: Double(k) * 0.05) }
+        var p = Vec2.zero
+        for k in 0..<12 { p = motion.frame(at: 0.36 + Double(k) * 0.016, dt: 0.016, me: me, stick: Vec2(1, -1))?.things[0].p ?? p }
+        XCTAssertGreaterThan(p.x, 4)
+        XCTAssertEqual(p.y, RollingPin.line, accuracy: 0.01)
+        for k in 8..<16 { motion.insert(frame(RollingPin.line - Double(k - 7) * 8, rolling: true), tick: k, at: Double(k) * 0.05) }
+        for k in 0..<10 { p = motion.frame(at: 0.76 + Double(k) * 0.004, dt: 0.004, me: me, stick: Vec2(1, 0))?.things[0].p ?? p }
+        XCTAssertEqual(p.x, 0, accuracy: 0.5)
+        XCTAssertLessThan(p.y, RollingPin.line - 30)
+    }
+
     /// My tin is held on the tray here by the host's own rule, and the tomato is drawn where it is now.
     func testMyPhoneGoesByTheSameRules() {
         let me = PlayerID("me")

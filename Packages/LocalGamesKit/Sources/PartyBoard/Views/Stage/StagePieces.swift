@@ -14,7 +14,7 @@ struct StagePerson {
     static let lookUp: Float = 0.3
 
     /// What someone is doing, when it isn't walking.
-    enum Mood: Equatable { case standing, cheering, sulking, thinking }
+    enum Mood: Equatable { case standing, cheering, sulking, thinking, ready }
 
     let root = Entity()
     /// The person, stretched and squashed about their feet.
@@ -159,6 +159,13 @@ struct StagePerson {
                 drive.crouch = 0.25
                 drive.lean = 0.3
                 drive.look = Float(sin(time * 2.6)) * 0.3
+            case .ready:
+                // Crouched, hands out, waiting for the word.
+                drive.crouch = 0.75
+                drive.lean = 0.22
+                drive.glove = [1.0, 3.3, -1.2]
+                drive.hand = [1.0, 3.3, 1.2]
+                drive.twist = Float(sin(time * 5 + phase)) * 0.05
             case .thinking:
                 drive.hand = [0.95, 3.75, 0.35]
                 drive.look = Float(sin(time * 1.3)) * 0.3
@@ -202,6 +209,10 @@ struct StagePerson {
         /// In their tin (`ride`): leaning this far into a bend (radians), going fast, or home and waving.
         case driving(lean: Double, isBoosted: Bool, isHome: Bool)
         case spinning
+        /// Rolled over: flat on the dough for a moment.
+        case flattened
+        /// On top of the rolling pin, feet going when it does.
+        case balancing(isRolling: Bool)
         /// Pulling on a rope, leaning back this hard (0…1): with the rope on their left or right.
         case pulling(Double, ropeLeft: Bool)
         /// Off the edge or out of hearts, since this long.
@@ -223,7 +234,7 @@ struct StagePerson {
         stride += speed * dt * 0.52
         drive.run = Float(min(speed / 16, 1))
         drive.stride = Float(stride)
-        var isShown = true, roll = 0.0
+        var isShown = true, roll = 0.0, height = 1.0
         switch going {
         case .running: lean = min(speed / 31, 1) * 0.12
         case .ramming:
@@ -262,6 +273,20 @@ struct StagePerson {
             drive.hand = isHome ? [0.35, 4.9 + 0.6 * Float(sin(time * 9)), 1.0] : [1.5, 2.7, 0.7]
             lean = isBoosted ? -0.2 : 0
             roll = tilt
+        case .flattened:
+            height = 0.16
+            turnTo = facing
+            drive.run = 0
+            drive.glove = [0.2, 4.6, -2]
+            drive.hand = [0.2, 4.6, 2]
+        case let .balancing(isRolling):
+            turnTo = facing
+            drive.run = isRolling ? 1 : 0.25
+            if isRolling { drive.stride = Float(time * 26) }
+            drive.glove = [0.4, 4.3, -2]
+            drive.hand = [0.4, 4.3, 2]
+            lean = isRolling ? 0.14 : 0
+            roll = sin(time * 3.1) * 0.07
         case .spinning:
             drive.run = 0
             drive.crouch = 1.2
@@ -304,7 +329,7 @@ struct StagePerson {
             ring.isEnabled = isHere
             shadow.isEnabled = isHere
         }
-        draw(drive, at: time, dt: dt, turnTo: turnTo, lean: lean, roll: roll, lookUp: lookUp, isMarked: isMe)
+        draw(drive, at: time, dt: dt, turnTo: turnTo, height: height, lean: lean, roll: roll, lookUp: lookUp, isMarked: isMe)
     }
 
     /// Sits them in `tin`, which goes where they go.
