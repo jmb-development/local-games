@@ -490,7 +490,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   happen on a plate, a pan, a baking tray, a biscuit and chopping boards in the same kitchen (`RoundScenery`: sardine-tin cars on cookie
   wheels round a loaf, icing in everyone's colour, a pitch walled with breadsticks, a rolling pin
   someone balances on), upright, with the controls under the arena. The last
-  one is a race up a party cake (`CakeScenery`), its steps, candles and cherries all food.
+  one is a race up a party cake (`CakeScenery`), its steps, candles and cherries all food. The board and the arenas take
+  turns in one 3D view (`PartyStage`), changing over behind a cover: two at once is hundreds of megabytes on an iPad.
 - **Bumper Pan** (2D Canvas). Frying pan in `castIron`-dark #2E2D2C with a warmer rim highlight; heat shown as a
   terracotta-to-butter radial glow shrinking with the usable area; butter patch in `butter` at 0.6 with a soft sheen
   line. Pucks are `toyFill` discs in player bright with a deep rim and the avatar; cast iron pickup dark matte, jelly
