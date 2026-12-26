@@ -90,10 +90,8 @@ struct MemoryMatchView: View {
             inFlight = []
         }
         .onAppear { loadBest() }
-        .onChange(of: MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo).isMyTurn,
-                  initial: true) { _, mine in
-            hints?.cue(GameHintCatalog.ID.flip, mine)
-        }
+        .cuesHint(GameHintCatalog.ID.flip,
+                  when: MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo).isMyTurn)
         // Learn: a pair of my own (each new one; the step only counts one found after it shows).
         .onChange(of: view.lastEvent) { _, event in
             if MemoryMatchPresentation.isPair(event, by: context.me) {
@@ -112,6 +110,8 @@ struct MemoryMatchView: View {
                            tint: myTint, systemImage: banner.systemImage, tapsWhenMine: !context.isSolo)
             eventLine(view)
                 .frame(maxWidth: ScreenLayout.readableWidth) // iPad: not one line across 1000 pt
+                // Not over the turn line above it, or the cards.
+                .firstHintRow(GameHintCatalog.ID.flip)
             if DeviceKind.current == .pad {
                 // iPad: the cards stop at `maxCardSide`, so the towel hugs the grid (plus its usual margin) in the
                 // middle of the space instead of stretching across it (`towelSize`).
@@ -130,10 +130,10 @@ struct MemoryMatchView: View {
                 // The wooden table still fills the space; only the towel hugs the cards.
                 .background { MemoryTableTop(towel: false) }
                 // Learn's coach card stands on top of the table, over the players and the turn line.
-                .gameHintSlot(.above)
+                .lessonHintSlot(.above)
             } else {
                 towelGrid(view)
-                    .gameHintSlot(.above)
+                    .lessonHintSlot(.above)
             }
         }
         .padding(.horizontal, AppTheme.Spacing.xs)

@@ -282,12 +282,15 @@ struct RevealStage: View {
     let context: GameViewContext<WhoSaidIt>
     /// This reveal's view, handed in rather than read from `context`, so a card on its way out keeps its own words.
     let view: WhoSaidIt.PublicView
+    /// Brings the last lines up when the reveal is longer than the screen.
+    let scroll: ScrollViewProxy
     /// The writer is on screen: the points may show.
     let onWriterShown: () -> Void
     /// 0: picks landing, 1: writer shown, 2: talk.
     @State private var step = 0
     @State private var confettiSeed: UInt64 = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.m) {
@@ -331,7 +334,15 @@ struct RevealStage: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .transition(.opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)))
+                    .id(talkID)
                 }
+            }
+        }
+        // Who wrote it and what to talk about come last: many players or large text push them under Next.
+        .onChange(of: step >= 2, initial: true) { _, talking in
+            guard talking else { return }
+            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion)) {
+                scroll.scrollTo(talkID, anchor: .bottom)
             }
         }
         .overlay {
@@ -372,10 +383,15 @@ struct RevealStage: View {
         }
     }
 
+    private var talkID: String { "talk-\(view.phaseSerial)" }
+
     /// Every player still in the game, with the picks they got.
     private func tally(_ reveal: WhoSaidIt.Reveal, view: WhoSaidIt.PublicView) -> some View {
         let picks = WhoSaidIt.picks(reveal, candidates: context.players.map(\.id).filter { view.active.contains($0) })
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: AppTheme.Spacing.xs)], spacing: AppTheme.Spacing.s) {
+        let columns = WhoSaidIt.tallyColumns(players: picks.count, largeText: textSize.isAccessibilitySize)
+            .map { Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.xs), count: $0) }
+            ?? [GridItem(.adaptive(minimum: 92), spacing: AppTheme.Spacing.xs)]
+        return LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
             ForEach(picks, id: \.player) { entry in
                 if let player = context.player(entry.player) {
                     TallyTile(player: player, pickers: entry.pickedBy.compactMap { context.player($0) },

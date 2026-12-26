@@ -16,7 +16,7 @@ screen blind: look before and after.
 
    They are plain JPEGs named `<device>-<screen>.jpg`, like `iphone-racing-race.jpg`. An agent opens one with its file
    reading tool.
-2. **Change it, test it, and open a pull request.** The **Screens** run takes about half an hour once GitHub has a Mac
+2. **Change it, test it, and open a pull request.** The **Screens** run takes about an hour once GitHub has a Mac
    free. Don't sit and wait for it.
 3. **Get the pull request's pictures** and compare the same file names, on the iPhone and the iPad:
 
@@ -37,7 +37,21 @@ gh api -X POST repos/jmb-development/local-games/actions/workflows/screens.yml/d
   -f ref=<your branch> -f 'inputs[screens]=racing|home'
 ```
 
-On a Mac, take them yourself: build the app for the simulator in Debug, then
+## When the simulator stops the app
+
+CI's simulators now and then stop an app that draws 3D: the simulator's graphics driver (`MTLSimDriver`, "ended by
+METAL") loses the process it draws in, because the Mac's graphics stop taking its work. None of that is on a phone. The
+run restarts the simulator, takes that screen again, up to twice, and leaves a `NOTE`. Any other crash is a `PROBLEM`,
+and so is a third stop in a row. The run's log has every crash report in short, and how much memory the app used for
+each picture.
+
+To see how much memory whole matches use, run it with the pattern `measure` (or `measure-racing`). It takes no pictures. A
+simulator draws in a process beside the app, so an app's memory on a phone is about the app's plus what the graphics grew
+by. Xcode's memory gauge with the app on a phone is the real number.
+
+## On a Mac
+
+Build the app for the simulator in Debug, then
 `scripts/ci-screenshots.sh <path to LocalGames.app> <folder> iphone 'racing|home'`.
 
 ## What a picture can't tell you
