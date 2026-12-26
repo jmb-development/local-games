@@ -26,7 +26,7 @@ public struct PlayerAvatarView: View {
     /// The view content.
     public var body: some View {
         let ring = AppTheme.Accent.butter
-        AvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex)
+        AvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex, isLarge: size > 70)
             .frame(width: size, height: size)
             .overlay {
                 if isHighlighted {
