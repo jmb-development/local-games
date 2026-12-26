@@ -40,6 +40,8 @@ public struct TinyPersonKit: Hashable, Sendable {
     func person(_ look: AvatarLook) -> TinyPerson.Person {
         TinyPerson.Person(look, teamCap: isTeam, band: band, mark: mark, isSeated: isSeated)
     }
-    /// Their colours in a 3D scene.
-    func colours(_ look: AvatarLook) -> TinyPaint.Colours { .person(look, paint: shirt, team: isTeam, inScene: true) }
+    /// Their colours in a 3D scene, or for a drawn picture of them.
+    public func colours(_ look: AvatarLook, inScene: Bool = true) -> TinyPaint.Colours {
+        .person(look, paint: shirt, team: isTeam, inScene: inScene)
+    }
 }

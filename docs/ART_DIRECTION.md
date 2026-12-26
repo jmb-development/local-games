@@ -479,8 +479,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   scene units to the cap) with Kickabout's own poses: a kick that swings through, the poke tackle with a foot jabbed
   out, the slide feet first along the board, the dive, dizzy arms out. Goal: the basket billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
   `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
-- **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
-  drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk
+- **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets are drawn
+  with `toyFill`; players are pictures of the tiny people from the side (`TinySpriteSheet`). Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk
   rarity uses tiers of ink/terracotta/butter, not new hues.
 - **Placemat Party** (3D, `PartyBoard/Views/Stage`; shots in `Stage/StageCamera.swift`). A giant kitchen the players are
   tiny in, never a printed board: each map (`Maps/BoardMap+<Name>.swift`) is a place with real things to walk over and

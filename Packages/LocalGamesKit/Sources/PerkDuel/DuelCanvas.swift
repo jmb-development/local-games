@@ -9,7 +9,7 @@ import RealtimeKit
 // parallax), the static pieces (one bitmap), splats, moving pieces (sprites), hazards and perk objects, contact
 // shadows, figures, the counter's front lip over their feet, peas and pops, my aim arc; then health bars, ammo
 // pips and name tags in screen points so they stay crisp. Everything that can be built once is: bitmaps on a
-// background queue when the map changes, blob paths, gradients, avatar and name symbols. The renderer keeps
+// background queue when the map changes, blob paths, gradients, name symbols and everyone's pictures. The renderer keeps
 // only small per-seat numbers between frames (landing times, roll starts, pop ages) in fixed arrays.
 
 /// The arena: map, fighters, peas, splats. Fills the space it is given, edge to edge.
@@ -49,16 +49,8 @@ struct DuelArenaView: View {
                               safe: safeInsets, detail: detail, reduceMotion: reduceMotion)
             } symbols: {
                 ForEach(players) { player in
-                    // The character's head and face, without the portrait's disc (the fighters clip its shoulders).
-                    FlatAvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex, showsDisc: false)
-                        .frame(width: DuelRenderer.headSymbolSize, height: DuelRenderer.headSymbolSize)
-                        .tag(DuelSymbol.head(player.id))
                     DuelNameTag(name: player.name)
                         .tag(DuelSymbol.name(player.id))
-                    Image(systemName: PlayerTint.markSymbol(forIndex: player.colorIndex))
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(DuelInk.chalk)
-                        .tag(DuelSymbol.mark(player.id))
                 }
             }
         }
@@ -67,15 +59,35 @@ struct DuelArenaView: View {
             renderer.prepare(view: client.latest, detail: detail)
         }
         .onDisappear { DuelAssets.shared.arenaDisappeared(renderer) }
+        .task(id: players) {
+            // Everyone's pictures, made while the round counts in: mine first, then the others two at a time.
+            let todo = players.filter { renderer.dressed[$0.id] != $0 }
+            await dress(todo.filter { $0.id == me })
+            let others = todo.filter { $0.id != me }
+            for start in stride(from: 0, to: others.count, by: 2) {
+                await dress(Array(others[start..<min(start + 2, others.count)]))
+            }
+        }
         .accessibilityLabel(Text("Arena"))
+    }
+
+    /// Makes the pictures of `some`, all at the same time.
+    private func dress(_ some: [PlayerInfo]) async {
+        let making = some.map { player in
+            (player, Task { await TinySpriteSheet.make(player.displayLook, kit: .player(player, isBright: true), scale: 30) })
+        }
+        for (player, sheet) in making {
+            let sheet = await sheet.value
+            if Task.isCancelled { return }
+            renderer.sheets[player.id] = sheet
+            renderer.dressed[player.id] = player
+        }
     }
 }
 
 /// Canvas symbol tags.
 enum DuelSymbol: Hashable {
-    case head(PlayerID)
     case name(PlayerID)
-    case mark(PlayerID)
 }
 
 /// A rival's name as a chalk pill (a canvas symbol, laid out once).
@@ -123,21 +135,7 @@ enum DuelInk {
     /// Player colours by palette index: bright (fills) and deep (edges, bars). Fixed shades.
     static let bright: [Color] = (0..<PlayerPalette.count).map { Color(paletteIndex: $0) }
     static let deep: [Color] = (0..<PlayerPalette.count).map { Color(buttonPaletteIndex: $0) }
-    /// The characters' skin tones, as the 3D figures and the portrait paint them (`ToyFigurePalette.person`).
-    static let skins: [Color] = (0..<AvatarLook.skinCount).map { i in
-        var look = AvatarLook()
-        look[.skin] = i
-        return ToyFigurePalette(key: "duel", paint: KitchenPalette.chalk, deep: KitchenPalette.chalk).person(look).skin.color
-    }
     static let brightHex: [HexColor] = (0..<PlayerPalette.count).map { PlayerTint(index: $0).hex }
-    /// The lacquered body of a figure: light top-left to deep bottom-right, per palette index.
-    static let lacquer: [Gradient] = (0..<PlayerPalette.count).map { i in
-        let b = brightHex[i]
-        let d = HexColor(PlayerTint.deepHex[i % PlayerTint.deepHex.count])
-        return Gradient(stops: [.init(color: b.mixed(with: KitchenPalette.chalk, amount: 0.35).color, location: 0),
-                                .init(color: b.color, location: 0.45),
-                                .init(color: d.color, location: 1)])
-    }
     /// A pea as a glossy bead, per palette index.
     static let bead: [Gradient] = (0..<PlayerPalette.count).map { i in
         let b = brightHex[i]
@@ -163,9 +161,6 @@ enum DuelInk {
 /// clocks, pop and splat ages, and the bitmaps for the current map. Touched only from the canvas's drawing on
 /// the main thread.
 final class DuelRenderer {
-    /// The fighters' heads are drawn 22.6 u across (`headRect`): about 34 to 45 pt at the arena's zooms, so the
-    /// symbol is laid out a little larger and drawn down.
-    static let headSymbolSize: CGFloat = 48
     static let seats = 16
 
     /// The timeline tick this frame is drawn for (see `DuelArenaView`).
@@ -204,10 +199,11 @@ final class DuelRenderer {
     var flickAt = [Double](repeating: -10, count: DuelRenderer.seats)
     /// Palette index of each seat this frame (-1 = nobody).
     var paletteOfSeat = [Int](repeating: -1, count: DuelRenderer.seats)
-    /// Each seat's character's skin tone (`AvatarLook.skin`), for the hands.
-    var skinOfSeat = [Int](repeating: 0, count: DuelRenderer.seats)
-    /// Computer players' generated looks' skin tones, worked out once (`PlayerInfo.displayLook` builds the look).
-    var generatedSkin: [PlayerID: Int] = [:]
+    /// The way each seat faces (1 right, -1 left, 0 not known yet).
+    var sideOfSeat = [Double](repeating: 0, count: DuelRenderer.seats)
+    /// Everyone's pictures, and who they were when they were drawn.
+    var sheets: [PlayerID: TinySpriteSheet] = [:]
+    var dressed: [PlayerID: PlayerInfo] = [:]
 
     // Pops and splats.
     var popKeys: [Int] = []
@@ -375,21 +371,11 @@ final class DuelRenderer {
             let seat = view.seatList[k]
             guard seat >= 0, seat < DuelRenderer.seats else { continue }
             var palette = seat
-            var skin = 0
             for p in players where p.id == f.id {
                 palette = p.colorIndex
-                if let look = p.look {
-                    skin = look.skin
-                } else if let known = generatedSkin[p.id] {
-                    skin = known
-                } else {
-                    skin = p.displayLook.skin
-                    generatedSkin[p.id] = skin
-                }
                 break
             }
             paletteOfSeat[seat] = palette
-            skinOfSeat[seat] = min(max(skin, 0), DuelInk.skins.count - 1)
             // My own figure moves by the prediction, so its landings and rolls are read from the predicted body.
             let body = seat == mySeat ? myBody : nil
             let grounded = body?.grounded ?? f.isGrounded
