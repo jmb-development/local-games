@@ -103,7 +103,7 @@ extension ToyFigure {
     /// The drive for a batter on either side, from the pose worked out for a right-handed batter (`righty`, the
     /// pose `SpoonBallSwing.pose(...left:)` mirrors for a left-handed one): a left-handed batter's is the same
     /// drive, drawn mirrored (`Drive.mirrored`), so the lead hand (the right) is the bottom one on the handle.
-    /// `torso`: the batter's own torso (`ToyFigure.Person.torso`: a stocky build, a round middle, broad
+    /// `torso`: the batter's own torso (`ToyFigure.torso(_:)`: a stocky build, a round middle, broad
     /// shoulders), so the arms clear the body that is drawn; nil, the plain figure's.
     public static func batting(_ righty: SpoonBallSwing.Pose, left: Bool,
                                torso: Torso? = nil) -> Drive {

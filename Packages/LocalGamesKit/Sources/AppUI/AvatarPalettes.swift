@@ -1,10 +1,12 @@
 import Foundation
 import GameCore
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 
-/// The avatar's skin, hair and shirt colors as (red, green, blue) in 0...1, shared by the 2D painter
-/// (`AvatarPainter`), the builder's swatches and the 3D figure's palette (`ToyFigurePalette.person`). Counts match
-/// `AvatarLook.skinCount`, `hairColorCount` and `shirtColorCount`. Platform-free, so the 3D palette is checked on
-/// Linux.
+/// The avatar's skin, hair and shirt colors as (red, green, blue) in 0...1, shared by the builder's swatches,
+/// the portraits and the 3D people (`TinyPaint.Colours.person`). Counts match `AvatarLook.skinCount`, `hairColorCount`
+/// and `shirtColorCount`. Platform-free, so the people's colours are checked on Linux.
 enum AvatarPalettes {
     typealias RGB = (r: Double, g: Double, b: Double)
 
@@ -41,7 +43,7 @@ enum AvatarPalettes {
     /// A coloured shoe's sole and toe: a warm off-white.
     static let soleRGB: RGB = (0.95, 0.92, 0.85)
 
-    /// The shirt colour a look's own hat is in, as the 2D portrait paints it: the cap five along from the shirt,
+    /// The shirt colour a look's own hat is in, the cap five along from the shirt,
     /// the beanie three.
     static func hatIndex(_ look: AvatarLook) -> Int { (look.shirt + (look.hair == 8 ? 3 : 5)) % shirtRGB.count }
 
@@ -50,3 +52,11 @@ enum AvatarPalettes {
     static func hair(_ i: Int) -> HexColor { hex(hairRGB[min(max(i, 0), hairRGB.count - 1)]) }
     static func shirt(_ i: Int) -> HexColor { hex(shirtRGB[min(max(i, 0), shirtRGB.count - 1)]) }
 }
+
+#if canImport(SwiftUI)
+extension AvatarPalettes {
+    static var skins: [Color] { skinRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
+    static var hairColors: [Color] { hairRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
+    static var shirts: [Color] { shirtRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
+}
+#endif

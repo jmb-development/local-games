@@ -44,18 +44,6 @@ public enum KickaboutFigure {
         return TinyPersonKit(shirt: style.bright, isTeam: true, band: style.hasCreamBand)
     }
 
-    /// Mint (team 0) plain, Mustard (team 1) with the cream band round the chest (`TeamStyle.hasCreamBand`: a cue
-    /// that is not colour); both in a team cap, whose brim shows from the camera which way a player faces.
-    public static func outfit(team: Int) -> ToyFigure.Outfit {
-        ToyFigure.Outfit(cap: true, band: TeamColor.kickabout[min(max(team, 0), 1)].hasCreamBand, mitt: nil)
-    }
-
-    /// A team's palette: its bright and deep (`TeamColor.kickabout`), the rest the kit's.
-    public static func palette(team: Int) -> ToyFigurePalette {
-        let t = min(max(team, 0), 1)
-        return ToyFigurePalette(key: "kickabout-figure-" + String(t), team: TeamColor.kickabout[t])
-    }
-
     /// Who the four figurines are: a player's own character on the figurine they start on (seat order: alternate
     /// teams, two a team, as `Football.initialState` hands them out), and on the rest teammates generated from the
     /// team and who is on it (`AvatarLook.lineup`), the same on every phone.

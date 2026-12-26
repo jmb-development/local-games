@@ -17,8 +17,6 @@ struct HomeView: View {
     /// What to do once a sheet has finished dismissing (presenting a cover mid-dismissal can fail).
     @State private var afterDetail: (() -> Void)?
     @State private var editingProfile = false
-    /// DEBUG only (`-LGDebugScreen lineup`): the generated characters side by side, for judging them.
-    @State private var debugLineup = false
     #if DEBUG
     /// DEBUG only (`-LGDebugScreen tiny-people` and its other pages): the tiny people by themselves.
     @State private var debugTinyPeople: TinyPeopleSheet.Page?
@@ -146,7 +144,6 @@ struct HomeView: View {
         }
         .sheet(isPresented: $editingProfile) { ProfileEditorSheet(model: model) }
         #if DEBUG
-        .fullScreenCover(isPresented: $debugLineup) { AvatarLineupSheet(own: model.profile.look) }
         .fullScreenCover(item: $debugTinyPeople) { TinyPeopleSheet(page: $0) }
         #endif
         // Skip, Done, Let's play or a swipe down all count as seen; the name sheet follows when it's waiting.
@@ -200,8 +197,8 @@ struct HomeView: View {
     #if DEBUG
     /// DEBUG only, for screenshots: `-LGDebugScreen <screen>` opens that screen at launch (docs/SCREENSHOTS.md). Home's
     /// own are `home`, `host`, `join`, `detail`, `computer` (both with `:<game>`, or the first game that offers it), `profile`,
-    /// `welcome`, `intro`, `lineup` and `tiny-people`, `tiny-hair`, `tiny-poses` and `tiny-tones`; `DebugScreens` has the ones that start a session. A screen or game it can't
-    /// open is a crash, so CI's pictures fail instead of showing Home.
+    /// `welcome`, `intro` and `tiny-people`, `tiny-hair`, `tiny-poses` and `tiny-tones`; `DebugScreens` has the ones that
+    /// start a session. A screen or game it can't open is a crash, so CI's pictures fail instead of showing Home.
     private func openDebugScreen() {
         guard let screen = DebugScreens.requested else { return }
         let parts = screen.split(separator: ":").map(String.init)
@@ -216,7 +213,6 @@ struct HomeView: View {
         case "profile": editingProfile = true
         case "welcome": welcoming = true
         case "intro": showingIntro = true
-        case "lineup": debugLineup = true
         case "tiny-people", "tiny-hair", "tiny-poses", "tiny-tones": debugTinyPeople = TinyPeopleSheet.Page(rawValue: screen)
         default:
             if !DebugScreens.open(screen, in: model, ready: { if DebugScreens.variant == nil { DebugScreens.markReady() } }) {
