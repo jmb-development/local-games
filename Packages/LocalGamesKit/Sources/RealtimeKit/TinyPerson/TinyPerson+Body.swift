@@ -95,14 +95,24 @@ extension TinyPerson {
             ? [-0.30, -0.18, -0.06, 0.06, 0.20, 0.36, 0.54, 0.72, 0.86, 0.98, 1.08, 1.17]
             : [-0.30, -0.12, 0.06, 0.26, 0.50, 0.74, 0.92, 1.06, 1.16]
         let girth: (Float) -> Float = { y in 0.70 + (0.46 - 0.70) * min(max(y / 1.0, 0), 1) }
+        let armpit: Float = person.look.shape == 2 ? 0.14 : 0.03
         let rings = heights.map { h -> TinyMesh.Ring in
             let y = h > 0.5 ? h + person.lift * 0.5 : h
-            return TinyMesh.Ring(c: chest + P(0, y, 0), u: X, v: Z, r: SIMD2(girth(h) * 0.86, girth(h) * 1.0) * b, grow: 0.30)
+            // Under the arms it stays in, or a raised arm would leave the shoulder's underside standing out.
+            return TinyMesh.Ring(c: chest + P(0, y, 0), u: X, v: Z, r: SIMD2(girth(h) * 0.86, girth(h) * 1.0) * b,
+                                 grow: (0.6...0.85).contains(h) ? armpit : 0.30)
         }
         let trunk: TinyField.Field = { f.trunk($0 - chest) }
         // Its hem stays with the hips, so a lean or a turn of the chest never lifts it off the jeans.
         let onHips = TinyMesh.Bind(a: .chest, b: .hips) { 0.15 + 0.85 * TinyField.ease(-0.25, 0.40, $0.y - chest.y) }
         m.loft(rings, sides: detail(28, 18), .shirt, onHips, field: trunk, shading: f.shirt, capEnd: true)
+        for (k, h) in heights.enumerated() where (0.45...0.85).contains(h) {
+            for i in (k * detail(28, 18))..<((k + 1) * detail(28, 18)) {
+                let out = m.positions[i] - rings[k].c
+                m.normals[i] = simd_normalize(m.normals[i] * P(1, 0.3, 1) + simd_normalize(out))
+            }
+        }
+        m.face()
 
         // The ribbed band at the hem.
         let hem = detail(80, 18)
@@ -128,7 +138,7 @@ extension TinyPerson {
             jeans(&m, f, detail)
             for side in [ToyFigure.Side.left, .right] { foot(&m, f, side, detail) }
         }
-        if person.band { chestBand(&m, trunk, chest, detail) }
+        if person.band { chestBand(&m, trunk, chest, most: { d in simd_length(d * P(0.86, 0, 1)) * girth(0.7) * b + armpit }, detail) }
         if let mark = person.mark { chestMark(&m, trunk, chest, mark, detail) }
         m.shade(by: f.everything, face: { _ in .zero })
         return m
@@ -145,28 +155,35 @@ extension TinyPerson {
         let along = { (d: Float) in upper.point([0, -d, 0]) }
         // The sleeve: a round shoulder inside the shirt's, turning with the arm, so it closes over in every pose.
         let hang = TinyMesh.Bind(a: .upper(side), b: .chest) {
-            0.5 + 0.5 * TinyField.ease(-0.05, 0.30, simd_dot($0 - upper.position, along(1) - upper.position))
+            0.88 + 0.12 * TinyField.ease(-0.05, 0.30, simd_dot($0 - upper.position, along(1) - upper.position))
         }
-        let end = upperArm * 0.90, round = 0.27 * b, first = m.positions.count
-        let size = { (d: Float) in round + (0.345 * b - round) * TinyField.ease(0, end, d) }
+        let end = upperArm * 0.80, round = 0.27 * b, first = m.positions.count
+        let size = { (d: Float) in round + (0.335 * b - round) * TinyField.ease(0, end, d) }
         let caps: [Float] = detail == .close ? [80, 58, 36, 17] : [72, 38]
-        let steps: [Float] = detail == .close ? [0, 0.16, 0.33, 0.50, end] : [0, 0.30, end]
+        let steps: [Float] = detail == .close ? [0, 0.15, 0.30, 0.45, end] : [0, 0.30, end]
         m.loft(caps.map { a in
             let t = TinyField.radians(a)
             return TinyMesh.Ring(c: along(-sin(t) * round), u: u, v: v, r: SIMD2(repeating: cos(t) * round))
         } + steps.map { TinyMesh.Ring(c: along($0), u: u, v: v, r: SIMD2(repeating: size($0))) }
             + [TinyMesh.Ring(c: along(end - 0.05), u: u, v: v, r: SIMD2(repeating: 0.25 * b))],
                sides: detail(18, 12), .shirt, hang, capStart: true)
+        // Closed inside, round the arm, for looking up a sleeve.
+        let sides = detail(18, 12), rim = UInt32(m.positions.count - sides - 1), down = along(1) - along(0)
+        let inside = (0..<sides).map { m.vertex(m.positions[Int(rim) + $0], down, .shirt, hang) }
+        m.fan(m.vertex(along(end - 0.05), down, .shirt, hang), inside[0], count: sides, closed: true)
         // Where it comes out of the shirt the two shade as one soft shape.
         for i in first..<m.positions.count {
             let p = m.positions[i], apart = f.trunk(p - rest.chest.position)
             if apart < 0.10 { m.opens[i] = 0.85 }
             let t = TinyField.ease(0.20, 0, abs(apart))
-            if t > 0 { m.normals[i] = simd_normalize(m.normals[i] * (1 - t) + TinyField.normal(f.shirt, p) * t) }
+            if t > 0 {
+                let both = simd_normalize(m.normals[i] * (1 - t) + TinyField.normal(f.shirt, p) * t)
+                if simd_dot(both, m.normals[i]) > 0.3 { m.normals[i] = both }
+            }
         }
         let hem = around(detail(18, 12)) { a in
             let d = u * cos(a) + v * sin(a)
-            return (along(end - 0.02) + d * 0.335 * b, d)
+            return (along(end - 0.02) + d * 0.325 * b, d)
         }
         m.cord(hem.map(\.0), out: hem.map(\.1), tube: [0.05, 0.06], sides: detail(7, 5), closed: true, .trim, hang)
 
@@ -323,14 +340,16 @@ extension TinyPerson {
     }
 
     /// A team's band round the shirt.
-    private static func chestBand(_ m: inout TinyMesh, _ trunk: TinyField.Field, _ chest: P, _ detail: Detail) {
+    private static func chestBand(_ m: inout TinyMesh, _ trunk: TinyField.Field, _ chest: P, most: (P) -> Float, _ detail: Detail) {
         let n = detail(28, 18)
         var rows: [UInt32] = []
         for (y, out) in [(Float(0.40), Float(-0.01)), (0.40, 0.022), (0.70, 0.022), (0.70, -0.01)] {
             rows.append(UInt32(m.positions.count))
             for i in 0..<n {
                 let a = Float(i) / Float(n) * 2 * .pi, d = P(cos(a), 0, sin(a)), c = chest + P(0, y, 0)
-                let p = c + d * TinyField.reach(trunk, from: c, along: d, most: 1.4), normal = TinyField.normal(trunk, p)
+                var far = TinyField.reach(trunk, from: c, along: d, most: 1.4)
+                if y > 0.6 { far = min(far, most(d)) }
+                let p = c + d * far, normal = simd_normalize(TinyField.normal(trunk, p) * P(1, y > 0.6 ? 0 : 1, 1))
                 m.vertex(p + normal * out, normal, .cream, .to(.chest))
             }
         }

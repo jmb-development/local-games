@@ -13,12 +13,14 @@ extension SpoonBallLook {
 
     /// `look` in `team`'s kit, standing on y = 0 and facing +X, the oven mitt on `glove`'s hand
     /// (`SpoonBallFigureRig.showMitt` puts it away). With no look, a plain teammate until someone is dressed.
-    static func figure(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook? = nil) -> Entity {
-        TinyPersonLook.figure(request(team: team, glove: glove, look: look ?? AvatarLook()))
+    static func figure(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook? = nil, isUpClose: Bool = false) -> Entity {
+        TinyPersonLook.figure(request(team: team, glove: glove, look: look ?? AvatarLook(), isUpClose: isUpClose))
     }
 
-    static func request(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook) -> TinyPersonLook.Request {
-        TinyPersonLook.Request(look, kit: SpoonBallOutfit.kit(team: team, glove: glove), scale: SpoonBallProportions.figure)
+    static func request(team: Int, glove: SpoonBallFigure.Side, look: AvatarLook,
+                        isUpClose: Bool = false) -> TinyPersonLook.Request {
+        TinyPersonLook.Request(look, kit: SpoonBallOutfit.kit(team: team, glove: glove), scale: SpoonBallProportions.figure,
+                               isUpClose: isUpClose)
     }
 
     /// `mesh` as a RealityKit mesh (positions, normals, palette coordinates, triangles).

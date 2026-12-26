@@ -55,6 +55,13 @@ public struct TinyMesh: Sendable {
         indices += simd_dot(n, out) >= 0 ? [a, b, c] : [a, c, b]
     }
 
+    /// Turns every triangle to face the way its corners' normals do, after normals were changed by hand.
+    mutating func face() {
+        let old = indices
+        indices.removeAll(keepingCapacity: true)
+        for t in stride(from: 0, to: old.count, by: 3) { triangle(old[t], old[t + 1], old[t + 2]) }
+    }
+
     /// Joins two rows of `count` vertices starting at `a` and `b` (`closed`: each row runs all the way round).
     mutating func strip(_ a: UInt32, _ b: UInt32, count: Int, closed: Bool) {
         for i in 0..<(closed ? count : count - 1) {

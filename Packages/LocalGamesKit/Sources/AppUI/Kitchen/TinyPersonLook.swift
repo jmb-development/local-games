@@ -31,11 +31,15 @@ public enum TinyPersonLook {
         public var look: AvatarLook
         public var kit: TinyPersonKit
         public var scale: Float
+        /// Drawn as finely as in the avatar maker, for the one person a game's camera stands right behind.
+        public var isUpClose: Bool
+        var detail: TinyPerson.Detail { isUpClose ? .close : .game }
 
-        public init(_ look: AvatarLook, kit: TinyPersonKit, scale: Float) {
+        public init(_ look: AvatarLook, kit: TinyPersonKit, scale: Float, isUpClose: Bool = false) {
             self.look = look
             self.kit = kit
             self.scale = scale
+            self.isUpClose = isUpClose
         }
     }
 
@@ -43,7 +47,7 @@ public enum TinyPersonLook {
     /// ("figure") holds one child, "body" (lean, bob and tip that; it carries the scale), which holds the skinned mesh
     /// ("skin"), "head" and, in a kit with one, the oven "mitt"; `TinyPersonRig` moves them.
     public static func figure(_ request: Request) -> Entity {
-        let figure = figure(request.kit.person(request.look), colours: request.kit.colours(request.look), detail: .game,
+        let figure = figure(request.kit.person(request.look), colours: request.kit.colours(request.look), detail: request.detail,
                             scale: request.scale)
         if let hand = request.kit.mitt, let body = figure.findEntity(named: "body"),
            let skin = figure.findEntity(named: "skin") as? ModelEntity, let mesh = mitt(hand) {
@@ -62,14 +66,14 @@ public enum TinyPersonLook {
         var seen = Set<Request>()
         let todo = requests.filter { seen.insert($0).inserted }
         // Those already here are wanted again, so making the others lets go of someone else.
-        for request in todo { use(key(request), .game) }
+        for request in todo { use(key(request), request.detail) }
         // A few at a time, so a team is ready soon but the game's own work still gets a turn.
         for start in stride(from: 0, to: todo.count, by: 3) {
             if Task.isCancelled { return }
             await withTaskGroup(of: Void.self) { group in
                 for request in todo[start..<min(start + 3, todo.count)] {
                     group.addTask {
-                        await prepare(request.kit.person(request.look), request.kit.colours(request.look), .game)
+                        await prepare(request.kit.person(request.look), request.kit.colours(request.look), request.detail)
                     }
                 }
             }
@@ -80,9 +84,12 @@ public enum TinyPersonLook {
         }
     }
 
+    /// Whether `request`'s person is built, so that `figure` only clones.
+    public static func isReady(_ request: Request) -> Bool { figures[key(request)] != nil }
+
     /// What `request`'s person is kept under in `figures`.
     private static func key(_ request: Request) -> String {
-        "\(keys(request.kit.person(request.look), request.kit.colours(request.look), .game).paint)-\(request.scale)"
+        "\(keys(request.kit.person(request.look), request.kit.colours(request.look), request.detail).paint)-\(request.scale)"
     }
 
     /// Notes that the person kept under `key` is wanted now, so they are let go of last.

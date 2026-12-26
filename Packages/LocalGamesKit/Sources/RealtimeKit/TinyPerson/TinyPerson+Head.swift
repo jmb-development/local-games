@@ -194,6 +194,7 @@ extension TinyPerson.HeadBuilder {
             }
             mesh.cord(points.map(\.0), out: points.map(\.1), tube: [0.115, 0.20], sides: detail(10, 7), closed: true,
                       ribs: detail == .close ? 0.016 : 0, .hatTrim, bind)
+            line(points.map(\.0), .hatTrim)
             shapes.append { p in
                 let a = atan2(p.z, p.x)
                 let q = P(-0.03 + cos(a) * (H.x + 0.21), 0.50 + 0.10 * cos(a), sin(a) * (H.z + 0.19))
@@ -221,6 +222,17 @@ extension TinyPerson.HeadBuilder {
             }
         case .none: break
         }
+    }
+
+    /// The inside of a hat, from its `edge` in to the head: over a shaved head there is nothing else to see up there.
+    private mutating func line(_ edge: [P], _ swatch: TinyPerson.Swatch) {
+        let n = UInt32(edge.count), outer = UInt32(mesh.positions.count)
+        for p in edge { mesh.vertex(p, [0, -1, 0], swatch, bind) }
+        for p in edge {
+            let from = P(0, p.y + 0.05, 0), out = simd_normalize(P(p.x, 0, p.z))
+            mesh.vertex(from + out * (F.reach(person.skull, from: from, along: out, most: 2) - 0.04), [0, -1, 0], swatch, bind)
+        }
+        mesh.strip(outer + n, outer, count: Int(n), closed: true)
     }
 
     /// A soft cap: a full crown, a band and a short brim, high enough that the eyes show under it from a game's camera.
@@ -255,6 +267,7 @@ extension TinyPerson.HeadBuilder {
             return ([middle.x + cos(a) * r.x * round, y + 0.02, sin(a) * r.z * round], d)
         }
         mesh.cord(band.map(\.0), out: band.map(\.1), tube: [0.05, 0.10], sides: detail(8, 6), closed: true, trim, bind)
+        line(band.map(\.0), trim)
         // The brim: an oval board curling down at its sides, tipped up a little.
         let across = detail(18, 11), tip = Quat(angle: 0.10, axis: [0, 0, 1]), at = P(H.x * 0.80, front + 0.03, 0)
         var rows: [UInt32] = []
