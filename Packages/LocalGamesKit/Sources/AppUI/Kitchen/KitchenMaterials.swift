@@ -242,9 +242,10 @@ public enum KitchenMaterial {
                 m.clearcoat = .init(floatLiteral: 0.6)
             }
             m.clearcoatRoughness = .init(floatLiteral: 0.2)
-            if glow != 0 {
-                m.emissiveColor = .init(color: glow > 0 ? .white : .black, texture: .init(colours))
-                m.emissiveIntensity = abs(glow)
+            if glow > 0 {
+                // The colour here adds to the texture's, so black: only its own colours shine.
+                m.emissiveColor = .init(color: .black, texture: .init(colours))
+                m.emissiveIntensity = glow
             }
             material = m
         }

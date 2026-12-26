@@ -25,6 +25,30 @@ final class TinyPortraitTests: XCTestCase {
         }
     }
 
+    /// The lit part of a face is the tone its player picked, and people of neighbouring tones never swap places.
+    func testSkinMatchesItsSwatch() {
+        var last = Float.infinity
+        for tone in 0..<AvatarLook.skinCount {
+            let p = picture(AvatarLook(head: 0, skin: tone, hair: 1), size: 96), n = p.size
+            let c = AvatarPalettes.skinRGB[tone], swatch = SIMD3(Float(c.r), Float(c.g), Float(c.b))
+            // The cheeks and chin, clear of the hair; eyes and mouth are left out by their hue.
+            var face: [SIMD3<Float>] = []
+            for y in n * 40 / 100..<n * 76 / 100 {
+                for x in n * 30 / 100..<n * 70 / 100 {
+                    let i = (y * n + x) * 4, q = SIMD3(Float(p.rgba[i]), Float(p.rgba[i + 1]), Float(p.rgba[i + 2])) / 255
+                    let r = q / swatch, middle = (r.x + r.y + r.z) / 3
+                    if middle > 0.4, (r / middle - 1).max() < 0.14 { face.append(q) }
+                }
+            }
+            face.sort { $0.sum() < $1.sum() }
+            XCTAssertGreaterThan(face.count, 400, "tone \(tone)")
+            let lit = face[face.count * 3 / 4], off = lit - swatch
+            XCTAssertLessThan(max(off.max(), -off.min()), 0.07, "tone \(tone): \(lit) for \(swatch)")
+            XCTAssertLessThan(lit.sum(), last, "tone \(tone)")
+            last = lit.sum()
+        }
+    }
+
     func testWhatShowsIsInTheKey() {
         let plain = AvatarLook(hair: 1), size = 48, before = picture(plain, size: size)
         for part in AvatarLook.Part.allCases {

@@ -200,7 +200,7 @@ struct HomeView: View {
     #if DEBUG
     /// DEBUG only, for screenshots: `-LGDebugScreen <screen>` opens that screen at launch (docs/SCREENSHOTS.md). Home's
     /// own are `home`, `host`, `join`, `detail`, `computer` (both with `:<game>`, or the first game that offers it), `profile`,
-    /// `welcome`, `intro`, `lineup` and `tiny-people`, `tiny-hair` and `tiny-poses`; `DebugScreens` has the ones that start a session. A screen or game it can't
+    /// `welcome`, `intro`, `lineup` and `tiny-people`, `tiny-hair`, `tiny-poses` and `tiny-tones`; `DebugScreens` has the ones that start a session. A screen or game it can't
     /// open is a crash, so CI's pictures fail instead of showing Home.
     private func openDebugScreen() {
         guard let screen = DebugScreens.requested else { return }

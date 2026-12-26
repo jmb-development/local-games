@@ -12,6 +12,12 @@ enum AvatarPalettes {
         (1.00, 0.87, 0.77), (0.98, 0.80, 0.66), (0.93, 0.72, 0.55), (0.84, 0.62, 0.45),
         (0.72, 0.50, 0.34), (0.58, 0.39, 0.26), (0.45, 0.29, 0.19), (0.33, 0.21, 0.14),
     ]
+    /// The same tones as paint for the 3D people: under the kitchen's warm lights and the phone's own toning a colour comes out
+    /// darker and yellower, light ones most, so these are what come out as `skinRGB` there (the `tiny-tones` picture).
+    static let skinInSceneRGB: [RGB] = [
+        (1.00, 0.91, 0.85), (1.00, 0.87, 0.76), (1.00, 0.81, 0.64), (0.89, 0.67, 0.49),
+        (0.73, 0.51, 0.35), (0.56, 0.37, 0.24), (0.42, 0.26, 0.165), (0.31, 0.185, 0.115),
+    ]
     static let hairRGB: [RGB] = [
         (0.13, 0.11, 0.11), (0.30, 0.19, 0.12), (0.52, 0.33, 0.18), (0.62, 0.22, 0.14),
         (0.93, 0.76, 0.40), (0.86, 0.86, 0.84), (0.95, 0.50, 0.68), (0.20, 0.66, 0.70),

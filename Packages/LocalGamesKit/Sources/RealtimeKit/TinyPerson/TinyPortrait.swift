@@ -88,7 +88,7 @@ public enum TinyPortrait {
                     // A warm key light over the viewer's left shoulder, soft light from the sky, and an edge that catches it.
                     let sun = max(simd_dot(normal, key) * 0.75 + 0.25, 0), sky = 0.5 + 0.5 * normal.y
                     let edge = pow(max(1 - max(normal.x, 0), 0), 3), shine = pow(max(simd_dot(normal, glint), 0), 26)
-                    let light = P(0.46, 0.45, 0.47) + P(0.13, 0.14, 0.16) * sky + P(0.56, 0.53, 0.47) * sun
+                    let light = P(0.64, 0.635, 0.65) + P(0.13, 0.135, 0.15) * sky + P(0.44, 0.425, 0.385) * sun
                     pixels[y * n + x] = paint * light + P(repeating: 0.10 * edge * (0.4 + sky) + 0.055 * shine)
                 }
             }

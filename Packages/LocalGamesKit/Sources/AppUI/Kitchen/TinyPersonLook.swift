@@ -202,7 +202,7 @@ public enum TinyPersonLook {
     private static func keys(_ person: TinyPerson.Person, _ colours: TinyPaint.Colours,
                              _ detail: TinyPerson.Detail) -> (shape: String, paint: String) {
         let shape = "\(person.key)-\(detail.rawValue)"
-        return (shape, "\(shape)-\(faceKey(person.look))-\(colours.hashValue)-\(KitchenMaterial.quality.rawValue)-\(glow)")
+        return (shape, "\(shape)-\(faceKey(person.look))-\(colours.hashValue)-\(KitchenMaterial.quality.rawValue)")
     }
 
     /// The parts of a look that only its painted face shows.
@@ -239,8 +239,9 @@ public enum TinyPersonLook {
 
     // MARK: Paint
 
-    /// How brightly a person shines by themselves, in their own colours.
-    static var glow: Float = 0
+    /// How brightly a person shines by themselves, in their own colours: enough to lift them out of the kitchen's half-light,
+    /// so that skin and clothes are the colours their player picked.
+    private static let glow: Float = 0.3
 
     static func material(_ look: AvatarLook, _ colours: TinyPaint.Colours, light: TinyPaint.FaceLight,
                          _ detail: TinyPerson.Detail, key: String) -> any RealityKit.Material {

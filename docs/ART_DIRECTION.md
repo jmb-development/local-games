@@ -408,11 +408,14 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     `TinyPerson.settle` rests a slide or a dive on the ground.
   - **Faces.** Eyes, brows, mouth and cheeks are painted by `TinyPaint`. They have to show on every skin tone with a head
     about 40 pixels tall (`TinyPersonFaceTests`), so the darkest skins get paler rims round the eyes, brows and lips.
+  - **Skin is the tone the player picked.** The kitchen's lights and the phone's toning darken a colour, so in a scene skin is
+    painted from `AvatarPalettes.skinInSceneRGB`, every person shines a little in their own colours (`TinyPersonLook`), and
+    skin is shaded less than cloth. A portrait is lit to give the swatch itself. The CI picture `tiny-tones` shows all eight.
   - **Budget.** Two draws a person (a body and a head, one more with a mitt), one material with one painted texture
     (512 a side in a game, 1024 in the avatar maker), at most 9,500 triangles in a game. The app bends the body itself
     (`TinyPerson.Bend` into a `LowLevelMesh`): RealityKit's own skinning makes the main thread wait for the GPU every frame. Soft shading is baked into the
     texture's cells, so they look rounded on the low tier too. Judge changes in the CI pictures (`tiny-people`, `tiny-hair`,
-    `tiny-poses` and the games themselves).
+    `tiny-poses`, `tiny-tones` and the games themselves).
 - **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
   cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
