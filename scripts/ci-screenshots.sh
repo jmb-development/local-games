@@ -205,7 +205,9 @@ xcrun simctl shutdown "$udid"
 if [ -s "$problems" ]; then
   # What the crash reports say, if there are any.
   for report in "$HOME"/Library/Logs/DiagnosticReports/LocalGames*.ips; do
-    [ -e "$report" ] && cp "$report" "$out/"
+    [ -e "$report" ] || continue
+    cp "$report" "$out/"
+    python3 -I "$(dirname "$0")/ci-crash-summary.py" "$report"
   done
 fi
 echo "$taken pictures, $(du -sh "$out" | cut -f1)"
