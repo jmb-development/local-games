@@ -123,7 +123,7 @@ public struct CakeClimb: Minigame {
             if m.p.y <= Self.top {
                 // By when they crossed the line, not by tick, and never two at once: only one can win.
                 var when = elapsed - min(dt, (Self.top - m.p.y) / max(1, -m.v.y))
-                while upAt.values.contains(when) { when = when.nextUp }
+                while upAt.values.contains(when) { when += 1e-6 }
                 m.p = Self.podium((0..<6).first { k in !upAt.keys.contains { bodies[$0]?.p == Self.podium(k) } } ?? 5)
                 upAt[id] = when
                 m.v = .zero
@@ -197,7 +197,7 @@ public struct CakeClimb: Minigame {
                 out[id] = MiniOutcome(score: 10_000 - t, detail: "Up in \(String(format: "%.1f", t)) s")
             } else {
                 let far = Self.height(bodies[id]?.p.y ?? Self.bottom)
-                out[id] = MiniOutcome(score: MiniMath.hundredths(far * 100), detail: "\(Int(far * 100))% of the way up")
+                out[id] = MiniOutcome(score: far * 100, detail: "\(Int(far * 100))% of the way up")
             }
         }
         return out

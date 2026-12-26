@@ -168,6 +168,12 @@ final class PartyBoardClimbTests: XCTestCase {
         t.advance(0.05)
         XCTAssertEqual(game(t).upAt.count, 2)
         XCTAssertEqual(Set(game(t).upAt.values).count, 2)
+        var tied = t
+        change(&tied) { g in for id in g.order.prefix(2) { g.upAt[id] = nil; g.bodies[id]?.p = Vec2(0, CakeClimb.top - 40); g.bodies[id]?.v = Vec2(0, -54) } }
+        var rng = GameRNG(seed: 1)
+        change(&tied) { g in g.tick(dt: 0.05, elapsed: 5, rng: &rng) }
+        _ = PB.endMinigame(&tied.state)
+        XCTAssertEqual(tied.state.miniResults.map(\.place), [1, 2, 3], "over the line at once is still first and second")
         // Whoever was first leaves: the next one up doesn't stand where the second already does.
         let second = game(t).bodies[t[1]]!.p
         change(&t) { g in

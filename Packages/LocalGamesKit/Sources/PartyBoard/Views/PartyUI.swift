@@ -43,6 +43,8 @@ struct ScorePair: View {
     let spoons: Int
     let crumbs: Int
     var compact = false
+    /// Gives way when there is no room, instead of keeping its width.
+    var shrinks = false
 
     var body: some View {
         HStack(spacing: compact ? 4 : 6) {
@@ -60,7 +62,8 @@ struct ScorePair: View {
         .font((compact ? Font.caption2 : Font.caption).weight(.bold))
         .monospacedDigit()
         .lineLimit(1)
-        .fixedSize()
+        .minimumScaleFactor(shrinks ? 0.6 : 1)
+        .fixedSize(horizontal: !shrinks, vertical: false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(spoons) golden \(spoons == 1 ? "spoon" : "spoons"), \(crumbs) crumbs"))
     }
