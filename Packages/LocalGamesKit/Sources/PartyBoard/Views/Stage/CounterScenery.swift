@@ -82,8 +82,8 @@ enum CounterScenery {
             neck.append([0, 13, -19.5])
             $0.tube(neck, radius: 1.75, sides: 18)
             $0.cylinder(radius: 2.05, height: 1.6, segments: 20, place: Place(at: [0, 12.6, -19.5]))
-            $0.tube([[2, 3.4, -31.5], [6, 4.2, -31.5], [10, 5.2, -31.5]], radius: 0.85, sides: 12, reference: [0, 1, 0])
-            $0.sphere(radius: 1.05, place: Place(at: [10, 5.2, -31.5]))
+            $0.tube([[1.6, 3, -31.5], [4, 4.8, -31.5], [6, 7, -31.5]], radius: 0.85, sides: 12, reference: [0, 1, 0])
+            $0.sphere(radius: 1.05, place: Place(at: [6, 7, -31.5]))
         }
         return b.entity(name: "sink", shadows: true)
     }

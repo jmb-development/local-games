@@ -22,7 +22,7 @@ final class StageCameraTests: XCTestCase {
                 check(StageCamera.overview(map, in: frame), holds: map.spaces.map(\.position), in: frame, "overview")
                 for space in map.spaces {
                     let feet = StageCamera.person(at: space.position)
-                    check(StageCamera.roll(space.id, on: map, in: frame), holds: feet + StageCamera.ahead(of: space.id, count: 4, on: map),
+                    check(StageCamera.roll(space.id, on: map, in: frame), holds: feet + StageCamera.road(from: space.id, on: map),
                           in: frame, "roll at \(space.id)")
                     if space.isFork {
                         check(StageCamera.fork(space.id, on: map, in: frame), holds: feet + space.exits.map { map[$0.to].position },
@@ -45,7 +45,7 @@ final class StageCameraTests: XCTestCase {
                 let feet = space.position
                 let roll = StageCamera.roll(space.id, on: map, in: frame)
                 let walk = StageCamera.walk(feet, toward: map[space.exits[0].to].position, on: map, in: frame)
-                for (pose, least, what) in [(roll, 30.0, "roll"), (walk, 60.0, "walk")] {
+                for (pose, least, what) in [(roll, 40.0, "roll"), (walk, 60.0, "walk")] {
                     let tall = pose.project(feet, in: frame).point.y - pose.project(feet + [0, 11, 0], in: frame).point.y
                     XCTAssertGreaterThan(tall, least, "\(what) at \(space.id) on \(frame.width)x\(frame.height)")
                 }

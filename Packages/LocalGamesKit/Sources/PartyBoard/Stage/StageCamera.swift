@@ -106,8 +106,8 @@ public enum StageCamera {
     }
 
     /// A person standing at `feet`: what has to be in shot to see all of them.
-    public static func person(at feet: SIMD3<Double>, height: Double = personHeight) -> [SIMD3<Double>] {
-        [feet, feet + [0, height, 0], feet + [4, height / 2, 0], feet + [-4, height / 2, 0]]
+    public static func person(at feet: SIMD3<Double>, height: Double = personHeight, reach: Double = 4) -> [SIMD3<Double>] {
+        [feet, feet + [0, height, 0], feet + [reach, height / 2, 0], feet + [-reach, height / 2, 0]]
     }
 
     /// The next `count` spaces every way on from `space`.
@@ -120,6 +120,13 @@ public enum StageCamera {
         return out
     }
 
+    /// The road ahead of someone about to roll. At a fork the ways run far apart, so it is only as much of each as leaves the
+    /// person big enough to see.
+    static func road(from space: Int, on map: BoardMap) -> [SIMD3<Double>] {
+        let feet = map[space].position
+        return ahead(of: space, count: 4, on: map).filter { let d = $0 - feet; return d.x * d.x + d.z * d.z < 34 * 34 }
+    }
+
     // MARK: Shots
 
     /// The whole map.
@@ -130,7 +137,7 @@ public enum StageCamera {
     /// Someone about to roll: them, and the road ahead of them.
     public static func roll(_ space: Int, on map: BoardMap, in frame: StageFrame) -> StagePose {
         let feet = map[space].position
-        return fit(person(at: feet, height: dieHeight + 4) + ahead(of: space, count: 4, on: map), azimuth: azimuth(for: feet, on: map),
+        return fit(person(at: feet, height: dieHeight + 4) + road(from: space, on: map), azimuth: azimuth(for: feet, on: map),
                    elevation: 0.66, in: frame)
     }
 
@@ -156,9 +163,9 @@ public enum StageCamera {
     }
 
     /// Someone and what they have met (a spoon, a shop, a rival), close.
-    public static func meeting(_ feet: SIMD3<Double>, _ other: [SIMD3<Double>], height: Double = 18, on map: BoardMap,
+    public static func meeting(_ feet: SIMD3<Double>, _ other: [SIMD3<Double>], height: Double = 18, reach: Double = 9, on map: BoardMap,
                                in frame: StageFrame) -> StagePose {
-        fit(person(at: feet) + other.flatMap { person(at: $0, height: height) }, azimuth: azimuth(for: feet, on: map) * 0.8,
+        fit(person(at: feet) + other.flatMap { person(at: $0, height: height, reach: reach) }, azimuth: azimuth(for: feet, on: map) * 0.8,
             elevation: 0.42, nearest: closeUp, in: frame)
     }
 }

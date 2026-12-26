@@ -426,7 +426,7 @@ final class MatchScene {
             pace = 4.5
         case let .close(id): goal = StageCamera.meeting(feet(id, input), [], on: map, in: frame)
         case let .meeting(id, other): goal = StageCamera.meeting(feet(id, input), [other], on: map, in: frame)
-        case let .pair(a, b): goal = StageCamera.meeting(feet(a, input), [feet(b, input)], height: StageCamera.personHeight, on: map, in: frame)
+        case let .pair(a, b): goal = StageCamera.meeting(feet(a, input), [feet(b, input)], height: StageCamera.personHeight, reach: 4, on: map, in: frame)
         case .trick: goal = StageCamera.trick(map, in: frame)
         }
         if calm { pace *= 0.7 }
