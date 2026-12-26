@@ -427,7 +427,8 @@ public enum DuelSprites {
 
 // MARK: - The cache
 
-/// Every bitmap the arena uses, built once and kept. Safe to read from the main thread while a builder fills it
+/// Every bitmap the arena uses, built once and kept: the sprites for good (small), a map's while an arena is on
+/// screen (`arenaAppeared`, `arenaDisappeared`). Safe to read from the main thread while a builder fills it
 /// from a background queue (`NSLock`).
 public final class DuelAssets: @unchecked Sendable {
     public struct MapKey: Hashable, Sendable {
@@ -454,37 +455,45 @@ public final class DuelAssets: @unchecked Sendable {
     public static let shared = DuelAssets()
 
     private let lock = NSLock()
-    private var maps: [MapKey: MapSet] = [:]
+    private var maps = DuelBitmapShelf<MapKey, MapSet>()
     private var sprites: [DuelSpriteKey: DuelBitmap] = [:]
-    private var building: Set<MapKey> = []
 
     public init() {}
+
+    /// An arena came on screen: map bitmaps are kept from now on.
+    func arenaAppeared(_ arena: AnyObject) {
+        lock.lock()
+        defer { lock.unlock() }
+        maps.appeared(ObjectIdentifier(arena))
+    }
+
+    /// An arena left the screen. When it was the last one its map's bitmaps go too (up to 45 MB).
+    func arenaDisappeared(_ arena: AnyObject) {
+        lock.lock()
+        defer { lock.unlock() }
+        maps.disappeared(ObjectIdentifier(arena))
+    }
 
     /// The bitmaps for a map if they are built.
     public func mapSet(_ key: MapKey) -> MapSet? {
         lock.lock()
         defer { lock.unlock() }
-        return maps[key]
+        return maps.built[key]
     }
 
     /// Builds a map's bitmaps on a background queue unless they exist or are being built. `done` runs on the
     /// main queue afterwards.
     public func prepare(_ key: MapKey, done: (@Sendable () -> Void)? = nil) {
         lock.lock()
-        if maps[key] != nil || building.contains(key) {
-            lock.unlock()
-            return
-        }
-        building.insert(key)
         // Only this map's: the last round's map does not come round again for a few rounds, and a terrain bitmap is
         // 14 to 26 MB on the standard tier, up to 45 on high.
-        maps = maps.filter { $0.key.map == key.map }
+        let isNew = maps.want(key) { $0.map == key.map }
         lock.unlock()
+        guard isNew else { return }
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let set = Self.build(key)
             lock.lock()
-            maps[key] = set
-            building.remove(key)
+            maps.finish(key, set)
             lock.unlock()
             if let done { DispatchQueue.main.async { done() } }
         }
@@ -495,7 +504,7 @@ public final class DuelAssets: @unchecked Sendable {
         if let hit = mapSet(key) { return hit }
         let set = Self.build(key)
         lock.lock()
-        maps[key] = set
+        maps.finish(key, set)
         lock.unlock()
         return set
     }
