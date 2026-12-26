@@ -12,7 +12,7 @@ import GameCore
 ///   `TinyPersonRig` as in a game, the back row built bent by `TinyPerson.Model.posed`, so the two rows should match
 struct TinyPeopleSheet: View {
     enum Page: String, Identifiable {
-        case people = "tiny-people", hair = "tiny-hair", poses = "tiny-poses"
+        case people = "tiny-people", hair = "tiny-hair", poses = "tiny-poses", tones = "tiny-tones"
         var id: String { rawValue }
     }
     let page: Page
@@ -28,6 +28,7 @@ struct TinyPeopleSheet: View {
             case .people: Self.people(root, camera)
             case .hair: Self.hair(root, camera)
             case .poses: Self.poses(root, camera)
+            case .tones: Self.tones(root, camera)
             }
             root.addChild(camera)
             content.add(root)
@@ -108,6 +109,25 @@ struct TinyPeopleSheet: View {
         }
         camera.camera.fieldOfViewInDegrees = 30
         camera.look(at: [0, -0.5, 0], from: [77, 2.5, 0], relativeTo: nil)
+        KitchenLighting.install(on: root, unit: 0.1, focus: [0, 0, 0], span: 60, cameraYaw: 0)
+    }
+
+    private static func tones(_ root: Entity, _ camera: PerspectiveCamera) {
+        for tone in 0..<AvatarLook.skinCount {
+            let up = (3.5 - Float(tone)) * 6.7
+            for (i, glow) in [Float(0), 0.1, 0.25, 0.5, -0.25].enumerated() {
+                TinyPersonLook.glow = glow
+                let person = figure(AvatarLook(head: 0, skin: tone, hair: 0, shirt: tone), .game, mark: nil)
+                person.position = [0, up, 5.2 - Float(i) * 3.4]
+                root.addChild(person)
+            }
+            let swatch = ModelEntity(mesh: .generateSphere(radius: 1.2), materials: [KitchenMaterial.unlit(AvatarPalettes.skin(tone))])
+            swatch.position = [0, up + 3, 9]
+            root.addChild(swatch)
+        }
+        TinyPersonLook.glow = 0
+        camera.camera.fieldOfViewInDegrees = 30
+        camera.look(at: [0, 0, 0], from: [106, 2.5, 0], relativeTo: nil)
         KitchenLighting.install(on: root, unit: 0.1, focus: [0, 0, 0], span: 60, cameraYaw: 0)
     }
 

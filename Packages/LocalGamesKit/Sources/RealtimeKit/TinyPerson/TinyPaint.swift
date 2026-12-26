@@ -60,10 +60,11 @@ public enum TinyPaint {
         return q.clamped(lowerBound: SIMD2(repeating: 0.01), upperBound: SIMD2(repeating: 0.99)) * faceShare
     }
 
-    /// How a colour looks at `light`: in the open as it is, in a corner darker and warmer.
-    static func shaded(_ c: RGB, _ light: Float) -> RGB {
+    /// How a colour looks at `light`: in the open as it is, in a corner darker and warmer. Skin much less so, or a face would
+    /// be darker all round its edge than the tone its player picked.
+    static func shaded(_ c: RGB, _ light: Float, isSkin: Bool = false) -> RGB {
         let t = min(max(light, 0), 1)
-        return c * (RGB(0.52, 0.45, 0.46) * (1 - t) + RGB(repeating: 1) * t)
+        return c * ((isSkin ? RGB(0.76, 0.67, 0.64) : RGB(0.52, 0.45, 0.46)) * (1 - t) + RGB(repeating: 1) * t)
     }
 
     /// The shading of the face square, worked out on a coarse grid and smoothed between.
@@ -102,7 +103,7 @@ public enum TinyPaint {
         for s in TinyPerson.Swatch.allCases {
             let at = corner(s) * Float(size), x0 = Int(at.x), y0 = Int(at.y)
             for y in 0..<cell {
-                let c = shaded(colours[s], ((Float(y) + 0.5) / Float(cell) - 0.2) / 0.6)
+                let c = shaded(colours[s], ((Float(y) + 0.5) / Float(cell) - 0.2) / 0.6, isSkin: s == .skin)
                 for x in 0..<cell { put(x0 + x, y0 + y, c) }
             }
         }
@@ -110,7 +111,7 @@ public enum TinyPaint {
         var face = Face(side: side, skin: colours[.skin])
         face.paint(look, hair: colours[.hair])
         for y in 0..<side {
-            for x in 0..<side { put(x, y, shaded(face.pixels[y * side + x], light.at(face.place(x, y)))) }
+            for x in 0..<side { put(x, y, shaded(face.pixels[y * side + x], light.at(face.place(x, y)), isSkin: true)) }
         }
         return out
     }

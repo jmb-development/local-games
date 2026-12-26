@@ -217,7 +217,7 @@ struct HomeView: View {
         case "welcome": welcoming = true
         case "intro": showingIntro = true
         case "lineup": debugLineup = true
-        case "tiny-people", "tiny-hair", "tiny-poses": debugTinyPeople = TinyPeopleSheet.Page(rawValue: screen)
+        case "tiny-people", "tiny-hair", "tiny-poses", "tiny-tones": debugTinyPeople = TinyPeopleSheet.Page(rawValue: screen)
         default:
             if !DebugScreens.open(screen, in: model, ready: { if DebugScreens.variant == nil { DebugScreens.markReady() } }) {
                 fatalError("-LGDebugScreen can't open \(screen)")

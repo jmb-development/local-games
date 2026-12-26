@@ -217,7 +217,7 @@ public enum KitchenMaterial {
     /// clearcoat's roughness toy paint's 0.2. On the simple quality the colours alone. `key` names it in the cache,
     /// or nil keeps it out (for a caller that lets go of old ones).
     public static func palette(_ colours: TextureResource, roughness: TextureResource? = nil,
-                               clearcoat: TextureResource? = nil, key: String?) -> any RealityKit.Material {
+                               clearcoat: TextureResource? = nil, glow: Float = 0, key: String?) -> any RealityKit.Material {
         let fullKey = key.map { "q\(quality.rawValue)-palette-\($0)" }
         if let fullKey, let hit = cache[fullKey] { return hit }
         let material: any RealityKit.Material
@@ -242,6 +242,10 @@ public enum KitchenMaterial {
                 m.clearcoat = .init(floatLiteral: 0.6)
             }
             m.clearcoatRoughness = .init(floatLiteral: 0.2)
+            if glow != 0 {
+                m.emissiveColor = .init(color: glow > 0 ? .white : .black, texture: .init(colours))
+                m.emissiveIntensity = abs(glow)
+            }
             material = m
         }
         if let fullKey { cache[fullKey] = material }
