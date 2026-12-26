@@ -29,10 +29,17 @@ extension TinyPerson.Model {
     /// Both meshes as one, bent into `pose` the way the phone's skinning bends them (for previews and tests).
     public func posed(_ pose: TinyPerson.Pose) -> TinyMesh {
         let moves = TinyPerson.Bone.allCases.map { TinyPerson.move($0, to: pose) }
+        // A stretched arm's points first slide along it, in the rest pose.
+        let long = TinyPerson.Bone.allCases.map { pose.stretch($0) }
+        func at(_ bone: Int, _ p: SIMD3<Float>) -> SIMD3<Float> {
+            guard long[bone] != 1 else { return moves[bone].point(p) }
+            let from = TinyPerson.rest[TinyPerson.Bone.allCases[bone]], down = from.rotation.act([0, -1, 0])
+            return moves[bone].point(p + down * simd_dot(p - from.position, down) * (long[bone] - 1))
+        }
         var all = body
         for i in all.positions.indices {
-            let a = moves[Int(all.bones[i].x)], b = moves[Int(all.bones[i].y)], w = all.weights[i]
-            all.positions[i] = a.point(all.positions[i]) * w + b.point(all.positions[i]) * (1 - w)
+            let j = Int(all.bones[i].x), k = Int(all.bones[i].y), a = moves[j], b = moves[k], w = all.weights[i]
+            all.positions[i] = at(j, all.positions[i]) * w + at(k, all.positions[i]) * (1 - w)
             all.normals[i] = simd_normalize(a.rotation.act(all.normals[i]) * w + b.rotation.act(all.normals[i]) * (1 - w))
         }
         var top = head

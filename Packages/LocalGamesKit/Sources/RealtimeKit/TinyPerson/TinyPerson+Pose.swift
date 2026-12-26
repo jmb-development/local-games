@@ -14,6 +14,17 @@ extension TinyPerson {
         public var footLeft: Joint, footRight: Joint
         /// The middles of the two hands.
         public var handLeft: SIMD3<Float>, handRight: SIMD3<Float>
+        /// How much longer than itself each arm is drawn (1: not at all), reaching for something just past its length.
+        public var stretchLeft: Float = 1, stretchRight: Float = 1
+
+        /// How much longer `bone` is drawn, along itself.
+        public func stretch(_ bone: Bone) -> Float {
+            switch bone {
+            case .upperLeft, .foreLeft: return stretchLeft
+            case .upperRight, .foreRight: return stretchRight
+            default: return 1
+            }
+        }
 
         public subscript(_ bone: Bone) -> Joint {
             switch bone {
@@ -61,16 +72,28 @@ extension TinyPerson {
     public static var standing: Pose { pose(ToyFigure.Drive()) }
 
     /// Solves `drive` (the same as the toy person's, its targets in this figure's frame and reach) into a pose.
-    public static func pose(_ drive: ToyFigure.Drive) -> Pose {
+    public static func pose(_ drive: ToyFigure.Drive) -> Pose { solve(drive) }
+
+    /// Where `drive` puts the chest: at the hips, sunk by the crouch and a small bob in each stride, leaned and twisted.
+    static func chest(_ drive: ToyFigure.Drive) -> Joint {
         let run = min(max(drive.run, 0), 1)
         let bob = run * 0.12 * abs(cos(drive.stride))
         let at = SIMD3<Float>(0, hipY - min(max(drive.crouch, 0), hipY - ankleY - 0.3) - bob, 0)
-        let lean = drive.lean + run * 0.2
         // Running, the shoulders turn against the legs.
         let twist = drive.twist - run * 0.2 * sin(drive.stride)
-        let turn = Quat(angle: twist, axis: [0, 1, 0]) * Quat(angle: -lean, axis: [0, 0, 1])
-        let hips = Joint(at, Quat(angle: drive.twist * 0.4 + run * 0.1 * sin(drive.stride), axis: [0, 1, 0]))
-        let chest = Joint(at, turn)
+        return Joint(at, Quat(angle: twist, axis: [0, 1, 0]) * Quat(angle: -drive.lean - run * 0.2, axis: [0, 0, 1]))
+    }
+
+    /// `pose`, the hips moved by `shift` over the feet (the feet stepping `step` of the way after them), and an arm that
+    /// still falls short of its target drawn up to `stretch` times its length.
+    static func solve(_ drive: ToyFigure.Drive, shift: SIMD3<Float> = .zero, step: SIMD3<Float> = .zero,
+                      stretch: Float = 1) -> Pose {
+        let run = min(max(drive.run, 0), 1), lean = drive.lean + run * 0.2
+        var chest = chest(drive)
+        chest.position += shift
+        let turn = chest.rotation
+        let hips = Joint(chest.position, Quat(angle: drive.twist * 0.5 + run * 0.1 * sin(drive.stride), axis: [0, 1, 0])
+            * Quat(angle: -lean * 0.45, axis: [0, 0, 1]))
         let head = Joint(chest.point([0, neckUp, 0]), Quat(angle: drive.twist + drive.look, axis: [0, 1, 0])
             * Quat(angle: -lean * 0.25, axis: [0, 0, 1]))
 
@@ -82,13 +105,14 @@ extension TinyPerson {
                                      ankleY + run * 0.40 * drive.strideReach * max(0, cos(phase)),
                                      side.sign * (hipHalf + 0.04 + still * 0.07))
             if let set = drive.ankles { ankle = side == .left ? set.left : set.right }
+            ankle += step
             let (knee, end) = ToyFigure.limb(from: hip, to: ankle, upper: thigh, lower: shin,
                                              bend: hips.rotation.act([1, 0, side.sign * 0.15]))
             let thighJoint = Joint(hip, ToyFigure.frame(down: knee - hip, forward: [1, 0, 0]))
             let shinJoint = Joint(knee, ToyFigure.frame(down: end - knee, forward: [1, 0, 0]))
             return (thighJoint, shinJoint, foot(at: end, shin: shinJoint, planted: drive.ankles == nil, toe: side.sign * still * 0.16))
         }
-        func arm(_ side: ToyFigure.Side) -> (Joint, Joint, SIMD3<Float>) {
+        func arm(_ side: ToyFigure.Side) -> (Joint, Joint, SIMD3<Float>, Float) {
             var shoulder = chest.point([0, shoulderUp, side.sign * shoulderHalf])
             var target: SIMD3<Float>
             if let grip = drive.grip {
@@ -105,16 +129,19 @@ extension TinyPerson {
             }
             let reach = upperArm + foreArm, over = simd_distance(target, shoulder) - reach
             if over > 0 { shoulder += simd_normalize(target - shoulder) * min(over, 0.22) }
+            let long = min(max(simd_distance(target, shoulder) / (reach - 0.002), 1), stretch)
             let bend = drive.elbows.map { side == .left ? $0.left : $0.right } ?? turn.act(SIMD3(-1, -0.3, side.sign * 0.7))
-            let (elbow, hand) = ToyFigure.limb(from: shoulder, to: target, upper: upperArm, lower: foreArm, bend: bend)
+            let (elbow, hand) = ToyFigure.limb(from: shoulder, to: target, upper: upperArm * long, lower: foreArm * long,
+                                               bend: bend)
             let ahead = turn.act(simd_normalize(SIMD3<Float>(1, 0.5, 0)))
             return (Joint(shoulder, ToyFigure.frame(down: elbow - shoulder, forward: ahead)),
-                    Joint(elbow, ToyFigure.frame(down: hand - elbow, forward: ahead)), hand)
+                    Joint(elbow, ToyFigure.frame(down: hand - elbow, forward: ahead)), hand, long)
         }
         let ll = leg(.left), lr = leg(.right), al = arm(.left), ar = arm(.right)
         let pose = Pose(hips: hips, chest: chest, head: head, upperLeft: al.0, foreLeft: al.1, upperRight: ar.0,
                         foreRight: ar.1, thighLeft: ll.0, shinLeft: ll.1, thighRight: lr.0, shinRight: lr.1,
-                        footLeft: ll.2, footRight: lr.2, handLeft: al.2, handRight: ar.2)
+                        footLeft: ll.2, footRight: lr.2, handLeft: al.2, handRight: ar.2,
+                        stretchLeft: al.3, stretchRight: ar.3)
         return drive.mirrored ? pose.mirrored : pose
     }
 
@@ -139,6 +166,7 @@ extension TinyPerson.Pose {
                                upperRight: m(upperLeft), foreRight: m(foreLeft), thighLeft: m(thighRight),
                                shinLeft: m(shinRight), thighRight: m(thighLeft), shinRight: m(shinLeft),
                                footLeft: m(footRight), footRight: m(footLeft),
-                               handLeft: ToyFigure.Pose.mirror(handRight), handRight: ToyFigure.Pose.mirror(handLeft))
+                               handLeft: ToyFigure.Pose.mirror(handRight), handRight: ToyFigure.Pose.mirror(handLeft),
+                               stretchLeft: stretchRight, stretchRight: stretchLeft)
     }
 }

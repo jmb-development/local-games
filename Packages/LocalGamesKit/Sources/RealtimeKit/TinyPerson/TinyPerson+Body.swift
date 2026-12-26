@@ -100,7 +100,9 @@ extension TinyPerson {
             return TinyMesh.Ring(c: chest + P(0, y, 0), u: X, v: Z, r: SIMD2(girth(h) * 0.86, girth(h) * 1.0) * b, grow: 0.30)
         }
         let trunk: TinyField.Field = { f.trunk($0 - chest) }
-        m.loft(rings, sides: detail(28, 18), .shirt, toChest, field: trunk, shading: f.shirt, capEnd: true)
+        // Its hem stays with the hips, so a lean or a turn of the chest never lifts it off the jeans.
+        let onHips = TinyMesh.Bind(a: .chest, b: .hips) { 0.15 + 0.85 * TinyField.ease(-0.25, 0.40, $0.y - chest.y) }
+        m.loft(rings, sides: detail(28, 18), .shirt, onHips, field: trunk, shading: f.shirt, capEnd: true)
 
         // The ribbed band at the hem.
         let hem = detail(80, 18)
@@ -109,7 +111,7 @@ extension TinyPerson {
             return (c + d * TinyField.reach(trunk, from: c, along: d, most: 1.4), d)
         }
         m.cord(hemPoints.map(\.0), out: hemPoints.map(\.1), tube: [0.055, 0.085], sides: detail(6, 5), closed: true,
-               ribs: detail == .close ? 0.012 : 0, .trim, toChest)
+               ribs: detail == .close ? 0.012 : 0, .trim, onHips)
         // The collar.
         let neck = chest + P(0.02, up + 0.155, 0)
         let collar = around(detail(22, 14)) { a in
@@ -156,6 +158,7 @@ extension TinyPerson {
         // Where it comes out of the shirt the two shade as one soft shape.
         for i in first..<m.positions.count {
             let p = m.positions[i], apart = f.trunk(p - rest.chest.position)
+            if apart < 0.10 { m.opens[i] = 0.85 }
             let t = TinyField.ease(0.20, 0, abs(apart))
             if t > 0 { m.normals[i] = simd_normalize(m.normals[i] * (1 - t) + TinyField.normal(f.shirt, p) * t) }
         }

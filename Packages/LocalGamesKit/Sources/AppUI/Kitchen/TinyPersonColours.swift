@@ -39,7 +39,7 @@ extension TinyPaint.Colours {
             case .hatTrim: return bright(hat) > 2.6 ? mix(hat, ink, 0.22) : [0.95, 0.92, 0.85]
             case .dark: return [0.17, 0.145, 0.145]
             case .gold: return [0.95, 0.74, 0.26]
-            case .spare: return cream
+            case .spare: return mix(cream, [0.80, 0.64, 0.44], 0.25)
             }
         }
         func bright(_ c: RGB) -> Float { c.x + c.y + c.z }

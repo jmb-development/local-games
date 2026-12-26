@@ -573,6 +573,7 @@ extension ToyFigure {
                 d.lean = catcherLean + (catcherMaxLean - catcherLean) * Float(j) / 4
                 d.gloveSide = .right
                 d.glove = catcherLocal(cuff, feet: feet)
+                d.touch.x = 1
                 let p = pose(d)
                 let gap = simd_distance(p.handRight, d.glove!)
                 if gap < bestGap {
@@ -724,6 +725,8 @@ extension ToyFigure {
         guard let ball, weight > 0 || run < 0.5 else { return d }
         let glove = gloveTarget(ball: ball, weight: weight, side: side)
         d.glove = glove
+        let near = min(max(weight, 0), 1)
+        d.touch.x = near * near * (3 - 2 * near)
         // Down for a low ball: the hips sink and the chest leans over it, the feet set wide and a little ahead so
         // the shins stay upright (a fielder's squat). With the feet under the hips the shins tipped forward and the
         // toes went into the table.
@@ -1011,6 +1014,7 @@ extension ToyFigure {
             let u = max(t, 0) / windup
             progress = u < cockAt ? 0.2 * u / cockAt : 0.2 + (throwRelease - 0.2) * (u - cockAt) / (1 - cockAt)
             d.hand = ball ?? throwHand(progress, side: side)
+            d.touch.y = ball == nil ? 0 : 1
         } else {
             let age = t - windup
             progress = min(throwRelease + (1 - throwRelease) * age / throwSeconds, 1)
@@ -1018,6 +1022,7 @@ extension ToyFigure {
             if let ball, age < letGoSeconds {
                 let u = age / letGoSeconds
                 hand = ball + (hand - ball) * (u * u * (3 - 2 * u))
+                d.touch.y = 1 - u * u * (3 - 2 * u)
             }
             d.hand = hand
         }

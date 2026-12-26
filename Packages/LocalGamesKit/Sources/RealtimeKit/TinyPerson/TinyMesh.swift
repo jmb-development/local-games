@@ -24,6 +24,8 @@ public struct TinyMesh: Sendable {
     var swatches: [Swatch?] = []
     /// Vertices shaded more than their surroundings say, and by how much: the grooves of knitting and combed hair.
     var grooves: [Int: Float] = [:]
+    /// Vertices shaded as if at least this open: a sleeve's shoulder, inside the shirt until the arm moves it out.
+    var opens: [Int: Float] = [:]
 
     public var triangles: Int { indices.count / 3 }
 
@@ -179,7 +181,8 @@ public struct TinyMesh: Sendable {
     mutating func shade(by everything: Field, face: (P) -> SIMD2<Float>) {
         uvs = positions.indices.map { i in
             guard let swatch = swatches[i] else { return face(positions[i]) }
-            return TinyPaint.cell(swatch, light: Self.light(at: positions[i], normal: normals[i], in: everything) * (1 - (grooves[i] ?? 0)))
+            let light = max(Self.light(at: positions[i], normal: normals[i], in: everything), opens[i] ?? 0)
+            return TinyPaint.cell(swatch, light: light * (1 - (grooves[i] ?? 0)))
         }
     }
 
@@ -202,6 +205,7 @@ public struct TinyMesh: Sendable {
     mutating func add(_ other: TinyMesh) {
         let base = UInt32(positions.count)
         for (i, dark) in other.grooves { grooves[i + Int(base)] = dark }
+        for (i, open) in other.opens { opens[i + Int(base)] = open }
         positions += other.positions
         normals += other.normals
         uvs += other.uvs

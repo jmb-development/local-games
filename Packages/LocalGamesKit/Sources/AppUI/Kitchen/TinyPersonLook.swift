@@ -167,7 +167,11 @@ public struct TinyPersonRig {
     /// Bends the body to `pose` and turns the head.
     public func apply(_ pose: TinyPerson.Pose) {
         head?.transform = Transform(pose.head)
-        skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map { Transform(pose[$0]) }
+        skin?.jointTransforms = [Transform.identity] + TinyPerson.Bone.allCases.map {
+            var t = Transform(pose[$0])
+            t.scale.y = pose.stretch($0)
+            return t
+        }
     }
 }
 
