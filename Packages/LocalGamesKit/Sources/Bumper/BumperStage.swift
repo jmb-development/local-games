@@ -21,7 +21,7 @@ public enum BumperStage {
     public static let surfaceHeight: Double = 2.5
     /// Height of a toy model (skirt to the top of its rider's head, `BumperRider`: the tallest look) before
     /// `toyDrawScale`, and of the toy without its rider (skirt to the tub's rim).
-    public static let toyHeight: Double = 46
+    public static let toyHeight: Double = 50
     public static let tubHeight: Double = 17.3
     /// The toys are drawn this much larger than their collision circle (`Bumper.puckRadius`), so a toy in a round's
     /// line-up reads as a 32 pt silhouette on the smallest phone (see `Shot` below). Kept small

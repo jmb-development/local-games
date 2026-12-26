@@ -159,7 +159,7 @@ final class ArenaScene: StageShow {
     }
 
     /// The height hands pull at.
-    static let ropeHeight: Float = 2.75 * StagePerson.scale * StagePerson.arenaScale
+    static let ropeHeight: Float = 2.4 * StagePerson.scale * StagePerson.arenaScale
 
     // MARK: Input
 

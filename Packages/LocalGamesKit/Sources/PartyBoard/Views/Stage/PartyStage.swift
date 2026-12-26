@@ -59,7 +59,7 @@ final class PartyStage {
             show?.root.removeFromParent()
             show = nil
         }
-        await ToyFigureLook.prewarm(StagePerson.requests(players))
+        await TinyPersonLook.prewarm(StagePerson.requests(players))
         guard isWanted(new) else { return }
         build()
         show = new

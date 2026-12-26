@@ -501,6 +501,7 @@ public enum KitchenProps {
     /// A billboard name badge: a cream `Surface.card` card with a hairline, the avatar on a disc of the player's
     /// colour, their name and shape mark. `height` in scene units. Nil if rendering fails.
     public static func nameBadge(for player: PlayerInfo, height: Float) -> ModelEntity? {
+        AvatarPictures.draw(player.displayLook)
         let content = HStack(spacing: 10) {
             PlayerAvatarView(player: player, size: 64)
             Text(player.name)

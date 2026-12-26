@@ -4,9 +4,9 @@ import RealtimeKit
 import simd
 #endif
 
-/// Spoon Ball's players as numbers: the kitchen games' shared toy person (`ToyFigure`, RealtimeKit:
-/// docs/ART_DIRECTION.md section 9), with Spoon Ball's own poses added here, kept platform-free so they are
-/// unit-tested (`BaseballFigureTests`). `SpoonBallLook.figure` builds it in RealityKit through `ToyFigureLook`.
+/// Spoon Ball's players as numbers: poses in the proportions the kitchen games share (`ToyFigure`, RealtimeKit:
+/// docs/ART_DIRECTION.md section 9), drawn on the tiny people (`TinyPerson.pose(game:)`), with Spoon Ball's own poses added here, kept platform-free so they are
+/// unit-tested (`BaseballFigureTests`). `SpoonBallLook.figure` builds them in RealityKit through `TinyPersonLook`.
 ///
 /// `SpoonBallFigure` is `ToyFigure`: the proportions, `Pose`, `Drive`, the run and `Placement` are the shared
 /// figure's. What only baseball uses is here: throwing and the ball watch, the glove reach, the batter's grip on
@@ -573,6 +573,7 @@ extension ToyFigure {
                 d.lean = catcherLean + (catcherMaxLean - catcherLean) * Float(j) / 4
                 d.gloveSide = .right
                 d.glove = catcherLocal(cuff, feet: feet)
+                d.touch.x = 1
                 let p = pose(d)
                 let gap = simd_distance(p.handRight, d.glove!)
                 if gap < bestGap {
@@ -724,6 +725,8 @@ extension ToyFigure {
         guard let ball, weight > 0 || run < 0.5 else { return d }
         let glove = gloveTarget(ball: ball, weight: weight, side: side)
         d.glove = glove
+        let near = min(max(weight, 0), 1)
+        d.touch.x = near * near * (3 - 2 * near)
         // Down for a low ball: the hips sink and the chest leans over it, the feet set wide and a little ahead so
         // the shins stay upright (a fielder's squat). With the feet under the hips the shins tipped forward and the
         // toes went into the table.
@@ -976,7 +979,7 @@ extension ToyFigure {
     /// The pitcher stands this far to the side of the cookie's middle (toward the world's +X, the first-base
     /// side, where the tomato is held: `SpoonBallFraming.handSpot`), so its throwing hand has the ball through the
     /// whole wind-up and out to the release without stretching.
-    public static var pitcherStep: Float { SpoonBallProportions.person(1.7) }
+    public static var pitcherStep: Float { SpoonBallProportions.person(2.1) }
     /// Facing home (the world's +Z); the mitt on the right hand, so the throwing hand (the left) is on the +X side.
     public static let pitcherYaw: Float = -.pi / 2
     public static let pitcherGlove: Side = .right
@@ -1011,6 +1014,7 @@ extension ToyFigure {
             let u = max(t, 0) / windup
             progress = u < cockAt ? 0.2 * u / cockAt : 0.2 + (throwRelease - 0.2) * (u - cockAt) / (1 - cockAt)
             d.hand = ball ?? throwHand(progress, side: side)
+            d.touch.y = ball == nil ? 0 : 1
         } else {
             let age = t - windup
             progress = min(throwRelease + (1 - throwRelease) * age / throwSeconds, 1)
@@ -1018,6 +1022,7 @@ extension ToyFigure {
             if let ball, age < letGoSeconds {
                 let u = age / letGoSeconds
                 hand = ball + (hand - ball) * (u * u * (3 - 2 * u))
+                d.touch.y = 1 - u * u * (3 - 2 * u)
             }
             d.hand = hand
         }

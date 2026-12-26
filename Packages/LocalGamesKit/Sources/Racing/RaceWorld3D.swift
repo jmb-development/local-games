@@ -27,7 +27,7 @@ struct RaceWorld3DView: View {
         RealityView { [scene] content in
             content.camera = .virtual
             // Every driver built ahead (meshes off the main thread), so seating them only clones.
-            await ToyFigureLook.prewarm(KartDriver.requests(players))
+            await TinyPersonLook.prewarm(KartDriver.requests(players))
             scene.setUp()
             // Build the circuit straight away when this phone already knows it, so the first frame drawn shows
             // the track (not an empty kitchen while the first snapshot is on its way).

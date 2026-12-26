@@ -214,11 +214,12 @@ public enum KitchenMaterial {
     /// Toy paint over palette textures, for a toy painted in several flat colours as one material (one draw for
     /// a mesh whose parts sample different cells): `colours` (`KitchenTextures.palette`), each cell with its own
     /// `roughness` and `clearcoat` (`KitchenTextures.paletteValues`; without them toy paint's 0.5 and 0.6), the
-    /// clearcoat's roughness toy paint's 0.2. On the simple quality the colours alone. `key` names it in the cache.
+    /// clearcoat's roughness toy paint's 0.2. On the simple quality the colours alone. `key` names it in the cache,
+    /// or nil keeps it out (for a caller that lets go of old ones).
     public static func palette(_ colours: TextureResource, roughness: TextureResource? = nil,
-                               clearcoat: TextureResource? = nil, key: String) -> any RealityKit.Material {
-        let fullKey = "q\(quality.rawValue)-palette-\(key)"
-        if let hit = cache[fullKey] { return hit }
+                               clearcoat: TextureResource? = nil, key: String?) -> any RealityKit.Material {
+        let fullKey = key.map { "q\(quality.rawValue)-palette-\($0)" }
+        if let fullKey, let hit = cache[fullKey] { return hit }
         let material: any RealityKit.Material
         if quality == .simple {
             var m = SimpleMaterial()
@@ -243,7 +244,7 @@ public enum KitchenMaterial {
             m.clearcoatRoughness = .init(floatLiteral: 0.2)
             material = m
         }
-        cache[fullKey] = material
+        if let fullKey { cache[fullKey] = material }
         return material
     }
 

@@ -25,6 +25,13 @@ public enum SpoonBallOutfit {
         ToyFigure.Outfit(cap: true, band: SpoonBallPieces.kind(team: min(max(team, 0), 1)).hasBand, mitt: glove)
     }
 
+    /// What `team`'s people wear: its cap and colours, the Basils' cream band, and the oven mitt on `glove`'s hand.
+    public static func kit(team: Int, glove: ToyFigure.Side) -> TinyPersonKit {
+        let t = min(max(team, 0), 1)
+        return TinyPersonKit(shirt: TeamColor.spoonBall[t].bright, isTeam: true, band: SpoonBallPieces.kind(team: t).hasBand,
+                             mitt: glove)
+    }
+
     /// `team`'s palette: the Tomatoes' or the Basils' bright and deep (`TeamColor.spoonBall`), the rest the kit's.
     public static func palette(team: Int) -> ToyFigurePalette {
         let t = min(max(team, 0), 1)

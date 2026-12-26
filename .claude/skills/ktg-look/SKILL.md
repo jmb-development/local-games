@@ -15,8 +15,7 @@ Table Kickabout is the reference. Open `Football/FootballWorld3D.swift` and `Foo
 restyling another game. What it gets right:
 
 1. A toy on a real table: a tray or board sitting on a counter, framed by kitchen props at the edges.
-2. Toy characters: the shared miniature toy person (`ToyFigure`), rounded boxes and balls, nothing detailed enough
-   to look wrong.
+2. Tiny people: the shared characters (`TinyPerson`), small people in real clothes with big, readable faces.
 3. Few colours: two team or player colours on warm neutrals, and the HUD uses the same colours.
 4. Props that are part of the game (fry baskets for goals), not decoration alone.
 5. A fixed, high, angled camera that shows the whole play area. No horizon to fill.
@@ -39,16 +38,10 @@ restyling another game. What it gets right:
   the tabletop grammar (elevation at least 35 degrees, field of view 38 to 45), every move is a short eased one
   (no cuts mid-play, no jolts), and under Reduce Motion it falls back to the fixed shots, cut to
   (`SpoonBallFraming.aim`, checked by `BaseballFollowCameraTests`).
-- Owner exemption from item 2 (peg figures): Spoon Ball's players are small chunky toy people
-  (`SpoonBallFigure`, `SpoonBallLook.figure`), so a child can see which way each one faces (the cap's brim), the
-  batter's two-handed grip on the spoon, the fielder's oven mitt and a throw. They stay toys: rounded boxes and
-  balls, team colour on the cap and torso (the Basils' cream band), one mesh a joint in one material (ten draws a
-  figure), posed only by turning joint entities with shared meshes. Each is a person (owner-approved): the
-  player's own character, or a teammate generated from the team (`AvatarLook.lineup`), with their head shape,
-  hair (showing under the cap), skin, build, height and a painted face with a mouth drawn by the 2D portrait's
-  painter (`ToyFigure.Person`, `ToyFigureLook.figure(...look:)`; one small atlas texture a figure). Keep them
-  readable at a deep fielder's 34 pt and inside the draw budget (docs/ART_DIRECTION.md section 9, checked by
-  `BaseballFigureTests` and `BaseballFigureMeshTests`).
+- Every game's people are the tiny people (docs/ART_DIRECTION.md section 9): the player's own character, or a teammate
+  generated from the team (`AvatarLook.lineup`), dressed by a `TinyPersonKit` and posed by `TinyPerson.pose(game:)`. No
+  second kind of character, and no game changes how they look. Which way they face and what their hands hold must read at
+  about 34 pt tall, inside the budget there (two draws and 9,500 triangles a person).
 - Characters and the things a player must track stay fully inside the frame on the smallest supported iPhone in
   landscape, clear of the HUD, the joystick area and the Dynamic Island.
 - Players own the saturated colour. Set dressing is cream, wood, steel and muted glaze.

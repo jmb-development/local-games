@@ -8,6 +8,9 @@ import simd
 /// `ToyFigureLook` (AppUI) builds it in RealityKit from these sizes and `ToyFigureRig` poses it from `pose`. Spoon
 /// Ball was its first user (`SpoonBallFigure` is this type, with Spoon Ball's own poses added in Baseball).
 ///
+/// The people on screen are now the tiny people (`TinyPerson`): this is the body their poses are worked out for. A game
+/// fills in a `Drive` in these proportions, and `TinyPerson.pose(game:)` does the same at the tiny person's size.
+///
 /// The figure stands on y = 0 in its own frame and faces +X (its right is +Z, its left -Z), `height` (6) tall to
 /// the top of its cap. Every size here is in the figure's own units; a game draws it at its own people-to-table
 /// scale (`Placement.scale`, `ToyFigureLook.figure(palette:outfit:scale:)`). Parts, from the ground up: two rubber
@@ -175,6 +178,10 @@ public enum ToyFigure {
         /// The whole pose seen in a mirror across the figure's middle (`Pose.mirrored`): left and right swapped, so a
         /// pose worked out for one hand is drawn for the other (a left-handed batter). False: as worked out.
         public var mirrored = false
+        /// How much the glove hand's and the free hand's targets are real things to touch (1: the ball, a wheel) rather
+        /// than a way to hold the arm (0). A figure with other proportions than the toy's (`TinyPerson.pose(game:)`)
+        /// puts its hand right on the one, and only makes the same gesture for the other. `grip` is always touched.
+        public var touch = SIMD2<Float>(0, 0)
 
         public init() {}
 
@@ -184,6 +191,7 @@ public enum ToyFigure {
                 && a.grip?.lead == b.grip?.lead && a.grip?.rear == b.grip?.rear && a.strideReach == b.strideReach
                 && a.ankles?.left == b.ankles?.left && a.ankles?.right == b.ankles?.right
                 && a.elbows?.left == b.elbows?.left && a.elbows?.right == b.elbows?.right && a.mirrored == b.mirrored
+                && a.touch == b.touch
         }
     }
 
@@ -253,15 +261,20 @@ public enum ToyFigure {
     /// The figure standing still, arms at its sides, looking ahead.
     public static var standing: Pose { pose(Drive()) }
 
-    /// Solves `drive` into a pose.
-    public static func pose(_ drive: Drive) -> Pose {
+    /// Where `drive` puts the chest: at the hips, sunk by the crouch and a small bob in each stride, leaned and twisted.
+    static func chest(_ drive: Drive) -> Joint {
         let run = min(max(drive.run, 0), 1)
-        // The hips: sunk by the crouch, and a small bob in each stride.
         let bob = run * 0.14 * abs(cos(drive.stride))
         let hips = SIMD3<Float>(0, hipY - min(max(drive.crouch, 0), hipY - ankleY - 0.35) - bob, 0)
         let lean = drive.lean + run * 0.22
-        let chestTurn = Quat(angle: drive.twist, axis: [0, 1, 0]) * Quat(angle: -lean, axis: [0, 0, 1])
-        let chest = Joint(hips, chestTurn)
+        return Joint(hips, Quat(angle: drive.twist, axis: [0, 1, 0]) * Quat(angle: -lean, axis: [0, 0, 1]))
+    }
+
+    /// Solves `drive` into a pose.
+    public static func pose(_ drive: Drive) -> Pose {
+        let run = min(max(drive.run, 0), 1)
+        let chest = chest(drive), hips = chest.position, chestTurn = chest.rotation
+        let lean = drive.lean + run * 0.22
         // The head turns from the chest and tips back up against most of the lean, so it keeps looking ahead.
         let head = Joint(chest.point([0, neckUp, 0]),
                          Quat(angle: drive.twist + drive.look, axis: [0, 1, 0]) * Quat(angle: -lean * 0.25, axis: [0, 0, 1]))

@@ -10,8 +10,8 @@ import RealtimeKit
 /// update event, so the figurines and the ball move at the display rate, not the 30 Hz step rate). Everything is
 /// built once from the shared kitchen kit (`AppUI/Kitchen`) and `FootballLook`: warm key light with soft
 /// shadows, a glazed-tile court in a wooden frame on a butcher-block counter in a kitchen (`KitchenRoom`: tiled
-/// backsplash, wall cabinets, a window, a soft haze), wire fry baskets for goals, the kitchen games' miniature toy
-/// people for the players (`KickaboutFigure`: the shared `ToyFigure` in Mint and Mustard, built by `ToyFigureLook`)
+/// backsplash, wall cabinets, a window, a soft haze), wire fry baskets for goals, the kitchen games' tiny
+/// people for the players (`KickaboutFigure`: `TinyPersonLook` in Mint and Mustard)
 /// and a cherry tomato; jars, a utensil crock and crockery stand along the backsplash behind the far touchline, out
 /// of the way of the play. The players' facing and lean come from `FigureAnimator`, and their football poses (run,
 /// kick, the poke and the slide tackle, the dive, dizzy) from `KickaboutFigure.Motion`, posed by turning the
@@ -36,7 +36,7 @@ struct FootballWorld3DView: View {
         RealityView { [scene] content in
             content.camera = .virtual
             // Everyone on the board built ahead (meshes off the main thread), so putting them on it only clones.
-            await ToyFigureLook.prewarm(Football3DScene.requests(players))
+            await TinyPersonLook.prewarm(Football3DScene.requests(players))
             // Before the set-up, so each figurine is made as its person at once.
             scene.players = players
             scene.setUp()
@@ -255,7 +255,7 @@ final class Football3DScene {
         /// rolled by a lean into a turn and the dizzy wobble.
         var body: Entity
         /// The figure's joints, turned every frame from `KickaboutFigure.Motion`.
-        var joints: ToyFigureRig
+        var joints: TinyPersonRig
         /// What the ring and contact shadow are sized against, and where my pointer floats over the figure.
         let footRadius: Float
         let pointerTip: Float
@@ -275,7 +275,7 @@ final class Football3DScene {
         var animator = FigureAnimator()
         var motion = KickaboutFigure.Motion()
         /// The joints as last turned (they are only turned again when the pose changes).
-        var posed: ToyFigure.Pose?
+        var posed: TinyPerson.Pose?
         /// Where the top of the cap is against where it is standing (in the figure's turned frame): my pointer
         /// and the dizzy stars follow the head down into a slide or a dive.
         var capOffset: SIMD3<Float> = .zero
@@ -457,17 +457,17 @@ final class Football3DScene {
             // The whole figure about its feet (local +X is the facing): moved ahead and lifted (a slide, a dive,
             // a shoe kept out of the board), tipped about -Z, rolled about +X (`KickaboutFigure.world`).
             let k = KickaboutFigure.scale
-            let at = SIMD3<Float>(shown.ahead, shown.lift, 0) * k
+            let at = SIMD3<Float>(shown.ahead, shown.personLift, 0) * k
             if simd_distance(rig.body.position, at) > 0.001 { rig.body.position = at }
             let turn = simd_quatf(angle: -shown.tip, axis: [0, 0, 1]) * simd_quatf(angle: shown.roll, axis: [1, 0, 0])
             if abs(simd_dot(rig.body.orientation.vector, turn.vector)) < 1 - 1e-7 { rig.body.orientation = turn }
-            if figures[f].posed != shown.pose {
-                rig.joints.apply(shown.pose)
-                figures[f].posed = shown.pose
+            if figures[f].posed != shown.person {
+                rig.joints.apply(shown.person)
+                figures[f].posed = shown.person
             }
             // The shadow tightens a touch as the figure leaves the board (a dive).
-            KitchenProps.settleContactShadow(rig.shadow, height: max(shown.lift, 0) * k, unit: 1)
-            let cap = KickaboutFigure.world(shown.pose.capTop, feet: .zero, yaw: 0, shown: shown)
+            KitchenProps.settleContactShadow(rig.shadow, height: max(shown.personLift, 0) * k, unit: 1)
+            let cap = KickaboutFigure.world(shown.personTop, feet: .zero, yaw: 0, shown: shown, lift: shown.personLift)
             figures[f].capOffset = cap - SIMD3(0, KickaboutFigure.height, 0)
             if simd_distance(rig.stars.position, figures[f].capOffset) > 0.01 { rig.stars.position = figures[f].capOffset }
             Self.setEnabled(rig.stars, fig.isStunned)
@@ -874,14 +874,13 @@ final class Football3DScene {
 
     // MARK: Figurines
 
-    /// The people a match shows, for `ToyFigureLook.prewarm`.
-    static func requests(_ players: [PlayerInfo]) -> [ToyFigureLook.Request] {
-        KickaboutFigure.people(players).enumerated().map { f, look in
-            let team = Football.team(ofFigure: f)
-            return ToyFigureLook.Request(palette: KickaboutFigure.palette(team: team),
-                                         outfit: KickaboutFigure.outfit(team: team), scale: KickaboutFigure.scale,
-                                         look: look)
-        }
+    /// The people a match shows, for `TinyPersonLook.prewarm`.
+    static func requests(_ players: [PlayerInfo]) -> [TinyPersonLook.Request] {
+        KickaboutFigure.people(players).enumerated().map { request(team: Football.team(ofFigure: $0), look: $1) }
+    }
+
+    private static func request(team: Int, look: AvatarLook) -> TinyPersonLook.Request {
+        TinyPersonLook.Request(look, kit: KickaboutFigure.kit(team: team), scale: KickaboutFigure.scale)
     }
 
     /// A team's toy player (`KickaboutFigure`: the shared toy figure as `look` in the team's colours, Mustard with
@@ -890,12 +889,10 @@ final class Football3DScene {
     private func makeFigure(team: Int, look: AvatarLook) -> FigureRig {
         let foot = KickaboutFigure.footRadius
         let root = Entity()
-        let figure = ToyFigureLook.figure(palette: KickaboutFigure.palette(team: team),
-                                          outfit: KickaboutFigure.outfit(team: team),
-                                          scale: KickaboutFigure.scale, look: look)
+        let figure = TinyPersonLook.figure(Self.request(team: team, look: look))
         root.addChild(figure)
         let body = figure.findEntity(named: "body") ?? figure
-        let joints = ToyFigureRig(figure)
+        let joints = TinyPersonRig(figure)
         // The kit's soft, round, see-through warm pool (strength by graphics tier), not a dark disc.
         let shadow = KitchenProps.contactShadow(radius: Self.shadowScale * foot)
         root.addChild(shadow)
@@ -942,15 +939,13 @@ final class Football3DScene {
         guard figures.count == 4 else { return }
         for (f, look) in KickaboutFigure.people(players).enumerated() where figures[f].person != look {
             let team = Football.team(ofFigure: f)
-            let figure = ToyFigureLook.figure(palette: KickaboutFigure.palette(team: team),
-                                              outfit: KickaboutFigure.outfit(team: team),
-                                              scale: KickaboutFigure.scale, look: look)
+            let figure = TinyPersonLook.figure(Self.request(team: team, look: look))
             figure.transform = figures[f].figure.transform
             figures[f].figure.removeFromParent()
             figures[f].root.addChild(figure)
             figures[f].figure = figure
             figures[f].body = figure.findEntity(named: "body") ?? figure
-            figures[f].joints = ToyFigureRig(figure)
+            figures[f].joints = TinyPersonRig(figure)
             figures[f].person = look
             figures[f].posed = nil
         }
