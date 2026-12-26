@@ -39,7 +39,7 @@ final class BumperLessonTests: XCTestCase {
         // The computer joins in: the round runs on as usual, and rolling off the rim now loses it.
         _ = try Bumper.reduce(&state, .action(.input(x: 0, y: 0, dash: 0, seq: 1), from: cpu))
         XCTAssertNil(state.lessonHeld)
-        try rollOutward(&state, steps: 20, seq: &seq)
+        try rollOutward(&state, steps: Bumper.hotStep, seq: &seq)
         XCTAssertGreaterThan(state.fightSteps, 0)
         XCTAssertFalse(state.pucks.first { $0.id == me }!.isActive, "I should slide off the pan once it is a real round")
     }
@@ -56,7 +56,7 @@ final class BumperLessonTests: XCTestCase {
         XCTAssertNil(state.lessonHeld)
         XCTAssertEqual(state, Bumper.initialState(players: players, seed: 7))
         var seq = 0
-        try rollOutward(&state, steps: Bumper.firstCountdownSteps + 90, seq: &seq)
+        try rollOutward(&state, steps: Bumper.firstCountdownSteps + Bumper.hotStep, seq: &seq)
         XCTAssertFalse(state.pucks.first { $0.id == me }!.isActive, "rolling off the rim should lose the round")
     }
 

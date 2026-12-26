@@ -147,8 +147,11 @@ struct ChessView: View {
         }
         .onChange(of: view.outcome) { _, outcome in
             if outcome != nil {
+                // Nothing may cover the final position while it is up.
                 confirmingResign = false
                 confirmingDraw = false
+                selected = nil
+                promotion = nil
             }
         }
         .sensoryFeedback(.selection, trigger: selected)
@@ -219,6 +222,7 @@ struct ChessView: View {
         return ChessBoardView(position: position, flipped: myColor == .black, myColor: myColor,
                               interactive: canMove, selected: selected, targets: canMove ? targets : [],
                               lastMove: shownMove ?? view.lastMove,
+                              lostKing: ChessPresentation.lostKing(view, in: position),
                               onTap: tap, onDrop: drop, onDragBegan: { selected = $0 })
     }
 
@@ -236,9 +240,7 @@ struct ChessView: View {
 
     @ViewBuilder
     private var controls: some View {
-        if view.outcome != nil {
-            EmptyView()
-        } else if let offer = view.drawOfferBy, offer != context.me, myColor != nil {
+        if let offer = view.drawOfferBy, offer != context.me, myColor != nil {
             VStack(spacing: AppTheme.Spacing.xs) {
                 Label("\(context.name(offer)) offers a draw", systemImage: "equal.circle.fill")
                     .textRole(.cardTitle)
@@ -258,6 +260,10 @@ struct ChessView: View {
                 HStack(spacing: AppTheme.Spacing.s) { resignAndDraw }
                 VStack(spacing: AppTheme.Spacing.xs) { resignAndDraw }
             }
+            // Over the final position the buttons are gone but keep their room, so the board stays where it is.
+            .opacity(view.outcome == nil ? 1 : 0)
+            .disabled(view.outcome != nil)
+            .accessibilityHidden(view.outcome != nil)
         }
     }
 

@@ -69,6 +69,35 @@ final class BumperBotTests: XCTestCase {
         XCTAssertLessThan(arena.now / Double(rounds), 40)
     }
 
+    /// Rounds last: hardly any is over in five seconds, a usual one takes ten to thirty, and none drags on to the time
+    /// limit as a rule. With the App Store's 1.0, two thirds of two easy computers' rounds were over within five.
+    @MainActor
+    func testRoundsLast() async throws {
+        for (count, skill) in [(2, BotSkill.easy), (2, .hard), (4, .easy), (4, .medium), (6, .medium)] {
+            var lengths: [Double] = []
+            for seed in 1...5 as ClosedRange<UInt64> {
+                let arena = BotArena<Bumper>(skills: [BotSkill](repeating: skill, count: count), seed: seed &* 31)
+                var fight = 0
+                while arena.state.phase != .finished, arena.now < 900 {
+                    arena.advance(by: Bumper.dt)
+                    if arena.state.phase == .fight {
+                        fight = arena.state.fightSteps
+                    } else if fight > 0 {
+                        lengths.append(Double(fight) * Bumper.dt)
+                        fight = 0
+                    }
+                }
+            }
+            lengths.sort()
+            let median = lengths[lengths.count / 2]
+            let short = Double(lengths.filter { $0 < 5 }.count) / Double(lengths.count)
+            print("Bumper \(count)p level \(skill.level): median \(Int(median)) s, \(Int(short * 100))% under 5 s, "
+                    + "longest \(Int(lengths.last ?? 0)) s, \(lengths.count) rounds")
+            XCTAssertLessThanOrEqual(short, 0.1, "\(count) players")
+            XCTAssertTrue((9.0...35.0).contains(median), "\(count) players: \(median) s")
+        }
+    }
+
     /// A human who leaves mid-match: the bots finish without them.
     @MainActor
     func testBotsFinishAfterSomeoneLeaves() async throws {

@@ -86,7 +86,7 @@ enum MotionProbe {
     /// Plays one seed's play (nil: the swing made nothing in play). `computerRuns`: the batting side are computers
     /// that choose nothing (the live play's own defaults: the batter to first, forced runners a base).
     static func play(seed: UInt64, bases: Int, outs: Int = 0, lag: Double = 0, steal: Bool = false, tap: Bool = true,
-                     tapError: Double = 0, computerRuns: Bool = false,
+                     tapError: Double = 0, computerRuns: Bool = false, frameRate: Double = Self.frameRate,
                      calls: [(at: Double, runner: Int, go: Bool)] = [], accept: (B.State) -> Bool = { _ in true },
                      watch: ((BaseballClient, Double) -> Void)? = nil) throws -> Play? {
         var rng = GameRNG(seed: seed &* 7919 &+ 3)
@@ -299,8 +299,8 @@ enum MotionProbe {
         // `SPOONBALL_RAW=1`: the spots as they were drawn before smooth running (`Follower`), for comparison.
         let raw = ProcessInfo.processInfo.environment["SPOONBALL_RAW"] == "1"
         for runner in raw ? client.drawnRunners(at: now) : client.followedRunners(at: now) {
-            // The scene shows a runner who has scored only if they stay on the plate (a home run's batter).
-            let shown = runner.visible && (runner.s < 4 || runner.staysHome)
+            // The scene shows a runner who has scored only while they fade off the plate (a home run's batter stays).
+            let shown = runner.visible && runner.homeFade > 0
             // A runner put out stands and fades (`DrawnRunner.fade`): not a stall.
             runners[runner.id] = (B.basePath(runner.s), runner.s, shown, runner.holding || runner.out)
         }

@@ -146,10 +146,11 @@ struct SpoonBallView: View {
                 } else {
                     client.stepGhost(at: clock.now())
                 }
-                // The left thumb's aim stick moves the spoon ring on.
+                // The left thumb's aim stick moves the spoon ring on (the scene steps it every frame too; each step only
+                // covers the time since the last).
                 client.stepAimStick(at: clock.now())
                 // Pitching: the target starts down the middle (so its dotted preview shows) and the pitching
-                // stick moves it on.
+                // stick moves it on (with the scene, as the spoon).
                 if client.isPitching {
                     client.startAiming()
                     client.stepPitchAim(at: clock.now())
@@ -201,10 +202,11 @@ struct SpoonBallView: View {
             SpoonBallLesson.drill = drill
         }
         .onDisappear { SpoonBallLesson.drill = nil }
-        .onChange(of: client.isBatting && (client.aimStick?.length ?? 0) > 0.3) { _, pushed in
+        // (The stick and the target move every frame while a thumb aims: read off to the side, not in this body.)
+        .spoonBallOnChange(of: { client.isBatting && (client.aimStick?.length ?? 0) > 0.3 }) { pushed in
             if pushed { hints?.complete(Step.aim) }
         }
-        .onChange(of: client.isPitching ? client.aimTarget : nil) { _, target in
+        .spoonBallOnChange(of: { client.isPitching ? client.aimTarget : nil }) { target in
             if let target, target != .zero { hints?.complete(Step.aimPitch) }
         }
     }
@@ -563,6 +565,8 @@ struct SpoonBallHUD: View {
         // My runners on a ball in play: who is going where, up top too, where no thumb covers it (the same words
         // as the hint over Run and Back, `BaseballClient.runnerHeadline`).
         let runnerLine = !batting && !playLine && !pitcherNote && view.phase == .play && client.runsRunners
+        let aside = Self.columnStepsAside(view, pitching: client.isPitching, runsRunners: client.runsRunners,
+                                          playLine: playLine)
         ZStack {
             // Top-right: the scoreboard (the top-left is the app's Leave and menu circles). Between them, the top
             // slot (`SpoonBallLayout.topSlot`): the turn strip in the batting shot, beside the scoreboard, or the
@@ -619,7 +623,7 @@ struct SpoonBallHUD: View {
                                 // The play line: what to do (or why there is nothing to press), then the call. It
                                 // steps aside for a toast, the home run banner and my swing card (`SpoonBallTopSlot`).
                                 CallSlot(view: view, client: client, clock: clock, me: me, players: players,
-                                         alignment: .center, row: true)
+                                         alignment: .center, row: true, hidden: !free)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: Self.scoreboardSize.height)
                                     .opacity(free ? 1 : 0)
@@ -669,7 +673,7 @@ struct SpoonBallHUD: View {
                             }
                             Self.slot(height: Self.callSlotHeight, alignment: .bottomLeading) {
                                 CallSlot(view: view, client: client, clock: clock, me: me, players: players,
-                                         alignment: .bottomLeading)
+                                         alignment: .bottomLeading, hidden: aside)
                             }
                             Self.slot(height: Self.pitchNoteHeight, alignment: .bottomLeading) {
                                 // The pitcher's own is up top instead (`pitcherNote`).
@@ -682,11 +686,8 @@ struct SpoonBallHUD: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.bottom, 10)
-                .opacity(Self.columnStepsAside(view, pitching: client.isPitching, runsRunners: client.runsRunners,
-                                               playLine: playLine) ? 0 : 1)
-                .animation(AppTheme.Motion.state,
-                           value: Self.columnStepsAside(view, pitching: client.isPitching,
-                                                        runsRunners: client.runsRunners, playLine: playLine))
+                .opacity(aside ? 0 : 1)
+                .animation(AppTheme.Motion.state, value: aside)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -970,6 +971,8 @@ private struct CallSlot: View {
     var battingTop = false
     /// My swing's card (`SpoonBallSwingCard`): two lines over the top slot, the timing over where it met the spoon.
     var swingCard = false
+    /// Drawn at no opacity (the slot has stepped aside): it stops redrawing until it is back.
+    var hidden = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the slot holds: a short note (a capsule) or a call (a card with a line under it).
@@ -987,7 +990,7 @@ private struct CallSlot: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: view.phase != .play)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: view.phase != .play || hidden)) { _ in
             let item = swingCard ? mySwingItem : battingTop ? battingTopItem : row ? currentInRow : current
             let anchor: UnitPoint = alignment == .center ? .center : alignment == .top ? .top
                 : alignment == .bottomTrailing ? .bottomTrailing : .bottomLeading

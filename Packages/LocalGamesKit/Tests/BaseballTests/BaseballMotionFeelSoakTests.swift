@@ -7,6 +7,11 @@ import RealtimeKit
 /// snaps from a standstill to full stride (or back) in a frame, or runs faster than a sprinter, and runners stand
 /// still between bases only where the play holds them (then leaning, `DrawnRunner.holding`), bar the odd moment.
 final class BaseballMotionFeelSoakTests: XCTestCase {
+    /// Every scorer fades off the plate, on phones that draw at different steady rates.
+    func testEveryScorerFadesAtAnyFrameRate() throws {
+        try BaseballFollowerTests.checkScorersFade(rates: [120, 60, 53, 47, 41, 30], seeds: 1...40)
+    }
+
     func testNobodyOnTheFieldJumpsDashesOrStalls() throws {
         for lag in [0.0, 0.12] {
             var all = MotionProbe.Report()

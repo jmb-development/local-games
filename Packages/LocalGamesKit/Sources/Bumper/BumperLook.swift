@@ -225,6 +225,10 @@ enum BumperLook {
 
     // MARK: The pan
 
+    /// The hob, its light and the things round it are laid out for a pan whose lip is 332 across its radius, and
+    /// grow with the pan.
+    static let span = Float(BumperStage.lipRadius / 332)
+
     /// The frying pan, its floor at y = 0: a lathe body (flat floor flaring up to a rolled lip at
     /// `BumperStage.lipRadius`), the heat glow lying on the floor, the safe cooking surface over it (returned
     /// separately, scaled with the shrinking radius) and a long handle (iron neck, dark wooden grip) toward the
@@ -289,21 +293,21 @@ enum BumperLook {
         let root = Entity()
         root.name = "hob"
         let top = Float(BumperStage.hobTop)
-        let plate = KitchenProps.model(mesh("hob-plate") { .generateBox(width: 860, height: 10, depth: 800, cornerRadius: 10) },
+        let plate = KitchenProps.model(mesh("hob-plate") { .generateBox(width: 860 * span, height: 10, depth: 800 * span, cornerRadius: 10) },
                                        KitchenMaterial.steelBrushed, name: "plate")
         plate.position = [0, top - 5, -10]
         root.addChild(plate)
         let grate = castIron(BumperColors.ironPickup, roughness: 0.7)
-        let barX = mesh("hob-barX") { .generateBox(width: 760, height: 12, depth: 14, cornerRadius: 4) }
-        let barZ = mesh("hob-barZ") { .generateBox(width: 14, height: 12, depth: 720, cornerRadius: 4) }
+        let barX = mesh("hob-barX") { .generateBox(width: 760 * span, height: 12, depth: 14, cornerRadius: 4) }
+        let barZ = mesh("hob-barZ") { .generateBox(width: 14, height: 12, depth: 720 * span, cornerRadius: 4) }
         for z in [-150, 150] as [Float] {
             let bar = KitchenProps.model(barX, grate, name: "grate")
-            bar.position = [0, top + 6, z - 10]
+            bar.position = [0, top + 6, z * span - 10]
             root.addChild(bar)
         }
         for x in [-170, 170] as [Float] {
             let bar = KitchenProps.model(barZ, grate, name: "grate")
-            bar.position = [x, top + 6, -10]
+            bar.position = [x * span, top + 6, -10]
             root.addChild(bar)
         }
         let knob = KitchenMaterial.enamel(tint: KitchenPalette.ceramic)
@@ -311,7 +315,7 @@ enum BumperLook {
         let tickMesh = mesh("hob-tick") { .generateBox(width: 3, height: 1, depth: 14, cornerRadius: 0.5) }
         for (k, z) in ([-70, 10, 90] as [Float]).enumerated() {
             let e = KitchenProps.model(knobMesh, knob, name: "knob")
-            e.position = [392, top + 6, z]
+            e.position = [392 * span, top + 6, z]
             let tick = KitchenProps.model(tickMesh, KitchenMaterial.unlit(KitchenPalette.rubber), name: "tick")
             tick.position = [0, 6.6, -4]
             e.addChild(tick)
@@ -337,7 +341,7 @@ enum BumperLook {
         let profile = GraphicsSettings.profile
         func place(_ index: Int, _ e: Entity, _ x: Float, _ z: Float, yaw: Float = 0, lift: Float = 0) {
             guard profile.includesProp(at: index) else { return }
-            e.position = [x, y + lift, z]
+            e.position = [x * span, y + lift, z * span]
             if yaw != 0 { e.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0]) }
             root.addChild(e)
         }

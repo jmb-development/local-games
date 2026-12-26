@@ -243,7 +243,7 @@ struct FootballMatchView: View {
         guard let c = charge else { return }
         charge = nil
         hints?.complete(Step.shoot)
-        if let legacy = client.shootEnded(u: c.u, v: c.v) { context.send(legacy) }
+        if let legacy = client.shootEnded(u: c.u, v: c.v, at: clock.now()) { context.send(legacy) }
         pushInput()
     }
 
@@ -255,7 +255,7 @@ struct FootballMatchView: View {
         let stillMine = mine != nil && view.ball.owner == mine
         if (clock.now() - c.started > 0.4 && (view.aim == nil || !stillMine)) || view.phase != .play {
             charge = nil
-            _ = client.shootEnded(u: c.u, v: c.v)
+            _ = client.shootEnded(u: c.u, v: c.v, isShot: false, at: clock.now())
             // The host let it go at full power: the shot is still the player's.
             if view.ball.shot == true { hints?.complete(Step.shoot) }
         }

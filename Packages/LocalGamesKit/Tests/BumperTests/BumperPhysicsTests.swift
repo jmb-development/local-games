@@ -102,10 +102,10 @@ final class BumperPhysicsTests: XCTestCase {
     func testFallingOffTheRimAnimatesThenIsOutAndCreditsTheHitter() {
         var s = fightState(players: 3, positions: [Vec2(0, 0), Vec2(Bumper.panRadius - 2, 0), Vec2(-100, 0)])
         s.contestants = 3
-        s.fightSteps = 100
+        s.fightSteps = Bumper.hotStep
         s.pucks[1].velocity = Vec2(200, 0)
         s.pucks[1].lastHitBy = s.pucks[0].id
-        s.pucks[1].lastHitAt = 90
+        s.pucks[1].lastHitAt = s.fightSteps - 10
         let effects = simulate(&s, steps: 1)
         XCTAssertEqual(s.pucks[1].status, .falling)
         XCTAssertEqual(s.pucks[0].knockouts, 1)
@@ -154,7 +154,7 @@ final class BumperPhysicsTests: XCTestCase {
         XCTAssertEqual(Bumper.publicView(s).radius, Bumper.panRadius - 60 * Bumper.shrinkPerStep, accuracy: 0.05)
         // A puck parked near the old rim falls once the edge passes it.
         XCTAssertEqual(s.pucks[0].status, .active)
-        simulate(&s, steps: 300)
+        simulate(&s, steps: Int((Bumper.panRadius - 200) / Bumper.shrinkPerStep))
         XCTAssertNotEqual(s.pucks[0].status, .active)
     }
 

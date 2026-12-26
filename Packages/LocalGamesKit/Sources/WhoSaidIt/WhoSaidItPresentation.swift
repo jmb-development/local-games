@@ -149,13 +149,31 @@ public extension WhoSaidIt {
             .map(\.element)
     }
 
-    /// Strip badge: points, or "Done" while a phase waits on people.
-    static func badge(for player: PlayerID, in view: PublicView) -> String? {
+    /// `player`'s points as they may show now. The host scores a reveal as it starts, so until its writer is on
+    /// screen (`writerShown`) the points it gave are left out: they would give the answer away.
+    static func score(of player: PlayerID, in view: PublicView, writerShown: Bool) -> Int {
+        let score = view.scores.first { $0.player == player }?.score ?? 0
+        guard !writerShown, let reveal = view.reveal, view.active.contains(player) else { return score }
+        let guessed = reveal.correctGuessers.contains(player) ? Points.correctGuess : 0
+        let wrote = reveal.authors.contains(player) ? reveal.authorPoints : 0
+        return score - guessed - wrote
+    }
+
+    /// What `me` feels as the writer is shown: a success for whoever scored (a right guess, or people fooled), a
+    /// medium tap for everyone else.
+    static func revealHaptic(_ reveal: Reveal, me: PlayerID) -> HapticKind {
+        let scored = reveal.correctGuessers.contains(me) || (reveal.authorPoints > 0 && reveal.authors.contains(me))
+        return scored ? .success : .medium
+    }
+
+    /// Strip badge: points, or "Done" while a phase waits on people. `writerShown` is false while a reveal hasn't
+    /// got to its writer yet (`score(of:in:writerShown:)`).
+    static func badge(for player: PlayerID, in view: PublicView, writerShown: Bool = true) -> String? {
         guard view.active.contains(player) else { return "Left" }
         let waits = view.phase != .gameOver
         if waits && view.done.contains(player) { return "Done" }
-        let score = view.scores.first { $0.player == player }?.score ?? 0
-        return score == 1 ? "1 pt" : "\(score) pts"
+        let points = score(of: player, in: view, writerShown: writerShown)
+        return points == 1 ? "1 pt" : "\(points) pts"
     }
 
     /// VoiceOver text for an anonymous answer card.

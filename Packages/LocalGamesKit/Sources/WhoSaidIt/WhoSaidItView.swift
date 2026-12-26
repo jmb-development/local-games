@@ -29,6 +29,8 @@ struct WhoSaidItView: View {
     /// The player tapped "Change answer" (or "Answer after all") after sending.
     @State private var reopened = false
     @FocusState private var composerFocused: Bool
+    /// `phaseSerial` of the last reveal whose writer has been shown on this phone: its points wait for that.
+    @State private var writerShownAt: Int?
     /// The game's whole space, measured as if the keyboard were down: iPad-sized, the prompt keeps its normal size
     /// while typing (`compactsWhileTyping`).
     @State private var space: CGSize = .zero
@@ -40,7 +42,8 @@ struct WhoSaidItView: View {
         let view = context.publicView
         let me = context.privateView
         GameScaffold {
-            WhoSaidItTopBar(context: context, phaseStart: phaseStart, compact: composerFocused)
+            WhoSaidItTopBar(context: context, phaseStart: phaseStart, compact: composerFocused,
+                            writerShown: view.phase != .reveal || writerShownAt == view.phaseSerial)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         } table: {
             // Always scrollable: at large text sizes the stage is taller than the space above the answer box,
@@ -145,12 +148,28 @@ struct WhoSaidItView: View {
             }
             .transition(.opacity)
         case .reveal:
-            RevealStage(context: context)
+            reveals
                 .transition(.opacity)
         case .roundEnd, .gameOver:
             ScoresStage(context: context)
                 .transition(.opacity)
         }
+    }
+
+    /// The reveals, each a card of its own: the next one is set down as the last one goes, instead of its words
+    /// changing in place. In a stack so the two overlap while they swap.
+    private var reveals: some View {
+        let view = context.publicView
+        let serial = view.phaseSerial
+        return ZStack(alignment: .top) {
+            RevealStage(context: context, view: view) { writerShownAt = serial }
+                .id(serial)
+                .transition(reduceMotion ? AnyTransition.opacity
+                                         : AnyTransition.asymmetric(insertion: .offset(y: 40).combined(with: .opacity),
+                                                                    removal: .offset(y: -AppTheme.Motion.entranceRise)
+                                                                        .combined(with: .opacity)))
+        }
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: serial)
     }
 
     // MARK: - Bottom zone
@@ -363,6 +382,8 @@ struct WhoSaidItTopBar: View {
     let context: GameViewContext<WhoSaidIt>
     let phaseStart: Date
     let compact: Bool
+    /// False while a reveal hasn't shown its writer yet: the points it gave wait.
+    let writerShown: Bool
     /// In a Learn walk-through the clock stands still: the lesson waits for the player.
     @Environment(\.gameHints) private var hints
 
@@ -409,7 +430,7 @@ struct WhoSaidItTopBar: View {
     private func badges(_ view: WhoSaidIt.PublicView) -> [PlayerID: String] {
         var out: [PlayerID: String] = [:]
         for player in context.players {
-            if let badge = WhoSaidIt.badge(for: player.id, in: view) { out[player.id] = badge }
+            if let badge = WhoSaidIt.badge(for: player.id, in: view, writerShown: writerShown) { out[player.id] = badge }
         }
         return out
     }

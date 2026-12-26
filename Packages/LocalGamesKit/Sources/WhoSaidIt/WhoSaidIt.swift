@@ -5,6 +5,8 @@ import GameCore
 /// ("The best thing I ate this month"), then the answers come up one at a time with no names and everyone taps
 /// who they think wrote it. The writer is revealed after each answer, which is the moment to ask for the story.
 ///
+/// The final scores (`.gameOver`) stay up for a moment before the match ends with its result.
+///
 /// Flow: `.packVote` → (`.writing` → (`.guessing` → `.reveal`) per answer → `.roundEnd`) per round → `.gameOver`.
 /// Every phase has a timer driven by `.scheduleTick`, and ends early once every player still in the game has
 /// acted. `phaseRemaining` makes stale or early ticks harmless.
@@ -71,6 +73,8 @@ public enum WhoSaidIt: GameDefinition {
         /// story is never cut off mid-sentence.
         public static let reveal: TimeInterval = 90
         public static let roundEnd: TimeInterval = 20
+        /// How long the final scores show before the results screen.
+        public static let finalScores: TimeInterval = 2.5
         /// A tick this close to the deadline counts as on time.
         static let tolerance: TimeInterval = 0.25
 
@@ -86,7 +90,7 @@ public enum WhoSaidIt: GameDefinition {
             case .guessing: return guessingMinimum
             case .reveal: return reveal
             case .roundEnd: return roundEnd
-            case .gameOver: return 0
+            case .gameOver: return finalScores
             }
         }
     }
@@ -223,6 +227,8 @@ public enum WhoSaidIt: GameDefinition {
         public var actionCounts: [PlayerID: Int] = [:]
         /// True when the match ended because too few players were left.
         public var endedEarly = false
+        /// The final scores have been up long enough (or the match ended early): the result appears then.
+        public var finished = false
         public var rng: GameRNG
     }
 
@@ -332,6 +338,7 @@ public enum WhoSaidIt: GameDefinition {
             state.phaseDuration = 0
             state.phaseRemaining = 0
             state.endedEarly = true
+            state.finished = true
         }
         return state
     }
@@ -423,8 +430,9 @@ public enum WhoSaidIt: GameDefinition {
 
     // MARK: - Result
 
+    /// Non-nil once the final scores have been seen (at once when too few players are left).
     public static func result(_ state: State) -> GameResult? {
-        guard state.phase == .gameOver else { return nil }
+        guard state.phase == .gameOver, state.finished else { return nil }
         let ranked = GameResult.ranked(byScore: state.scores, names: state.names)
         let standings = ranked.standings.map { s -> PlayerStanding in
             var s = s

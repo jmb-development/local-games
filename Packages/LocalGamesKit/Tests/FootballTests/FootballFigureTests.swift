@@ -1,4 +1,5 @@
 import XCTest
+import GameCore
 import RealtimeKit
 @testable import Football
 
@@ -202,6 +203,29 @@ final class FootballFigureTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(m.look, -ToyFigure.maxLook)
     }
 
+    /// Everyone starts the match as their own character, whoever has joined; the other figurines are people of their
+    /// own, the same on every phone.
+    func testEveryPlayerIsTheirOwnCharacterOnTheFigurineTheyStartOn() throws {
+        for count in 1...4 {
+            var players: [PlayerInfo] = []
+            for i in 0..<count {
+                var look = AvatarLook()
+                look[.skin] = i
+                look[.hair] = i + 1
+                players.append(PlayerInfo(id: PlayerID("p\(i)"), name: "P\(i)", colorIndex: i, look: look))
+            }
+            let people = K.people(players)
+            XCTAssertEqual(people.count, 4)
+            let start = Football.initialState(players: players, seed: 3)
+            for player in players {
+                let f = try XCTUnwrap(start.controllers.first { $0.id == player.id }?.figure)
+                XCTAssertEqual(people[f], player.displayLook, "\(count) players, \(player.id)")
+            }
+            XCTAssertEqual(Set(people).count, 4, "nobody plays twice")
+            XCTAssertEqual(people, K.people(players))
+        }
+    }
+
     func testTeamsReadApartBesidesColour() {
         XCTAssertFalse(K.outfit(team: 0).band)
         XCTAssertTrue(K.outfit(team: 1).band)
@@ -230,6 +254,22 @@ final class FootballFigureTests: XCTestCase {
             if k < 4 { XCTAssertGreaterThanOrEqual(x, last - 0.01, "never pulled back after the ball has gone") }
             last = x
         }
+    }
+
+    /// My own press on a call: the ball goes when the host answers, so the foot draws back first and is through the
+    /// ball by about then, never waiting behind it.
+    func testMyOwnKickDrawsBackBeforeTheBallGoes() {
+        let pose = FigureAnimator.Pose()
+        var m = K.Motion()
+        m.kick(ballIn: 0.1)
+        var xs: [Float] = []
+        for _ in 0..<12 {
+            let s = m.update(input(), animated: pose, ball: nil, dt: 1 / 60)
+            assertOnBoard(s, "my own kick")
+            xs.append(board(s.pose.soleRight, s).x)
+        }
+        XCTAssertLessThan(xs[0...3].min()!, -0.15, "drawn back")
+        XCTAssertGreaterThan(xs[6], 0.4, "and through by a tenth of a second")
     }
 
     func testAJumpAcrossTheBoardStartsOver() {

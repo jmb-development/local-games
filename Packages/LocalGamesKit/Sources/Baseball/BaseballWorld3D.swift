@@ -167,6 +167,8 @@ final class SpoonBallScene {
     private var runnerSides: [Double] = []
     private var runnerBoxes: [Vec2?] = []
     private var runnersShown: [Bool] = []
+    /// Per runner figure: home and fading off the plate (`DrawnRunner.homeFade`).
+    private var runnersScored: [Bool] = []
     /// The batter's feet and turn in the box the last frame they were drawn there in a play: where the
     /// batter-runner sets off from.
     private var batterLeft: (feet: SIMD3<Float>, yaw: Float?)?
@@ -943,9 +945,11 @@ final class SpoonBallScene {
         time += delta
         // The aim stick moves the spoon ring on every frame, so it glides (the view's loop steps it too).
         client.stepAimStick(at: now)
+        // So does the pitching stick with the target, each step only by the time since the last.
+        if client.isPitching { client.stepPitchAim(at: now) }
         updateCamera(client: client, now: now, delta: delta)
         let battingSide = view.battingTeam, fieldingSide = view.pitchingTeam
-        let pitcherMark = colorIndex(of: view.pitcher), batterMark = colorIndex(of: view.batter)
+        let pitcherMark = colorIndex(of: view.pitcher)
         let fielding = fieldingPeople(view: view)
         for i in fielders.indices {
             dress(&fielders[i], team: fieldingSide, mark: i == 0 ? pitcherMark : nil, person: fielding[i],
@@ -957,7 +961,9 @@ final class SpoonBallScene {
             dress(&runners[i], team: battingSide, mark: nil,
                   person: runnerLooks[i] ?? spareTeammate(view: view, slot: i))
         }
-        dress(&batter, team: battingSide, mark: batterMark, person: batterLook)
+        // No mark token for the batter: a loose disc on the board beside the box read as a stray control in every shot
+        // (seen on a phone in the batting and the pitching shots), and the turn strip already says whose swing it is.
+        dress(&batter, team: battingSide, mark: nil, person: batterLook)
 
         let hit = view.phase == .play ? view.hit : nil
         // A grounder being cut off is drawn to where the drawn run meets it (`BaseballClient.drawnChance`).
@@ -1107,9 +1113,11 @@ final class SpoonBallScene {
         }
     }
 
-    /// Whether `look` is on a runner on the field (other than runner figure `except`).
+    /// Whether `look` is on a runner on the field (other than runner figure `except`). One fading off the plate
+    /// having scored has left it, so the next batter isn't dressed as someone else for those few frames.
     private func onBase(_ look: AvatarLook, except: Int? = nil) -> Bool {
-        for k in runners.indices where k != except && k < runnerLooks.count && runners[k].entity.isEnabled {
+        for k in runners.indices where k != except && k < runnerLooks.count && runners[k].entity.isEnabled
+            && !(k < runnersScored.count && runnersScored[k]) {
             if runnerLooks[k] == look { return true }
         }
         return false
@@ -1461,6 +1469,7 @@ final class SpoonBallScene {
             runnerSides = Array(repeating: 0, count: runners.count)
             runnerBoxes = Array(repeating: nil, count: runners.count)
             runnersShown = Array(repeating: false, count: runners.count)
+            runnersScored = Array(repeating: false, count: runners.count)
         }
         // The fielders drawn this frame (placed before the runners), whom a runner goes round rather than through.
         let fielderSpots = fielders.filter { $0.entity.isEnabled }.map { Vec2(Double($0.entity.position.x),
@@ -1469,8 +1478,8 @@ final class SpoonBallScene {
         let ids = Set(drawn.map(\.id))
         for k in runnerIDs.indices where runnerIDs[k].map({ !ids.contains($0) }) ?? false { runnerIDs[k] = nil }
         var used = Set<Int>()
-        // A runner who scores steps off the field, except a home run's batter, who waits on the plate. Facing
-        // along the base path, legs and arms going with how fast it runs (`BaseballClient.followedRunners`: every
+        // A runner who scores fades off the plate (`DrawnRunner.homeFade`), except a home run's batter, who waits on
+        // it. Facing along the base path, legs and arms going with how fast it runs (`BaseballClient.followedRunners`: every
         // runner run to smoothly, leaning toward the next base while the play holds them off the bag).
         for runner in drawn {
             let k: Int
@@ -1489,7 +1498,8 @@ final class SpoonBallScene {
             }
             used.insert(k)
             let s = runner.s
-            let shown = runner.visible && (s < 4 || runner.staysHome)
+            let shown = runner.visible && runner.homeFade > 0
+            runnersScored[k] = runner.homeFade < 1
             Self.setEnabled(runners[k].entity, shown)
             guard var figure = runners[k].figure else { continue }
             guard shown else {
@@ -1547,7 +1557,7 @@ final class SpoonBallScene {
             let slide = Float(min(max(runner.slide, 0), 1))
             let tip = Float(runner.lean * Baseball.stealLeanTilt) - slide * Fig.slideTip
                 + Float(min(1, (1 - runner.fade) * 2) * Self.outSlumpTilt)
-            Self.setFade(runners[k].entity, Float(runner.fade))
+            Self.setFade(runners[k].entity, Float(runner.fade * runner.homeFade))
             figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: tip,
                                        lift: Float(runner.bob) - slide * Fig.slideDrop, scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)
@@ -1571,6 +1581,7 @@ final class SpoonBallScene {
         for i in runners.indices where !used.contains(i) {
             Self.setEnabled(runners[i].entity, false)
             runnersShown[i] = false
+            runnersScored[i] = false
             runnerSidesteps[i] = 0
             runners[i].figure?.stood = nil
             runnerIDs[i] = nil
@@ -1636,10 +1647,6 @@ final class SpoonBallScene {
             unwind = nil
             return
         }
-        // The batter's mark token is never shown: a loose disc on the board beside the box read as a stray
-        // control in every shot (seen on a phone in the batting and the pitching shots), and the turn strip
-        // already says whose swing it is.
-        if let token = batter.token { Self.setEnabled(token, false) }
 
         var progress: Double?
         var load: Float = 0
