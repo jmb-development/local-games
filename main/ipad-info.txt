@@ -1,0 +1,4 @@
+commit d4b0c49a02e28a6ca32a9d7329f4ca25a666abee, 2026-12-27 00:25 UTC, https://github.com/jmb-development/local-games/actions/runs/52022973867
+NOTE placemat-tug: the app crashed, because the simulator's graphics driver stopped: tried again
+NOTE placemat-tug: the app crashed, because the simulator's graphics driver stopped: tried again
+NOTE placemat-tug: the last try is at the low graphics level (plain surfaces, no shadows, fewer props), so don't judge its look by it
